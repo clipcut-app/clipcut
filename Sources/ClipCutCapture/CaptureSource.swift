@@ -10,11 +10,21 @@ import CoreVideo
 /// slightly after a frame with a later time, so consumers that need both in one order
 /// should sort by time.
 ///
+/// The samples have one consumer. Iterate them once, from one task; a second iterator ends
+/// at once.
+///
 /// The samples end without an error after `stop()`, when the consuming task is cancelled,
 /// or when a finite source runs out. They end with a `CaptureError` when capture fails, for
 /// example when the display is disconnected. Either way the source is then stopped and
 /// `start()` may be called again. A consumer that leaves early should call `stop()`;
 /// releasing the samples also ends the recording.
+///
+/// `stop()` ends the samples: samples not yet delivered are dropped, not drained. A call to
+/// `next()` already under way may still return one sample; the call after it returns `nil`.
+///
+/// A source never buffers samples without bound. When the consumer falls behind, a source
+/// may drop frames, but it never drops pointer events. Frame times show which frames were
+/// dropped.
 public protocol CaptureSource: Sendable {
     associatedtype Samples: AsyncSequence<CaptureSample, CaptureError> & Sendable
 
@@ -35,7 +45,8 @@ public enum CaptureSample: Sendable {
 /// A captured video frame.
 ///
 /// The pixel buffer is not written to after it is delivered, so it can be passed between
-/// tasks. Consumers must not write to it either.
+/// tasks. Consumers must not write to it either: sources reuse buffers once they are
+/// released, and may rely on what they drew into them.
 public struct CaptureFrame: @unchecked Sendable {
     public var time: MediaTime
     public var pixelBuffer: CVPixelBuffer

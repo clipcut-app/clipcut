@@ -17,10 +17,14 @@ public final class SyntheticCaptureSource: CaptureSource {
         public var pointerEvents: [InputEvent]
         public var pacing: Pacing
         public var failure: Failure?
+        /// The most frames the consumer may hold at once, or `nil` for no limit. When the
+        /// consumer holds this many, the next frames are dropped until it releases one, like a
+        /// real source with a slow consumer. Pointer events are never dropped.
+        public var maxBuffersInFlight: Int?
 
         public init(
             width: Int, height: Int, framesPerSecond: Int, frameCount: Int? = nil, pointerEvents: [InputEvent] = [],
-            pacing: Pacing = .immediate, failure: Failure? = nil
+            pacing: Pacing = .immediate, failure: Failure? = nil, maxBuffersInFlight: Int? = nil
         ) {
             self.width = width
             self.height = height
@@ -29,6 +33,7 @@ public final class SyntheticCaptureSource: CaptureSource {
             self.pointerEvents = pointerEvents
             self.pacing = pacing
             self.failure = failure
+            self.maxBuffersInFlight = maxBuffersInFlight
         }
     }
 
@@ -51,7 +56,9 @@ public final class SyntheticCaptureSource: CaptureSource {
         }
     }
 
-    public static let sizeRange = 64...8192
+    public static let widthRange = 64...8192
+    public static let heightRange = 16...8192
+    public static let frameCountRange = 1...Int(UInt32.max)
     public static let framesPerSecondRange = 1...240
     /// The longest a real-time wait sleeps before it checks again for `stop()`.
     static let stopCheckInterval = Duration.milliseconds(10)
@@ -66,14 +73,23 @@ public final class SyntheticCaptureSource: CaptureSource {
 
     public init(_ configuration: Configuration) throws(CaptureError) {
         let c = configuration
-        guard Self.sizeRange.contains(c.width), (16...Self.sizeRange.upperBound).contains(c.height) else {
+        guard Self.widthRange.contains(c.width), Self.heightRange.contains(c.height) else {
             throw .invalidConfiguration("size must be 64 to 8192 pixels wide and 16 to 8192 high")
         }
         guard Self.framesPerSecondRange.contains(c.framesPerSecond) else {
             throw .invalidConfiguration("frame rate must be 1 to 240 frames per second")
         }
-        if let count = c.frameCount, !(1...Int(UInt32.max)).contains(count) {
-            throw .invalidConfiguration("frame count must be at least 1")
+        if let count = c.frameCount, !Self.frameCountRange.contains(count) {
+            throw .invalidConfiguration(
+                "frame count must be \(Self.frameCountRange.lowerBound) to \(Self.frameCountRange.upperBound)")
+        }
+        if let cap = c.maxBuffersInFlight, cap < 1 {
+            throw .invalidConfiguration("buffers in flight must be at least 1")
+        }
+        // Otherwise a consumer holding every buffer would make `next()` spin through frames
+        // it can never deliver.
+        if c.maxBuffersInFlight != nil, c.frameCount == nil, c.pacing == .immediate {
+            throw .invalidConfiguration("a buffer cap needs a frame count or real-time pacing")
         }
         if let failure = c.failure, failure.afterFrames < 0 || failure.afterFrames > c.frameCount ?? Int.max {
             throw .invalidConfiguration("a failure must come after 0 to frame count frames")
@@ -115,6 +131,7 @@ public final class SyntheticCaptureSource: CaptureSource {
     final class Lease: Sendable {
         let source: SyntheticCaptureSource
         let recording: Int
+        let iterated = Atomic(false)
 
         init(source: SyntheticCaptureSource, recording: Int) {
             self.source = source
@@ -124,7 +141,8 @@ public final class SyntheticCaptureSource: CaptureSource {
         deinit { source.finish(recording) }
     }
 
-    /// The samples of one recording. Iterate them once.
+    /// The samples of one recording. Iterate them once: the first iterator to ask for a
+    /// sample gets them all, and any other iterator ends at once, leaving the recording running.
     public struct Samples: AsyncSequence, Sendable {
         public typealias Element = CaptureSample
         public typealias Failure = CaptureError
@@ -145,8 +163,8 @@ public final class SyntheticCaptureSource: CaptureSource {
         var frameIndex = 0
         var eventIndex = 0
         var done = false
+        var claimed = false
         var pool: CVPixelBufferPool?
-        var background: [UInt8] = []
         var startedAt: ContinuousClock.Instant?
 
         init(lease: Lease) {
@@ -154,29 +172,36 @@ public final class SyntheticCaptureSource: CaptureSource {
         }
 
         public mutating func next() async throws(CaptureError) -> CaptureSample? {
-            guard !done, source.isRunning(recording) else { return end() }
-            let failure = configuration.failure.flatMap { $0.afterFrames == frameIndex ? $0.error : nil }
-            if frameIndex >= configuration.frameCount ?? Int(UInt32.max) {
-                _ = end()
-                if let failure { throw failure }
-                return nil
+            if !claimed {
+                claimed = true
+                if lease.iterated.exchange(true, ordering: .relaxed) { done = true }
             }
-            let frameTime = MediaTime(
-                nanoseconds: Int64(frameIndex) * 1_000_000_000 / Int64(configuration.framesPerSecond))
-            let events = configuration.pointerEvents
-            if eventIndex < events.count, events[eventIndex].time <= frameTime {
-                guard await wait(until: events[eventIndex].time) else { return end() }
-                eventIndex += 1
-                return .input(events[eventIndex - 1])
+            // Loops only past frames dropped because the consumer holds every buffer.
+            while true {
+                guard !done, source.isRunning(recording) else { return end() }
+                let failure = configuration.failure.flatMap { $0.afterFrames == frameIndex ? $0.error : nil }
+                if frameIndex >= configuration.frameCount ?? SyntheticCaptureSource.frameCountRange.upperBound {
+                    _ = end()
+                    if let failure { throw failure }
+                    return nil
+                }
+                let frameTime = MediaTime(
+                    nanoseconds: Int64(frameIndex) * 1_000_000_000 / Int64(configuration.framesPerSecond))
+                let events = configuration.pointerEvents
+                if eventIndex < events.count, events[eventIndex].time <= frameTime {
+                    guard await wait(until: events[eventIndex].time) else { return end() }
+                    eventIndex += 1
+                    return .input(events[eventIndex - 1])
+                }
+                if let failure {
+                    _ = end()
+                    throw failure
+                }
+                guard await wait(until: frameTime) else { return end() }
+                let buffer = try makeFrame(number: UInt32(frameIndex))
+                frameIndex += 1
+                if let buffer { return .frame(CaptureFrame(time: frameTime, pixelBuffer: buffer)) }
             }
-            if let failure {
-                _ = end()
-                throw failure
-            }
-            guard await wait(until: frameTime) else { return end() }
-            let buffer = try makeFrame(number: UInt32(frameIndex))
-            frameIndex += 1
-            return .frame(CaptureFrame(time: frameTime, pixelBuffer: buffer))
         }
 
         private mutating func end() -> CaptureSample? {
@@ -204,7 +229,8 @@ public final class SyntheticCaptureSource: CaptureSource {
             return !Task.isCancelled && source.isRunning(recording)
         }
 
-        private mutating func makeFrame(number: UInt32) throws(CaptureError) -> CVPixelBuffer {
+        /// Returns `nil` when `maxBuffersInFlight` buffers are already held by the consumer.
+        private mutating func makeFrame(number: UInt32) throws(CaptureError) -> CVPixelBuffer? {
             let width = configuration.width
             let height = configuration.height
             if pool == nil {
@@ -219,15 +245,29 @@ public final class SyntheticCaptureSource: CaptureSource {
                 CVPixelBufferPoolCreate(nil, nil, attributes as CFDictionary, &created)
                 guard let created else { throw failed("a pixel buffer pool") }
                 pool = created
-                background = SyntheticPattern.background(width: width, height: height)
             }
             var buffer: CVPixelBuffer?
-            CVPixelBufferPoolCreatePixelBuffer(nil, pool!, &buffer)
-            guard let buffer, SyntheticPattern.draw(number: number, background: background, into: buffer) else {
+            let status: CVReturn
+            if let cap = configuration.maxBuffersInFlight {
+                let limit: [String: Any] = [kCVPixelBufferPoolAllocationThresholdKey as String: cap]
+                status = CVPixelBufferPoolCreatePixelBufferWithAuxAttributes(nil, pool!, limit as CFDictionary, &buffer)
+            } else {
+                status = CVPixelBufferPoolCreatePixelBuffer(nil, pool!, &buffer)
+            }
+            if status == kCVReturnWouldExceedAllocationThreshold { return nil }
+            guard let buffer else { throw failed("a \(width)x\(height) frame") }
+            // A buffer the pool hands out again still holds the background drawn into it before.
+            let isNew = CVBufferCopyAttachment(buffer, Self.backgroundDrawnKey as CFString, nil) == nil
+            guard SyntheticPattern.draw(number: number, into: buffer, includingBackground: isNew) else {
                 throw failed("a \(width)x\(height) frame")
+            }
+            if isNew {
+                CVBufferSetAttachment(buffer, Self.backgroundDrawnKey as CFString, kCFBooleanTrue, .shouldNotPropagate)
             }
             return buffer
         }
+
+        static let backgroundDrawnKey = "io.github.clipcut-app.synthetic-background"
 
         private mutating func failed(_ what: String) -> CaptureError {
             _ = end()
