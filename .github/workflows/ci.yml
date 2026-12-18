@@ -56,6 +56,10 @@ jobs:
         run: swift build --build-tests -Xswiftc -warnings-as-errors
       - name: Test, including the Metal render probe
         run: swift test --skip-build
+      - name: Build ClipCut.app
+        run: scripts/build-app.sh release
+      - name: Check the app's signature, entitlements and launch
+        run: scripts/check-app.sh .build/app/ClipCut.app
 
   licenses:
     name: Dependency licenses
@@ -99,6 +103,10 @@ jobs:
           fetch-depth: 0
       - name: No local assistant files or internal links
         run: scripts/check-hygiene.sh
+      - name: Entitlements match SECURITY.md
+        run: python3 scripts/check-app-config.py
+      - name: Script tests
+        run: python3 -m unittest discover -s scripts -p 'test_*.py'
       - name: Pull request title follows Conventional Commits
         if: github.event_name == 'pull_request'
         env:

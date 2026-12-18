@@ -1,0 +1,65 @@
+#!/usr/bin/env bash
+# Checks a built ClipCut.app: valid signature, Hardened Runtime, the signed
+# entitlements are exactly App/ClipCut.entitlements, and the app launches to a window.
+#
+# Usage: scripts/check-app.sh [path/to/ClipCut.app]
+set -euo pipefail
+cd "$(dirname "$0")/.."
+app="$(cd "${1:-.build/app/ClipCut.app}" && pwd)"
+scratch="$(mktemp -d)"
+pid=""
+cleanup() {
+    if [ -n "$pid" ]; then kill "$pid" 2>/dev/null || true; fi
+    rm -rf "$scratch"
+}
+trap cleanup EXIT
+
+plutil -lint "$app/Contents/Info.plist"
+codesign --verify --strict --verbose=2 "$app"
+
+# Read codesign's output in full first: grep -q under pipefail could cut it off and fail.
+signature="$(codesign --display --verbose=2 "$app" 2>&1)"
+if ! grep -Eq '^CodeDirectory .*flags=0x[0-9a-f]+\([^)]*runtime' <<< "$signature"; then
+    echo "::error::ClipCut.app is not signed with the Hardened Runtime."
+    exit 1
+fi
+echo "Hardened Runtime is on."
+
+codesign --display --entitlements - --xml "$app" > "$scratch/signed.plist" 2>/dev/null
+python3 - "$scratch/signed.plist" App/ClipCut.entitlements <<'PY'
+import plistlib, sys
+signed, expected = (plistlib.load(open(path, "rb")) for path in sys.argv[1:])
+if signed != expected:
+    print(f"::error::Signed entitlements {signed} differ from App/ClipCut.entitlements {expected}")
+    sys.exit(1)
+print("Signed entitlements match App/ClipCut.entitlements.")
+PY
+
+"$app/Contents/MacOS/ClipCut" &
+pid=$!
+
+cat > "$scratch/windows.swift" <<'SWIFT'
+import CoreGraphics
+import Foundation
+
+// Window owner and bounds are readable without the Screen Recording permission.
+let pid = Int(CommandLine.arguments[1])!
+for _ in 0..<20 {
+    let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] ?? []
+    if windows.contains(where: { $0[kCGWindowOwnerPID as String] as? Int == pid && $0[kCGWindowLayer as String] as? Int == 0 }) {
+        exit(0)
+    }
+    Thread.sleep(forTimeInterval: 0.5)
+}
+exit(1)
+SWIFT
+
+if ! xcrun swift "$scratch/windows.swift" "$pid"; then
+    echo "::error::ClipCut launched but no window appeared within 10 seconds."
+    exit 1
+fi
+if ! kill -0 "$pid" 2>/dev/null; then
+    echo "::error::ClipCut quit after opening its window."
+    exit 1
+fi
+echo "ClipCut launched and opened a window."

@@ -50,8 +50,21 @@ version 1 is designed to ask for.
 | User-selected files, read and write | To open projects and save exports where you choose | Always |
 | Outgoing network | To check for updates | Only if you allow update checks |
 
-No microphone, camera, contacts, location or other access. This table is
-updated in the same pull request as any change to the app's entitlements.
+No microphone, camera, contacts, location or other access.
+
+### Entitlements
+
+The app runs in the App Sandbox with the Hardened Runtime. Screen Recording and
+Input Monitoring are permissions macOS asks you for, not entitlements. The
+entitlements file, `App/ClipCut.entitlements`, grants exactly the keys below,
+each set to true, and CI fails if the two differ. The network entitlement is
+added together with the update check; until then the app cannot reach the
+network at all.
+
+```entitlements
+com.apple.security.app-sandbox
+com.apple.security.files.user-selected.read-write
+```
 
 ## Project files are untrusted
 

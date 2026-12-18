@@ -1,0 +1,75 @@
+"""Tests for check-app-config.py. Run with: python3 -m unittest discover -s scripts -p 'test_*.py'"""
+
+import importlib.util
+import pathlib
+import plistlib
+import tempfile
+import unittest
+
+SCRIPT = pathlib.Path(__file__).resolve().parent / "check-app-config.py"
+spec = importlib.util.spec_from_file_location("check_app_config", SCRIPT)
+check = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(check)
+
+SECURITY = """# Security
+
+```entitlements
+com.apple.security.app-sandbox
+com.apple.security.files.user-selected.read-write
+```
+"""
+
+ENTITLEMENTS = {
+    "com.apple.security.app-sandbox": True,
+    "com.apple.security.files.user-selected.read-write": True,
+}
+
+INFO = {
+    "CFBundleExecutable": "ClipCut",
+    "CFBundleIdentifier": "io.github.jackhendon.clipcut",
+    "CFBundlePackageType": "APPL",
+    "LSMinimumSystemVersion": "15.0",
+}
+
+
+class CheckAppConfigTests(unittest.TestCase):
+    def run_check(self, security=SECURITY, entitlements=None, info=None):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            (root / "SECURITY.md").write_text(security)
+            (root / "e.plist").write_bytes(plistlib.dumps(ENTITLEMENTS if entitlements is None else entitlements))
+            (root / "i.plist").write_bytes(plistlib.dumps(INFO if info is None else info))
+            return check.problems(root / "SECURITY.md", root / "e.plist", root / "i.plist")
+
+    def test_matching_files_pass(self):
+        self.assertEqual(self.run_check(), [])
+
+    def test_entitlement_missing_from_security_fails(self):
+        extra = dict(ENTITLEMENTS, **{"com.apple.security.device.audio-input": True})
+        self.assertTrue(any("audio-input" in p for p in self.run_check(entitlements=extra)))
+
+    def test_entitlement_listed_but_not_granted_fails(self):
+        fewer = {"com.apple.security.app-sandbox": True}
+        self.assertTrue(any("user-selected" in p for p in self.run_check(entitlements=fewer)))
+
+    def test_entitlement_with_non_true_value_fails(self):
+        changed = dict(ENTITLEMENTS, **{"com.apple.security.app-sandbox": False})
+        self.assertTrue(any("app-sandbox" in p for p in self.run_check(entitlements=changed)))
+
+    def test_security_without_block_fails(self):
+        self.assertTrue(any("entitlements" in p for p in self.run_check(security="# Security\n")))
+
+    def test_security_with_two_blocks_fails(self):
+        self.assertTrue(self.run_check(security=SECURITY + SECURITY))
+
+    def test_usage_description_fails(self):
+        info = dict(INFO, NSMicrophoneUsageDescription="Record your voice")
+        self.assertTrue(any("NSMicrophoneUsageDescription" in p for p in self.run_check(info=info)))
+
+    def test_wrong_minimum_system_version_fails(self):
+        info = dict(INFO, LSMinimumSystemVersion="14.0")
+        self.assertTrue(any("LSMinimumSystemVersion" in p for p in self.run_check(info=info)))
+
+
+if __name__ == "__main__":
+    unittest.main()
