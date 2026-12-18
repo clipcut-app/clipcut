@@ -54,8 +54,54 @@ jobs:
           advanced-security: false
           persona: regular
 
+  changes:
+    name: Code changed
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      code: ${{ steps.diff.outputs.code }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Anything besides docs and tests
+        id: diff
+        shell: bash
+        env:
+          EVENT: ${{ github.event_name }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          QUEUE_BASE: ${{ github.event.merge_group.base_sha }}
+        run: |
+          case "$EVENT" in
+            pull_request) base="$PR_BASE" ;;
+            merge_group) base="$QUEUE_BASE" ;;
+            *) echo "code=true" >> "$GITHUB_OUTPUT"; exit 0 ;;
+          esac
+          # Fails closed: only a diff that succeeds and lists nothing but docs and tests skips CodeQL.
+          # --no-renames lists both paths of a move, so moving code out of Sources/ counts as code.
+          if ! files=$(git diff --no-renames --name-only "$base"...HEAD); then
+            echo "::warning::Could not diff against $base, so CodeQL runs."
+            echo "code=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          code_files=$(printf '%s\n' "$files" | grep -Ev '^(Tests/|docs/|\.changes/)|\.md$' || true)
+          if [ -n "$code_files" ]; then
+            echo "code=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "Only docs and tests changed, so CodeQL is skipped."
+            echo "code=false" >> "$GITHUB_OUTPUT"
+          fi
+
   codeql:
     name: CodeQL (Swift)
+    # A skipped job counts as passing for a required check, so docs and test changes are not blocked.
+    needs: changes
+    # Runs unless the filter succeeded and found only docs and tests, so a failed filter job
+    # cannot skip it.
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
     runs-on: macos-26
     timeout-minutes: 45
     permissions:
