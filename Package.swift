@@ -26,11 +26,14 @@ var targets: [Target] = [
 
 #if os(macOS)
     products += [
-        .library(name: "ClipCutRender", targets: ["ClipCutRender"])
+        .library(name: "ClipCutRender", targets: ["ClipCutRender"]),
+        .library(name: "ClipCutCapture", targets: ["ClipCutCapture"]),
     ]
     targets += [
         .target(name: "ClipCutRender", dependencies: ["ClipCutCore"]),
         .testTarget(name: "ClipCutRenderTests", dependencies: ["ClipCutRender"]),
+        .target(name: "ClipCutCapture", dependencies: ["ClipCutCore"]),
+        .testTarget(name: "ClipCutCaptureTests", dependencies: ["ClipCutCapture", "ClipCutCore"]),
     ]
 #endif
 
