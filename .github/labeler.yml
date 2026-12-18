@@ -6,22 +6,28 @@
       - any-glob-to-any-file: "**"
 
 "needs:security":
-  - changed-files:
-      - any-glob-to-any-file:
-          - Package.swift
-          - Package.resolved
-          - .github/workflows/**
-          - .github/labeler.yml
-          - .github/CODEOWNERS
-          - scripts/**
-          - Sources/ClipCutCore/ProjectFile.swift
-          - Sources/ClipCutCore/ProjectValidation.swift
-          - Sources/ClipCutCore/InputEvents.swift
-          - Sources/ClipCutCapture/**
-          - Sources/ClipCutExport/**
-          - Sources/ClipCutApp/**/*.entitlements
-          - Sources/ClipCutApp/**/Info.plist
-          - "**/*.entitlements"
+  - any:
+      - changed-files:
+          - any-glob-to-any-file:
+              - "**/Package.swift"
+              - "**/Package.resolved"
+              - scripts/**
+              - Sources/ClipCutCore/Project.swift
+              - Sources/ClipCutCore/ProjectFile.swift
+              - Sources/ClipCutCore/ProjectValidation.swift
+              - Sources/ClipCutCore/InputEvents.swift
+              - Sources/ClipCutCore/BoundedFile.swift
+              - Sources/ClipCutCommandLine/**
+              - Sources/ClipCutCapture/**
+              - Sources/ClipCutExport/**
+              - "**/*.entitlements"
+              - "**/Info.plist"
+              - SECURITY.md
+              - PRIVACY.md
+          - all-globs-to-any-file:
+              - .github/**
+              - "!.github/ISSUE_TEMPLATE/**"
+              - "!.github/pull_request_template.md"
 
 "needs:design":
   - changed-files:

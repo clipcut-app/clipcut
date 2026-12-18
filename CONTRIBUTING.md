@@ -71,9 +71,12 @@ Every pull request runs:
 Labels are added by path. `needs:review` is on every pull request. Changes to
 file parsing, capture, export, workflows or dependencies also get
 `needs:security`; UI changes get `needs:design`; capture, render and export get
-`needs:perf`. A reviewer swaps each one for `passed:<kind>` or `changes:<kind>`.
-The maintainer approves and merges. Pull requests that touch only documentation
-or tests have no code owner and can merge once every check passes.
+`needs:perf`. A reviewer adds `passed:<kind>` or `changes:<kind>` and leaves the
+`needs:` label in place. Any `changes:` label holds the pull request, and every
+new push removes all `passed:` and `changes:` labels, so the latest commit is
+always the one that was reviewed. The maintainer approves and merges. Pull requests that touch only documentation
+or tests have no code owner and can merge once every check passes; README,
+SECURITY and PRIVACY are the exceptions and always need the maintainer.
 
 ## Testing on a real Mac
 

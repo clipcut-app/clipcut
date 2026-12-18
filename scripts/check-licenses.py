@@ -22,6 +22,8 @@ def main() -> int:
     pins = json.loads(resolved_path.read_text()).get("pins", []) if resolved_path.exists() else []
 
     problems = []
+    if not resolved_path.exists() and ".package(" in (ROOT / "Package.swift").read_text():
+        problems.append("Package.swift declares dependencies but Package.resolved is not committed")
     for pin in pins:
         identity = pin["identity"]
         license_id = recorded.get(identity)
