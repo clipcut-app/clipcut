@@ -4,6 +4,8 @@ import SwiftUI
 /// and the editor are built on top of this.
 @main
 struct ClipCutApplication: App {
+    @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
+
     var body: some Scene {
         Window("ClipCut", id: "main") {
             Color.clear

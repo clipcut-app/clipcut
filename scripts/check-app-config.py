@@ -8,8 +8,12 @@ cannot be added or removed without changing SECURITY.md in the same pull request
 The Info.plist must not carry any *UsageDescription key: ClipCut never asks for the
 microphone, camera or anything else that needs one. Screen Recording and Input
 Monitoring have no usage-description key on macOS.
+
+The app icon is App/AppIcon.icon, an Icon Composer file that build-app.sh compiles
+with actool. Every layer it names must be in its Assets folder, and nothing else may be.
 """
 
+import json
 import pathlib
 import plistlib
 import re
@@ -19,6 +23,9 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 
 REQUIRED_INFO = {
     "CFBundleExecutable": "ClipCut",
+    # actool writes Assets.car (macOS 26) and AppIcon.icns (macOS 15) under this name.
+    "CFBundleIconFile": "AppIcon",
+    "CFBundleIconName": "AppIcon",
     "CFBundlePackageType": "APPL",
     "LSMinimumSystemVersion": "15.0",
 }
@@ -62,12 +69,36 @@ def problems(security: pathlib.Path, entitlements_path: pathlib.Path, info_path:
     return found
 
 
+def icon_problems(bundle: pathlib.Path) -> list[str]:
+    try:
+        icon = json.loads((bundle / "icon.json").read_text())
+    except (OSError, ValueError) as error:
+        return [f"{bundle.name}/icon.json cannot be read: {error}"]
+    names = [
+        layer.get("image-name")
+        for group in icon.get("groups", [])
+        for layer in group.get("layers", [])
+    ]
+    if not names:
+        return [f"{bundle.name}/icon.json has no layers"]
+    found = []
+    assets = bundle / "Assets"
+    present = {path.name for path in assets.iterdir()} if assets.is_dir() else set()
+    for name in names:
+        if not isinstance(name, str) or "/" in name or name not in present:
+            found.append(f"{bundle.name}/icon.json names {name!r}, which is not in {bundle.name}/Assets")
+    for name in sorted(present - set(names)):
+        found.append(f"{bundle.name}/Assets/{name} is not used by icon.json")
+    return found
+
+
 def main() -> int:
     found = problems(ROOT / "SECURITY.md", ROOT / "App" / "ClipCut.entitlements", ROOT / "App" / "Info.plist")
+    found += icon_problems(ROOT / "App" / "AppIcon.icon")
     for problem in found:
         print(f"::error::{problem}")
     if not found:
-        print("Entitlements match SECURITY.md and Info.plist asks for nothing extra.")
+        print("Entitlements match SECURITY.md, Info.plist asks for nothing extra and the icon is complete.")
     return 1 if found else 0
 
 

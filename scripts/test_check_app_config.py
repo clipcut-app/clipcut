@@ -1,6 +1,7 @@
 """Tests for check-app-config.py. Run with: python3 -m unittest discover -s scripts -p 'test_*.py'"""
 
 import importlib.util
+import json
 import pathlib
 import plistlib
 import tempfile
@@ -27,8 +28,18 @@ ENTITLEMENTS = {
 INFO = {
     "CFBundleExecutable": "ClipCut",
     "CFBundleIdentifier": "io.github.clipcut-app.ClipCut",
+    "CFBundleIconFile": "AppIcon",
+    "CFBundleIconName": "AppIcon",
     "CFBundlePackageType": "APPL",
     "LSMinimumSystemVersion": "15.0",
+}
+
+ICON = {
+    "groups": [
+        {"layers": [{"image-name": "ground.svg", "name": "ground"}]},
+        {"layers": [{"image-name": "film.svg", "name": "film"}, {"image-name": "cut.svg", "name": "cut"}]},
+    ],
+    "supported-platforms": {"squares": "shared"},
 }
 
 
@@ -69,6 +80,44 @@ class CheckAppConfigTests(unittest.TestCase):
     def test_wrong_minimum_system_version_fails(self):
         info = dict(INFO, LSMinimumSystemVersion="14.0")
         self.assertTrue(any("LSMinimumSystemVersion" in p for p in self.run_check(info=info)))
+
+    def test_missing_icon_name_fails(self):
+        info = {k: v for k, v in INFO.items() if k != "CFBundleIconName"}
+        self.assertTrue(any("CFBundleIconName" in p for p in self.run_check(info=info)))
+
+    def test_missing_icon_file_fails(self):
+        info = {k: v for k, v in INFO.items() if k != "CFBundleIconFile"}
+        self.assertTrue(any("CFBundleIconFile" in p for p in self.run_check(info=info)))
+
+
+class CheckIconTests(unittest.TestCase):
+    def run_check(self, icon=ICON, assets=("ground.svg", "film.svg", "cut.svg"), raw=None):
+        with tempfile.TemporaryDirectory() as tmp:
+            bundle = pathlib.Path(tmp) / "AppIcon.icon"
+            (bundle / "Assets").mkdir(parents=True)
+            for name in assets:
+                (bundle / "Assets" / name).write_text("<svg xmlns='http://www.w3.org/2000/svg'/>")
+            (bundle / "icon.json").write_text(raw if raw is not None else json.dumps(icon))
+            return check.icon_problems(bundle)
+
+    def test_complete_icon_passes(self):
+        self.assertEqual(self.run_check(), [])
+
+    def test_missing_layer_image_fails(self):
+        self.assertTrue(any("cut.svg" in p for p in self.run_check(assets=("ground.svg", "film.svg"))))
+
+    def test_unused_asset_fails(self):
+        self.assertTrue(any("extra.svg" in p for p in self.run_check(assets=("ground.svg", "film.svg", "cut.svg", "extra.svg"))))
+
+    def test_icon_without_layers_fails(self):
+        self.assertTrue(self.run_check(icon={"groups": []}, assets=()))
+
+    def test_invalid_json_fails(self):
+        self.assertTrue(any("icon.json" in p for p in self.run_check(raw="{")))
+
+    def test_layer_outside_assets_fails(self):
+        icon = {"groups": [{"layers": [{"image-name": "../icon.json", "name": "x"}]}]}
+        self.assertTrue(self.run_check(icon=icon, assets=()))
 
 
 if __name__ == "__main__":
