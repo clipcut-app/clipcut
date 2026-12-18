@@ -45,35 +45,30 @@ public struct Timeline: Hashable, Sendable, Codable {
         return segments
     }
 
+    /// Builds the source and output mapping for the current `trim` and `cuts`.
+    ///
+    /// Building it clamps, sorts and merges every cut. Code that maps many times,
+    /// such as once per frame or once per input event, should keep the result
+    /// and build a new one only when `trim`, `cuts` or `sourceDuration` change.
+    public var map: TimelineMap { TimelineMap(self) }
+
     /// Length of the exported video.
     public var outputDuration: MediaTime {
         keptSegments.reduce(.zero) { $0 + $1.duration }
     }
 
     /// The source time shown at `outputTime` in the export, or `nil` if it is past the end.
+    ///
+    /// Builds a ``TimelineMap`` on every call. Use ``map`` when mapping more than once.
     public func sourceTime(atOutput outputTime: MediaTime) -> MediaTime? {
-        guard outputTime >= .zero else { return nil }
-        var elapsed = MediaTime.zero
-        for segment in keptSegments {
-            let local = outputTime - elapsed
-            if local < segment.duration {
-                return segment.start + local
-            }
-            elapsed += segment.duration
-        }
-        return nil
+        map.sourceTime(atOutput: outputTime)
     }
 
     /// Where `sourceTime` lands in the export, or `nil` if that moment was trimmed or cut.
+    ///
+    /// Builds a ``TimelineMap`` on every call. Use ``map`` when mapping more than once.
     public func outputTime(atSource sourceTime: MediaTime) -> MediaTime? {
-        var elapsed = MediaTime.zero
-        for segment in keptSegments {
-            if segment.contains(sourceTime) {
-                return elapsed + (sourceTime - segment.start)
-            }
-            elapsed += segment.duration
-        }
-        return nil
+        map.outputTime(atSource: sourceTime)
     }
 
     /// An id for a new cut that is not used by any existing cut.
@@ -92,5 +87,60 @@ public struct Timeline: Hashable, Sendable, Codable {
             }
         }
         return merged
+    }
+}
+
+/// A timeline's kept segments with the output time each one starts at, so that
+/// mapping between source and output time is a binary search with no allocation.
+///
+/// It is a snapshot: build a new one after `trim` or `cuts` change.
+public struct TimelineMap: Hashable, Sendable {
+    /// The spans of source time that play, in order, with no overlaps and no empty spans.
+    public let keptSegments: [TimeRange]
+    /// `outputStarts[i]` is where `keptSegments[i]` begins in the export.
+    private let outputStarts: [MediaTime]
+    /// Length of the exported video.
+    public let outputDuration: MediaTime
+
+    public init(_ timeline: Timeline) {
+        let segments = timeline.keptSegments
+        var starts: [MediaTime] = []
+        starts.reserveCapacity(segments.count)
+        var elapsed = MediaTime.zero
+        for segment in segments {
+            starts.append(elapsed)
+            elapsed += segment.duration
+        }
+        keptSegments = segments
+        outputStarts = starts
+        outputDuration = elapsed
+    }
+
+    /// The source time shown at `outputTime` in the export, or `nil` if it is past the end.
+    public func sourceTime(atOutput outputTime: MediaTime) -> MediaTime? {
+        guard outputTime >= .zero, outputTime < outputDuration else { return nil }
+        let index = lastIndex { outputStarts[$0] <= outputTime }
+        return keptSegments[index].start + (outputTime - outputStarts[index])
+    }
+
+    /// Where `sourceTime` lands in the export, or `nil` if that moment was trimmed or cut.
+    public func outputTime(atSource sourceTime: MediaTime) -> MediaTime? {
+        guard let first = keptSegments.first, sourceTime >= first.start else { return nil }
+        let index = lastIndex { keptSegments[$0].start <= sourceTime }
+        let segment = keptSegments[index]
+        guard sourceTime < segment.end else { return nil }
+        return outputStarts[index] + (sourceTime - segment.start)
+    }
+
+    /// Binary search for the last segment index where `isAtOrBefore` holds. The caller
+    /// checks that it holds for index 0; segments are in order, so once false it stays false.
+    private func lastIndex(where isAtOrBefore: (Int) -> Bool) -> Int {
+        var low = 0
+        var high = keptSegments.count
+        while high - low > 1 {
+            let middle = low + (high - low) / 2
+            if isAtOrBefore(middle) { low = middle } else { high = middle }
+        }
+        return low
     }
 }

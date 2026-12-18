@@ -57,7 +57,9 @@ Modules other than `App` never import AppKit or SwiftUI.
 All times are `MediaTime`, whole nanoseconds in an `Int64`. Arithmetic is exact
 and values compare and hash reliably. Times in the project are source times:
 positions in the original recording. `Timeline` maps between source time and
-output time, skipping trimmed and cut spans.
+output time, skipping trimmed and cut spans. Code that maps once per frame or
+once per event builds a `TimelineMap` with `timeline.map` and keeps it until the
+timeline changes; its lookups are a binary search with no allocation.
 
 ## The project package
 

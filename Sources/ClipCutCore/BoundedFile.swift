@@ -39,10 +39,14 @@ public enum BoundedFile {
         guard info.st_mode & mode_t(S_IFMT) == mode_t(S_IFREG) else { throw .notARegularFile }
         guard Int(info.st_size) <= limit else { throw .tooLarge(limit: limit) }
 
+        // Reserve the size the file had when opened. It can still grow, so reading
+        // stops at `limit + 1` bytes whatever the size was.
         var data = Data()
+        data.reserveCapacity(Int(info.st_size))
         var buffer = [UInt8](repeating: 0, count: 64 * 1024)
         while data.count <= limit {
-            let count = buffer.withUnsafeMutableBytes { read(descriptor, $0.baseAddress, $0.count) }
+            let wanted = min(buffer.count - 1, limit - data.count) + 1
+            let count = buffer.withUnsafeMutableBytes { read(descriptor, $0.baseAddress, wanted) }
             if count < 0 {
                 if errno == EINTR { continue }
                 throw .unreadable(errno: errno)
