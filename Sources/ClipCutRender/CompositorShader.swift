@@ -1,0 +1,150 @@
+extension Compositor {
+    /// One full-frame pass: background, shadow, then the recording with rounded corners.
+    /// Every term is worked out per pixel from closed forms, so there are no
+    /// intermediate textures and nothing to allocate per frame.
+    static let shaderSource = """
+        #include <metal_stdlib>
+        using namespace metal;
+
+        // Matches CompositorUniforms in CompositionPlan.swift.
+        struct Uniforms {
+            float4 backgroundFrom;  // Oklab and straight alpha
+            float4 backgroundTo;
+            float4 gradient;        // xy: direction / length, z: offset
+            float4 rect;            // min x, min y, max x, max y in pixels, y down
+            float4 shape;           // corner radius, shadow blur, shadow opacity, shadow offset
+            float4 sampling;        // xy: source texels per pixel, z: decode source, w: encode output
+        };
+
+        struct VertexOut {
+            float4 position [[position]];
+        };
+
+        // One triangle that covers the whole target.
+        vertex VertexOut compositor_vertex(uint vid [[vertex_id]]) {
+            float2 p = float2((vid << 1) & 2, vid & 2);
+            VertexOut out;
+            out.position = float4(p * 2.0 - 1.0, 0.0, 1.0);
+            return out;
+        }
+
+        static float3 oklab_to_linear_srgb(float3 lab) {
+            float l = lab.x + 0.3963377774 * lab.y + 0.2158037573 * lab.z;
+            float m = lab.x - 0.1055613458 * lab.y - 0.0638541728 * lab.z;
+            float s = lab.x - 0.0894841775 * lab.y - 1.2914855480 * lab.z;
+            l = l * l * l;
+            m = m * m * m;
+            s = s * s * s;
+            return float3(
+                 4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s,
+                -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s,
+                -0.0041960863 * l - 0.7034186147 * m + 1.7076147010 * s);
+        }
+
+        static float3 srgb_decode(float3 c) {
+            c = saturate(c);
+            return select(pow((c + 0.055) / 1.055, 2.4), c / 12.92, c <= 0.04045);
+        }
+
+        static float3 srgb_encode(float3 c) {
+            c = saturate(c);
+            return select(1.055 * pow(c, 1.0 / 2.4) - 0.055, c * 12.92, c <= 0.0031308);
+        }
+
+        // Signed distance to a rounded rectangle centred on the origin. Negative inside.
+        static float rounded_rect_distance(float2 p, float2 half_size, float radius) {
+            float2 q = abs(p) - half_size + radius;
+            return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - radius;
+        }
+
+        // Error function, Abramowitz and Stegun 7.1.27. Maximum error 5e-4.
+        static float2 erf_approx(float2 x) {
+            float2 a = abs(x);
+            float2 d = 1.0 + a * (0.278393 + a * (0.230389 + a * (0.000972 + a * 0.078108)));
+            d = d * d;
+            return sign(x) * (1.0 - 1.0 / (d * d));
+        }
+
+        // How much of a Gaussian-blurred rounded rectangle covers p. The blur
+        // separates: along x each row of the shape is one span with a closed-form
+        // integral, and along y a few samples of the Gaussian are summed.
+        static float rounded_rect_shadow(float2 p, float2 half_size, float radius, float sigma) {
+            const int samples = 6;
+            float low = max(p.y - half_size.y, -3.0 * sigma);
+            float high = min(p.y + half_size.y, 3.0 * sigma);
+            if (high <= low) {
+                return 0.0;
+            }
+            float step = (high - low) / float(samples);
+            float total = 0.0;
+            for (int i = 0; i < samples; i++) {
+                float y = low + step * (float(i) + 0.5);
+                // Half width of the shape at the row y away from p.
+                float inset = max(abs(p.y - y) - (half_size.y - radius), 0.0);
+                float span = half_size.x - radius + sqrt(max(radius * radius - inset * inset, 0.0));
+                float2 ends = erf_approx((p.x + float2(span, -span)) * (0.7071067812 / sigma));
+                float row = 0.5 * (ends.x - ends.y);
+                total += row * exp(-0.5 * (y * y) / (sigma * sigma));
+            }
+            return total * step / (sigma * 2.5066282746);
+        }
+
+        static float4 read_source(texture2d<float> source, sampler source_sampler, float2 uv, float2 pixel_uv,
+                                  float2 texels_per_pixel) {
+            if (max(texels_per_pixel.x, texels_per_pixel.y) <= 1.0) {
+                return source.sample(source_sampler, uv);
+            }
+            // Shrinking: average four samples across the pixel instead of one.
+            float2 d = 0.25 * pixel_uv;
+            return 0.25 * (source.sample(source_sampler, uv + float2(-d.x, -d.y)) +
+                           source.sample(source_sampler, uv + float2( d.x, -d.y)) +
+                           source.sample(source_sampler, uv + float2(-d.x,  d.y)) +
+                           source.sample(source_sampler, uv + float2( d.x,  d.y)));
+        }
+
+        fragment float4 compositor_fragment(VertexOut in [[stage_in]],
+                                            constant Uniforms &u [[buffer(0)]],
+                                            texture2d<float> source [[texture(0)]],
+                                            sampler source_sampler [[sampler(0)]]) {
+            float2 p = in.position.xy;
+
+            float t = saturate(dot(p, u.gradient.xy) + u.gradient.z);
+            float4 lab = mix(u.backgroundFrom, u.backgroundTo, t);
+            float4 color = float4(saturate(oklab_to_linear_srgb(lab.xyz)) * lab.w, lab.w);
+
+            float2 lower = u.rect.xy;
+            float2 upper = u.rect.zw;
+            float2 half_size = 0.5 * (upper - lower);
+            float2 centered = p - 0.5 * (lower + upper);
+            float radius = min(u.shape.x, min(half_size.x, half_size.y));
+            float coverage = saturate(0.5 - rounded_rect_distance(centered, half_size, radius));
+
+            float sigma = u.shape.y;
+            float opacity = u.shape.z;
+            if (opacity > 0.0 && sigma > 0.0 && coverage < 1.0) {
+                float2 below = centered - float2(0.0, u.shape.w);
+                float shadow = opacity * saturate(rounded_rect_shadow(below, half_size, radius, sigma));
+                color *= 1.0 - shadow;
+                color.a += shadow;
+            }
+
+            if (coverage > 0.0) {
+                float2 size = upper - lower;
+                float4 s = read_source(source, source_sampler, (p - lower) / size, 1.0 / size, u.sampling.xy);
+                if (u.sampling.z > 0.5) {
+                    s.rgb = srgb_decode(s.rgb);
+                }
+                s.rgb *= s.a;
+                s *= coverage;
+                color = s + color * (1.0 - s.a);
+            }
+
+            // Premultiplied values are encoded as they are, as `_srgb` targets do in
+            // hardware, so every target format stores the same bytes.
+            if (u.sampling.w > 0.5) {
+                color.rgb = srgb_encode(color.rgb);
+            }
+            return color;
+        }
+        """
+}

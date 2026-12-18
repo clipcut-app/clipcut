@@ -1,0 +1,138 @@
+import ClipCutCore
+import Metal
+
+/// Turns a decoded recording frame into a finished output frame: background,
+/// shadow, and the recording scaled into the padded area with rounded corners.
+///
+/// Preview and export both draw through this type, so what you see is what you export.
+/// Create one per thread that renders; it reuses its pass descriptor between frames.
+/// After the pipeline is built in `init`, encoding a frame allocates no textures or buffers.
+public final class Compositor {
+    public let renderDevice: RenderDevice
+    /// The pixel format of every target this compositor draws into.
+    public let pixelFormat: MTLPixelFormat
+
+    private let pipeline: any MTLRenderPipelineState
+    private let sampler: any MTLSamplerState
+    private let pass = MTLRenderPassDescriptor()
+
+    /// Formats a compositor can draw into. Plain 8-bit formats get sRGB-encoded values
+    /// from the shader; the `_srgb` formats and `rgba16Float` take linear values.
+    public static let supportedPixelFormats: [MTLPixelFormat] = [
+        .bgra8Unorm, .bgra8Unorm_srgb, .rgba8Unorm, .rgba8Unorm_srgb, .rgba16Float,
+    ]
+
+    public init(device renderDevice: RenderDevice, pixelFormat: MTLPixelFormat = .bgra8Unorm) throws {
+        guard Self.supportedPixelFormats.contains(pixelFormat) else {
+            throw RenderError.unsupportedPixelFormat(pixelFormat.rawValue)
+        }
+        let device = renderDevice.device
+        do {
+            let library = try device.makeLibrary(source: Self.shaderSource, options: nil)
+            let descriptor = MTLRenderPipelineDescriptor()
+            descriptor.label = "ClipCut compositor"
+            descriptor.vertexFunction = library.makeFunction(name: "compositor_vertex")
+            descriptor.fragmentFunction = library.makeFunction(name: "compositor_fragment")
+            descriptor.colorAttachments[0].pixelFormat = pixelFormat
+            pipeline = try device.makeRenderPipelineState(descriptor: descriptor)
+        } catch {
+            throw RenderError.shaderCompilation(String(describing: error))
+        }
+
+        let samplerDescriptor = MTLSamplerDescriptor()
+        samplerDescriptor.minFilter = .linear
+        samplerDescriptor.magFilter = .linear
+        samplerDescriptor.sAddressMode = .clampToEdge
+        samplerDescriptor.tAddressMode = .clampToEdge
+        guard let sampler = device.makeSamplerState(descriptor: samplerDescriptor) else {
+            throw RenderError.resourceAllocation("a sampler")
+        }
+
+        pass.colorAttachments[0].loadAction = .dontCare
+        pass.colorAttachments[0].storeAction = .store
+
+        self.renderDevice = renderDevice
+        self.pixelFormat = pixelFormat
+        self.sampler = sampler
+    }
+
+    /// A texture this compositor can draw into, for callers that do not bring their own.
+    /// Allocates, so make targets once and reuse them.
+    public func makeTarget(width: Int, height: Int) throws -> any MTLTexture {
+        guard (1...16384).contains(width), (1...16384).contains(height) else {
+            throw RenderError.invalidTarget("size \(width)x\(height) is outside 1 to 16384")
+        }
+        let descriptor = MTLTextureDescriptor.texture2DDescriptor(
+            pixelFormat: pixelFormat, width: width, height: height, mipmapped: false)
+        descriptor.usage = [.renderTarget, .shaderRead]
+        descriptor.storageMode = .private
+        guard let texture = renderDevice.device.makeTexture(descriptor: descriptor) else {
+            throw RenderError.resourceAllocation("a \(width)x\(height) target")
+        }
+        return texture
+    }
+
+    /// Encodes the output frame at `time` into `target`. The output size is the target's size.
+    ///
+    /// - Parameters:
+    ///   - plan: Built once from the project with ``CompositionPlan/init(project:)``.
+    ///   - frame: The decoded recording frame for that time, in one of ``frameFormats``.
+    ///     Plain unorm formats are read as sRGB; `_srgb` and float formats as linear.
+    ///   - time: Output time, from 0 up to the timeline's output duration.
+    public func encode(
+        _ plan: CompositionPlan, frame: any MTLTexture, at time: MediaTime, into target: any MTLTexture,
+        on commandBuffer: any MTLCommandBuffer
+    ) throws {
+        guard plan.map.sourceTime(atOutput: time) != nil else {
+            throw RenderError.timeOutsideTimeline(time)
+        }
+        let device = renderDevice.device
+        guard target.pixelFormat == pixelFormat, target.usage.contains(.renderTarget),
+            target.textureType == .type2D, target.sampleCount == 1, target.device === device
+        else {
+            throw RenderError.invalidTarget(
+                "needs a single-sample 2D texture on this device, pixel format \(pixelFormat.rawValue), "
+                    + "render target usage")
+        }
+        guard Self.frameFormats.contains(frame.pixelFormat), frame.usage.contains(.shaderRead),
+            frame.textureType == .type2D, frame.sampleCount == 1, frame.device === device
+        else {
+            throw RenderError.invalidTarget(
+                "the frame needs to be a single-sample 2D colour texture on this device with shader read usage")
+        }
+
+        var uniforms = plan.uniforms(
+            width: target.width, height: target.height,
+            sourceWidth: frame.width, sourceHeight: frame.height,
+            decodeSource: Self.isEncodedSRGB(frame.pixelFormat),
+            encodeOutput: Self.isEncodedSRGB(pixelFormat))
+
+        pass.colorAttachments[0].texture = target
+        defer { pass.colorAttachments[0].texture = nil }
+        guard let encoder = commandBuffer.makeRenderCommandEncoder(descriptor: pass) else {
+            throw RenderError.resourceAllocation("a render encoder")
+        }
+        encoder.label = "Composite frame"
+        encoder.setRenderPipelineState(pipeline)
+        encoder.setFragmentBytes(&uniforms, length: MemoryLayout<CompositorUniforms>.stride, index: 0)
+        encoder.setFragmentTexture(frame, index: 0)
+        encoder.setFragmentSamplerState(sampler, index: 0)
+        encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
+        encoder.endEncoding()
+    }
+
+    /// Frame formats the compositor reads. Video decoders produce 8-, 10- and 16-bit ones.
+    public static let frameFormats: [MTLPixelFormat] = [
+        .bgra8Unorm, .bgra8Unorm_srgb, .rgba8Unorm, .rgba8Unorm_srgb, .bgr10a2Unorm, .rgb10a2Unorm,
+        .rgba16Unorm, .rgba16Float,
+    ]
+
+    /// Formats whose values are stored sRGB-encoded and read back as stored, so the
+    /// shader decodes or encodes them itself.
+    static func isEncodedSRGB(_ format: MTLPixelFormat) -> Bool {
+        switch format {
+        case .bgra8Unorm, .rgba8Unorm, .bgr10a2Unorm, .rgb10a2Unorm, .rgba16Unorm: true
+        default: false
+        }
+    }
+}
