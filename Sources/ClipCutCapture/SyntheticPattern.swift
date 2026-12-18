@@ -76,10 +76,11 @@ public enum SyntheticPattern {
     /// Reads the frame number from the band, or returns `nil` if a cell is neither clearly
     /// black nor clearly white.
     public static func frameNumber(in buffer: CVPixelBuffer) -> Int? {
-        guard let pixels = pixels(of: buffer) else { return nil }
+        let height = CVPixelBufferGetHeight(buffer)
+        guard height >= bandHeight(forHeight: height), let pixels = pixels(of: buffer) else { return nil }
         let width = CVPixelBufferGetWidth(buffer)
         let cell = width / bitCount
-        let y = bandHeight(forHeight: CVPixelBufferGetHeight(buffer)) / 2
+        let y = bandHeight(forHeight: height) / 2
         var number = 0
         for bit in 0..<bitCount {
             let offset = (y * width + bit * cell + cell / 2) * 4

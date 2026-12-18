@@ -39,7 +39,8 @@ public final class SyntheticCaptureSource: CaptureSource {
         case realTime
     }
 
-    /// Makes the capture fail, to test how callers handle errors.
+    /// Makes the capture fail after `afterFrames` frames, to test how callers handle errors.
+    /// `afterFrames` may equal `frameCount`, to fail after the last frame.
     public struct Failure: Sendable {
         public var afterFrames: Int
         public var error: CaptureError
@@ -72,6 +73,9 @@ public final class SyntheticCaptureSource: CaptureSource {
         if let count = c.frameCount, !(1...Int(UInt32.max)).contains(count) {
             throw .invalidConfiguration("frame count must be at least 1")
         }
+        if let failure = c.failure, failure.afterFrames < 0 || failure.afterFrames > c.frameCount ?? Int.max {
+            throw .invalidConfiguration("a failure must come after 0 to frame count frames")
+        }
         var previous = MediaTime.zero
         for event in c.pointerEvents {
             guard event.time >= previous else { throw .invalidConfiguration("pointer events must be in time order") }
@@ -89,7 +93,7 @@ public final class SyntheticCaptureSource: CaptureSource {
             return current.recording
         }
         guard let recording else { throw .alreadyRunning }
-        return Samples(source: self, recording: recording)
+        return Samples(lease: Lease(source: self, recording: recording))
     }
 
     public func stop() async {
@@ -104,23 +108,37 @@ public final class SyntheticCaptureSource: CaptureSource {
         state.withLock { if $0.recording == recording { $0.running = false } }
     }
 
+    /// Ends the recording when the samples and their iterator are released, so a consumer
+    /// that leaves the loop early does not block the next `start()`.
+    final class Lease: Sendable {
+        let source: SyntheticCaptureSource
+        let recording: Int
+
+        init(source: SyntheticCaptureSource, recording: Int) {
+            self.source = source
+            self.recording = recording
+        }
+
+        deinit { source.finish(recording) }
+    }
+
     /// The samples of one recording. Iterate them once.
     public struct Samples: AsyncSequence, Sendable {
         public typealias Element = CaptureSample
         public typealias Failure = CaptureError
 
-        let source: SyntheticCaptureSource
-        let recording: Int
+        let lease: Lease
 
-        public func makeAsyncIterator() -> Iterator { Iterator(source: source, recording: recording) }
+        public func makeAsyncIterator() -> Iterator { Iterator(lease: lease) }
     }
 
     public struct Iterator: AsyncIteratorProtocol {
         public typealias Element = CaptureSample
         public typealias Failure = CaptureError
 
-        let source: SyntheticCaptureSource
-        let recording: Int
+        let lease: Lease
+        var source: SyntheticCaptureSource { lease.source }
+        var recording: Int { lease.recording }
         var configuration: Configuration { source.configuration }
         var frameIndex = 0
         var eventIndex = 0
@@ -129,14 +147,17 @@ public final class SyntheticCaptureSource: CaptureSource {
         var background: [UInt8] = []
         var startedAt: ContinuousClock.Instant?
 
-        init(source: SyntheticCaptureSource, recording: Int) {
-            self.source = source
-            self.recording = recording
+        init(lease: Lease) {
+            self.lease = lease
         }
 
         public mutating func next() async throws(CaptureError) -> CaptureSample? {
-            guard !done, source.isRunning(recording), frameIndex < configuration.frameCount ?? Int(UInt32.max) else {
-                return end()
+            guard !done, source.isRunning(recording) else { return end() }
+            let failure = configuration.failure.flatMap { $0.afterFrames == frameIndex ? $0.error : nil }
+            if frameIndex >= configuration.frameCount ?? Int(UInt32.max) {
+                _ = end()
+                if let failure { throw failure }
+                return nil
             }
             let frameTime = MediaTime(
                 nanoseconds: Int64(frameIndex) * 1_000_000_000 / Int64(configuration.framesPerSecond))
@@ -146,9 +167,9 @@ public final class SyntheticCaptureSource: CaptureSource {
                 eventIndex += 1
                 return .input(events[eventIndex - 1])
             }
-            if let failure = configuration.failure, frameIndex == failure.afterFrames {
+            if let failure {
                 _ = end()
-                throw failure.error
+                throw failure
             }
             guard await wait(until: frameTime) else { return end() }
             let buffer = try makeFrame(number: UInt32(frameIndex))

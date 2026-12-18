@@ -13,7 +13,8 @@ import CoreVideo
 /// The samples end without an error after `stop()`, when the consuming task is cancelled,
 /// or when a finite source runs out. They end with a `CaptureError` when capture fails, for
 /// example when the display is disconnected. Either way the source is then stopped and
-/// `start()` may be called again.
+/// `start()` may be called again. A consumer that leaves early should call `stop()`;
+/// releasing the samples also ends the recording.
 public protocol CaptureSource: Sendable {
     associatedtype Samples: AsyncSequence<CaptureSample, CaptureError> & Sendable
 

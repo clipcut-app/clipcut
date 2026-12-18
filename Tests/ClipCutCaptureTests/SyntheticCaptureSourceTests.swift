@@ -136,6 +136,29 @@ import Testing
         #expect(count == 3)
     }
 
+    @Test func leavingTheLoopEarlyReleasesTheSource() async throws {
+        let source = try SyntheticCaptureSource(configuration(frames: nil))
+        for try await sample in try await source.start() {
+            if case .frame = sample { break }
+        }
+        _ = try await source.start()
+    }
+
+    @Test func aFailureCanFollowTheLastFrame() async throws {
+        let failure = SyntheticCaptureSource.Failure(afterFrames: 3, error: .interrupted("system stopped capture"))
+        let source = try SyntheticCaptureSource(configuration(frames: 3, failure: failure))
+        var count = 0
+        do {
+            for try await sample in try await source.start() {
+                if case .frame = sample { count += 1 }
+            }
+            Issue.record("expected the capture to fail")
+        } catch {
+            #expect(error == .interrupted("system stopped capture"))
+        }
+        #expect(count == 3)
+    }
+
     @Test func startingTwiceIsRefusedAndRestartingBeginsAgain() async throws {
         let source = try SyntheticCaptureSource(configuration(frames: nil))
         let samples = try await source.start()
@@ -226,5 +249,10 @@ import Testing
             #expect(throws: CaptureError.self) { try SyntheticCaptureSource(configuration(pointer: script)) }
         }
         #expect(throws: CaptureError.self) { try SyntheticCaptureSource(configuration(frames: 0)) }
+        for afterFrames in [-1, 11] {
+            let failure = SyntheticCaptureSource.Failure(afterFrames: afterFrames, error: .interrupted("x"))
+            let settings = configuration(frames: 10, failure: failure)
+            #expect(throws: CaptureError.self) { try SyntheticCaptureSource(settings) }
+        }
     }
 }
