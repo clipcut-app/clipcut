@@ -1,0 +1,130 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  merge_group:
+
+permissions: {}
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  core-linux:
+    name: Core (Linux)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    container:
+      # swift:6.3-noble
+      image: swift@sha256:d537278870c89bf370127584b7953f11885b9255b64970e681f7473a7cebfbc6
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Toolchain
+        run: swift --version
+      - name: Format
+        run: swift format lint --strict --recursive Package.swift Sources Tests
+      - name: Build
+        run: swift build --build-tests -Xswiftc -warnings-as-errors
+      - name: Test
+        run: swift test --skip-build
+
+  macos:
+    name: macOS build and tests
+    runs-on: macos-26
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Toolchain
+        run: |
+          swift --version
+          sw_vers
+          system_profiler SPDisplaysDataType | sed -n '/Chipset Model/,/Metal/p'
+      - name: Build
+        run: swift build --build-tests -Xswiftc -warnings-as-errors
+      - name: Test, including the Metal render probe
+        run: swift test --skip-build
+
+  licenses:
+    name: Dependency licenses
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Every pinned package has an allowed license
+        run: python3 scripts/check-licenses.py
+
+  dependency-review:
+    name: Dependency review
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
+        with:
+          fail-on-severity: low
+          allow-licenses: >-
+            MIT, BSD-2-Clause, BSD-3-Clause, Apache-2.0, ISC, Zlib,
+            LGPL-2.1-or-later, LGPL-3.0-only, LGPL-3.0-or-later,
+            GPL-3.0-only, GPL-3.0-or-later
+
+  hygiene:
+    name: Repository hygiene
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: No local assistant files or internal links
+        run: scripts/check-hygiene.sh
+      - name: Pull request title follows Conventional Commits
+        if: github.event_name == 'pull_request'
+        env:
+          TITLE: ${{ github.event.pull_request.title }}
+        run: |
+          pattern='^(feat|fix|perf|refactor|docs|test|build|ci|chore|revert)(\([a-z0-9-]+\))?!?: [^ ].{2,}$'
+          if ! printf '%s' "$TITLE" | grep -Eq "$pattern"; then
+            echo "::error::Title must look like 'fix(render): clamp padding'. Got: $TITLE"
+            exit 1
+          fi
+      - name: Change note present
+        if: github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'skip-change-note')
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          if ! git diff --name-only --diff-filter=A "$BASE_SHA"...HEAD -- .changes/ | grep -v 'README.md$' | grep -q .; then
+            echo "::error::Add a short note under .changes/ (see .changes/README.md), or label the PR skip-change-note."
+            exit 1
+          fi
+      - name: Size
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          lines=$(git diff --numstat "$BASE_SHA"...HEAD | awk '{ s += $1 + $2 } END { print s + 0 }')
+          echo "Changed lines: $lines"
+          if [ "$lines" -gt 400 ]; then
+            echo "::warning::This PR changes $lines lines. Under 400 keeps reviews quick."
+          fi

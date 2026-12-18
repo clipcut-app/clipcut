@@ -1,0 +1,177 @@
+# Project format
+
+Format version 1. This document is the reference for anyone reading or writing
+ClipCut projects, including other tools and scripts. The Swift types in
+`Sources/ClipCutCore` are the implementation; when the two disagree, that is a bug.
+
+## Package layout
+
+A project is a folder whose name ends in `.clipcut`. macOS shows it as a single
+document.
+
+| Path | Required | Contents |
+| --- | --- | --- |
+| `project.json` | yes | Edits and settings, described below. At most 4 MiB. |
+| `media/screen.mov` | yes | The recording, at the path named in `recording.video` |
+| `events.jsonl` | no | Pointer events, at the path named in `recording.events` |
+
+Paths inside `project.json` are relative to the package folder, use `/` as the
+separator, and may not be absolute, contain `.` or `..` components, contain
+backslashes or control characters, or be longer than 255 bytes. A path that
+resolves outside the package, including through a symbolic link, is refused.
+`project.json` and `events.jsonl` must be regular files, not links.
+
+## Conventions
+
+- **Times** are integers in nanoseconds. `1500000000` is 1.5 seconds.
+- **Time ranges** are objects `{ "start": …, "end": … }`. `start` is included and
+  `end` is not. `end` must be greater than `start`.
+- All times are **source times**: positions in the original recording, starting
+  at 0 with the first frame.
+- **IDs** are 1 to 64 characters from `A`–`Z`, `a`–`z`, `0`–`9`, `.`, `_` and `-`.
+- **Colours** are sRGB hex strings, `#RRGGBB` or `#RRGGBBAA`.
+- **Fractions** such as padding are relative sizes, so a project looks the same
+  at any export resolution.
+- ClipCut writes keys sorted and indented so that projects diff cleanly. Readers
+  must not depend on key order.
+- Unknown keys are ignored when reading and dropped when ClipCut saves.
+
+## `project.json`
+
+```json
+{
+  "formatVersion": 1,
+  "id": "6F1C2D3E-4A5B-4C6D-8E7F-112233445566",
+  "createdAt": "2026-12-18T12:00:00Z",
+  "recording": {
+    "video": "media/screen.mov",
+    "events": "events.jsonl",
+    "pixelWidth": 3024,
+    "pixelHeight": 1964
+  },
+  "timeline": {
+    "sourceDuration": 30000000000,
+    "trim": { "start": 1000000000, "end": 28000000000 },
+    "cuts": [
+      { "id": "cut-1", "range": { "start": 6500000000, "end": 9000000000 } }
+    ]
+  },
+  "style": {
+    "background": { "kind": "linearGradient", "from": "#0E3B43", "to": "#F2C14E", "angle": 135 },
+    "padding": 0.1,
+    "cornerRadius": 0.03,
+    "shadow": 0.6
+  },
+  "cursor": { "scale": 1.5, "smoothing": 0.7, "hideWhenIdle": true },
+  "zoom": {
+    "isEnabled": true,
+    "regions": [
+      {
+        "id": "zoom-1",
+        "range": { "start": 11000000000, "end": 14000000000 },
+        "scale": 2,
+        "focus": { "x": 0.25, "y": 0.4 }
+      }
+    ]
+  }
+}
+```
+
+### Top level
+
+| Key | Type | Notes |
+| --- | --- | --- |
+| `formatVersion` | integer | `1`. Files with a higher number are refused with a message to update ClipCut. |
+| `id` | UUID string | Stable identity of the project. |
+| `createdAt` | ISO 8601 string | When the project was created. |
+
+### `recording`
+
+| Key | Type | Notes |
+| --- | --- | --- |
+| `video` | path | The recorded video. |
+| `events` | path, optional | The pointer event log. Without it the cursor cannot be redrawn or followed. |
+| `pixelWidth`, `pixelHeight` | integer | Size of the recording in pixels, 1 to 16384. |
+
+### `timeline`
+
+| Key | Type | Notes |
+| --- | --- | --- |
+| `sourceDuration` | time | Length of the recording. More than 0, at most 24 hours. |
+| `trim` | range | The part of the recording to keep. Must be inside `0…sourceDuration`. |
+| `cuts` | array | Spans removed from inside the trim. At most 10,000. |
+| `cuts[].id` | ID | Unique among cuts. ClipCut uses `cut-1`, `cut-2` and so on. |
+| `cuts[].range` | range | Inside the recording. Cuts may overlap; overlaps are merged. |
+
+The exported video plays the trim window with every cut removed. A project whose
+cuts remove everything is invalid.
+
+### `style`
+
+| Key | Type | Range | Notes |
+| --- | --- | --- | --- |
+| `background` | object | | `{ "kind": "solid", "color": "#…" }` or `{ "kind": "linearGradient", "from": "#…", "to": "#…", "angle": degrees }`. Angle 0 runs left to right, 90 runs top to bottom. |
+| `padding` | number | 0 to 0.4 | Space around the recording, as a fraction of the frame's shorter side. |
+| `cornerRadius` | number | 0 to 0.25 | As a fraction of the recording's shorter side. |
+| `shadow` | number | 0 to 1 | Shadow strength. |
+
+### `cursor`
+
+| Key | Type | Range | Notes |
+| --- | --- | --- | --- |
+| `scale` | number | 0.5 to 4 | Size relative to the recorded cursor. |
+| `smoothing` | number | 0 to 1 | 0 draws the raw path. |
+| `hideWhenIdle` | boolean | | Fade the cursor out when it stops moving. |
+
+### `zoom`
+
+| Key | Type | Notes |
+| --- | --- | --- |
+| `isEnabled` | boolean | Off by default. When off, regions are kept but not applied. |
+| `regions` | array | At most 10,000. |
+| `regions[].id` | ID | Unique among regions. ClipCut uses `zoom-1`, `zoom-2` and so on. |
+| `regions[].range` | range | Source time, so a zoom stays on its moment when cuts change. |
+| `regions[].scale` | number | 1 to 4. |
+| `regions[].focus` | point, optional | `{ "x": 0…1, "y": 0…1 }` from the top left. Leave it out to follow the cursor. |
+
+## `events.jsonl`
+
+[JSON Lines](https://jsonlines.org): one JSON object per line, UTF-8, `\n`
+line endings. The first line is a header. Each following line is one event, in
+time order; events with equal times keep their file order. Blank lines are
+ignored.
+
+```
+{"format":"clipcut-events","version":1}
+{"t":0,"type":"move","x":1204.5,"y":388}
+{"t":16000000,"type":"press","button":"left","x":1204.5,"y":388}
+{"t":92000000,"type":"release","button":"left","x":1205,"y":388}
+{"t":400000000,"type":"scroll","dx":0,"dy":-3}
+{"t":512000000,"type":"cursor","shape":"iBeam"}
+```
+
+| `type` | Fields | Meaning |
+| --- | --- | --- |
+| `move` | `x`, `y` | Pointer position |
+| `press`, `release` | `button` (`left`, `right` or `other`), `x`, `y` | Button down or up |
+| `scroll` | `dx`, `dy` | Scroll delta in points |
+| `cursor` | `shape` | The system cursor changed, for example to `iBeam`. Uses the same characters as IDs. |
+
+`t` is the time in nanoseconds on the video's clock. Positions are in recording
+pixels from the top left of the recorded area, and may fall outside it when the
+pointer leaves the area.
+
+The file can be written by ClipCut during recording or supplied by another tool.
+Browser automation, for example, clicks without moving the real pointer, so it
+can write its own events file and still get a cursor and zooms.
+
+Limits: 64 MiB per file, 4096 bytes per line including the header, 2 million
+events, and 4 million lines counting blank ones. That covers several hours of
+pointer data.
+
+## Versions and migration
+
+When the format changes, `formatVersion` goes up by one, and ClipCut gains a
+migration from the previous version. Old projects are migrated in memory when
+opened and written in the new version when saved. Every released version has a
+fixture in `Tests/ClipCutCoreTests/Fixtures` that must keep opening.

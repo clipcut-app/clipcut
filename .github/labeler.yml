@@ -1,0 +1,75 @@
+# Applied to pull requests by the Review gates workflow.
+# A requires:<kind> label blocks merge until a reviewer adds passed:<kind>.
+
+"requires:review":
+  - changed-files:
+      - any-glob-to-any-file: "**"
+
+"requires:security":
+  - any:
+      - changed-files:
+          - any-glob-to-any-file:
+              - "**/Package.swift"
+              - "**/Package.resolved"
+              - scripts/**
+              - Sources/ClipCutCore/Project.swift
+              - Sources/ClipCutCore/ProjectFile.swift
+              - Sources/ClipCutCore/ProjectValidation.swift
+              - Sources/ClipCutCore/InputEvents.swift
+              - Sources/ClipCutCore/BoundedFile.swift
+              - Sources/ClipCutCommandLine/**
+              - Sources/ClipCutCapture/**
+              - Sources/ClipCutExport/**
+              - "**/*.entitlements"
+              - "**/Info.plist"
+              - SECURITY.md
+              - PRIVACY.md
+          - all-globs-to-any-file:
+              - .github/**
+              - "!.github/ISSUE_TEMPLATE/**"
+              - "!.github/pull_request_template.md"
+
+"requires:design":
+  - changed-files:
+      - any-glob-to-any-file:
+          - Sources/ClipCutApp/**
+          - Sources/ClipCutDesign/**
+
+"requires:perf":
+  - changed-files:
+      - any-glob-to-any-file:
+          - Sources/ClipCutCapture/**
+          - Sources/ClipCutRender/**
+          - Sources/ClipCutExport/**
+
+"lane:core":
+  - changed-files:
+      - any-glob-to-any-file: [Sources/ClipCutCore/**, Tests/ClipCutCoreTests/**]
+
+"lane:capture":
+  - changed-files:
+      - any-glob-to-any-file: [Sources/ClipCutCapture/**, Tests/ClipCutCaptureTests/**]
+
+"lane:render":
+  - changed-files:
+      - any-glob-to-any-file: [Sources/ClipCutRender/**, Tests/ClipCutRenderTests/**]
+
+"lane:export":
+  - changed-files:
+      - any-glob-to-any-file: [Sources/ClipCutExport/**, Tests/ClipCutExportTests/**]
+
+"lane:shell":
+  - changed-files:
+      - any-glob-to-any-file:
+          - Sources/ClipCutCommandLine/**
+          - Sources/clipcut/**
+          - Tests/ClipCutCommandLineTests/**
+          - Sources/ClipCutApp/Shell/**
+
+"lane:infra":
+  - changed-files:
+      - any-glob-to-any-file: [.github/**, scripts/**, Package.swift, Package.resolved]
+
+"lane:docs":
+  - changed-files:
+      - any-glob-to-any-file: ["*.md", docs/**]
