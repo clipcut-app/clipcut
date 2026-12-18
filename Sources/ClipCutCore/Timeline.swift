@@ -50,7 +50,7 @@ public struct Timeline: Hashable, Sendable, Codable {
     /// Building it clamps, sorts and merges every cut. Code that maps many times,
     /// such as once per frame or once per input event, should keep the result
     /// and build a new one only when `trim`, `cuts` or `sourceDuration` change.
-    public var map: TimelineMap { TimelineMap(self) }
+    public func makeMap() -> TimelineMap { TimelineMap(self) }
 
     /// Length of the exported video.
     public var outputDuration: MediaTime {
@@ -59,16 +59,16 @@ public struct Timeline: Hashable, Sendable, Codable {
 
     /// The source time shown at `outputTime` in the export, or `nil` if it is past the end.
     ///
-    /// Builds a ``TimelineMap`` on every call. Use ``map`` when mapping more than once.
+    /// Builds a ``TimelineMap`` on every call. Use ``makeMap()`` when mapping more than once.
     public func sourceTime(atOutput outputTime: MediaTime) -> MediaTime? {
-        map.sourceTime(atOutput: outputTime)
+        makeMap().sourceTime(atOutput: outputTime)
     }
 
     /// Where `sourceTime` lands in the export, or `nil` if that moment was trimmed or cut.
     ///
-    /// Builds a ``TimelineMap`` on every call. Use ``map`` when mapping more than once.
+    /// Builds a ``TimelineMap`` on every call. Use ``makeMap()`` when mapping more than once.
     public func outputTime(atSource sourceTime: MediaTime) -> MediaTime? {
-        map.outputTime(atSource: sourceTime)
+        makeMap().outputTime(atSource: sourceTime)
     }
 
     /// An id for a new cut that is not used by any existing cut.
@@ -93,7 +93,7 @@ public struct Timeline: Hashable, Sendable, Codable {
 /// A timeline's kept segments with the output time each one starts at, so that
 /// mapping between source and output time is a binary search with no allocation.
 ///
-/// It is a snapshot: build a new one after `trim` or `cuts` change.
+/// It is a snapshot: build a new one after `trim`, `cuts` or `sourceDuration` change.
 public struct TimelineMap: Hashable, Sendable {
     /// The spans of source time that play, in order, with no overlaps and no empty spans.
     public let keptSegments: [TimeRange]

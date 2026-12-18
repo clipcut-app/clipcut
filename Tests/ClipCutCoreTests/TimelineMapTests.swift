@@ -56,7 +56,7 @@ import Testing
         #expect(map.outputTime(atSource: .seconds(2)) == nil)
         #expect(map.outputTime(atSource: .seconds(5)) == .seconds(1))
         #expect(map.outputTime(atSource: .seconds(9)) == nil)
-        #expect(timeline.map == map)
+        #expect(timeline.makeMap() == map)
     }
 
     @Test func emptyTimelineMapsNothing() {
