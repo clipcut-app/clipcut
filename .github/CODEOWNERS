@@ -1,0 +1,13 @@
+# Everything needs the maintainer's approval by default.
+*               @jackhendon
+
+# Documentation and tests have no code owner, so changes that touch only these
+# paths can merge once CI and reviews pass.
+*.md
+/docs/
+/Tests/
+/.changes/
+
+# Workflows, ownership rules and scripts always need the maintainer.
+/.github/       @jackhendon
+/scripts/       @jackhendon

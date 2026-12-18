@@ -1,0 +1,69 @@
+# Applied to pull requests by the Review gates workflow.
+# A needs:<kind> label blocks merge until a reviewer adds passed:<kind>.
+
+"needs:review":
+  - changed-files:
+      - any-glob-to-any-file: "**"
+
+"needs:security":
+  - changed-files:
+      - any-glob-to-any-file:
+          - Package.swift
+          - Package.resolved
+          - .github/workflows/**
+          - .github/labeler.yml
+          - .github/CODEOWNERS
+          - scripts/**
+          - Sources/ClipCutCore/ProjectFile.swift
+          - Sources/ClipCutCore/ProjectValidation.swift
+          - Sources/ClipCutCore/InputEvents.swift
+          - Sources/ClipCutCapture/**
+          - Sources/ClipCutExport/**
+          - Sources/ClipCutApp/**/*.entitlements
+          - Sources/ClipCutApp/**/Info.plist
+          - "**/*.entitlements"
+
+"needs:design":
+  - changed-files:
+      - any-glob-to-any-file:
+          - Sources/ClipCutApp/**
+          - Sources/ClipCutDesign/**
+
+"needs:perf":
+  - changed-files:
+      - any-glob-to-any-file:
+          - Sources/ClipCutCapture/**
+          - Sources/ClipCutRender/**
+          - Sources/ClipCutExport/**
+
+"lane:core":
+  - changed-files:
+      - any-glob-to-any-file: [Sources/ClipCutCore/**, Tests/ClipCutCoreTests/**]
+
+"lane:capture":
+  - changed-files:
+      - any-glob-to-any-file: [Sources/ClipCutCapture/**, Tests/ClipCutCaptureTests/**]
+
+"lane:render":
+  - changed-files:
+      - any-glob-to-any-file: [Sources/ClipCutRender/**, Tests/ClipCutRenderTests/**]
+
+"lane:export":
+  - changed-files:
+      - any-glob-to-any-file: [Sources/ClipCutExport/**, Tests/ClipCutExportTests/**]
+
+"lane:shell":
+  - changed-files:
+      - any-glob-to-any-file:
+          - Sources/ClipCutCommandLine/**
+          - Sources/clipcut/**
+          - Tests/ClipCutCommandLineTests/**
+          - Sources/ClipCutApp/Shell/**
+
+"lane:infra":
+  - changed-files:
+      - any-glob-to-any-file: [.github/**, scripts/**, Package.swift, Package.resolved]
+
+"lane:docs":
+  - changed-files:
+      - any-glob-to-any-file: ["*.md", docs/**]

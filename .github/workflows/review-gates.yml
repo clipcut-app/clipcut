@@ -1,0 +1,57 @@
+name: Review gates
+
+# pull_request_target lets this workflow label pull requests from forks.
+# It never checks out or runs code from the pull request: the labeler reads the
+# list of changed files through the API, and the gate only reads labels.
+on:
+  pull_request_target: # zizmor: ignore[dangerous-triggers]
+    types: [opened, reopened, synchronize, ready_for_review, labeled, unlabeled]
+
+permissions: {}
+
+concurrency:
+  group: review-gates-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  label:
+    name: Label by path
+    if: github.event.action != 'labeled' && github.event.action != 'unlabeled'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - uses: actions/labeler@bf12e9b00b37c5c0ca2b87b79b2daf7891dbda13 # v7.0.0
+        with:
+          sync-labels: false
+
+  gates:
+    name: gates
+    needs: label
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      pull-requests: read
+    steps:
+      - name: Every needs label has a passed label
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          labels=$(gh api "repos/$REPO/issues/$NUMBER/labels" --jq '.[].name')
+          echo "Labels:"; echo "$labels" | sed 's/^/  /'
+          status=0
+          for need in $(echo "$labels" | sed -n 's/^needs://p'); do
+            if echo "$labels" | grep -qx "changes:$need"; then
+              echo "::error::Changes requested by the $need review."
+              status=1
+            elif ! echo "$labels" | grep -qx "passed:$need"; then
+              echo "::error::Waiting for the $need review (needs:$need without passed:$need)."
+              status=1
+            fi
+          done
+          exit $status
