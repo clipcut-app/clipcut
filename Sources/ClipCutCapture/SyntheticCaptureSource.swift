@@ -1,5 +1,6 @@
 import ClipCutCore
 import CoreVideo
+import IOSurface
 import Synchronization
 
 /// A capture source that draws `SyntheticPattern` frames and plays back a pointer script,
@@ -266,13 +267,15 @@ public final class SyntheticCaptureSource: CaptureSource {
             }
             if status == kCVReturnWouldExceedAllocationThreshold { return nil }
             guard let buffer else { throw failed("a \(width)x\(height) frame") }
-            // A buffer the pool hands out again still holds the background drawn into it before.
-            let isNew = CVBufferCopyAttachment(buffer, backgroundDrawnKey, nil) == nil
+            // The pool hands back the same buffer and surface but clears the buffer's
+            // attachments, so the marker goes on the IOSurface, which keeps its values.
+            let surface = CVPixelBufferGetIOSurface(buffer)?.takeUnretainedValue()
+            let isNew = surface.map { IOSurfaceCopyValue($0, backgroundDrawnKey) == nil } ?? true
             guard SyntheticPattern.draw(number: number, into: buffer, includingBackground: isNew) else {
                 throw failed("a \(width)x\(height) frame")
             }
             if isNew {
-                CVBufferSetAttachment(buffer, backgroundDrawnKey, kCFBooleanTrue, .shouldNotPropagate)
+                if let surface { IOSurfaceSetValue(surface, backgroundDrawnKey, kCFBooleanTrue) }
                 source.backgroundDraws.add(1, ordering: .relaxed)
             }
             return buffer
