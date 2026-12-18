@@ -9,7 +9,7 @@
 	<key>CFBundleExecutable</key>
 	<string>ClipCut</string>
 	<key>CFBundleIdentifier</key>
-	<string>io.github.jackhendon.clipcut</string>
+	<string>io.github.clipcut-app.ClipCut</string>
 	<key>CFBundleInfoDictionaryVersion</key>
 	<string>6.0</string>
 	<key>CFBundleName</key>

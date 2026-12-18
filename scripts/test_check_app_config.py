@@ -26,7 +26,7 @@ ENTITLEMENTS = {
 
 INFO = {
     "CFBundleExecutable": "ClipCut",
-    "CFBundleIdentifier": "io.github.jackhendon.clipcut",
+    "CFBundleIdentifier": "io.github.clipcut-app.ClipCut",
     "CFBundlePackageType": "APPL",
     "LSMinimumSystemVersion": "15.0",
 }
