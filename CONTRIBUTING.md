@@ -65,7 +65,8 @@ Every pull request runs:
 | macOS build and tests | Full package build and tests, including a Metal render check |
 | Dependency licenses, Dependency review | License allowlist and known vulnerabilities |
 | Repository hygiene | Title format, change note, size warning, files that must not be committed |
-| Secret scan, Workflow lint, CodeQL | Security checks |
+| Secret scan, Workflow lint | Security checks |
+| CodeQL (Swift) | Static analysis. Skipped when a pull request only changes docs or tests; always runs on main and weekly |
 | gates | Every `requires:` label has a matching `passed:` label |
 
 Labels are added by path. `requires:review` is on every pull request. Changes to
