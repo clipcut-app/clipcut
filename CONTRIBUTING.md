@@ -1,0 +1,92 @@
+# Contributing
+
+Thanks for looking. ClipCut is small on purpose, so the most useful
+contributions make the one workflow it covers faster, more reliable or easier to
+understand. If you want to add a feature, open an issue first so we can agree it
+belongs.
+
+## Setup
+
+- macOS 15 or later with Xcode 26 or later for the full package.
+- Or any Linux with Swift 6.3 for `ClipCutCore` and the command-line tool.
+
+```sh
+swift build
+swift test
+swift format lint --strict --recursive Package.swift Sources Tests
+```
+
+`swift format` ships with the Swift toolchain. To fix formatting in place:
+
+```sh
+swift format format --in-place --recursive Package.swift Sources Tests
+```
+
+Read [ARCHITECTURE.md](ARCHITECTURE.md) before changing code. The short version:
+`ClipCutCore` must not import anything but Foundation, every edit goes through
+`EditCommand`, and preview and export share one renderer.
+
+## Making a change
+
+1. Find or open an issue. Issues labelled `ready` have acceptance criteria and
+   are clear to pick up; `good first issue` marks smaller ones.
+2. Write the tests first, from the acceptance criteria.
+3. Keep the pull request to one change, ideally under 400 changed lines.
+4. Title it in [Conventional Commits](https://www.conventionalcommits.org) form,
+   with the module as the scope: `fix(render): clamp padding`,
+   `feat(core): add speed ramps`, `docs: explain trim`.
+5. Add a note under [.changes/](.changes/README.md) if users would notice.
+
+Tests must not be skipped, disabled or loosened to make a pull request pass. If a
+test is wrong, fix the test in its own commit and say why.
+
+### Project format changes
+
+Anything that changes what `project.json` or `events.jsonl` can contain needs:
+
+- a `formatVersion` bump and a migration from the previous version,
+- a new fixture in `Tests/ClipCutCoreTests/Fixtures`, keeping the old ones,
+- an update to [docs/project-format.md](docs/project-format.md).
+
+### Dependencies
+
+ClipCut has no third-party dependencies yet and aims to keep it that way. A new
+one needs an issue first. Its license must be compatible with GPL-3.0 (MIT, BSD,
+Apache-2.0, ISC, zlib, LGPL or GPL-3.0; never GPL-2.0-only) and recorded in
+`scripts/dependency-licenses.json`. Versions are pinned exactly.
+
+## Reviews and checks
+
+Every pull request runs:
+
+| Check | What it does |
+| --- | --- |
+| Core (Linux) | Formatting, build with warnings as errors, tests |
+| macOS build and tests | Full package build and tests, including a Metal render check |
+| Dependency licenses, Dependency review | License allowlist and known vulnerabilities |
+| Repository hygiene | Title format, change note, size warning, files that must not be committed |
+| Secret scan, Workflow lint, CodeQL | Security checks |
+| gates | Every `needs:` label has a matching `passed:` label |
+
+Labels are added by path. `needs:review` is on every pull request. Changes to
+file parsing, capture, export, workflows or dependencies also get
+`needs:security`; UI changes get `needs:design`; capture, render and export get
+`needs:perf`. A reviewer swaps each one for `passed:<kind>` or `changes:<kind>`.
+The maintainer approves and merges. Pull requests that touch only documentation
+or tests have no code owner and can merge once every check passes.
+
+## Testing on a real Mac
+
+CI cannot grant the Screen Recording permission, so it never records the real
+screen. If your change touches capture, describe in the pull request what you
+checked by hand: which displays, which modes, and what happened when permission
+was denied.
+
+## Security
+
+Do not open public issues for vulnerabilities. See [SECURITY.md](SECURITY.md).
+
+## License
+
+By contributing you agree that your contribution is licensed under the
+[GPL-3.0](LICENSE), the same license as the project.

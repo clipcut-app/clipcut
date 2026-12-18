@@ -1,0 +1,60 @@
+# Security
+
+ClipCut can see everything on your screen, so security problems are taken
+seriously and handled privately until a fix ships.
+
+## Reporting a vulnerability
+
+Report it through GitHub's private vulnerability reporting:
+[open a private advisory](https://github.com/jackhendon/clipcut/security/advisories/new).
+Please do not open a public issue, pull request or discussion about it.
+
+Include what you found, how to reproduce it, the ClipCut and macOS versions, and
+what an attacker could do with it. A proof of concept helps but is not required.
+
+What to expect:
+
+- An acknowledgement within 7 days.
+- An assessment and a plan within 30 days.
+- A fix released, and the advisory published with credit to you if you want it,
+  within 90 days of your report. If a fix needs longer, we will agree a date with
+  you.
+
+## Supported versions
+
+Until 1.0, only the latest release gets security fixes.
+
+## Scope
+
+In scope:
+
+- Reading or writing files outside what the user chose, including through a
+  crafted project or events file
+- Recording or keeping anything the user did not ask to record
+- Any network traffic other than the update check the user turned on
+- Weaknesses in the update feed, code signing or release process
+- Anything that lets another process control ClipCut or read its recordings
+
+Out of scope: problems that need an attacker who already has full control of
+the user's account, and bugs in macOS itself (report those to Apple).
+
+## What the app is allowed to do
+
+ClipCut asks for as little as possible. The app is not released yet; this is what
+version 1 is designed to ask for.
+
+| Permission or entitlement | Why | When |
+| --- | --- | --- |
+| Screen Recording | To record the screen | When you first record |
+| Input Monitoring | To record pointer position and clicks for the cursor and zoom features | Only if you turn those on |
+| User-selected files, read and write | To open projects and save exports where you choose | Always |
+| Outgoing network | To check for updates | Only if you allow update checks |
+
+No microphone, camera, contacts, location or other access. This table is
+updated in the same pull request as any change to the app's entitlements.
+
+## Project files are untrusted
+
+Project packages can come from anyone. ClipCut limits their size, checks every
+field, refuses paths that leave the package, and decodes media only through
+Apple's frameworks. Bugs in that handling are in scope.
