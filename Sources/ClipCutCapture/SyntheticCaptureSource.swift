@@ -53,6 +53,8 @@ public final class SyntheticCaptureSource: CaptureSource {
 
     public static let sizeRange = 64...8192
     public static let framesPerSecondRange = 1...240
+    /// The longest a real-time wait sleeps before it checks again for `stop()`.
+    static let stopCheckInterval = Duration.milliseconds(10)
 
     public let configuration: Configuration
     private let state = Mutex(State())
@@ -184,12 +186,20 @@ public final class SyntheticCaptureSource: CaptureSource {
         }
 
         /// Returns `false` if the task was cancelled or the source stopped while waiting.
+        ///
+        /// Sleeps in short slices so that `stop()` ends the samples within one slice,
+        /// even at low frame rates.
         private mutating func wait(until time: MediaTime) async -> Bool {
             if configuration.pacing == .realTime {
                 let clock = ContinuousClock()
                 let start = startedAt ?? clock.now
                 startedAt = start
-                try? await clock.sleep(until: start + .nanoseconds(time.nanoseconds))
+                let deadline = start + .nanoseconds(time.nanoseconds)
+                while !Task.isCancelled, source.isRunning(recording) {
+                    let now = clock.now
+                    guard now < deadline else { break }
+                    try? await clock.sleep(until: min(deadline, now + SyntheticCaptureSource.stopCheckInterval))
+                }
             }
             return !Task.isCancelled && source.isRunning(recording)
         }

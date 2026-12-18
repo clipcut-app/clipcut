@@ -125,6 +125,43 @@ import Testing
             ])
     }
 
+    @Test func pointerScriptRefusesLinesItCannotDraw() {
+        func line(duration: MediaTime, eventsPerSecond: Int) -> [InputEvent] {
+            PointerScript.line(
+                from: (x: 0, y: 0), to: (x: 10, y: 10), start: .milliseconds(5), duration: duration,
+                eventsPerSecond: eventsPerSecond)
+        }
+        #expect(line(duration: .milliseconds(-100), eventsPerSecond: 60).isEmpty)
+        #expect(line(duration: .milliseconds(100), eventsPerSecond: 0).isEmpty)
+        #expect(line(duration: .milliseconds(100), eventsPerSecond: -5).isEmpty)
+        // More events than an events log may hold, and a product past Int.max, give no line.
+        #expect(line(duration: MediaTime(nanoseconds: .max), eventsPerSecond: 240).isEmpty)
+        #expect(line(duration: .milliseconds(100), eventsPerSecond: .max).isEmpty)
+        let still = line(duration: .zero, eventsPerSecond: 60)
+        #expect(still.map(\.time) == [.milliseconds(5), .milliseconds(5)])
+    }
+
+    @Test func stopWakesAConsumerWaitingForTheNextFrame() async throws {
+        var settings = configuration(frames: 5, framesPerSecond: 1)
+        settings.pacing = .realTime
+        let source = try SyntheticCaptureSource(settings)
+        let clock = ContinuousClock()
+        let consumer = Task {
+            var count = 0
+            for try await sample in try await source.start() {
+                if case .frame = sample { count += 1 }
+            }
+            return (count, clock.now)
+        }
+        try await Task.sleep(for: .milliseconds(100))
+        let stoppedAt = clock.now
+        await source.stop()
+        let (count, endedAt) = try await consumer.value
+        // Frame 0 is due at once and frame 1 only after a second, so the stop lands in the wait.
+        #expect(count == 1)
+        #expect(endedAt - stoppedAt < .milliseconds(500))
+    }
+
     @Test func stopEndsTheSamples() async throws {
         let source = try SyntheticCaptureSource(configuration(frames: nil))
         var count = 0
