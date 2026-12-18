@@ -5,6 +5,12 @@ contributions make the one workflow it covers faster, more reliable or easier to
 understand. If you want to add a feature, open an issue first so we can agree it
 belongs.
 
+## Code of conduct
+
+Everyone taking part agrees to the [code of conduct](CODE_OF_CONDUCT.md). To
+report a problem in private, email
+[divot.cliched-65@icloud.com](mailto:divot.cliched-65@icloud.com).
+
 ## Setup
 
 - macOS 15 or later with Xcode 26 or later for the full package.
