@@ -28,12 +28,16 @@ var targets: [Target] = [
     products += [
         .library(name: "ClipCutRender", targets: ["ClipCutRender"]),
         .library(name: "ClipCutCapture", targets: ["ClipCutCapture"]),
+        // The app's executable. scripts/build-app.sh wraps it in ClipCut.app; the product
+        // is not called ClipCut because it would clash with `clipcut` on a case-insensitive disk.
+        .executable(name: "ClipCutApp", targets: ["ClipCutApp"]),
     ]
     targets += [
         .target(name: "ClipCutRender", dependencies: ["ClipCutCore"]),
         .testTarget(name: "ClipCutRenderTests", dependencies: ["ClipCutRender"]),
         .target(name: "ClipCutCapture", dependencies: ["ClipCutCore"]),
         .testTarget(name: "ClipCutCaptureTests", dependencies: ["ClipCutCapture", "ClipCutCore"]),
+        .executableTarget(name: "ClipCutApp"),
     ]
 #endif
 

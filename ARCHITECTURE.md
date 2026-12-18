@@ -43,7 +43,7 @@ All modules live in one Swift package (`Package.swift`).
 | `ClipCutRender` | started | Metal device setup and a render probe; the compositor comes next | No |
 | `ClipCutCapture` | planned | ScreenCaptureKit display, window and area capture, event tap, crash-safe writer | No |
 | `ClipCutExport` | planned | VideoToolbox MP4 and GIF encoding, export queue | No |
-| `ClipCutApp` | planned | The app: floating toolbar, editor window, timeline, settings, updates | No |
+| `ClipCutApp` | started | The app: floating toolbar, editor window, timeline, settings, updates. Bundled by `scripts/build-app.sh` | No |
 
 `ClipCutCore` imports only Foundation. Anything that needs an Apple media or UI
 framework goes in another module, so the core keeps building and testing on Linux.

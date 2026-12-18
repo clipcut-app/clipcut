@@ -28,6 +28,29 @@ swift format lint --strict --recursive Package.swift Sources Tests
 swift format format --in-place --recursive Package.swift Sources Tests
 ```
 
+### Building the app
+
+There is no Xcode project. The app is the `ClipCutApp` executable in
+`Package.swift`, and a script wraps it in an app bundle:
+
+```sh
+scripts/build-app.sh            # or: scripts/build-app.sh debug
+open .build/app/ClipCut.app
+scripts/check-app.sh            # signature, entitlements, launches to a window
+```
+
+The script copies `App/Info.plist` into the bundle and signs it ad hoc with the
+Hardened Runtime and `App/ClipCut.entitlements`. Set `CODESIGN_IDENTITY` to sign
+with your own certificate. Keeping the build in the package means one source of
+truth for targets, plain-text files to review, and no project file to merge. You
+can still open `Package.swift` in Xcode to edit and debug; run the bundle from the
+script when you need the sandbox and entitlements to apply.
+
+The entitlements must match the list in [SECURITY.md](SECURITY.md), and the
+Info.plist may not ask for any extra permission. `scripts/check-app-config.py`
+checks both in CI, so changing an entitlement means changing SECURITY.md in the
+same pull request.
+
 Read [ARCHITECTURE.md](ARCHITECTURE.md) before changing code. The short version:
 `ClipCutCore` must not import anything but Foundation, every edit goes through
 `EditCommand`, and preview and export share one renderer.
