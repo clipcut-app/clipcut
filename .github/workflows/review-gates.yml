@@ -50,7 +50,7 @@ jobs:
     permissions:
       pull-requests: read
     steps:
-      - name: Every needs label has a passed label
+      - name: Every requires label has a passed label
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
@@ -63,9 +63,9 @@ jobs:
             echo "::error::Changes requested by the $kind review."
             status=1
           done
-          for need in $(echo "$labels" | sed -n 's/^needs://p'); do
+          for need in $(echo "$labels" | sed -n 's/^requires://p'); do
             if ! echo "$labels" | grep -qx "passed:$need"; then
-              echo "::error::Waiting for the $need review (needs:$need without passed:$need)."
+              echo "::error::Waiting for the $need review (requires:$need without passed:$need)."
               status=1
             fi
           done

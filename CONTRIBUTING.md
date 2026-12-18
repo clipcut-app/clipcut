@@ -66,13 +66,13 @@ Every pull request runs:
 | Dependency licenses, Dependency review | License allowlist and known vulnerabilities |
 | Repository hygiene | Title format, change note, size warning, files that must not be committed |
 | Secret scan, Workflow lint, CodeQL | Security checks |
-| gates | Every `needs:` label has a matching `passed:` label |
+| gates | Every `requires:` label has a matching `passed:` label |
 
-Labels are added by path. `needs:review` is on every pull request. Changes to
+Labels are added by path. `requires:review` is on every pull request. Changes to
 file parsing, capture, export, workflows or dependencies also get
-`needs:security`; UI changes get `needs:design`; capture, render and export get
-`needs:perf`. A reviewer adds `passed:<kind>` or `changes:<kind>` and leaves the
-`needs:` label in place. Any `changes:` label holds the pull request, and every
+`requires:security`; UI changes get `requires:design`; capture, render and export get
+`requires:perf`. A reviewer adds `passed:<kind>` or `changes:<kind>` and leaves the
+`requires:` label in place. Any `changes:` label holds the pull request, and every
 new push removes all `passed:` and `changes:` labels, so the latest commit is
 always the one that was reviewed. The maintainer approves and merges. Pull requests that touch only documentation
 or tests have no code owner and can merge once every check passes; README,

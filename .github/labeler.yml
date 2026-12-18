@@ -1,11 +1,11 @@
 # Applied to pull requests by the Review gates workflow.
-# A needs:<kind> label blocks merge until a reviewer adds passed:<kind>.
+# A requires:<kind> label blocks merge until a reviewer adds passed:<kind>.
 
-"needs:review":
+"requires:review":
   - changed-files:
       - any-glob-to-any-file: "**"
 
-"needs:security":
+"requires:security":
   - any:
       - changed-files:
           - any-glob-to-any-file:
@@ -29,13 +29,13 @@
               - "!.github/ISSUE_TEMPLATE/**"
               - "!.github/pull_request_template.md"
 
-"needs:design":
+"requires:design":
   - changed-files:
       - any-glob-to-any-file:
           - Sources/ClipCutApp/**
           - Sources/ClipCutDesign/**
 
-"needs:perf":
+"requires:perf":
   - changed-files:
       - any-glob-to-any-file:
           - Sources/ClipCutCapture/**
