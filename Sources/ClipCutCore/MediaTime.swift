@@ -10,14 +10,15 @@ public struct MediaTime: Hashable, Comparable, Sendable, Codable, CustomStringCo
         self.nanoseconds = nanoseconds
     }
 
-    /// Rounds to the nearest nanosecond.
-    public init(seconds: Double) {
-        self.nanoseconds = Int64((seconds * 1_000_000_000).rounded())
+    /// Rounds to the nearest nanosecond. Returns `nil` for NaN, infinity, or a value
+    /// too large to store, so input from users and files can never trap.
+    public init?(seconds: Double) {
+        guard let nanoseconds = Int64(exactly: (seconds * 1_000_000_000).rounded()) else { return nil }
+        self.nanoseconds = nanoseconds
     }
 
     public static let zero = MediaTime(nanoseconds: 0)
 
-    public static func seconds(_ value: Double) -> MediaTime { MediaTime(seconds: value) }
     public static func milliseconds(_ value: Int64) -> MediaTime { MediaTime(nanoseconds: value * 1_000_000) }
 
     public var seconds: Double { Double(nanoseconds) / 1_000_000_000 }

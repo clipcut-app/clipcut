@@ -11,7 +11,7 @@ document.
 
 | Path | Required | Contents |
 | --- | --- | --- |
-| `project.json` | yes | Edits and settings, described below |
+| `project.json` | yes | Edits and settings, described below. At most 4 MiB. |
 | `media/screen.mov` | yes | The recording, at the path named in `recording.video` |
 | `events.jsonl` | no | Pointer events, at the path named in `recording.events` |
 
@@ -19,6 +19,7 @@ Paths inside `project.json` are relative to the package folder, use `/` as the
 separator, and may not be absolute, contain `.` or `..` components, contain
 backslashes or control characters, or be longer than 255 bytes. A path that
 resolves outside the package, including through a symbolic link, is refused.
+`project.json` and `events.jsonl` must be regular files, not links.
 
 ## Conventions
 
@@ -27,6 +28,7 @@ resolves outside the package, including through a symbolic link, is refused.
   `end` is not. `end` must be greater than `start`.
 - All times are **source times**: positions in the original recording, starting
   at 0 with the first frame.
+- **IDs** are 1 to 64 characters from `A`–`Z`, `a`–`z`, `0`–`9`, `.`, `_` and `-`.
 - **Colours** are sRGB hex strings, `#RRGGBB` or `#RRGGBBAA`.
 - **Fractions** such as padding are relative sizes, so a project looks the same
   at any export resolution.
@@ -98,7 +100,7 @@ resolves outside the package, including through a symbolic link, is refused.
 | `sourceDuration` | time | Length of the recording. More than 0, at most 24 hours. |
 | `trim` | range | The part of the recording to keep. Must be inside `0…sourceDuration`. |
 | `cuts` | array | Spans removed from inside the trim. At most 10,000. |
-| `cuts[].id` | string | Unique among cuts, 1 to 64 characters. ClipCut uses `cut-1`, `cut-2` and so on. |
+| `cuts[].id` | ID | Unique among cuts. ClipCut uses `cut-1`, `cut-2` and so on. |
 | `cuts[].range` | range | Inside the recording. Cuts may overlap; overlaps are merged. |
 
 The exported video plays the trim window with every cut removed. A project whose
@@ -127,7 +129,7 @@ cuts remove everything is invalid.
 | --- | --- | --- |
 | `isEnabled` | boolean | Off by default. When off, regions are kept but not applied. |
 | `regions` | array | At most 10,000. |
-| `regions[].id` | string | Unique among regions, 1 to 64 characters. |
+| `regions[].id` | ID | Unique among regions. ClipCut uses `zoom-1`, `zoom-2` and so on. |
 | `regions[].range` | range | Source time, so a zoom stays on its moment when cuts change. |
 | `regions[].scale` | number | 1 to 4. |
 | `regions[].focus` | point, optional | `{ "x": 0…1, "y": 0…1 }` from the top left. Leave it out to follow the cursor. |
@@ -153,7 +155,7 @@ ignored.
 | `move` | `x`, `y` | Pointer position |
 | `press`, `release` | `button` (`left`, `right` or `other`), `x`, `y` | Button down or up |
 | `scroll` | `dx`, `dy` | Scroll delta in points |
-| `cursor` | `shape` | The system cursor changed, for example to `iBeam` |
+| `cursor` | `shape` | The system cursor changed, for example to `iBeam`. Uses the same characters as IDs. |
 
 `t` is the time in nanoseconds on the video's clock. Positions are in recording
 pixels from the top left of the recorded area, and may fall outside it when the
@@ -163,7 +165,9 @@ The file can be written by ClipCut during recording or supplied by another tool.
 Browser automation, for example, clicks without moving the real pointer, so it
 can write its own events file and still get a cursor and zooms.
 
-Limits: 512 MiB per file, 4096 bytes per line, 20 million events.
+Limits: 64 MiB per file, 4096 bytes per line including the header, 2 million
+events, and 4 million lines counting blank ones. That covers several hours of
+pointer data.
 
 ## Versions and migration
 

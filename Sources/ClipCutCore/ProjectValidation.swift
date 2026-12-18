@@ -13,7 +13,7 @@ public struct ProjectIssue: Hashable, Sendable, Codable, CustomStringConvertible
 
 /// Limits that keep a hostile or broken project file from using unbounded time or memory.
 public enum ProjectLimits {
-    public static let maxDuration = MediaTime(seconds: 24 * 60 * 60)
+    public static let maxDuration = MediaTime(nanoseconds: 24 * 60 * 60 * 1_000_000_000)
     public static let maxPixelDimension = 16_384
     public static let maxCuts = 10_000
     public static let maxZoomRegions = 10_000
@@ -35,8 +35,8 @@ extension Project {
         }
         func checkID(_ id: String, _ path: String) {
             check(
-                !id.isEmpty && id.count <= ProjectLimits.maxIDLength, path,
-                "must be 1 to \(ProjectLimits.maxIDLength) characters")
+                ElementID.isValid(id), path,
+                "must be 1 to \(ProjectLimits.maxIDLength) characters from A-Z, a-z, 0-9, '.', '_' and '-'")
         }
 
         check(formatVersion == Self.currentFormatVersion, "formatVersion", "must be \(Self.currentFormatVersion)")
@@ -110,6 +110,38 @@ extension Project {
             }
         }
         return issues
+    }
+}
+
+/// IDs of cuts and zoom regions: 1 to 64 ASCII letters, digits, `.`, `_` or `-`.
+public enum ElementID {
+    public static func isValid(_ id: String) -> Bool {
+        (1...ProjectLimits.maxIDLength).contains(id.utf8.count)
+            && id.utf8.allSatisfy { byte in
+                switch byte {
+                case UInt8(ascii: "a")...UInt8(ascii: "z"), UInt8(ascii: "A")...UInt8(ascii: "Z"),
+                    UInt8(ascii: "0")...UInt8(ascii: "9"), UInt8(ascii: "."), UInt8(ascii: "_"), UInt8(ascii: "-"):
+                    true
+                default:
+                    false
+                }
+            }
+    }
+
+    /// `prefix` followed by one more than the highest number in use, or the lowest unused
+    /// number if the highest is already `Int.max`.
+    static func next(prefix: String, existing: [String]) -> String {
+        let numbers = Set(
+            existing.compactMap { id -> Int? in
+                guard id.hasPrefix(prefix), let number = Int(id.dropFirst(prefix.count)), number > 0 else { return nil }
+                return number
+            })
+        if let highest = numbers.max(), highest < Int.max {
+            return prefix + String(highest + 1)
+        }
+        var candidate = 1
+        while numbers.contains(candidate) { candidate += 1 }
+        return prefix + String(candidate)
     }
 }
 

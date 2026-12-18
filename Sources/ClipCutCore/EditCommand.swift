@@ -73,10 +73,6 @@ extension Project {
     }
 
     private func nextZoomID() -> String {
-        let numbers = zoom.regions.compactMap { region -> Int? in
-            guard region.id.hasPrefix("zoom-") else { return nil }
-            return Int(region.id.dropFirst(5))
-        }
-        return "zoom-\((numbers.max() ?? 0) + 1)"
+        ElementID.next(prefix: "zoom-", existing: zoom.regions.map(\.id))
     }
 }

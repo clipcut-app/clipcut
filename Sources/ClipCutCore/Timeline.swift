@@ -78,11 +78,7 @@ public struct Timeline: Hashable, Sendable, Codable {
 
     /// An id for a new cut that is not used by any existing cut.
     public func nextCutID() -> String {
-        let numbers = cuts.compactMap { cut -> Int? in
-            guard cut.id.hasPrefix("cut-") else { return nil }
-            return Int(cut.id.dropFirst(4))
-        }
-        return "cut-\((numbers.max() ?? 0) + 1)"
+        ElementID.next(prefix: "cut-", existing: cuts.map(\.id))
     }
 
     private func mergedCuts(within window: TimeRange) -> [TimeRange] {

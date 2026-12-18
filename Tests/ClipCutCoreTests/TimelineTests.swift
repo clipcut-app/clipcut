@@ -63,6 +63,23 @@ import Testing
         #expect(timeline.nextCutID() == "cut-4")
     }
 
+    @Test func nextCutIDNeverOverflows() {
+        let timeline = Timeline(
+            sourceDuration: tenSeconds,
+            cuts: [.init(id: "cut-\(Int.max)", range: range(1, 2)), .init(id: "cut-1", range: range(3, 4))])
+        #expect(timeline.nextCutID() == "cut-2")
+    }
+
+    @Test func elementIDs() {
+        #expect(ElementID.isValid("cut-1"))
+        #expect(ElementID.isValid("Zoom_2.b"))
+        #expect(!ElementID.isValid(""))
+        #expect(!ElementID.isValid(String(repeating: "a", count: 65)))
+        #expect(!ElementID.isValid("cut 1"))
+        #expect(!ElementID.isValid("cut-\u{1B}[31m"))
+        #expect(!ElementID.isValid("e\u{301}"))
+    }
+
     /// Random timelines: segments are ordered and disjoint, durations add up,
     /// and output → source → output returns the same time.
     @Test(arguments: 0..<200)

@@ -7,11 +7,12 @@ public enum ProjectFileError: Error, Equatable, CustomStringConvertible {
     case newerVersion(Int)
     case invalid([ProjectIssue])
     case pathEscapesPackage(String)
+    case unreadable(String)
 
     public var description: String {
         switch self {
-        case .tooLarge(let bytes):
-            "project.json is \(bytes) bytes; the limit is \(ProjectFile.maxSize)"
+        case .tooLarge:
+            "project.json is larger than the \(ProjectFile.maxSize)-byte limit"
         case .malformed(let detail):
             "project.json could not be read: \(detail)"
         case .unsupportedVersion(let version):
@@ -22,6 +23,8 @@ public enum ProjectFileError: Error, Equatable, CustomStringConvertible {
             "project is invalid:\n" + issues.map { "  \($0)" }.joined(separator: "\n")
         case .pathEscapesPackage(let path):
             "\(path) points outside the project"
+        case .unreadable(let reason):
+            "project.json \(reason)"
         }
     }
 }
@@ -94,10 +97,15 @@ public enum ProjectFile {
     }
 
     public static func load(package: URL) throws -> Project {
-        let url = package.appendingPathComponent(fileName)
-        let size = (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? Int) ?? 0
-        guard size <= maxSize else { throw ProjectFileError.tooLarge(bytes: size) }
-        return try decode(Data(contentsOf: url))
+        let data: Data
+        do {
+            data = try BoundedFile.contents(of: package.appendingPathComponent(fileName), limit: maxSize)
+        } catch .tooLarge {
+            throw ProjectFileError.tooLarge(bytes: maxSize + 1)
+        } catch {
+            throw ProjectFileError.unreadable(error.description)
+        }
+        return try decode(data)
     }
 
     public static func save(_ project: Project, package: URL) throws {
@@ -152,7 +160,8 @@ extension DecodingError {
         case .dataCorrupted(let context) where context.codingPath.isEmpty:
             return "not valid JSON"
         case .dataCorrupted(let context):
-            return "\(path(context)): \(context.debugDescription)"
+            // The debug description can quote the offending input, so it is not shown.
+            return "\(path(context)) has an invalid value"
         @unknown default:
             return "unreadable"
         }

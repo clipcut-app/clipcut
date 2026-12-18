@@ -49,6 +49,19 @@ import Testing
         }
     }
 
+    @Test func editingAProjectWithTheLargestCutIDDoesNotTrap() throws {
+        var crafted = project
+        crafted.timeline.cuts = [Timeline.Cut(id: "cut-\(Int.max)", range: range(1, 2))]
+        #expect(crafted.validate().isEmpty)
+        #expect(try crafted.applying(.cut(range(3, 4))).timeline.cuts.map(\.id) == ["cut-\(Int.max)", "cut-1"])
+    }
+
+    @Test func idsWithControlCharactersAreInvalid() {
+        var crafted = project
+        crafted.timeline.cuts = [Timeline.Cut(id: "cut-\u{1B}]0;x\u{07}", range: range(1, 2))]
+        #expect(crafted.validate().map(\.path) == ["timeline.cuts[0].id"])
+    }
+
     @Test func commandsAreCodable() throws {
         let commands: [EditCommand] = [
             .cut(range(1, 2)), .setBackground(.solid(RGBAColor(red: 1, green: 2, blue: 3))), .setZoomEnabled(true),
@@ -100,6 +113,24 @@ import Testing
         }
         #expect(throws: InputEventLogError.malformedLine(2, "x is missing")) {
             try decode([header, #"{"t":0,"type":"move","y":2}"#])
+        }
+    }
+
+    @Test func blankLinesCountTowardTheLineLimit() {
+        let data = Data((header + String(repeating: "\n", count: InputEventLog.maxLines + 1)).utf8)
+        #expect(throws: InputEventLogError.tooManyLines) { try InputEventLog.decode(data) }
+    }
+
+    @Test func longHeaderIsRefused() {
+        let padding = String(repeating: " ", count: InputEventLog.maxLineLength)
+        #expect(throws: InputEventLogError.missingHeader) {
+            try decode([#"{"format":"clipcut-events","version":1,"x":""# + padding + #""}"#])
+        }
+    }
+
+    @Test func cursorShapesUseIDCharacters() {
+        #expect(throws: InputEventLogError.malformedLine(2, "has an invalid value")) {
+            try decode([header, #"{"t":0,"type":"cursor","shape":"a b"}"#])
         }
     }
 

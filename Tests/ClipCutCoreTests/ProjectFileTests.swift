@@ -121,8 +121,7 @@ import Testing
         )
         try ProjectFile.save(project, package: package)
         let loaded = try ProjectFile.load(package: package)
-        #expect(loaded.id == project.id)
-        #expect(loaded.timeline == project.timeline)
+        #expect(loaded == project)
     }
 
     @Test func colours() {
@@ -140,5 +139,53 @@ import Testing
         #expect(String(decoding: data, as: UTF8.self) == "[1500000000]")
         #expect(MediaTime.seconds(1.5).description == "1.500s")
         #expect(MediaTime.milliseconds(-250).description == "-0.250s")
+    }
+
+    @Test func mediaTimeRefusesValuesItCannotHold() {
+        #expect(MediaTime(seconds: .nan) == nil)
+        #expect(MediaTime(seconds: .infinity) == nil)
+        #expect(MediaTime(seconds: 1e10) == nil)
+        #expect(MediaTime(seconds: -1e10) == nil)
+        #expect(MediaTime(seconds: 9_000_000_000)?.nanoseconds == 9_000_000_000_000_000_000)
+    }
+
+    @Test func linkedProjectFileIsRefused() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("clipcut-\(UUID().uuidString)")
+        let package = root.appendingPathComponent("demo.clipcut")
+        try FileManager.default.createDirectory(at: package, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        try fixture("project-v1").write(to: root.appendingPathComponent("elsewhere.json"))
+        try FileManager.default.createSymbolicLink(
+            at: package.appendingPathComponent("project.json"),
+            withDestinationURL: root.appendingPathComponent("elsewhere.json"))
+
+        #expect(throws: ProjectFileError.unreadable(BoundedFileError.notARegularFile.description)) {
+            try ProjectFile.load(package: package)
+        }
+    }
+
+    @Test func oversizedProjectFileIsRefusedWithoutReadingIt() throws {
+        let package = FileManager.default.temporaryDirectory.appendingPathComponent("clipcut-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: package, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: package) }
+        let url = package.appendingPathComponent("project.json")
+        #expect(FileManager.default.createFile(atPath: url.path, contents: nil))
+        let handle = try FileHandle(forWritingTo: url)
+        try handle.truncate(atOffset: UInt64(ProjectFile.maxSize) + 1)
+        try handle.close()
+
+        #expect(throws: ProjectFileError.tooLarge(bytes: ProjectFile.maxSize + 1)) {
+            try ProjectFile.load(package: package)
+        }
+    }
+
+    @Test func errorsDoNotQuoteInput() throws {
+        var object = try fixtureObject()
+        var style = try #require(object["style"] as? [String: Any])
+        style["background"] = ["kind": "solid", "color": "\u{1B}]0;title\u{07}"]
+        object["style"] = style
+        #expect(throws: ProjectFileError.malformed("style.background.color has an invalid value")) {
+            try ProjectFile.decode(json(object))
+        }
     }
 }

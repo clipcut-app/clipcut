@@ -48,8 +48,14 @@ enum EditParser {
             }
             return value
         }
+        func time(_ index: Int) throws -> MediaTime {
+            guard let time = MediaTime(seconds: try number(index)) else {
+                throw UsageError("'\(values[index])' is out of range for a time in seconds")
+            }
+            return time
+        }
         func range() throws -> TimeRange {
-            TimeRange(start: MediaTime(seconds: try number(0)), end: MediaTime(seconds: try number(1)))
+            TimeRange(start: try time(0), end: try time(1))
         }
         func toggle() throws -> Bool {
             switch values[0] {

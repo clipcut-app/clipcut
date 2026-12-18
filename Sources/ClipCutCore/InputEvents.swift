@@ -18,7 +18,7 @@ public struct InputEvent: Hashable, Sendable {
         case press(MouseButton, x: Double, y: Double)
         case release(MouseButton, x: Double, y: Double)
         case scroll(dx: Double, dy: Double)
-        /// The system cursor changed, for example to a text beam. Names are listed in the format docs.
+        /// The system cursor changed, for example to a text beam. Names use the same characters as IDs.
         case cursorShape(String)
     }
 
@@ -87,15 +87,19 @@ public enum InputEventLogError: Error, Equatable, CustomStringConvertible {
     case malformedLine(Int, String)
     case outOfOrder(line: Int)
     case tooManyEvents
+    case tooManyLines
+    case unreadable(String)
 
     public var description: String {
         switch self {
-        case .tooLarge(let bytes): "events file is \(bytes) bytes; the limit is \(InputEventLog.maxSize)"
+        case .tooLarge: "events file is larger than the \(InputEventLog.maxSize)-byte limit"
         case .missingHeader: "events file must start with {\"format\":\"clipcut-events\",\"version\":1}"
         case .unsupportedVersion(let version): "events format version \(version) is not supported"
         case .malformedLine(let line, let detail): "line \(line): \(detail)"
         case .outOfOrder(let line): "line \(line): events must be in time order"
         case .tooManyEvents: "events file has more than \(InputEventLog.maxEvents) events"
+        case .tooManyLines: "events file has more than \(InputEventLog.maxLines) lines"
+        case .unreadable(let reason): "events file \(reason)"
         }
     }
 }
@@ -107,22 +111,38 @@ public enum InputEventLogError: Error, Equatable, CustomStringConvertible {
 public enum InputEventLog {
     public static let formatName = "clipcut-events"
     public static let currentVersion = 1
-    public static let maxSize = 512 * 1024 * 1024
+    /// About two million events: several hours of pointer data at 120 Hz.
+    public static let maxSize = 64 * 1024 * 1024
     public static let maxLineLength = 4096
-    public static let maxEvents = 20_000_000
+    public static let maxEvents = 2_000_000
+    /// Counts blank lines too, so a file of empty lines is refused early.
+    public static let maxLines = 4_000_000
 
     private struct Header: Codable {
         var format: String
         var version: Int
     }
 
+    /// Reads and decodes an events file, refusing links and files over `maxSize`.
+    public static func load(_ url: URL) throws -> [InputEvent] {
+        let data: Data
+        do {
+            data = try BoundedFile.contents(of: url, limit: maxSize)
+        } catch .tooLarge {
+            throw InputEventLogError.tooLarge(bytes: maxSize + 1)
+        } catch {
+            throw InputEventLogError.unreadable(error.description)
+        }
+        return try decode(data)
+    }
+
     public static func decode(_ data: Data) throws(InputEventLogError) -> [InputEvent] {
         guard data.count <= maxSize else { throw .tooLarge(bytes: data.count) }
         let decoder = JSONDecoder()
-        var lines = data.split(separator: 0x0A, omittingEmptySubsequences: false).makeIterator()
+        var lines = LineIterator(data: data)
 
-        guard let first = lines.next(), let header = try? decoder.decode(Header.self, from: first),
-            header.format == formatName
+        guard let first = lines.next(), first.count <= maxLineLength,
+            let header = try? decoder.decode(Header.self, from: first), header.format == formatName
         else { throw .missingHeader }
         guard header.version == currentVersion else { throw .unsupportedVersion(header.version) }
 
@@ -130,8 +150,9 @@ public enum InputEventLog {
         var lineNumber = 1
         while let line = lines.next() {
             lineNumber += 1
-            if line.isEmpty || line.allSatisfy({ $0 == 0x20 || $0 == 0x0D }) { continue }
+            guard lineNumber <= maxLines else { throw .tooManyLines }
             guard line.count <= maxLineLength else { throw .malformedLine(lineNumber, "line is too long") }
+            if line.allSatisfy({ $0 == 0x20 || $0 == 0x0D }) { continue }
             guard events.count < maxEvents else { throw .tooManyEvents }
             let event: InputEvent
             do {
@@ -142,10 +163,29 @@ public enum InputEventLog {
                 throw .malformedLine(lineNumber, "not valid JSON")
             }
             if let previous = events.last, event.time < previous.time { throw .outOfOrder(line: lineNumber) }
-            if !event.hasFiniteValues { throw .malformedLine(lineNumber, "coordinates must be numbers") }
+            if !event.hasValidValues { throw .malformedLine(lineNumber, "has an invalid value") }
             events.append(event)
         }
         return events
+    }
+
+    /// Yields one line at a time without copying the file or building a list of lines.
+    private struct LineIterator {
+        let data: Data
+        var position: Data.Index
+
+        init(data: Data) {
+            self.data = data
+            self.position = data.startIndex
+        }
+
+        mutating func next() -> Data.SubSequence? {
+            guard position < data.endIndex else { return nil }
+            let end = data[position...].firstIndex(of: 0x0A) ?? data.endIndex
+            let line = data[position..<end]
+            position = end < data.endIndex ? data.index(after: end) : end
+            return line
+        }
     }
 
     public static func encode(_ events: [InputEvent]) throws -> Data {
@@ -162,11 +202,11 @@ public enum InputEventLog {
 }
 
 extension InputEvent {
-    var hasFiniteValues: Bool {
+    var hasValidValues: Bool {
         switch kind {
         case .move(let x, let y), .press(_, let x, let y), .release(_, let x, let y): x.isFinite && y.isFinite
         case .scroll(let dx, let dy): dx.isFinite && dy.isFinite
-        case .cursorShape(let shape): !shape.isEmpty && shape.count <= 64
+        case .cursorShape(let shape): ElementID.isValid(shape)
         }
     }
 }

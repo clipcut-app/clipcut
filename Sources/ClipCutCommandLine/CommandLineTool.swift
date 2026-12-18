@@ -27,7 +27,7 @@ public struct CommandLineTool {
           new <project> --duration <seconds> --size <width>x<height> [--video <path>] [--events <path>]
               Create a project package for an existing recording.
           check <project> [--json]
-              Validate a project and the files it points to.
+              Validate a project, check its media exists and validate its events file.
           info <project> [--json]
               Show durations, kept segments, cuts and zooms.
           edit <project> <change> [values]
@@ -50,7 +50,7 @@ public struct CommandLineTool {
     public mutating func run(_ arguments: [String]) -> ExitCode {
         var args = arguments[...]
         guard let command = args.popFirst() else {
-            standardError += Self.usage + "\n"
+            writeError(Self.usage)
             return .usage
         }
         do {
@@ -70,10 +70,10 @@ public struct CommandLineTool {
                 throw UsageError("unknown command '\(command)'")
             }
         } catch let error as UsageError {
-            standardError += "clipcut: \(error.message)\nRun 'clipcut help' for usage.\n"
+            writeError("clipcut: \(error.message)\nRun 'clipcut help' for usage.")
             return .usage
         } catch {
-            standardError += "clipcut: \(error)\n"
+            writeError("clipcut: \(error)")
             return .failure
         }
     }
@@ -91,6 +91,9 @@ public struct CommandLineTool {
         guard let durationText = options.flags["--duration"], let seconds = Double(durationText) else {
             throw UsageError("--duration <seconds> is required")
         }
+        guard seconds.isFinite, let duration = MediaTime(seconds: seconds) else {
+            throw UsageError("--duration '\(durationText)' is out of range")
+        }
         guard let size = options.flags["--size"], let (width, height) = parseSize(size) else {
             throw UsageError("--size <width>x<height> is required, for example 3024x1964")
         }
@@ -100,7 +103,7 @@ public struct CommandLineTool {
             pixelWidth: width,
             pixelHeight: height
         )
-        let project = Project(recording: recording, duration: MediaTime(seconds: seconds))
+        let project = Project(recording: recording, duration: duration)
         try ProjectFile.save(project, package: package)
         print("Created \(path)")
         return .success
@@ -178,10 +181,7 @@ public struct CommandLineTool {
         guard try options.positional("subcommand") == "check" else { throw UsageError("try 'events check <file>'") }
         let path = try options.positional("file")
         try options.finish()
-        let fileURL = url(for: path)
-        let size = (try? FileManager.default.attributesOfItem(atPath: fileURL.path)[.size] as? Int) ?? 0
-        guard size <= InputEventLog.maxSize else { throw InputEventLogError.tooLarge(bytes: size) }
-        let events = try InputEventLog.decode(Data(contentsOf: fileURL))
+        let events = try InputEventLog.load(url(for: path))
         print("\(path) has \(events.count) events")
         return .success
     }
@@ -189,7 +189,26 @@ public struct CommandLineTool {
     // MARK: Helpers
 
     private mutating func print(_ line: String) {
-        standardOutput += line + "\n"
+        standardOutput += Self.escapingControlCharacters(line) + "\n"
+    }
+
+    private mutating func writeError(_ message: String) {
+        standardError += Self.escapingControlCharacters(message) + "\n"
+    }
+
+    /// Text from project files and arguments is shown escaped, so it can never act as a
+    /// terminal control sequence. Newlines and tabs pass through.
+    static func escapingControlCharacters(_ text: String) -> String {
+        var result = ""
+        for scalar in text.unicodeScalars {
+            switch scalar.properties.generalCategory {
+            case .control where scalar != "\n" && scalar != "\t", .format:
+                result += "\\u{" + String(scalar.value, radix: 16, uppercase: true) + "}"
+            default:
+                result.unicodeScalars.append(scalar)
+            }
+        }
+        return result
     }
 
     private func url(for path: String) -> URL {
@@ -203,6 +222,7 @@ public struct CommandLineTool {
         return (width, height)
     }
 
+    /// Checks that the media exists and that the events file, if any, is valid.
     private func missingFiles(in project: Project, package: URL) -> [ProjectIssue] {
         var paths = [("recording.video", project.recording.video)]
         if let events = project.recording.events { paths.append(("recording.events", events)) }
@@ -210,8 +230,17 @@ public struct CommandLineTool {
             guard let resolved = try? ProjectFile.resolve(relative, in: package) else {
                 return ProjectIssue(field, "points outside the project")
             }
-            return FileManager.default.fileExists(atPath: resolved.path)
-                ? nil : ProjectIssue(field, "\(relative) not found")
+            guard FileManager.default.fileExists(atPath: resolved.path) else {
+                return ProjectIssue(field, "\(relative) not found")
+            }
+            if field == "recording.events" {
+                do {
+                    _ = try InputEventLog.load(resolved)
+                } catch {
+                    return ProjectIssue(field, String(describing: error))
+                }
+            }
+            return nil
         }
     }
 

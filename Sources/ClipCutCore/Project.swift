@@ -10,6 +10,7 @@ public struct Project: Hashable, Sendable, Codable {
 
     public var formatVersion: Int
     public var id: UUID
+    /// Stored to the second, so a project compares equal to itself after a save and load.
     public var createdAt: Date
     public var recording: Recording
     public var timeline: Timeline
@@ -19,7 +20,7 @@ public struct Project: Hashable, Sendable, Codable {
 
     public init(
         id: UUID = UUID(),
-        createdAt: Date = Date(),
+        createdAt: Date = Date(timeIntervalSince1970: Date().timeIntervalSince1970.rounded(.down)),
         recording: Recording,
         duration: MediaTime,
         style: Style = Style(),
@@ -158,7 +159,7 @@ public struct RGBAColor: Hashable, Sendable, Codable, CustomStringConvertible {
         let string = try container.decode(String.self)
         guard let color = RGBAColor(hex: string) else {
             throw DecodingError.dataCorruptedError(
-                in: container, debugDescription: "Expected a colour like #1A2B3C or #1A2B3CFF, got \(string)")
+                in: container, debugDescription: "expected a colour like #1A2B3C or #1A2B3CFF")
         }
         self = color
     }

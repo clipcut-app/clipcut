@@ -67,6 +67,40 @@ import Testing
         #expect(run("edit", "demo.clipcut", "zoom-add", "1", "2", "2", "0.5").0 == .usage)
     }
 
+    @Test func outOfRangeTimesAreUsageErrors() {
+        defer { try? FileManager.default.removeItem(at: directory) }
+        #expect(run("new", "a.clipcut", "--duration", "nan", "--size", "100x100").0 == .usage)
+        #expect(run("new", "a.clipcut", "--duration", "1e20", "--size", "100x100").0 == .usage)
+        #expect(run("new", "a.clipcut", "--duration", "10", "--size", "100x100").0 == .success)
+        #expect(run("edit", "a.clipcut", "cut", "1e10", "1e11").0 == .usage)
+        #expect(run("edit", "a.clipcut", "trim", "-inf", "2").0 == .usage)
+    }
+
+    @Test func outputNeverContainsRawControlCharacters() throws {
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let file = directory.appendingPathComponent("events.jsonl")
+        let line = #"{"t":0,"type":"press","button":"\#u{1B}]0;x\#u{07}","x":1,"y":2}"#
+        try Data((#"{"format":"clipcut-events","version":1}"# + "\n" + line + "\n").utf8).write(to: file)
+        let (status, tool) = run("events", "check", "events.jsonl", "\u{1B}[2J")
+        #expect(status == .usage)
+        #expect(!tool.standardError.unicodeScalars.contains { $0.value == 0x1B || $0.value == 0x07 })
+        #expect(tool.standardError.contains("\\u{1B}"))
+
+        let (_, decoded) = run("events", "check", "events.jsonl")
+        #expect(!decoded.standardError.unicodeScalars.contains { $0.value == 0x1B || $0.value == 0x07 })
+        #expect(CommandLineTool.escapingControlCharacters("a\u{202E}b\n") == "a\\u{202E}b\n")
+    }
+
+    @Test func linkedEventsFileIsRefused() throws {
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let target = directory.appendingPathComponent("real.jsonl")
+        try InputEventLog.encode([]).write(to: target)
+        try FileManager.default.createSymbolicLink(
+            at: directory.appendingPathComponent("link.jsonl"), withDestinationURL: target)
+        #expect(run("events", "check", "link.jsonl").0 == .failure)
+        #expect(run("events", "check", "real.jsonl").0 == .success)
+    }
+
     @Test func versionAndHelp() {
         defer { try? FileManager.default.removeItem(at: directory) }
         #expect(run("version").1.standardOutput == "clipcut \(ClipCutVersion.current)\n")
