@@ -1,0 +1,160 @@
+import Foundation
+
+public enum ProjectFileError: Error, Equatable, CustomStringConvertible {
+    case tooLarge(bytes: Int)
+    case malformed(String)
+    case unsupportedVersion(Int)
+    case newerVersion(Int)
+    case invalid([ProjectIssue])
+    case pathEscapesPackage(String)
+
+    public var description: String {
+        switch self {
+        case .tooLarge(let bytes):
+            "project.json is \(bytes) bytes; the limit is \(ProjectFile.maxSize)"
+        case .malformed(let detail):
+            "project.json could not be read: \(detail)"
+        case .unsupportedVersion(let version):
+            "project format version \(version) is not supported"
+        case .newerVersion(let version):
+            "project format version \(version) was written by a newer ClipCut; update to open it"
+        case .invalid(let issues):
+            "project is invalid:\n" + issues.map { "  \($0)" }.joined(separator: "\n")
+        case .pathEscapesPackage(let path):
+            "\(path) points outside the project"
+        }
+    }
+}
+
+/// Reading and writing `project.json`.
+///
+/// Project files can come from anyone, so decoding is size-limited, migrates old
+/// versions, refuses newer ones and validates the result before returning it.
+public enum ProjectFile {
+    public static let fileName = "project.json"
+    public static let packageExtension = "clipcut"
+    public static let maxSize = 4 * 1024 * 1024
+
+    /// Migrations from each older format version to the next. Version 1 is the first, so none yet.
+    static let migrations: [Int: @Sendable ([String: Any]) throws -> [String: Any]] = [:]
+
+    public static func decode(_ data: Data) throws(ProjectFileError) -> Project {
+        guard data.count <= maxSize else { throw .tooLarge(bytes: data.count) }
+
+        let object: [String: Any]
+        do {
+            guard let parsed = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+                throw ProjectFileError.malformed("the top level must be an object")
+            }
+            object = parsed
+        } catch let error as ProjectFileError {
+            throw error
+        } catch {
+            throw .malformed("not valid JSON")
+        }
+
+        guard let version = object["formatVersion"] as? Int else {
+            throw .malformed("formatVersion is missing")
+        }
+        if version > Project.currentFormatVersion { throw .newerVersion(version) }
+        if version < 1 { throw .unsupportedVersion(version) }
+
+        let project: Project
+        do {
+            var migrated = object
+            for from in version..<Project.currentFormatVersion {
+                guard let step = migrations[from] else { throw ProjectFileError.unsupportedVersion(version) }
+                migrated = try step(migrated)
+                migrated["formatVersion"] = from + 1
+            }
+            let current =
+                version == Project.currentFormatVersion ? data : try JSONSerialization.data(withJSONObject: migrated)
+            project = try makeDecoder().decode(Project.self, from: current)
+        } catch let error as ProjectFileError {
+            throw error
+        } catch let error as DecodingError {
+            throw .malformed(error.summary)
+        } catch {
+            throw .malformed(String(describing: error))
+        }
+
+        let issues = project.validate()
+        guard issues.isEmpty else { throw .invalid(issues) }
+        return project
+    }
+
+    /// Stable output: sorted keys and indentation, so diffs of a project stay readable.
+    public static func encode(_ project: Project) throws -> Data {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
+        encoder.dateEncodingStrategy = .iso8601
+        var data = try encoder.encode(project)
+        data.append(0x0A)
+        return data
+    }
+
+    public static func load(package: URL) throws -> Project {
+        let url = package.appendingPathComponent(fileName)
+        let size = (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? Int) ?? 0
+        guard size <= maxSize else { throw ProjectFileError.tooLarge(bytes: size) }
+        return try decode(Data(contentsOf: url))
+    }
+
+    public static func save(_ project: Project, package: URL) throws {
+        let issues = project.validate()
+        guard issues.isEmpty else { throw ProjectFileError.invalid(issues) }
+        try FileManager.default.createDirectory(at: package, withIntermediateDirectories: true)
+        try encode(project).write(to: package.appendingPathComponent(fileName), options: .atomic)
+    }
+
+    /// Turns a path from the project into a file URL, refusing any path that leaves the package,
+    /// including through symbolic links. The file itself does not have to exist yet.
+    public static func resolve(_ relativePath: String, in package: URL) throws -> URL {
+        guard PackagePath.isSafe(relativePath) else { throw ProjectFileError.pathEscapesPackage(relativePath) }
+        let fileManager = FileManager.default
+        let root = package.standardizedFileURL.resolvingSymlinksInPath()
+        var current = root
+        for component in relativePath.split(separator: "/") {
+            let next = current.appendingPathComponent(String(component))
+            if (try? fileManager.destinationOfSymbolicLink(atPath: next.path)) != nil {
+                // A link must point at something that exists, so its real location can be checked.
+                guard fileManager.fileExists(atPath: next.path) else {
+                    throw ProjectFileError.pathEscapesPackage(relativePath)
+                }
+                current = next.resolvingSymlinksInPath()
+            } else {
+                current = next
+            }
+        }
+        guard current.path.hasPrefix(root.path + "/") else { throw ProjectFileError.pathEscapesPackage(relativePath) }
+        return current
+    }
+
+    static func makeDecoder() -> JSONDecoder {
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        return decoder
+    }
+}
+
+extension DecodingError {
+    var summary: String {
+        func path(_ context: Context) -> String {
+            let keys = context.codingPath.map { $0.intValue.map { "[\($0)]" } ?? ".\($0.stringValue)" }.joined()
+            return keys.isEmpty ? "top level" : String(keys.drop { $0 == "." })
+        }
+        switch self {
+        case .keyNotFound(let key, let context):
+            let parent = path(context)
+            return parent == "top level" ? "\(key.stringValue) is missing" : "\(parent).\(key.stringValue) is missing"
+        case .typeMismatch(_, let context), .valueNotFound(_, let context):
+            return "\(path(context)) has the wrong type"
+        case .dataCorrupted(let context) where context.codingPath.isEmpty:
+            return "not valid JSON"
+        case .dataCorrupted(let context):
+            return "\(path(context)): \(context.debugDescription)"
+        @unknown default:
+            return "unreadable"
+        }
+    }
+}

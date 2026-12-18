@@ -1,0 +1,43 @@
+// swift-tools-version: 6.2
+
+import PackageDescription
+
+// ClipCutCore and the command-line tool build on every platform Swift supports,
+// so the project model and timeline maths can be tested on Linux.
+// Modules that use Apple frameworks (Metal, ScreenCaptureKit, VideoToolbox, AppKit)
+// are only declared when the package is built on macOS.
+
+var products: [Product] = [
+    .library(name: "ClipCutCore", targets: ["ClipCutCore"]),
+    .executable(name: "clipcut", targets: ["clipcut"]),
+]
+
+var targets: [Target] = [
+    .target(name: "ClipCutCore"),
+    .target(name: "ClipCutCommandLine", dependencies: ["ClipCutCore"]),
+    .executableTarget(name: "clipcut", dependencies: ["ClipCutCommandLine"]),
+    .testTarget(
+        name: "ClipCutCoreTests",
+        dependencies: ["ClipCutCore"],
+        resources: [.copy("Fixtures")]
+    ),
+    .testTarget(name: "ClipCutCommandLineTests", dependencies: ["ClipCutCommandLine"]),
+]
+
+#if os(macOS)
+    products += [
+        .library(name: "ClipCutRender", targets: ["ClipCutRender"])
+    ]
+    targets += [
+        .target(name: "ClipCutRender", dependencies: ["ClipCutCore"]),
+        .testTarget(name: "ClipCutRenderTests", dependencies: ["ClipCutRender"]),
+    ]
+#endif
+
+let package = Package(
+    name: "ClipCut",
+    platforms: [.macOS(.v15)],
+    products: products,
+    targets: targets,
+    swiftLanguageModes: [.v6]
+)
