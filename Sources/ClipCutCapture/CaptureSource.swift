@@ -1,0 +1,69 @@
+import ClipCutCore
+import CoreVideo
+
+/// Something that records the screen: a display, a window, an area, or a synthetic
+/// source in tests.
+///
+/// `start()` returns the samples of one recording. Frames and pointer events share one
+/// clock: `MediaTime` from zero at the first frame, the same clock as the events file.
+/// Frame times always increase. Event times never decrease. A source may deliver an event
+/// slightly after a frame with a later time, so consumers that need both in one order
+/// should sort by time.
+///
+/// The samples end without an error after `stop()`, when the consuming task is cancelled,
+/// or when a finite source runs out. They end with a `CaptureError` when capture fails, for
+/// example when the display is disconnected. Either way the source is then stopped and
+/// `start()` may be called again.
+public protocol CaptureSource: Sendable {
+    associatedtype Samples: AsyncSequence<CaptureSample, CaptureError> & Sendable
+
+    /// Begins a recording. Throws `alreadyRunning` if one is in progress, and
+    /// `permissionDenied` if the user has not allowed screen recording.
+    func start() async throws(CaptureError) -> Samples
+
+    /// Ends the current recording. Does nothing if none is running.
+    func stop() async
+}
+
+/// One item from a capture source.
+public enum CaptureSample: Sendable {
+    case frame(CaptureFrame)
+    case input(InputEvent)
+}
+
+/// A captured video frame.
+///
+/// The pixel buffer is not written to after it is delivered, so it can be passed between
+/// tasks. Consumers must not write to it either.
+public struct CaptureFrame: @unchecked Sendable {
+    public var time: MediaTime
+    public var pixelBuffer: CVPixelBuffer
+
+    public init(time: MediaTime, pixelBuffer: CVPixelBuffer) {
+        self.time = time
+        self.pixelBuffer = pixelBuffer
+    }
+}
+
+public enum CaptureError: Error, Equatable, Sendable, CustomStringConvertible {
+    /// The user has not allowed ClipCut to record the screen.
+    case permissionDenied
+    case alreadyRunning
+    case invalidConfiguration(String)
+    /// The display or window went away, for example a display was unplugged or a window closed.
+    case sourceUnavailable(String)
+    case resourceAllocation(String)
+    /// The system stopped capture for a reason of its own.
+    case interrupted(String)
+
+    public var description: String {
+        switch self {
+        case .permissionDenied: "screen recording is not allowed in System Settings"
+        case .alreadyRunning: "a recording is already running"
+        case .invalidConfiguration(let detail): "invalid capture settings: \(detail)"
+        case .sourceUnavailable(let detail): "the recorded source is no longer available: \(detail)"
+        case .resourceAllocation(let what): "could not allocate \(what)"
+        case .interrupted(let detail): "capture stopped: \(detail)"
+        }
+    }
+}
