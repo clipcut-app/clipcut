@@ -50,6 +50,26 @@ import Testing
         #expect(numbers.count == 8)
     }
 
+    @Test func reusedBuffersSkipTheBackground() async throws {
+        // Released frames go back to the pool, so after the first frame every buffer is reused.
+        let released = try SyntheticCaptureSource(configuration(frames: 8))
+        for try await _ in try await released.start() {}
+        #expect(released.backgroundDraws.load(ordering: .relaxed) == 1)
+
+        // Held frames each need a new buffer, and each new buffer gets the whole picture once.
+        let held = try SyntheticCaptureSource(configuration(frames: 3))
+        var frames: [CaptureSample] = []
+        for try await sample in try await held.start() { frames.append(sample) }
+        #expect(frames.count == 3)
+        #expect(held.backgroundDraws.load(ordering: .relaxed) == 3)
+    }
+
+    @Test func fallingBehindNamesNoUserData() {
+        #expect(
+            CaptureError.fellBehind.description
+                == "capture stopped: the recording fell too far behind to keep every pointer event")
+    }
+
     @Test func onlyTheFirstIteratorToAskGetsTheSamples() async throws {
         let source = try SyntheticCaptureSource(configuration(frames: 3))
         let samples = try await source.start()

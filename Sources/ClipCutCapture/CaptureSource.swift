@@ -10,8 +10,10 @@ import CoreVideo
 /// slightly after a frame with a later time, so consumers that need both in one order
 /// should sort by time.
 ///
-/// The samples have one consumer. Iterate them once, from one task; a second iterator ends
-/// at once.
+/// The samples have one consumer. Iterate them once, from one task. Every source keeps this
+/// rule: the first iterator to ask for a sample gets them all, and any other iterator ends at
+/// once. A source built on a stream that splits elements between iterators needs its own
+/// claim on the first `next()` call to keep it.
 ///
 /// The samples end without an error after `stop()`, when the consuming task is cancelled,
 /// or when a finite source runs out. They end with a `CaptureError` when capture fails, for
@@ -19,12 +21,15 @@ import CoreVideo
 /// `start()` may be called again. A consumer that leaves early should call `stop()`;
 /// releasing the samples also ends the recording.
 ///
-/// `stop()` ends the samples: samples not yet delivered are dropped, not drained. A call to
-/// `next()` already under way may still return one sample; the call after it returns `nil`.
+/// `stop()` ends the samples: frames and pointer events not yet delivered are dropped, not
+/// drained. A call to `next()` already under way may still return one sample; the call after
+/// it returns `nil`.
 ///
 /// A source never buffers samples without bound. When the consumer falls behind, a source
 /// may drop frames, but it never drops pointer events. Frame times show which frames were
-/// dropped.
+/// dropped. If the consumer stops reading while the pointer keeps moving, pointer events
+/// wait in a bounded backlog; when it is full, the samples end with `CaptureError.fellBehind`
+/// rather than lose an event.
 public protocol CaptureSource: Sendable {
     associatedtype Samples: AsyncSequence<CaptureSample, CaptureError> & Sendable
 
@@ -67,6 +72,8 @@ public enum CaptureError: Error, Equatable, Sendable, CustomStringConvertible {
     case resourceAllocation(String)
     /// The system stopped capture for a reason of its own.
     case interrupted(String)
+    /// The consumer stopped reading for so long that pointer events could no longer be kept.
+    case fellBehind
 
     public var description: String {
         switch self {
@@ -76,6 +83,7 @@ public enum CaptureError: Error, Equatable, Sendable, CustomStringConvertible {
         case .sourceUnavailable(let detail): "the recorded source is no longer available: \(detail)"
         case .resourceAllocation(let what): "could not allocate \(what)"
         case .interrupted(let detail): "capture stopped: \(detail)"
+        case .fellBehind: "capture stopped: the recording fell too far behind to keep every pointer event"
         }
     }
 }
