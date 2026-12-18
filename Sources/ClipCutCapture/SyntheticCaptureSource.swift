@@ -1,5 +1,6 @@
 import ClipCutCore
 import CoreVideo
+import IOSurface
 import Synchronization
 
 /// A capture source that draws `SyntheticPattern` frames and plays back a pointer script,
@@ -65,6 +66,8 @@ public final class SyntheticCaptureSource: CaptureSource {
 
     public let configuration: Configuration
     private let state = Mutex(State())
+    /// Full pictures drawn into new buffers, so tests can see that reused buffers skip it.
+    let backgroundDraws = Atomic(0)
 
     private struct State {
         var recording = 0
@@ -165,6 +168,9 @@ public final class SyntheticCaptureSource: CaptureSource {
         var done = false
         var claimed = false
         var pool: CVPixelBufferPool?
+        /// Built once with the pool, so a frame allocates nothing extra for them.
+        var allocationLimit: CFDictionary?
+        let backgroundDrawnKey = "io.github.clipcut-app.synthetic-background" as CFString
         var startedAt: ContinuousClock.Instant?
 
         init(lease: Lease) {
@@ -201,6 +207,8 @@ public final class SyntheticCaptureSource: CaptureSource {
                 let buffer = try makeFrame(number: UInt32(frameIndex))
                 frameIndex += 1
                 if let buffer { return .frame(CaptureFrame(time: frameTime, pixelBuffer: buffer)) }
+                // Without a wait between frames, let other tasks run before trying the next one.
+                if configuration.pacing == .immediate { await Task.yield() }
             }
         }
 
@@ -245,29 +253,33 @@ public final class SyntheticCaptureSource: CaptureSource {
                 CVPixelBufferPoolCreate(nil, nil, attributes as CFDictionary, &created)
                 guard let created else { throw failed("a pixel buffer pool") }
                 pool = created
+                if let cap = configuration.maxBuffersInFlight {
+                    let limit: [String: Any] = [kCVPixelBufferPoolAllocationThresholdKey as String: cap]
+                    allocationLimit = limit as CFDictionary
+                }
             }
             var buffer: CVPixelBuffer?
             let status: CVReturn
-            if let cap = configuration.maxBuffersInFlight {
-                let limit: [String: Any] = [kCVPixelBufferPoolAllocationThresholdKey as String: cap]
-                status = CVPixelBufferPoolCreatePixelBufferWithAuxAttributes(nil, pool!, limit as CFDictionary, &buffer)
+            if let allocationLimit {
+                status = CVPixelBufferPoolCreatePixelBufferWithAuxAttributes(nil, pool!, allocationLimit, &buffer)
             } else {
                 status = CVPixelBufferPoolCreatePixelBuffer(nil, pool!, &buffer)
             }
             if status == kCVReturnWouldExceedAllocationThreshold { return nil }
             guard let buffer else { throw failed("a \(width)x\(height) frame") }
-            // A buffer the pool hands out again still holds the background drawn into it before.
-            let isNew = CVBufferCopyAttachment(buffer, Self.backgroundDrawnKey as CFString, nil) == nil
+            // The pool hands back the same buffer and surface but clears the buffer's
+            // attachments, so the marker goes on the IOSurface, which keeps its values.
+            let surface = CVPixelBufferGetIOSurface(buffer)?.takeUnretainedValue()
+            let isNew = surface.map { IOSurfaceCopyValue($0, backgroundDrawnKey) == nil } ?? true
             guard SyntheticPattern.draw(number: number, into: buffer, includingBackground: isNew) else {
                 throw failed("a \(width)x\(height) frame")
             }
             if isNew {
-                CVBufferSetAttachment(buffer, Self.backgroundDrawnKey as CFString, kCFBooleanTrue, .shouldNotPropagate)
+                if let surface { IOSurfaceSetValue(surface, backgroundDrawnKey, kCFBooleanTrue) }
+                source.backgroundDraws.add(1, ordering: .relaxed)
             }
             return buffer
         }
-
-        static let backgroundDrawnKey = "io.github.clipcut-app.synthetic-background"
 
         private mutating func failed(_ what: String) -> CaptureError {
             _ = end()
