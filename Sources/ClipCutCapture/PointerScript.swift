@@ -28,10 +28,13 @@ public enum PointerScript {
     }
 
     /// Presses and releases a button in place.
+    ///
+    /// Returns no events if `hold` is negative or `time + hold` does not fit in a `MediaTime`.
     public static func click(
         at point: (x: Double, y: Double), time: MediaTime, hold: MediaTime, button: InputEvent.MouseButton = .left
     ) -> [InputEvent] {
-        [
+        guard hold >= .zero, !time.nanoseconds.addingReportingOverflow(hold.nanoseconds).overflow else { return [] }
+        return [
             InputEvent(time: time, kind: .press(button, x: point.x, y: point.y)),
             InputEvent(time: time + hold, kind: .release(button, x: point.x, y: point.y)),
         ]
