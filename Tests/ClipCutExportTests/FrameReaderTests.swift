@@ -287,14 +287,8 @@ func onItsOwnThread<T: Sendable>(_ body: @escaping @Sendable () throws -> T) asy
             #expect(played == 4)
 
             // The export does not.
-            do {
-                let result = try await read(recording, at: [.zero])
-                Issue.record("read frames stored outside the package: \(result.seen)")
-            } catch let error as ExportError {
-                guard case .unreadableRecording = error else {
-                    Issue.record("\(error)")
-                    return
-                }
+            await #expect(throws: ExportError.unreadableRecording("its movie keeps frames in another file")) {
+                try await RecordingMovie.open(recording.project, in: recording.package)
             }
         }
     }

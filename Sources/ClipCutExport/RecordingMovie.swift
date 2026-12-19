@@ -35,13 +35,19 @@ struct RecordingMovie: @unchecked Sendable {
         }
 
         // A QuickTime movie can say that its frames are stored in other files, anywhere on
-        // the disk. Only frames inside the movie's own file are read.
+        // the disk. Only frames inside the movie's own file may be read. This option alone
+        // does not stop a reader following such a movie to another local file, so the
+        // track is also asked below whether all of its frames are in this file.
         let asset = AVURLAsset(
             url: url, options: [AVURLAssetReferenceRestrictionsKey: AVAssetReferenceRestrictions.forbidAll.rawValue])
         do {
             nonisolated(unsafe) let track = try await asset.loadTracks(withMediaType: .video).first
             guard let track else { throw ExportError.unreadableRecording("its movie has no video") }
-            let (size, shortest) = try await track.load(.naturalSize, .minFrameDuration)
+            let (size, shortest, isSelfContained) = try await track.load(
+                .naturalSize, .minFrameDuration, .isSelfContained)
+            guard isSelfContained else {
+                throw ExportError.unreadableRecording("its movie keeps frames in another file")
+            }
             let sizes = 1.0...Double(ProjectLimits.maxPixelDimension)
             guard sizes.contains(Double(size.width)), sizes.contains(Double(size.height)) else {
                 throw ExportError.unreadableRecording(
