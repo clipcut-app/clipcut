@@ -26,7 +26,7 @@ import Testing
     }
 
     @Test func invalidResultsAreRejected() {
-        let message = "must be between 0.0 and \(Style.paddingRange.upperBound)"
+        let message = "must be between 0 and 0.284 (0 to 128 px)"
         #expect(throws: EditError.invalid([ProjectIssue("style.padding", message)])) {
             try project.applying(.setPadding(0.9))
         }

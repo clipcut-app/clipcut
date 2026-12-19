@@ -1,3 +1,5 @@
+import Foundation
+
 /// A problem found in a project. `path` points at the field, for example `timeline.cuts[2].range`.
 public struct ProjectIssue: Hashable, Sendable, Codable, CustomStringConvertible {
     public var path: String
@@ -28,10 +30,8 @@ extension Project {
         func check(_ condition: Bool, _ path: String, _ message: @autoclosure () -> String) {
             if !condition { issues.append(ProjectIssue(path, message())) }
         }
-        func checkRange(_ value: Double, _ range: ClosedRange<Double>, _ path: String) {
-            check(
-                value.isFinite && range.contains(value), path,
-                "must be between \(range.lowerBound) and \(range.upperBound)")
+        func checkRange(_ value: Double, _ range: ClosedRange<Double>, _ path: String, _ message: String) {
+            check(value.isFinite && range.contains(value), path, message)
         }
         func checkID(_ id: String, _ path: String) {
             check(
@@ -84,12 +84,12 @@ extension Project {
         case .linearGradient(_, _, let angle):
             check(angle.isFinite, "style.background.angle", "must be a number")
         }
-        checkRange(style.padding, Style.paddingRange, "style.padding")
-        checkRange(style.cornerRadius, Style.cornerRadiusRange, "style.cornerRadius")
-        checkRange(style.shadow, Style.shadowRange, "style.shadow")
+        checkRange(style.padding, Style.paddingRange, "style.padding", RangeMessage.padding)
+        checkRange(style.cornerRadius, Style.cornerRadiusRange, "style.cornerRadius", RangeMessage.cornerRadius)
+        checkRange(style.shadow, Style.shadowRange, "style.shadow", RangeMessage.shadow)
 
-        checkRange(cursor.scale, CursorSettings.scaleRange, "cursor.scale")
-        checkRange(cursor.smoothing, CursorSettings.smoothingRange, "cursor.smoothing")
+        checkRange(cursor.scale, CursorSettings.scaleRange, "cursor.scale", RangeMessage.cursorScale)
+        checkRange(cursor.smoothing, CursorSettings.smoothingRange, "cursor.smoothing", RangeMessage.cursorSmoothing)
 
         check(
             zoom.regions.count <= ProjectLimits.maxZoomRegions, "zoom.regions",
@@ -103,14 +103,44 @@ extension Project {
             check(
                 region.range.start >= .zero && region.range.end <= source.end, "\(path).range",
                 "must be inside the recording")
-            checkRange(region.scale, ZoomRegion.scaleRange, "\(path).scale")
+            checkRange(region.scale, ZoomRegion.scaleRange, "\(path).scale", RangeMessage.zoomScale)
             if let focus = region.focus {
-                checkRange(focus.x, 0...1, "\(path).focus.x")
-                checkRange(focus.y, 0...1, "\(path).focus.y")
+                checkRange(focus.x, 0...1, "\(path).focus.x", RangeMessage.unit)
+                checkRange(focus.y, 0...1, "\(path).focus.y", RangeMessage.unit)
             }
         }
         return issues
     }
+}
+
+/// Built once, so a file with thousands of out-of-range values does not format each message again.
+private enum RangeMessage {
+    static let padding = rangeMessage(Style.paddingRange, pixels: true)
+    static let cornerRadius = rangeMessage(Style.cornerRadiusRange, pixels: true)
+    static let shadow = rangeMessage(Style.shadowRange, pixels: false)
+    static let cursorScale = rangeMessage(CursorSettings.scaleRange, pixels: false)
+    static let cursorSmoothing = rangeMessage(CursorSettings.smoothingRange, pixels: false)
+    static let zoomScale = rangeMessage(ZoomRegion.scaleRange, pixels: false)
+    static let unit = rangeMessage(0...1, pixels: false)
+}
+
+/// "must be between 0 and 0.284 (0 to 128 px)". Bounds are rounded to three decimal
+/// places for reading only: the check uses the exact range. Pass `pixels` for sizes
+/// that are fractions of the frame, to add the range in design pixels.
+func rangeMessage(_ range: ClosedRange<Double>, pixels: Bool) -> String {
+    func decimal(_ value: Double) -> String {
+        var text = String(format: "%.3f", value)
+        while text.hasSuffix("0") { text.removeLast() }
+        if text.hasSuffix(".") { text.removeLast() }
+        return text == "-0" ? "0" : text
+    }
+    var message = "must be between \(decimal(range.lowerBound)) and \(decimal(range.upperBound))"
+    if pixels {
+        let low = Int((range.lowerBound * Style.referenceSize).rounded())
+        let high = Int((range.upperBound * Style.referenceSize).rounded())
+        message += " (\(low) to \(high) px)"
+    }
+    return message
 }
 
 /// IDs of cuts and zoom regions: 1 to 64 ASCII letters, digits, `.`, `_` or `-`.

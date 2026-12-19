@@ -12,6 +12,7 @@ import Foundation
 final class PackageFolder: Sendable {
     static let mediaName = "media"
     static let movieName = "screen.mov"
+    static let eventsName = "events.jsonl"
     private static let partialProjectName = ".project.json.partial"
 
     let url: URL
@@ -100,19 +101,7 @@ final class PackageFolder: Sendable {
         let flags = O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC
         let descriptor = openat(root, Self.partialProjectName, flags, 0o600)
         guard descriptor >= 0 else { throw .writeFailed(String(cString: strerror(errno))) }
-        var failure: Int32?
-        data.withUnsafeBytes { bytes in
-            var offset = 0
-            while offset < bytes.count {
-                let count = write(descriptor, bytes.baseAddress! + offset, bytes.count - offset)
-                if count < 0 && errno == EINTR { continue }
-                guard count > 0 else {
-                    failure = count < 0 ? errno : EIO
-                    return
-                }
-                offset += count
-            }
-        }
+        var failure = Self.writeAll(data, to: descriptor)
         if failure == nil, fsync(descriptor) != 0 { failure = errno }
         close(descriptor)
         if failure == nil, renameat(root, Self.partialProjectName, root, ProjectFile.fileName) != 0 { failure = errno }
@@ -120,6 +109,33 @@ final class PackageFolder: Sendable {
             unlinkat(root, Self.partialProjectName, 0)
             throw .writeFailed(String(cString: strerror(failure)))
         }
+    }
+
+    /// Writes all of `data`, and returns the error number if that fails.
+    static func writeAll(_ data: Data, to descriptor: Int32) -> Int32? {
+        data.withUnsafeBytes { bytes -> Int32? in
+            var offset = 0
+            while offset < bytes.count {
+                let count = write(descriptor, bytes.baseAddress! + offset, bytes.count - offset)
+                if count < 0 && errno == EINTR { continue }
+                guard count > 0 else { return count < 0 ? errno : EIO }
+                offset += count
+            }
+            return nil
+        }
+    }
+
+    /// Makes a new events file in the package, readable by this user only. `nil` if it
+    /// cannot be made, or something is already there.
+    func makeEventsFile() -> EventsFile? {
+        let flags = O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC
+        let descriptor = openat(root, Self.eventsName, flags, 0o600)
+        return descriptor >= 0 ? EventsFile(descriptor: descriptor) : nil
+    }
+
+    /// Removes the events file. Only for a recording that made one.
+    func removeEvents() {
+        unlinkat(root, Self.eventsName, 0)
     }
 
     /// Removes the movie. Only for a recording whose own writer made one.

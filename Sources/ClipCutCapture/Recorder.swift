@@ -30,17 +30,21 @@ public enum RecordingError: Error, Equatable, Sendable, CustomStringConvertible 
 
 /// Records a capture source into a new project package.
 ///
-/// The package gets `media/screen.mov` while recording and `project.json` when the
-/// recording ends. The movie is written a fragment at a time, so a recording that is cut
-/// short, by a crash or a full disk, leaves a movie that plays up to its last fragment in
-/// a package without a `project.json`.
+/// The package gets `media/screen.mov` while recording, `events.jsonl` from the first
+/// pointer event, and `project.json` when the recording ends. The movie is written a
+/// fragment at a time and the events about every two seconds, so a recording that is cut
+/// short, by a crash or a full disk, leaves a movie that plays up to its last fragment and
+/// events that load up to their last whole line, in a package without a `project.json`.
+/// Pointer events that cannot be written are left out; the recording goes on without them.
 ///
 /// The package's folders are held open while recording. Renaming the package after its
 /// movie has started is harmless: the recording finishes inside the renamed package.
-///
-/// Pointer events are not written yet.
 public enum Recorder {
     public static let videoPath = "\(PackageFolder.mediaName)/\(PackageFolder.movieName)"
+    public static let eventsPath = PackageFolder.eventsName
+    /// The least time between two frames written. Well under a frame at 240 a second, and
+    /// many ticks of the movie's clock.
+    static let shortestFrameGap = MediaTime.milliseconds(1)
 
     public struct Settings: Sendable {
         /// `true` for a live recording: a frame that arrives while the encoder is busy is
@@ -67,6 +71,8 @@ public enum Recorder {
         public var droppedFrames: Int
         /// Why capture ended, if it failed rather than stopped. The recording up to then is kept.
         public var captureError: CaptureError?
+        /// Pointer events in the events file.
+        public var pointerEvents = 0
     }
 
     /// Starts `source` and writes its frames into a new package at `package`, until the
@@ -100,16 +106,25 @@ public enum Recorder {
             }
             let end = min(last + take.frameInterval, settings.maxDuration)
             try await movie.finish(at: end)
+            let hasEvents = take.events?.finish() ?? false
+            if take.events != nil, !hasEvents { folder.removeEvents() }
             let project = Project(
-                recording: Recording(video: videoPath, pixelWidth: movie.width, pixelHeight: movie.height),
+                recording: Recording(
+                    video: videoPath, events: hasEvents ? eventsPath : nil, pixelWidth: movie.width,
+                    pixelHeight: movie.height),
                 duration: end)
             try save(project, in: folder)
-            return Outcome(
+            var outcome = Outcome(
                 project: project, writtenFrames: take.written, droppedFrames: take.dropped, captureError: captureError)
+            outcome.pointerEvents = hasEvents ? take.events?.count ?? 0 : 0
+            return outcome
         } catch {
             if !take.sourceEnded { await source.stop() }
+            // Kept on disk with a movie that is kept, for recovery.
+            _ = take.events?.finish()
             if take.written == 0 {
                 await take.movie?.discard()
+                if take.events != nil { folder.removeEvents() }
                 folder.removeFolders()
             }
             throw error
@@ -130,6 +145,9 @@ public enum Recorder {
         let folder: PackageFolder
         let settings: Settings
         var movie: MovieWriter?
+        /// Made at the first pointer event.
+        var events: EventsFile?
+        var hasTriedEvents = false
         var lastTime: MediaTime?
         /// How long the last frame is shown: the shortest time between two frames written, or
         /// one frame at 60 a second if there was only one. The shortest, because dropped
@@ -159,8 +177,20 @@ public enum Recorder {
                     sourceEnded = true
                     return nil
                 }
-                guard case .frame(let frame) = sample else { continue }
+                let frame: CaptureFrame
+                switch sample {
+                case .input(let event):
+                    if !hasTriedEvents {
+                        hasTriedEvents = true
+                        events = folder.makeEventsFile()
+                    }
+                    events?.append(event)
+                    continue
+                case .frame(let next):
+                    frame = next
+                }
                 guard frame.time < settings.maxDuration else { return nil }
+                events?.keepUp(at: frame.time)
                 if try await append(frame) {
                     if let lastTime {
                         let interval = frame.time - lastTime
@@ -176,6 +206,8 @@ public enum Recorder {
 
         /// The movie takes its size from the first frame. A frame of another size, or one
         /// that is not later than the frame before it, would stop the encoder, so it is left out.
+        /// So is one less than `shortestFrameGap` after it: the two would share a tick of the
+        /// movie's clock, and the last frame would get a length too short to keep it.
         private mutating func append(_ frame: CaptureFrame) async throws(RecordingError) -> Bool {
             let width = CVPixelBufferGetWidth(frame.pixelBuffer)
             let height = CVPixelBufferGetHeight(frame.pixelBuffer)
@@ -183,7 +215,7 @@ public enum Recorder {
                 movie = try MovieWriter(folder: folder, width: width, height: height, settings: settings)
             }
             guard let movie, movie.width == width, movie.height == height, frame.time >= .zero,
-                lastTime.map({ frame.time > $0 }) ?? true
+                lastTime.map({ frame.time >= $0 && frame.time - $0 >= Recorder.shortestFrameGap }) ?? true
             else { return false }
             return try await movie.append(frame)
         }
