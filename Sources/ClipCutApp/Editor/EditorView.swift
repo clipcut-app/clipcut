@@ -9,13 +9,12 @@ struct EditorView: View {
     static let timelineHeight = 250.0
 
     let model: EditorModel
-    /// Room left at the header's start for the window's close, minimise and zoom buttons.
-    let leadingInset: Double
+    let chrome: EditorChrome
     let onShowInFinder: () -> Void
 
     var body: some View {
         VStack(spacing: 0) {
-            EditorHeader(model: model, leadingInset: leadingInset)
+            EditorHeader(model: model, leadingInset: chrome.leadingInset)
                 .frame(height: Self.headerHeight)
                 .overlay(alignment: .bottom) { rule(.horizontal) }
             HStack(spacing: 0) {
@@ -135,12 +134,15 @@ private struct PreviewStage: View {
                     }
                 }
                 .accessibilityElement(children: .contain)
-                .accessibilityAddTraits(.updatesFrequently)
                 .padding(.trailing, Spacing.s6)
                 .padding(.bottom, Spacing.s4)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        // Status messages are read when they appear.
+        .onChange(of: model.statusNews) {
+            if let status = model.status { AccessibilityNotification.Announcement(status.text).post() }
+        }
     }
 }
 

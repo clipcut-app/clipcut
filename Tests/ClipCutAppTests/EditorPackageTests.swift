@@ -108,6 +108,55 @@ import Testing
         #expect(names == ["media", "project.json"])
     }
 
+    /// Writes a part file that was last touched `age` seconds ago.
+    func writePart(_ name: String, in package: URL, age: TimeInterval = 7200) throws -> URL {
+        let file = package.appendingPathComponent(name)
+        try Data("{".utf8).write(to: file)
+        try FileManager.default.setAttributes(
+            [.modificationDate: Date(timeIntervalSinceNow: -age)], ofItemAtPath: file.path)
+        return file
+    }
+
+    @Test func removesHalfWrittenProjectsAndNothingElse() throws {
+        let (url, project) = try makePackage()
+        let kept = [
+            ".project.json.notes.partial", "project.json.partial",
+            ".project.json.\(UUID().uuidString).partial.txt",
+        ]
+        for name in [".project.json.\(UUID().uuidString).partial"] + kept {
+            _ = try writePart(name, in: url)
+        }
+        let package = try EditorPackage.open(url).package
+        package.removeLeftoverParts()
+
+        let names = try FileManager.default.contentsOfDirectory(atPath: url.path).sorted()
+        #expect(names == (["media", "project.json"] + kept).sorted())
+        #expect(try EditorPackage.open(url).project == project)
+    }
+
+    @Test func leavesAPartThatMayStillBeBeingWritten() throws {
+        let (url, _) = try makePackage()
+        let recent = try writePart(".project.json.\(UUID().uuidString).partial", in: url, age: 60)
+        let package = try EditorPackage.open(url).package
+        package.removeLeftoverParts()
+        #expect(FileManager.default.fileExists(atPath: recent.path))
+        package.removeLeftoverParts(now: Date(timeIntervalSinceNow: 3600))
+        #expect(!FileManager.default.fileExists(atPath: recent.path))
+    }
+
+    @Test func removesLeftoversOnlyInsideTheOpenedPackage() throws {
+        let (url, _) = try makePackage()
+        let package = try EditorPackage.open(url).package
+        let moved = url.deletingLastPathComponent().appendingPathComponent("moved")
+        try FileManager.default.moveItem(at: url, to: moved)
+        // Another package now sits at the old path with a file of the same name.
+        let (other, _) = try makePackage()
+        #expect(other.path == url.path)
+        let part = try writePart(".project.json.\(UUID().uuidString).partial", in: other)
+        package.removeLeftoverParts()
+        #expect(FileManager.default.fileExists(atPath: part.path))
+    }
+
     @Test func refusesToWriteAProjectItCouldNotOpenAgain() throws {
         let (url, project) = try makePackage()
         let package = try EditorPackage.open(url).package

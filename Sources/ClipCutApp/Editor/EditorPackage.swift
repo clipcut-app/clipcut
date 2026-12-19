@@ -151,6 +151,37 @@ final class EditorPackage: Sendable {
         }
     }
 
+    /// Deletes half-written project files that a crash or power loss left behind.
+    ///
+    /// Only files untouched for `age` go: another ClipCut, or another Mac on a shared
+    /// volume, may be part way through a write, and a write takes seconds at most.
+    func removeLeftoverParts(olderThan age: TimeInterval = 3600, now: Date = Date()) {
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: currentURL.path)) ?? []
+        let cutoff = now.timeIntervalSince1970 - age
+        // Names are matched exactly and deleted relative to the held folder, so a folder
+        // swapped in at the old path never loses a file.
+        for name in names where Self.isLeftoverPart(name) {
+            var info = stat()
+            guard fstatat(root, name, &info, AT_SYMLINK_NOFOLLOW) == 0 else { continue }
+            #if canImport(Darwin)
+                let modified = info.st_mtimespec.tv_sec
+            #else
+                let modified = info.st_mtim.tv_sec
+            #endif
+            guard Double(modified) < cutoff else { continue }
+            unlinkat(root, name, 0)
+        }
+    }
+
+    /// Whether `name` is a part file `write` makes: `.project.json.<UUID>.partial`.
+    static func isLeftoverPart(_ name: String) -> Bool {
+        let prefix = ".project.json."
+        let suffix = ".partial"
+        guard name.hasPrefix(prefix), name.hasSuffix(suffix) else { return false }
+        let middle = name.dropFirst(prefix.count).dropLast(suffix.count)
+        return middle.count == 36 && UUID(uuidString: String(middle)) != nil
+    }
+
     /// The folder the package is in, as the status line names it: `~/Movies/ClipCut`.
     static func folderName(of package: URL, home: URL = FileManager.default.homeDirectoryForCurrentUser) -> String {
         let folder = package.deletingLastPathComponent().standardizedFileURL.path

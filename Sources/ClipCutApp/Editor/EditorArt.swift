@@ -49,6 +49,9 @@ struct EditorIcon: View {
 
 /// The ClipCut mark: two pieces of film either side of a diagonal splice. Decoration only.
 struct EditorMark: View {
+    /// The logo keeps its own red; only the interface's splice token moved for contrast.
+    static let logoSplice = DesignColor(hex: 0xF2553B)
+
     var body: some View {
         Canvas { context, size in
             context.scaleBy(x: size.width / 64, y: size.height / 64)
@@ -64,7 +67,7 @@ struct EditorMark: View {
             context.fill(piece([(4, 15), (36, 15), (22, 49), (4, 49)]), with: .color(film))
             context.fill(piece([(42, 12), (60, 12), (60, 46), (28, 46)]), with: .color(film))
             context.stroke(
-                piece([(39, 8), (23, 56)]), with: .color(Color(Palette.splice)),
+                piece([(39, 8), (23, 56)]), with: .color(Color(Self.logoSplice)),
                 style: StrokeStyle(lineWidth: 3, lineCap: .square))
         }
         .frame(width: 26, height: 26)

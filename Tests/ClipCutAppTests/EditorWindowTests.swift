@@ -30,6 +30,20 @@ import Testing
         #expect(window.styleMask.contains(.fullSizeContentView))
     }
 
+    @Test func theHeaderStartsAtItsMarginInFullScreen() throws {
+        let controller = EditorWindowController(model: EditorModel(try EditorPackage.open(package)))
+        let windowed = controller.chrome.leadingInset
+        #expect(windowed > 20)
+        controller.windowWillEnterFullScreen(Notification(name: NSWindow.willEnterFullScreenNotification))
+        #expect(controller.chrome.leadingInset == 20)
+        controller.windowWillExitFullScreen(Notification(name: NSWindow.willExitFullScreenNotification))
+        #expect(controller.chrome.leadingInset == windowed)
+
+        controller.windowWillEnterFullScreen(Notification(name: NSWindow.willEnterFullScreenNotification))
+        controller.windowDidFailToEnterFullScreen(controller.window)
+        #expect(controller.chrome.leadingInset == windowed)
+    }
+
     @Test func isNamedForTheRecording() throws {
         let window = EditorWindowController(model: EditorModel(try EditorPackage.open(package))).window
         #expect(window.title == "Recording 2026-12-19 14.12")
@@ -46,6 +60,18 @@ import Testing
         try FileManager.default.createSymbolicLink(at: link, withDestinationURL: package)
         await windows.open(link)
         #expect(windows.controller(for: link) === first)
+    }
+
+    @Test func openingClearsHalfWrittenProjectsACrashLeft() async throws {
+        let leftover = package.appendingPathComponent(".project.json.\(UUID().uuidString).partial")
+        try Data("{".utf8).write(to: leftover)
+        try FileManager.default.setAttributes(
+            [.modificationDate: Date(timeIntervalSinceNow: -7200)], ofItemAtPath: leftover.path)
+        let windows = EditorWindows(showsWindows: false)
+        await windows.open(package)
+        let controller = try #require(windows.controller(for: package))
+        defer { controller.window.close() }
+        #expect(!FileManager.default.fileExists(atPath: leftover.path))
     }
 
     @Test func reopeningRightAfterClosingStartsFromTheLastEdit() async throws {
