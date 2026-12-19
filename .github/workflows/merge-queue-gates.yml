@@ -59,10 +59,11 @@ jobs:
             echo "::error::No requires:review label: the pull request was not labelled."
             status=1
           fi
-          for kind in $(sed -n 's/^changes://p' <<< "$labels"); do
-            echo "::error::Changes requested by the $kind review."
+          # Any label that starts with changes: holds the pull request, a bare changes: too.
+          while read -r label; do
+            echo "::error::Changes requested ($label)."
             status=1
-          done
+          done < <(grep '^changes:' <<< "$labels" || true)
           for need in $(sed -n 's/^requires://p' <<< "$labels"); do
             if ! grep -qxF "passed:$need" <<< "$labels"; then
               echo "::error::Waiting for the $need review (requires:$need without passed:$need)."

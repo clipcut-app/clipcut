@@ -51,6 +51,7 @@ class ReviewGateRuleTests(unittest.TestCase):
     def test_fails_on_any_changes_label(self):
         self.assertEqual(gate(["requires:review", "passed:review", "changes:review"]), 1)
         self.assertEqual(gate(["requires:review", "passed:review", "changes:design"]), 1)
+        self.assertEqual(gate(["requires:review", "passed:review", "changes:"]), 1)
 
     def test_a_label_name_is_not_a_pattern(self):
         self.assertEqual(gate(["requires:review", "passed:review", "requires:.*"]), 1)

@@ -21,20 +21,24 @@ jobs:
     steps:
       - name: A new push needs new reviews
         if: github.event.action == 'synchronize'
-        # bash, not the default sh: with pipefail, a failed label list fails the step instead of
-        # leaving the old passed: labels on the new push.
+        # shell: bash adds pipefail (the default bash -e has none), so a failed label list fails
+        # the step instead of leaving the old passed: labels on the new push.
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
           NUMBER: ${{ github.event.pull_request.number }}
         run: |
-          gh api "repos/$REPO/issues/$NUMBER/labels" \
-            --jq '.[].name | select(startswith("passed:") or startswith("changes:"))' |
-            while read -r label; do
-              echo "Removing $label"
-              gh api -X DELETE "repos/$REPO/issues/$NUMBER/labels/$(jq -rn --arg l "$label" '$l|@uri')" > /dev/null
-            done
+          labels=$(gh api "repos/$REPO/issues/$NUMBER/labels?per_page=100" --jq '.[].name')
+          # One page only: fail on a full page rather than leave labels on the next one.
+          if [ "$(wc -l <<< "$labels")" -ge 100 ]; then
+            echo "::error::Pull request #$NUMBER has 100 or more labels."
+            exit 1
+          fi
+          while read -r label; do
+            echo "Removing $label"
+            gh api -X DELETE "repos/$REPO/issues/$NUMBER/labels/$(jq -rn --arg l "$label" '$l|@uri')" > /dev/null
+          done < <(grep -E '^(passed|changes):' <<< "$labels" || true)
       - uses: actions/labeler@bf12e9b00b37c5c0ca2b87b79b2daf7891dbda13 # v7.0.0
         with:
           sync-labels: false
@@ -101,7 +105,7 @@ jobs:
           # that ran for this commit. Fails closed: if none ran, or the newest did not succeed, the
           # labels may be missing, so the gate fails.
           for page in $(seq 1 10); do
-            runs=$(gh api "repos/$REPO/actions/workflows/review-gates.yml/runs?head_sha=$SHA&per_page=100&page=$page" \
+            runs=$(gh api "repos/$REPO/actions/workflows/review-gates.yml/runs?event=pull_request_target&head_sha=$SHA&per_page=100&page=$page" \
               --jq '.workflow_runs[].id')
             for run in $runs; do
               result=$(gh api "repos/$REPO/actions/runs/$run/jobs?per_page=100" \
@@ -141,10 +145,11 @@ jobs:
             echo "::error::No requires:review label: the pull request was not labelled."
             status=1
           fi
-          for kind in $(sed -n 's/^changes://p' <<< "$labels"); do
-            echo "::error::Changes requested by the $kind review."
+          # Any label that starts with changes: holds the pull request, a bare changes: too.
+          while read -r label; do
+            echo "::error::Changes requested ($label)."
             status=1
-          done
+          done < <(grep '^changes:' <<< "$labels" || true)
           for need in $(sed -n 's/^requires://p' <<< "$labels"); do
             if ! grep -qxF "passed:$need" <<< "$labels"; then
               echo "::error::Waiting for the $need review (requires:$need without passed:$need)."
