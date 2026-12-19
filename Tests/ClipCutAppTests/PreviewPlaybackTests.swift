@@ -51,6 +51,30 @@ import Testing
         #expect(playback.playhead == .zero)
     }
 
+    @Test func followsAPlayerAndStopsAtTheEnd() throws {
+        let playback = try makePlayback()
+        playback.follow(.milliseconds(500))
+        #expect(playback.playhead == .zero)
+
+        playback.togglePlay(clock: 0)
+        playback.follow(.milliseconds(1_510))
+        #expect(playback.playhead == .milliseconds(1_500))
+        // A player reporting a little behind never moves the playhead back.
+        playback.follow(.milliseconds(1_400))
+        #expect(playback.playhead == .milliseconds(1_500))
+        playback.follow(.milliseconds(8_000))
+        #expect(playback.playhead == playback.lastFrameTime)
+        #expect(!playback.isPlaying)
+    }
+
+    @Test func aClockFarAheadStopsAtTheEndWithoutOverflowing() throws {
+        let playback = try makePlayback()
+        playback.togglePlay(clock: 0)
+        playback.tick(clock: 1e18)
+        #expect(playback.playhead == playback.lastFrameTime)
+        #expect(!playback.isPlaying)
+    }
+
     @Test func pausingKeepsThePlayhead() throws {
         let playback = try makePlayback()
         playback.togglePlay(clock: 0)
@@ -178,7 +202,20 @@ import Testing
             stage: CGSize(width: 1000, height: 400), savedWidth: 1080, savedHeight: 1920, scale: 1)
         #expect(tall.minY == 32)
         #expect(tall.height == 336)
-        #expect(abs(tall.midX - 500) < 0.001)
+        #expect(abs(tall.midX - 500) <= 0.5)
+
+        // Room kept under the frame for a taller readout row moves the frame up.
+        let raised = PreviewFit.frame(
+            stage: CGSize(width: 800, height: 600), savedWidth: 1920, savedHeight: 1080, scale: 2, bottomMargin: 64)
+        #expect(raised.minY >= 32)
+        #expect(raised.maxY <= 536)
+
+        // Every edge falls on a whole screen pixel.
+        let odd = PreviewFit.frame(
+            stage: CGSize(width: 801.3, height: 577.7), savedWidth: 1918, savedHeight: 1078, scale: 2)
+        for edge in [odd.minX, odd.minY, odd.width, odd.height] {
+            #expect((edge * 2).rounded() == edge * 2)
+        }
 
         // A stage smaller than the margins gives an empty frame in its middle.
         let none = PreviewFit.frame(stage: CGSize(width: 40, height: 40), savedWidth: 1920, savedHeight: 1080, scale: 2)

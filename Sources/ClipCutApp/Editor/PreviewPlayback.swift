@@ -70,13 +70,26 @@ final class PreviewPlayback {
     /// Moves a playing playhead to `clock`, and stops on the last frame at the end.
     func tick(clock: Double) {
         guard isPlaying, let anchor else { return }
-        let elapsed = MediaTime(seconds: max(clock - anchor.clock, 0)) ?? .zero
+        // Never more than the whole video, so the sum below can't overflow.
+        let elapsed = min(MediaTime(seconds: max(clock - anchor.clock, 0)) ?? plan.duration, plan.duration)
         let time = anchor.playhead + elapsed
         if time >= lastFrameTime {
             playhead = lastFrameTime
             pause()
         } else {
             playhead = Self.frameTime(atOrBefore: time, in: plan)
+        }
+    }
+
+    /// Moves a playing playhead to where the movie player is, and stops on the last frame
+    /// at the end. Used instead of `tick` when a player keeps the time.
+    func follow(_ time: MediaTime) {
+        guard isPlaying else { return }
+        if time >= lastFrameTime {
+            playhead = lastFrameTime
+            pause()
+        } else {
+            playhead = Self.frameTime(atOrBefore: max(time, playhead), in: plan)
         }
     }
 

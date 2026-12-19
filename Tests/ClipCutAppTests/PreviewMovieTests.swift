@@ -1,0 +1,149 @@
+import AVFoundation
+import ClipCutCore
+import CoreVideo
+import Testing
+
+@testable import ClipCutApp
+
+/// Plays a real movie: 20 frames at 10 FPS, frame `i` a flat grey of `i × 12`.
+@MainActor @Suite struct PreviewMovieTests {
+    let movieURL: URL
+    static let frameCount = 20
+
+    init() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(
+            "PreviewMovieTests-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        movieURL = folder.appendingPathComponent("screen.mov")
+        try await Self.writeMovie(to: movieURL)
+    }
+
+    static func grey(ofFrame index: Int) -> Int { index * 12 }
+
+    static func writeMovie(to url: URL) async throws {
+        let writer = try AVAssetWriter(outputURL: url, fileType: .mov)
+        let input = AVAssetWriterInput(
+            mediaType: .video,
+            outputSettings: [
+                AVVideoCodecKey: AVVideoCodecType.h264, AVVideoWidthKey: 128, AVVideoHeightKey: 128,
+            ])
+        input.expectsMediaDataInRealTime = false
+        let adaptor = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: input, sourcePixelBufferAttributes: nil)
+        writer.add(input)
+        #expect(writer.startWriting())
+        writer.startSession(atSourceTime: .zero)
+        for index in 0..<frameCount {
+            while !input.isReadyForMoreMediaData { try await Task.sleep(for: .milliseconds(1)) }
+            let buffer = try makeBuffer(grey: UInt8(grey(ofFrame: index)))
+            #expect(adaptor.append(buffer, withPresentationTime: CMTime(value: Int64(index), timescale: 10)))
+        }
+        input.markAsFinished()
+        writer.endSession(atSourceTime: CMTime(value: Int64(frameCount), timescale: 10))
+        await writer.finishWriting()
+        #expect(writer.status == .completed)
+    }
+
+    static func makeBuffer(grey: UInt8) throws -> CVPixelBuffer {
+        var buffer: CVPixelBuffer?
+        CVPixelBufferCreate(nil, 128, 128, kCVPixelFormatType_32BGRA, nil, &buffer)
+        let pixels = try #require(buffer)
+        CVPixelBufferLockBaseAddress(pixels, [])
+        let base = try #require(CVPixelBufferGetBaseAddress(pixels))
+        let bytes = CVPixelBufferGetBytesPerRow(pixels) * 128
+        memset(base, Int32(grey), bytes)
+        CVPixelBufferUnlockBaseAddress(pixels, [])
+        return pixels
+    }
+
+    /// The grey in the middle of a decoded BGRA frame.
+    static func centre(of buffer: CVPixelBuffer) -> Int {
+        CVPixelBufferLockBaseAddress(buffer, .readOnly)
+        defer { CVPixelBufferUnlockBaseAddress(buffer, .readOnly) }
+        let row = CVPixelBufferGetBytesPerRow(buffer)
+        let base = CVPixelBufferGetBaseAddress(buffer)!.assumingMemoryBound(to: UInt8.self)
+        let height = CVPixelBufferGetHeight(buffer)
+        let width = CVPixelBufferGetWidth(buffer)
+        return Int(base[(height / 2) * row + (width / 2) * 4 + 1])
+    }
+
+    /// Seeks the paused movie to `time` and waits up to 10 s for it to hand over that frame.
+    func frame(of movie: PreviewMovie, at time: MediaTime) async throws -> (buffer: CVPixelBuffer, time: MediaTime) {
+        let sought = Flag()
+        movie.seek(to: time) { sought.isSet = true }
+        for _ in 0..<10_000 {
+            if sought.isSet, let frame = movie.frame(forHostTime: CACurrentMediaTime()) { return frame }
+            try await Task.sleep(for: .milliseconds(1))
+        }
+        Issue.record("no frame after 10 s")
+        throw CancellationError()
+    }
+
+    @MainActor final class Flag {
+        var isSet = false
+    }
+
+    func show(_ timeline: Timeline, in movie: PreviewMovie) throws {
+        try movie.show(timeline, at: .zero) {}
+    }
+
+    func timeline(cutting start: Int64, _ end: Int64) -> Timeline {
+        Timeline(
+            sourceDuration: .milliseconds(2_000),
+            cuts: [.init(id: "cut-1", range: TimeRange(start: .milliseconds(start), end: .milliseconds(end)))])
+    }
+
+    @Test func readsTheRecordingsOwnFrameRate() async throws {
+        let movie = try await PreviewMovie(url: movieURL)
+        #expect(abs(movie.framesPerSecond - 10) < 0.01)
+    }
+
+    @Test func joinsTheKeptSpansIntoTheFinishedVideo() async throws {
+        let movie = try await PreviewMovie(url: movieURL)
+        try show(timeline(cutting: 500, 1_000), in: movie)
+        #expect(movie.duration == .milliseconds(1_500))
+        // The same spans again change nothing; new ones join again on the same output.
+        #expect(try !movie.show(timeline(cutting: 500, 1_000), at: .zero) {})
+        #expect(try movie.show(timeline(cutting: 500, 1_500), at: .zero) {})
+        #expect(movie.duration == .milliseconds(1_000))
+    }
+
+    @Test func showsTheRecordingFrameAfterACut() async throws {
+        let movie = try await PreviewMovie(url: movieURL)
+        try show(timeline(cutting: 500, 1_000), in: movie)
+        // 0.75 s into the finished video is 1.25 s into the recording: frame 12.
+        let frame = try await frame(of: movie, at: .milliseconds(750))
+        #expect(abs(Self.centre(of: frame.buffer) - Self.grey(ofFrame: 12)) <= 5)
+        // The frame shown at 0.75 s started at 0.7 s in the finished video.
+        #expect(frame.time == .milliseconds(700))
+    }
+
+    @Test func keptSpansPastTheEndOfTheMovieAreClipped() async throws {
+        let movie = try await PreviewMovie(url: movieURL)
+        try show(Timeline(sourceDuration: .milliseconds(2_500)), in: movie)
+        #expect(movie.duration == .milliseconds(2_000))
+    }
+
+    @Test func neverFollowsMediaInOtherFiles() {
+        #expect(PreviewMovie.asset(at: movieURL).referenceRestrictions == .forbidAll)
+    }
+
+    @Test func refusesAMovieWhoseFramesAreInAnotherFile() async throws {
+        let outside = AVURLAsset(url: movieURL)
+        let whole = CMTimeRange(start: .zero, duration: try await outside.load(.duration))
+        let inside = movieURL.deletingLastPathComponent().appendingPathComponent("reference.mov")
+        // A movie that is only a list of where the other movie keeps its frames.
+        let reference = try AVMutableMovie(settingsFrom: nil, options: nil)
+        try reference.insertTimeRange(whole, of: outside, at: .zero, copySampleData: false)
+        try reference.writeHeader(to: inside, fileType: .mov, options: .truncateDestinationToMovieHeaderOnly)
+        let track = try #require(try await AVURLAsset(url: inside).loadTracks(withMediaType: .video).first)
+        #expect(try await !track.load(.isSelfContained))
+
+        await #expect(throws: CocoaError(.fileReadCorruptFile)) { try await PreviewMovie(url: inside) }
+    }
+
+    @Test func refusesAFileWithNoVideo() async throws {
+        let text = movieURL.deletingLastPathComponent().appendingPathComponent("notes.mov")
+        try Data("not a movie".utf8).write(to: text)
+        await #expect(throws: (any Error).self) { try await PreviewMovie(url: text) }
+    }
+}
