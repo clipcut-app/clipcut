@@ -14,6 +14,7 @@
               - scripts/**
               - Sources/ClipCutCore/Project.swift
               - Sources/ClipCutCore/ProjectFile.swift
+              - Sources/ClipCutCore/ProjectMigration.swift
               - Sources/ClipCutCore/ProjectValidation.swift
               - Sources/ClipCutCore/InputEvents.swift
               - Sources/ClipCutCore/BoundedFile.swift
