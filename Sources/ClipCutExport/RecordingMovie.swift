@@ -1,0 +1,63 @@
+import AVFoundation
+import ClipCutCore
+import Foundation
+
+/// A project's recording, opened for reading, with what the movie says about itself.
+///
+/// The track is not `Sendable`. After `open` returns it is only read by the one
+/// `FrameReader` the movie is handed to, on that reader's thread.
+struct RecordingMovie: @unchecked Sendable {
+    let asset: AVURLAsset
+    let track: AVAssetTrack
+    /// The size of a frame, in pixels.
+    let width: Int
+    let height: Int
+    /// The rate the recording was made at: one over the shortest time between two frames.
+    /// 0 if the movie does not say.
+    let framesPerSecond: Double
+
+    /// Opens the movie a project names inside its package.
+    ///
+    /// The path comes from a file anyone could have written, so it is resolved by
+    /// `ProjectFile.resolve`, which refuses a path that leaves the package, also through a
+    /// link. Call this with the package's location as it is now, not one kept from earlier.
+    static func open(_ project: Project, in package: URL) async throws(ExportError) -> RecordingMovie {
+        let url: URL
+        do {
+            url = try ProjectFile.resolve(project.recording.video, in: package)
+        } catch {
+            throw .unreadableRecording("its movie is outside the project")
+        }
+        var info = stat()
+        guard stat(url.path, &info) == 0, info.st_mode & mode_t(S_IFMT) == mode_t(S_IFREG) else {
+            throw .unreadableRecording("its movie is missing")
+        }
+
+        let asset = AVURLAsset(url: url)
+        do {
+            nonisolated(unsafe) let track = try await asset.loadTracks(withMediaType: .video).first
+            guard let track else { throw ExportError.unreadableRecording("its movie has no video") }
+            let (size, shortest) = try await track.load(.naturalSize, .minFrameDuration)
+            let sizes = 1.0...Double(ProjectLimits.maxPixelDimension)
+            guard sizes.contains(Double(size.width)), sizes.contains(Double(size.height)) else {
+                throw ExportError.unreadableRecording(
+                    "its frames are larger than \(ProjectLimits.maxPixelDimension) pixels, or have no size")
+            }
+            return RecordingMovie(
+                asset: asset, track: track, width: Int(size.width.rounded()), height: Int(size.height.rounded()),
+                framesPerSecond: framesPerSecond(shortestFrameDuration: shortest))
+        } catch let error as ExportError {
+            throw error
+        } catch {
+            // Loading stops with an error of its own when the task is cancelled.
+            throw Task.isCancelled ? .cancelled : .unreadableRecording(ExportError.brief(error))
+        }
+    }
+
+    /// A screen recording only has a frame when the picture changed, so its average rate
+    /// says little. The shortest time between two frames gives the rate it reached.
+    static func framesPerSecond(shortestFrameDuration duration: CMTime) -> Double {
+        guard duration.isNumeric, duration.seconds > 0 else { return 0 }
+        return 1 / duration.seconds
+    }
+}

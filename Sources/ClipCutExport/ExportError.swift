@@ -15,6 +15,12 @@ public enum ExportError: Error, Equatable, Sendable, CustomStringConvertible {
     case namesTaken
     case diskFull
     case writeFailed(String)
+    /// The recording's movie is missing, outside the project, or cannot be decoded.
+    case unreadableRecording(String)
+    /// The GPU could not draw a frame, or a resource for drawing could not be made.
+    case renderFailed(String)
+    /// The task running the export was cancelled. No file was saved.
+    case cancelled
 
     public var description: String {
         switch self {
@@ -26,6 +32,9 @@ public enum ExportError: Error, Equatable, Sendable, CustomStringConvertible {
         case .namesTaken: "every name for the video is already taken in the destination folder"
         case .diskFull: "the disk is full"
         case .writeFailed(let detail): "could not write the video: \(detail)"
+        case .unreadableRecording(let detail): "could not read the recording: \(detail)"
+        case .renderFailed(let detail): "could not draw the video: \(detail)"
+        case .cancelled: "the export was stopped"
         }
     }
 
@@ -33,5 +42,12 @@ public enum ExportError: Error, Equatable, Sendable, CustomStringConvertible {
     /// gets its own case so the app can say how much space is needed.
     static func writing(_ code: Int32) -> ExportError {
         code == ENOSPC || code == EDQUOT ? .diskFull : .writeFailed(String(cString: strerror(code)))
+    }
+
+    /// An error's domain and code. Its description can hold a file path, which must not
+    /// reach logs or the screen.
+    static func brief(_ error: any Error) -> String {
+        let error = error as NSError
+        return "\(error.domain) error \(error.code)"
     }
 }
