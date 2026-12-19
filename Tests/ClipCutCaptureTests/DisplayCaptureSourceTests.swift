@@ -321,6 +321,7 @@ struct RealDisplayCaptureTests {
         var asked: Double
         var stopToSaved: Duration
         var movieSize: Int
+        var events: [InputEvent]
     }
 
     /// Records `display` for `seconds` after its first frame is written, then stops.
@@ -361,7 +362,7 @@ struct RealDisplayCaptureTests {
         let size = (try FileManager.default.attributesOfItem(atPath: movie.path)[.size] as? Int) ?? 0
         return Take(
             outcome: outcome, decoded: decoded, firstFrameAfter: firstFrame - begun, asked: asked,
-            stopToSaved: saved - stopAsked, movieSize: size)
+            stopToSaved: saved - stopAsked, movieSize: size, events: noting.events.withLock { $0 })
     }
 
     @Test(.enabled(if: RealCapture.isAllowed)) func recordsADisplayIntoAPackage() async throws {
@@ -377,10 +378,13 @@ struct RealDisplayCaptureTests {
         let displays = Self.displays()
         let number = Int(Self.environment["CLIPCUT_QA_DISPLAY"] ?? "") ?? 1
         let display = try #require(displays.indices.contains(number - 1) ? displays[number - 1] : nil)
-        let source = try DisplayCaptureSource(.init(displayID: display))
+        let source = try DisplayCaptureSource(.init(displayID: display, recordsPointer: true))
         let take = try await Self.record(source, for: seconds, to: package)
 
         #expect(take.outcome.writtenFrames >= 2)
+        // Every pointer event can be stored, in time order.
+        #expect(take.events.allSatisfy(\.isValid))
+        #expect(zip(take.events, take.events.dropFirst()).allSatisfy { $0.time <= $1.time })
         let size = try #require(Self.pixelSize(of: display))
         #expect(take.outcome.project.recording.pixelWidth == size.width)
         #expect(take.outcome.project.recording.pixelHeight == size.height)
@@ -391,7 +395,7 @@ struct RealDisplayCaptureTests {
             first frame written after \(take.firstFrameAfter), asked for \(take.asked) s, movie \(length) s, \
             \(take.outcome.writtenFrames) frames written, \(take.outcome.droppedFrames) left out by the recorder, \
             \(take.movieSize) bytes (\(Int(Double(take.movieSize) / max(length, 0.001))) bytes a second), \
-            \(take.stopToSaved) from stop to saved\(keep == nil ? "" : ", kept at \(package.path)")
+            \(take.stopToSaved) from stop to saved, \(take.events.count) pointer events\(keep == nil ? "" : ", kept at \(package.path)")
             """)
 
         // The source can record again.
@@ -464,6 +468,7 @@ struct RealDisplayCaptureTests {
 final class NotingSource<Base: CaptureSource>: CaptureSource {
     let base: Base
     let frameTimes = Mutex<[MediaTime]>([])
+    let events = Mutex<[InputEvent]>([])
 
     init(_ base: Base) {
         self.base = base
@@ -497,7 +502,11 @@ final class NotingSource<Base: CaptureSource>: CaptureSource {
 
             mutating func next() async throws(CaptureError) -> CaptureSample? {
                 let sample = try await base.next(isolation: #isolation)
-                if case .frame(let frame) = sample { source.frameTimes.withLock { $0.append(frame.time) } }
+                switch sample {
+                case .frame(let frame): source.frameTimes.withLock { $0.append(frame.time) }
+                case .input(let event): source.events.withLock { $0.append(event) }
+                case nil: break
+                }
                 return sample
             }
         }
