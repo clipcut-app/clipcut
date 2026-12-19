@@ -27,6 +27,18 @@ import Testing
 
             #expect(outcome.project.recording.events == "events.jsonl")
             #expect(outcome.pointerEvents == script.count)
+            // The click plans one zoom, to the end of the recording, and zoom stays off.
+            #expect(
+                outcome.project.zoom
+                    == ZoomSettings(
+                        isEnabled: false,
+                        regions: [
+                            ZoomRegion(
+                                id: "zoom-1",
+                                range: TimeRange(
+                                    start: .milliseconds(1200), end: outcome.project.timeline.sourceDuration),
+                                scale: ZoomPlanner.scale)
+                        ]))
             let project = try ProjectFile.load(package: package)
             #expect(project == outcome.project)
             let file = package.appendingPathComponent("events.jsonl")
@@ -46,7 +58,32 @@ import Testing
             let outcome = try await Recorder.record(try source(events: []), to: package, settings: recorder.patient)
             #expect(outcome.project.recording.events == nil)
             #expect(outcome.pointerEvents == 0)
+            #expect(outcome.project.zoom == ZoomSettings())
             #expect(!FileManager.default.fileExists(atPath: package.appendingPathComponent("events.jsonl").path))
+        }
+    }
+
+    @Test func eventsWithoutAPressPlanNoZoom() async throws {
+        try await recorder.withFolder { folder in
+            let package = folder.appendingPathComponent("moves.clipcut")
+            let moves = PointerScript.line(
+                from: (10, 20), to: (300, 160), start: .zero, duration: .milliseconds(1000), eventsPerSecond: 60)
+            let outcome = try await Recorder.record(try source(events: moves), to: package, settings: recorder.patient)
+            #expect(outcome.project.recording.events == "events.jsonl")
+            #expect(outcome.project.zoom == ZoomSettings())
+        }
+    }
+
+    @Test func pressesOutsideThePicturePlanNoZoom() async throws {
+        try await recorder.withFolder { folder in
+            let package = folder.appendingPathComponent("outside.clipcut")
+            let presses =
+                PointerScript.click(at: (500, 20), time: .milliseconds(100), hold: .milliseconds(50))
+                + PointerScript.click(at: (20, -0.25), time: .milliseconds(900), hold: .milliseconds(50))
+            let outcome = try await Recorder.record(
+                try source(events: presses), to: package, settings: recorder.patient)
+            #expect(outcome.project.zoom.regions.isEmpty)
+            #expect(try ProjectFile.load(package: package) == outcome.project)
         }
     }
 
