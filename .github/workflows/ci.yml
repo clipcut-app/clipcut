@@ -61,6 +61,71 @@ jobs:
       - name: Check the app's signature, entitlements and launch
         run: scripts/check-app.sh .build/app/ClipCut.app
 
+  capture-changes:
+    name: Capture code changed
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      run: ${{ steps.diff.outputs.run }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Capture, Core, the package or this workflow changed
+        id: diff
+        shell: bash
+        env:
+          EVENT: ${{ github.event_name }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          QUEUE_BASE: ${{ github.event.merge_group.base_sha }}
+        run: |
+          case "$EVENT" in
+            pull_request) base="$PR_BASE" ;;
+            merge_group) base="$QUEUE_BASE" ;;
+            *) echo "run=true" >> "$GITHUB_OUTPUT"; exit 0 ;;
+          esac
+          # Fails closed: only a diff that succeeds and touches none of these paths skips the job.
+          # --no-renames lists both paths of a move, so moving a file out of Sources/ClipCutCapture counts.
+          if ! files=$(git diff --no-renames --name-only "$base"...HEAD); then
+            echo "::warning::Could not diff against $base, so the ThreadSanitizer job runs."
+            echo "run=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          pattern='^(Sources/(ClipCutCapture|ClipCutCore)/|Tests/ClipCutCaptureTests/|Package\.(swift|resolved)$|\.github/workflows/ci\.yml$)'
+          # A here-string, not a pipe: under pipefail, grep -q closing the pipe early could fail the test.
+          if grep -Eq "$pattern" <<< "$files"; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "No capture code changed, so the ThreadSanitizer job is skipped."
+            echo "run=false" >> "$GITHUB_OUTPUT"
+          fi
+
+  capture-tsan:
+    name: Capture tests under ThreadSanitizer
+    # A skipped job counts as passing for a required check. A failed or cancelled filter job
+    # leaves the output empty, which is not 'false', so the tests still run.
+    needs: capture-changes
+    if: ${{ !cancelled() && needs.capture-changes.outputs.run != 'false' }}
+    runs-on: macos-26
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
+      # Any report fails the run, and the first one stops it.
+      TSAN_OPTIONS: halt_on_error=1
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build with ThreadSanitizer
+        run: swift build --build-tests --sanitize=thread
+      - name: Capture tests
+        run: swift test --skip-build --sanitize=thread --filter ClipCutCaptureTests
+
   licenses:
     name: Dependency licenses
     runs-on: ubuntu-24.04
