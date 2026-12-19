@@ -42,22 +42,30 @@ jobs:
             echo "::error::Cannot read a pull request number from '$HEAD_REF'."
             exit 1
           fi
-          number="${BASH_REMATCH[2]}"
-          echo "Pull request #$number"
-          labels=$(gh api "repos/$REPO/issues/$number/labels?per_page=100" --jq '.[].name')
+          NUMBER="${BASH_REMATCH[2]}"
+          echo "Pull request #$NUMBER"
+          labels=$(gh api "repos/$REPO/issues/$NUMBER/labels?per_page=100" --jq '.[].name')
           # One page only: a full page might hide a changes: label on the next one.
-          if [ "$(echo "$labels" | wc -l)" -ge 100 ]; then
-            echo "::error::Pull request #$number has 100 or more labels."
+          if [ "$(wc -l <<< "$labels")" -ge 100 ]; then
+            echo "::error::Pull request #$NUMBER has 100 or more labels."
             exit 1
           fi
-          echo "Labels:"; echo "$labels" | sed 's/^/  /'
+          echo "Labels:"; sed 's/^/  /' <<< "$labels"
+          # Keep this rule the same as in review-gates.yml (scripts/test_review_gates.py checks).
           status=0
-          for kind in $(echo "$labels" | sed -n 's/^changes://p'); do
-            echo "::error::Changes requested by the $kind review."
+          # The labeler puts requires:review on every pull request, so a missing one means the
+          # labels were never added.
+          if ! grep -qxF "requires:review" <<< "$labels"; then
+            echo "::error::No requires:review label: the pull request was not labelled."
             status=1
-          done
-          for need in $(echo "$labels" | sed -n 's/^requires://p'); do
-            if ! echo "$labels" | grep -qx "passed:$need"; then
+          fi
+          # Any label that starts with changes: holds the pull request, a bare changes: too.
+          while read -r label; do
+            echo "::error::Changes requested ($label)."
+            status=1
+          done < <(grep '^changes:' <<< "$labels" || true)
+          for need in $(sed -n 's/^requires://p' <<< "$labels"); do
+            if ! grep -qxF "passed:$need" <<< "$labels"; then
               echo "::error::Waiting for the $need review (requires:$need without passed:$need)."
               status=1
             fi
