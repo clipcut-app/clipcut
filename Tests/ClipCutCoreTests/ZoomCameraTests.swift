@@ -113,6 +113,20 @@ import Testing
         #expect(ZoomCamera(project: project(pile), events: []).regionCount == 1)
     }
 
+    /// Planned zooms can be exactly `zoomOut` apart: clicks 2 s apart, held 1.5 s.
+    /// Seconds as Double round 0.006 + 1.5 + 0.5 above 2.006, so the check is in nanoseconds.
+    @Test func plannedZoomsExactlyAPullBackApartAreBothKept() {
+        var planned = project([])
+        let clicks = [6, 2006].map { milliseconds in
+            InputEvent(time: .milliseconds(Int64(milliseconds)), kind: .press(.left, x: 500, y: 250))
+        }
+        planned.zoom.regions = ZoomPlanner.regions(for: clicks, in: planned)
+        #expect(planned.zoom.regions.count == 2)
+        let camera = ZoomCamera(project: planned, events: clicks)
+        #expect(camera.regionCount == 2)
+        #expect(abs(camera.view(at: .milliseconds(2606)).scale - 1.6) < 1e-12)
+    }
+
     @Test func aPointerTrackIsReusedOnlyForTheSameRecordingSize() {
         let events = [move(0, 200, 100), move(1.5, 800, 400)]
         let edited = project([region(1, 3, scale: 2)])

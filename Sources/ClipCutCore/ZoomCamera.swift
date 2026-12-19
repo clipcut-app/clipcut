@@ -122,17 +122,27 @@ public struct ZoomCamera: Sendable {
             (regions, starts) = ([], [])
             return
         }
-        let candidates = project.zoom.regions.enumerated().compactMap { index, region -> (Int, Region)? in
-            let start = region.range.start.seconds
-            let end = region.range.end.seconds
-            let scale = region.scale.isFinite ? min(region.scale, ZoomRegion.scaleRange.upperBound) : 1
-            guard end > start, scale > 1 else { return nil }
-            let focus = region.focus.map { NormalizedPoint(x: unit($0.x), y: unit($0.y)) }
-            return (index, Region(start: start, end: end, lift: scale - 1, focus: focus))
-        }.sorted { ($0.1.start, $0.0) < ($1.1.start, $1.0) }
+        let candidates = project.zoom.regions.enumerated().filter { _, region in
+            let scale = region.scale.isFinite ? region.scale : 1
+            return region.range.end > region.range.start && scale > 1
+        }.sorted { ($0.element.range.start, $0.offset) < ($1.element.range.start, $1.offset) }
+        // Compared in whole nanoseconds: planned zooms can be exactly `zoomOut` apart,
+        // and seconds as Double can round that gap below it.
+        let zoomOut = Int64((Self.zoomOut * 1_000_000_000).rounded())
         var kept: [Region] = []
-        for (_, region) in candidates where kept.last.map({ region.start >= $0.end + Self.zoomOut }) ?? true {
-            kept.append(region)
+        var lastEnd: Int64?
+        for (_, region) in candidates {
+            let start = region.range.start.nanoseconds
+            if let lastEnd {
+                let (gap, overflow) = start.subtractingReportingOverflow(lastEnd)
+                guard overflow ? start > lastEnd : gap >= zoomOut else { continue }
+            }
+            lastEnd = region.range.end.nanoseconds
+            let scale = min(region.scale, ZoomRegion.scaleRange.upperBound)
+            let focus = region.focus.map { NormalizedPoint(x: unit($0.x), y: unit($0.y)) }
+            kept.append(
+                Region(
+                    start: region.range.start.seconds, end: region.range.end.seconds, lift: scale - 1, focus: focus))
         }
         regions = kept
         starts = kept.map(\.start)
