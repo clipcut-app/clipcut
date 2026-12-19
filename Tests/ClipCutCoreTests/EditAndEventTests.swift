@@ -146,6 +146,18 @@ import Testing
         }
     }
 
+    @Test func refusesValuesPastTheLimits() {
+        #expect(throws: InputEventLogError.malformedLine(2, "has an invalid value")) {
+            try decode([header, #"{"t":9223372036854775807,"type":"move","x":1,"y":2}"#])
+        }
+        #expect(throws: InputEventLogError.malformedLine(2, "has an invalid value")) {
+            try decode([header, #"{"t":0,"type":"press","button":"left","x":1e308,"y":2}"#])
+        }
+        #expect(throws: InputEventLogError.malformedLine(2, "has an invalid value")) {
+            try decode([header, #"{"t":0,"type":"scroll","dx":0,"dy":-1000001}"#])
+        }
+    }
+
     @Test func refusesToWriteAnInvalidEvent() {
         let good = InputEvent(time: .zero, kind: .move(x: 1, y: 2))
         let bad = InputEvent(time: .milliseconds(5), kind: .scroll(dx: .nan, dy: 0))
@@ -190,6 +202,10 @@ import Testing
         InputEvent(time: .milliseconds(4), kind: .scroll(dx: 0, dy: -3)),
         InputEvent(time: .milliseconds(5), kind: .cursorShape("iBeam")),
         InputEvent(time: .milliseconds(6), kind: .cursorShape(String(repeating: "a", count: 64))),
+        InputEvent(time: ProjectLimits.maxDuration, kind: .move(x: 0, y: 0)),
+        InputEvent(time: .zero, kind: .move(x: InputEvent.maxMagnitude, y: -InputEvent.maxMagnitude)),
+        InputEvent(time: .zero, kind: .press(.left, x: -InputEvent.maxMagnitude, y: InputEvent.maxMagnitude)),
+        InputEvent(time: .zero, kind: .scroll(dx: InputEvent.maxMagnitude, dy: -InputEvent.maxMagnitude)),
     ])
     func acceptsWellFormedEvents(_ event: InputEvent) {
         #expect(event.isValid)
@@ -207,6 +223,14 @@ import Testing
         InputEvent(time: .zero, kind: .cursorShape("a b")),
         InputEvent(time: .zero, kind: .cursorShape("../x")),
         InputEvent(time: .zero, kind: .cursorShape(String(repeating: "a", count: 65))),
+        InputEvent(time: ProjectLimits.maxDuration + MediaTime(nanoseconds: 1), kind: .move(x: 0, y: 0)),
+        InputEvent(time: MediaTime(nanoseconds: .max), kind: .move(x: 0, y: 0)),
+        InputEvent(time: .zero, kind: .move(x: InputEvent.maxMagnitude.nextUp, y: 0)),
+        InputEvent(time: .zero, kind: .move(x: 0, y: -InputEvent.maxMagnitude.nextUp)),
+        InputEvent(time: .zero, kind: .press(.left, x: .greatestFiniteMagnitude, y: 0)),
+        InputEvent(time: .zero, kind: .release(.left, x: 0, y: -.greatestFiniteMagnitude)),
+        InputEvent(time: .zero, kind: .scroll(dx: -InputEvent.maxMagnitude.nextUp, dy: 0)),
+        InputEvent(time: .zero, kind: .scroll(dx: 0, dy: 1e300)),
     ])
     func refusesMalformedEvents(_ event: InputEvent) {
         #expect(!event.isValid)
