@@ -18,7 +18,8 @@ import Testing
 
     @Test func toolbarTextIsAtLeastElevenPoints() {
         // The toolbar spec's minimum size for words and numbers. Edge labels are the one
-        // exception the design system sets smaller: 10 pt capitals with wide tracking.
+        // exception: Martian Mono capitals are 0.8 em tall, so 10 pt capitals stand 8 pt high,
+        // taller than an 11 pt sans capital. Keep them at 10 pt; never use them for sentences.
         for style in [
             Typography.toolbar, Typography.tag, Typography.mono, Typography.timecode, Typography.timecodeLarge,
         ] {
