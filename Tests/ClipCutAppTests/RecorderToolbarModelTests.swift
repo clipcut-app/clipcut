@@ -39,6 +39,38 @@ import Testing
         #expect(model.mode == .display)
     }
 
+    @Test func pressingAreaOpensThePickerEvenWhenChosen() {
+        let model = RecorderToolbarModel(defaults: defaults)
+        var opened = 0
+        model.onPickArea = { opened += 1 }
+        model.choose(.window)
+        #expect(opened == 0)
+        model.choose(.area)
+        model.choose(.area)
+        #expect(opened == 2)
+        #expect(model.handleKey("3"))
+        #expect(opened == 3)
+        model.keyFocus = .modes
+        #expect(model.handleKey(code: ToolbarKeyCode.space, characters: " ", shift: false, isRepeat: false) == .handled)
+        #expect(opened == 4)
+        // The arrows only change the choice.
+        model.stepMode(by: 1)
+        model.stepMode(by: -1)
+        #expect(model.mode == .area)
+        #expect(opened == 4)
+    }
+
+    @Test func reportsEachModeChangeOnce() {
+        let model = RecorderToolbarModel(defaults: defaults)
+        var changes: [RecordingMode] = []
+        model.onModeChanged = { changes.append(model.mode) }
+        model.choose(.area)
+        model.choose(.area)
+        model.stepMode(by: 1)
+        #expect(model.handleKey("2"))
+        #expect(changes == [.area, .display, .window])
+    }
+
     @Test func arrowKeysStepThroughModesAndWrap() {
         let model = RecorderToolbarModel(defaults: defaults)
         model.stepMode(by: 1)

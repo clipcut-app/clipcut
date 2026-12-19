@@ -13,6 +13,14 @@ extension Color {
     }
 }
 
+extension NSColor {
+    convenience init(_ color: DesignColor, alpha: CGFloat = 1) {
+        self.init(
+            srgbRed: CGFloat(color.red) / 255, green: CGFloat(color.green) / 255, blue: CGFloat(color.blue) / 255,
+            alpha: alpha)
+    }
+}
+
 extension Font {
     /// The design system's face for a style, from the fonts bundled with the app.
     init(_ style: TypeStyle) {

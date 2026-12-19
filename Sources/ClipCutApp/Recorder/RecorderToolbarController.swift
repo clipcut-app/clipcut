@@ -61,18 +61,33 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
     let model: RecorderToolbarModel
     private let positions: ToolbarPositions
     private let panel = RecorderToolbarPanel()
+    private let picker: AreaPickerController
     private var wantsVisible = false
 
     init(model: RecorderToolbarModel, defaults: UserDefaults = .standard) {
         self.model = model
         positions = ToolbarPositions(defaults: defaults)
+        picker = AreaPickerController(defaults: defaults)
         super.init()
+        model.onPickArea = { [weak self] in self?.openPicker() }
+        // Leaving Area mode closes the picker, so Record never confirms an area for another mode.
+        model.onModeChanged = { [weak self] in
+            guard let self, model.mode != .area else { return }
+            picker.cancel()
+        }
+        // The readout and Record follow the area as it is drawn.
+        picker.onAreaChange = { [weak model] area in model?.area = area }
+        picker.onClose = { [weak self] confirmed in self?.pickerClosed(confirmed: confirmed) }
         let view = RecordingToolbarView(
             model: model, onClose: { [weak self] in self?.hide() }, onRecord: { [weak self] in self?.onRecord() },
             onMoved: { [weak self] in self?.saveSpot() })
         panel.contentView = FirstClickHostingView(rootView: view)
         panel.delegate = self
-        panel.onEscape = { [weak self] in self?.hide() }
+        // Esc steps back one: from the picker to the bar, from the bar to hidden.
+        panel.onEscape = { [weak self] in
+            guard let self else { return }
+            if picker.isOpen { picker.cancel() } else { hide() }
+        }
         panel.onKey = { [weak self] event in self?.handleKey(event) ?? false }
         // A click hides the focus box, as on any Mac control.
         panel.onMouseDown = { [weak model] in model?.keyFocus = nil }
@@ -83,6 +98,8 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
     /// Gives the bar keyboard focus where it is, for when it is already showing. Focus
     /// starts on the chosen mode, so Space or Return straight after never hides the bar.
     func focus() {
+        // The picker belongs to the bar's display; bringing the bar back ends it.
+        picker.cancel()
         model.keyFocus = .modes
         panel.makeKeyAndOrderFront(nil)
     }
@@ -101,8 +118,42 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
         return true
     }
 
-    /// Record is wired to the countdown and capture in a later change.
-    private func onRecord() {}
+    /// While the picker is open, Record confirms the area. Starting the countdown and
+    /// capture is wired in a later change.
+    private func onRecord() {
+        if picker.isOpen, model.mode == .area { picker.confirm() }
+    }
+
+    /// Area mode hands the display the bar is on to the picker. The bar stays where it is,
+    /// above the picker and dimmed to 40%, so Record can still confirm.
+    private func openPicker() {
+        guard let screen = panel.screen ?? NSScreen.main else { return }
+        picker.open(on: screen, displayID: Self.identifier(of: screen))
+        panel.level = NSWindow.Level(rawValue: NSWindow.Level.statusBar.rawValue + 1)
+        panel.orderFrontRegardless()
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? 0 : Motion.clamp
+            panel.animator().alphaValue = Self.dimmedAlpha
+        }
+    }
+
+    private func pickerClosed(confirmed: Bool) {
+        panel.level = .floating
+        if wantsVisible { panel.alphaValue = 1 }
+        updateArea()
+    }
+
+    /// Area mode reads the last area confirmed on the bar's display, so Record is ready
+    /// after a relaunch. On a display with no saved area, or one it no longer fits, there is none.
+    private func updateArea() {
+        guard let screen = panel.screen, let id = Self.identifier(of: screen) else {
+            model.area = nil
+            return
+        }
+        model.area = picker.savedArea(on: screen, displayID: id)
+    }
+
+    private static let dimmedAlpha: CGFloat = 0.4
 
     func windowDidResignKey(_ notification: Notification) {
         model.keyFocus = nil
@@ -117,6 +168,7 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
         guard let screen = screens.first(where: { NSMouseInRect(pointer, $0.frame, false) }) ?? NSScreen.main else {
             return
         }
+        picker.cancel()
         wantsVisible = true
         model.displayName = screen.localizedName
         let offset = Self.identifier(of: screen).flatMap(positions.offset(forDisplay:))
@@ -125,6 +177,7 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
         // Fades in and drops 4 pt into place; with Reduce Motion it appears in place.
         let animate = !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         panel.setFrame(animate ? target.offsetBy(dx: 0, dy: 4) : target, display: false)
+        updateArea()
         panel.alphaValue = animate ? 0 : 1
         if takingFocus {
             focus()
@@ -142,6 +195,7 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
     /// Fades the bar out. Nothing is recorded while it is hidden.
     func hide() {
         wantsVisible = false
+        picker.cancel()
         let animate = !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         NSAnimationContext.runAnimationGroup { context in
             context.duration = animate ? Motion.hide : 0
@@ -165,15 +219,17 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
     /// Display mode films the display the bar is on.
     func windowDidChangeScreen(_ notification: Notification) {
         if let screen = panel.screen { model.displayName = screen.localizedName }
+        updateArea()
     }
 
-    /// The display's UUID, which stays the same across restarts and rearrangement.
+    /// The display's UUID, which stays the same across restarts and rearrangement. A display
+    /// without one, such as some virtual displays, is keyed by its display number instead.
     private static func identifier(of screen: NSScreen) -> String? {
         let key = NSDeviceDescriptionKey("NSScreenNumber")
-        guard let number = screen.deviceDescription[key] as? NSNumber,
-            let uuid = CGDisplayCreateUUIDFromDisplayID(number.uint32Value)?.takeRetainedValue(),
+        guard let number = screen.deviceDescription[key] as? NSNumber else { return nil }
+        guard let uuid = CGDisplayCreateUUIDFromDisplayID(number.uint32Value)?.takeRetainedValue(),
             let string = CFUUIDCreateString(nil, uuid)
-        else { return nil }
+        else { return "display-\(number.uint32Value)" }
         return string as String
     }
 

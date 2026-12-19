@@ -357,6 +357,17 @@ struct AreaSelection {
     }
 }
 
+extension AreaSelection {
+    /// A window's frame relative to a display, for snapping. The window list gives bounds
+    /// with the origin at the top left of the main display, y down; AppKit and the picker
+    /// put it at the bottom left, y up.
+    static func localFrame(windowBounds: CGRect, display: CGRect, mainDisplayHeight: CGFloat) -> CGRect {
+        CGRect(
+            x: windowBounds.minX - display.minX, y: mainDisplayHeight - windowBounds.maxY - display.minY,
+            width: windowBounds.width, height: windowBounds.height)
+    }
+}
+
 struct BracketSides: Equatable, Sendable {
     var left, right, bottom, top: Bool
 }

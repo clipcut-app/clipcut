@@ -1,3 +1,4 @@
+import AppKit
 import ClipCutDesign
 import CoreText
 import Foundation
@@ -76,6 +77,22 @@ enum DesignFonts {
         logger.error("Could not load \(face.file, privacy: .public); using the system font")
         let design: Font.Design = style.family == .mono ? .monospaced : .default
         return Font.system(size: style.size, weight: Font.Weight(cssWeight: style.weight), design: design)
+    }
+
+    /// The AppKit font for a style, for text drawn outside SwiftUI. Falls back like
+    /// `makeFont`. Not cached: keep the result rather than asking on every draw.
+    static func appKitFont(for style: TypeStyle) -> NSFont {
+        let face = Self.face(for: style.family)
+        if let directory = bundledDirectory,
+            let font = font(face, in: directory, size: style.size, weight: style.weight)
+        {
+            return font as NSFont
+        }
+        logger.error("Could not load \(face.file, privacy: .public); using the system font")
+        let weight: NSFont.Weight = style.weight >= 600 ? .semibold : style.weight >= 500 ? .medium : .regular
+        return style.family == .mono
+            ? .monospacedSystemFont(ofSize: style.size, weight: weight)
+            : .systemFont(ofSize: style.size, weight: weight)
     }
 
     private static let cache = Mutex<[TypeStyle: Font]>([:])
