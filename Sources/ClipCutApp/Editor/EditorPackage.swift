@@ -33,16 +33,49 @@ final class EditorPackage: Sendable {
         var code: Int32
     }
 
+    /// Which folder on which volume a package is, whatever path reaches it: a link, another
+    /// letter case, or a new name after a rename all give the same identity.
+    struct Identity: Hashable, Sendable {
+        var device: UInt64
+        var node: UInt64
+
+        init?(_ status: Int32, _ info: stat) {
+            guard status == 0 else { return nil }
+            device = UInt64(truncatingIfNeeded: info.st_dev)
+            node = UInt64(truncatingIfNeeded: info.st_ino)
+        }
+
+        /// The identity of whatever is at `url` now, following links.
+        init?(of url: URL) {
+            var info = stat()
+            self.init(stat(url.path, &info), info)
+        }
+    }
+
     /// Where the package was when it was opened.
     let url: URL
+    let identity: Identity
     private let root: Int32
 
-    /// The recording's name, which is the package's name without its extension.
-    var name: String { url.deletingPathExtension().lastPathComponent }
+    /// Where the package is now, which follows a rename made while it is open. Where the
+    /// system cannot say, where it was opened.
+    var currentURL: URL {
+        #if canImport(Darwin)
+            var path = [CChar](repeating: 0, count: Int(MAXPATHLEN))
+            if fcntl(root, F_GETPATH, &path) == 0 {
+                return URL(fileURLWithPath: String(cString: path), isDirectory: true)
+            }
+        #endif
+        return url
+    }
 
-    private init(url: URL, root: Int32) {
+    /// The recording's name, which is the package's name without its extension.
+    var name: String { currentURL.deletingPathExtension().lastPathComponent }
+
+    private init(url: URL, root: Int32, identity: Identity) {
         self.url = url
         self.root = root
+        self.identity = identity
     }
 
     deinit {
@@ -54,7 +87,12 @@ final class EditorPackage: Sendable {
     static func open(_ url: URL) throws(EditorOpenFailure) -> Opened {
         let root = openFolder(url.path)
         guard root >= 0 else { throw .unreadable }
-        let package = EditorPackage(url: url, root: root)
+        var info = stat()
+        guard let identity = Identity(fstat(root, &info), info) else {
+            close(root)
+            throw .unreadable
+        }
+        let package = EditorPackage(url: url, root: root, identity: identity)
         let project: Project
         do {
             project = try ProjectFile.decode(try package.readProject())

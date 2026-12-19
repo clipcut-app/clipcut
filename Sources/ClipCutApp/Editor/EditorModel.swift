@@ -26,14 +26,15 @@ final class EditorModel {
     private(set) var status: EditorStatus?
 
     @ObservationIgnored private let autosave: ProjectAutosave
-    @ObservationIgnored private let folderName: String
+    /// Tests name the folder; otherwise it is where the package is when saving fails.
+    @ObservationIgnored private let folderName: String?
 
     init(_ opened: EditorPackage.Opened, autosave: ProjectAutosave? = nil, folderName: String? = nil) {
         package = opened.package
         project = opened.project
         isMediaMissing = opened.isMediaMissing
         self.autosave = autosave ?? ProjectAutosave(write: { [package = opened.package] in try package.write($0) })
-        self.folderName = folderName ?? EditorPackage.folderName(of: opened.package.url)
+        self.folderName = folderName
         self.autosave.onFailingChange = { [weak self] failing in self?.savingFailed(failing) }
     }
 
@@ -47,10 +48,21 @@ final class EditorModel {
 
     /// `0:42` for an untouched recording, `0:42 → 0:31` once anything is trimmed or cut.
     var lengthReadout: String {
+        let recorded = Self.length(project.timeline.sourceDuration)
+        return isUntouched ? recorded : "\(recorded) → \(Self.length(project.timeline.outputDuration))"
+    }
+
+    /// What VoiceOver reads for the length: "42 seconds", or "42 seconds, 31 seconds after
+    /// edits", since the arrow would be read as "right arrow".
+    var lengthAccessibilityLabel: String {
+        let recorded = Self.spokenLength(project.timeline.sourceDuration)
+        return isUntouched
+            ? recorded : "\(recorded), \(Self.spokenLength(project.timeline.outputDuration)) after edits"
+    }
+
+    private var isUntouched: Bool {
         let timeline = project.timeline
-        let recorded = Self.length(timeline.sourceDuration)
-        let untouched = timeline.cuts.isEmpty && timeline.trim == TimeRange(start: .zero, end: timeline.sourceDuration)
-        return untouched ? recorded : "\(recorded) → \(Self.length(timeline.outputDuration))"
+        return timeline.cuts.isEmpty && timeline.trim == TimeRange(start: .zero, end: timeline.sourceDuration)
     }
 
     /// Applies an edit and saves it shortly after. Throws, changing nothing, if the edit
@@ -78,10 +90,19 @@ final class EditorModel {
 
     private func savingFailed(_ failing: Bool) {
         if failing {
-            status = .editsNotKept(folder: folderName)
+            status = .editsNotKept(folder: folderName ?? EditorPackage.folderName(of: package.currentURL))
         } else if case .editsNotKept = status {
             status = nil
         }
+    }
+
+    /// A length as VoiceOver reads it: "42 seconds", "1 minute 5 seconds", "2 minutes".
+    static func spokenLength(_ time: MediaTime) -> String {
+        let seconds = Int((max(time.seconds, 0)).rounded())
+        let (minutes, rest) = (seconds / 60, seconds % 60)
+        func count(_ n: Int, _ unit: String) -> String { "\(n) \(unit)\(n == 1 ? "" : "s")" }
+        if minutes == 0 { return count(rest, "second") }
+        return rest == 0 ? count(minutes, "minute") : "\(count(minutes, "minute")) \(count(rest, "second"))"
     }
 
     /// A length as the header shows it: `0:42`, `12:05`. Rounded to the nearest second.

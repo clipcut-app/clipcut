@@ -82,6 +82,22 @@ import Testing
         #expect(throws: EditorOpenFailure.unreadable) { try EditorPackage.open(url) }
     }
 
+    @Test func aPackageIsTheSameWhicheverPathReachesIt() throws {
+        let (url, _) = try makePackage()
+        let package = try EditorPackage.open(url).package
+        let link = folder.appendingPathComponent("link.clipcut")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: url)
+        #expect(EditorPackage.Identity(of: link) == package.identity)
+
+        let renamed = folder.appendingPathComponent("Renamed.clipcut")
+        try FileManager.default.moveItem(at: url, to: renamed)
+        #expect(EditorPackage.Identity(of: renamed) == package.identity)
+        #expect(EditorPackage.Identity(of: url) == nil)
+
+        let (other, _) = try makePackage(named: "other")
+        #expect(EditorPackage.Identity(of: other) != package.identity)
+    }
+
     @Test func writesTheProjectBackWithNothingLeftOver() throws {
         let (url, project) = try makePackage()
         let opened = try EditorPackage.open(url)
@@ -147,6 +163,17 @@ import Testing
         #expect(try ProjectFile.load(package: renamed) == edited)
         #expect(try ProjectFile.load(package: impostor) == original)
     }
+
+    #if canImport(Darwin)
+        @Test func knowsWhereThePackageIsAfterARename() throws {
+            let (url, _) = try makePackage()
+            let package = try EditorPackage.open(url).package
+            let renamed = folder.appendingPathComponent("Renamed.clipcut")
+            try FileManager.default.moveItem(at: url, to: renamed)
+            #expect(package.currentURL.resolvingSymlinksInPath().path == renamed.resolvingSymlinksInPath().path)
+            #expect(package.name == "Renamed")
+        }
+    #endif
 
     @Test(.enabled(if: geteuid() != 0, "root can write to a read-only folder"))
     func reportsAWriteThatFails() throws {

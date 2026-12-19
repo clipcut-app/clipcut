@@ -19,6 +19,9 @@ final class ProjectAutosave {
 
     private let write: @Sendable (Project) throws -> Void
     private let wait: @Sendable () async -> Void
+    /// Writes block while the file is flushed to the drive, which can take seconds on a slow
+    /// volume, so they run here rather than on a thread Swift's tasks share.
+    private let queue = DispatchQueue(label: "ProjectAutosave", qos: .utility)
     private var latest: Project?
     /// The newest project has not been written, or its write failed.
     private var isDirty = false
@@ -77,13 +80,10 @@ final class ProjectAutosave {
         guard isDirty, let project = latest else { return }
         isDirty = false
         let previous = lastWrite
-        let task = Task.detached { [write] in
+        let task = Task { [write, queue] in
             _ = await previous?.value
-            do {
-                try write(project)
-                return true
-            } catch {
-                return false
+            return await withCheckedContinuation { done in
+                queue.async { done.resume(returning: (try? write(project)) != nil) }
             }
         }
         lastWrite = task

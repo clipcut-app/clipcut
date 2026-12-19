@@ -46,6 +46,16 @@ import Testing
         #expect(model.lengthReadout == "0:42 → 0:30")
     }
 
+    @Test func voiceOverReadsTheLengthsInWords() throws {
+        let model = makeModel()
+        #expect(model.lengthAccessibilityLabel == "42 seconds")
+        try model.apply(.cut(range(10_000, 21_000)))
+        #expect(model.lengthAccessibilityLabel == "42 seconds, 31 seconds after edits")
+        #expect(EditorModel.spokenLength(.milliseconds(1_000)) == "1 second")
+        #expect(EditorModel.spokenLength(.milliseconds(65_000)) == "1 minute 5 seconds")
+        #expect(EditorModel.spokenLength(.milliseconds(120_000)) == "2 minutes")
+    }
+
     @Test func lengthsRoundToTheNearestSecond() {
         #expect(EditorModel.length(.zero) == "0:00")
         #expect(EditorModel.length(.milliseconds(9_499)) == "0:09")
