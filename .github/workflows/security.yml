@@ -59,11 +59,14 @@ jobs:
   changes:
     name: Code changed
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 8
     permissions:
+      actions: read
       contents: read
+      pull-requests: read
     outputs:
       code: ${{ steps.diff.outputs.code }}
+      security: ${{ steps.review.outputs.security }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -97,21 +100,62 @@ jobs:
             echo "Only docs and tests changed, so CodeQL is skipped."
             echo "code=false" >> "$GITHUB_OUTPUT"
           fi
+      - name: The pull request needs a security review
+        id: review
+        # A draft skips CodeQL anyway, so there is nothing to wait for.
+        if: github.event_name == 'pull_request' && !github.event.pull_request.draft
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          NUMBER: ${{ github.event.pull_request.number }}
+          SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          # The labeler adds requires:security in a Review gates run for the same event, so the
+          # labels in this event can be out of date. Wait for that run's label job, then read the
+          # labels. Fails closed: if the label job doesn't finish in time or a lookup fails, scan.
+          label_job_done() {
+            local runs run result
+            runs=$(gh api "repos/$REPO/actions/workflows/review-gates.yml/runs?event=pull_request_target&head_sha=$SHA&per_page=100" \
+              --jq '.workflow_runs[].id') || return 1
+            for run in $runs; do
+              result=$(gh api "repos/$REPO/actions/runs/$run/jobs?per_page=100" \
+                --jq '.jobs[] | select(.name == "Label by path" and .status == "completed") | .conclusion') || return 1
+              if grep -qx success <<< "$result"; then return 0; fi
+            done
+            return 1
+          }
+          for _ in $(seq 1 36); do
+            if label_job_done; then
+              if labels=$(gh api "repos/$REPO/issues/$NUMBER/labels?per_page=100" --jq '.[].name'); then
+                if grep -qxF "requires:security" <<< "$labels"; then
+                  echo "security=true" >> "$GITHUB_OUTPUT"
+                else
+                  echo "No requires:security label, so CodeQL is skipped on this pull request."
+                  echo "security=false" >> "$GITHUB_OUTPUT"
+                fi
+                exit 0
+              fi
+              break
+            fi
+            sleep 5
+          done
+          echo "::warning::Could not read this commit's labels, so CodeQL runs."
+          echo "security=true" >> "$GITHUB_OUTPUT"
 
   codeql:
     name: CodeQL (Swift)
     # A skipped job counts as passing for a required check, so docs and test changes are not blocked.
     needs: changes
     # A full traced build takes about ten minutes of a macOS runner, so on a pull request it runs
-    # only once the pull request is out of draft and carries requires:security, which the labeler
-    # adds when it opens. The merge queue entry (the exact commit that lands), main and the weekly
-    # run always scan. It runs unless the filter succeeded and found only docs and tests, so a
-    # failed filter job cannot skip it.
+    # only once the pull request is out of draft and needs a security review (requires:security,
+    # read after this commit's label job). The merge queue entry (the exact commit that lands),
+    # main and the weekly run always scan. It runs unless the filter succeeded and found only docs
+    # and tests, so a failed filter job cannot skip it.
     if: >-
       ${{ !cancelled() && needs.changes.outputs.code != 'false' &&
           (github.event_name != 'pull_request' ||
-           (!github.event.pull_request.draft &&
-            contains(github.event.pull_request.labels.*.name, 'requires:security'))) }}
+           (!github.event.pull_request.draft && needs.changes.outputs.security != 'false')) }}
     runs-on: macos-26
     timeout-minutes: 45
     permissions:
