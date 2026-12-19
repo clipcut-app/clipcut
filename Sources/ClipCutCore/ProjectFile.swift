@@ -92,13 +92,22 @@ public enum ProjectFile {
         return project
     }
 
-    /// Stable output: sorted keys and indentation, so diffs of a project stay readable.
+    /// Compact JSON with sorted keys, so the same project always gives the same bytes.
+    /// The largest valid project fits within `maxSize` this way; indented, it would not.
+    ///
+    /// Throws `ProjectFileError.tooLarge` rather than return more than `maxSize` bytes,
+    /// so nothing ClipCut writes is refused when read back.
     public static func encode(_ project: Project) throws -> Data {
+        try encode(project, maxSize: maxSize)
+    }
+
+    static func encode(_ project: Project, maxSize: Int) throws -> Data {
         let encoder = JSONEncoder()
-        encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
+        encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
         encoder.dateEncodingStrategy = .iso8601
         var data = try encoder.encode(project)
         data.append(0x0A)
+        guard data.count <= maxSize else { throw ProjectFileError.tooLarge(bytes: data.count) }
         return data
     }
 
@@ -114,11 +123,17 @@ public enum ProjectFile {
         return try decode(data)
     }
 
+    /// Writes nothing if the project is invalid or too large.
     public static func save(_ project: Project, package: URL) throws {
+        try save(project, package: package, maxSize: maxSize)
+    }
+
+    static func save(_ project: Project, package: URL, maxSize: Int) throws {
         let issues = project.validate()
         guard issues.isEmpty else { throw ProjectFileError.invalid(issues) }
+        let data = try encode(project, maxSize: maxSize)
         try FileManager.default.createDirectory(at: package, withIntermediateDirectories: true)
-        try encode(project).write(to: package.appendingPathComponent(fileName), options: .atomic)
+        try data.write(to: package.appendingPathComponent(fileName), options: .atomic)
     }
 
     /// Turns a path from the project into a file URL, refusing any path that leaves the package,

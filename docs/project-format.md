@@ -34,8 +34,9 @@ resolves outside the package, including through a symbolic link, is refused.
   at any export resolution. Where ClipCut shows a size in pixels, it means
   pixels on a frame whose shorter side is 450 px, the size the editor's design is
   drawn at.
-- ClipCut writes keys sorted and indented so that projects diff cleanly. Readers
-  must not depend on key order.
+- ClipCut writes compact JSON with keys sorted, so the same project always gives
+  the same bytes and the largest valid project fits in 4 MiB. Readers must accept
+  any whitespace and must not depend on key order.
 - Unknown keys are ignored when reading and dropped when ClipCut saves.
 
 ## `project.json`
