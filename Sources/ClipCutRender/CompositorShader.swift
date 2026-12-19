@@ -28,6 +28,9 @@ extension Compositor {
             return out;
         }
 
+        // The shadow is a slightly olive black, sRGB (10, 12, 4), stored linear.
+        constant float3 shadow_tint = float3(0.0030353, 0.0036765, 0.0012141);
+
         static float3 oklab_to_linear_srgb(float3 lab) {
             float l = lab.x + 0.3963377774 * lab.y + 0.2158037573 * lab.z;
             float m = lab.x - 0.1055613458 * lab.y - 0.0638541728 * lab.z;
@@ -124,8 +127,7 @@ extension Compositor {
             if (opacity > 0.0 && sigma > 0.0 && coverage < 1.0) {
                 float2 below = centered - float2(0.0, u.shape.w);
                 float shadow = opacity * saturate(rounded_rect_shadow(below, half_size, radius, sigma));
-                color *= 1.0 - shadow;
-                color.a += shadow;
+                color = color * (1.0 - shadow) + float4(shadow_tint * shadow, shadow);
             }
 
             if (coverage > 0.0) {

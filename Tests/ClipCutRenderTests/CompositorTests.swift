@@ -147,6 +147,25 @@ extension GPUTests {
             #expect(brightness(full) < brightness(none) - 20, "\(full) should be darker than \(none)")
         }
 
+        @Test func defaultShadowMatchesTheDesign() throws {
+            // Over white, how much darker the frame gets below the middle of the recording's
+            // bottom edge, at 0, 10, 20 and 30 px, for the default style in an 800 x 450 frame.
+            let expected = [0.38, 0.32, 0.25, 0.18]
+            let white = RGBAColor(red: 255, green: 255, blue: 255)
+            let project = makeProject(style: Style(background: .solid(white)))
+            let plan = CompositionPlan(project: project)
+            let rect = plan.layout(width: 800, height: 450).recordingRect
+            let linear = try Compositor(device: renderDevice, pixelFormat: .rgba8Unorm_srgb)
+            let image = try render(
+                plan, frame: makeFrame(filledWith: amber), into: linear.makeTarget(width: 800, height: 450),
+                with: linear)
+            for (index, distance) in [0, 10, 20, 30].enumerated() {
+                let pixel = image[rect.x + rect.width / 2, rect.y + rect.height + distance]
+                let darkness = 1 - Oklab.linear(UInt8(pixel[1]))
+                #expect(abs(darkness - expected[index]) < 0.02, "\(distance) px below: \(darkness)")
+            }
+        }
+
         @Test(arguments: [0.0, 90.0])
         func gradientRunsFromStartToEnd(angle: Double) throws {
             let style = Style(

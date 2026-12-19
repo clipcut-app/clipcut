@@ -36,6 +36,20 @@ func makeProject(
         #expect(large.shadowOpacity == small.shadowOpacity)
     }
 
+    @Test func shadowStrengthGrowsEvenlyFromNone() {
+        func layout(_ shadow: Double) -> CompositionLayout {
+            CompositionPlan(project: makeProject(style: Style(shadow: shadow))).layout(width: 800, height: 450)
+        }
+        let none = layout(0)
+        #expect(none.shadowOpacity == 0 && none.shadowBlur == 0 && none.shadowOffset == 0)
+        let standard = layout(0.5)
+        #expect(abs(standard.shadowBlur - 24) < 1e-9)
+        #expect(abs(standard.shadowOffset - 24) < 1e-9)
+        #expect(abs(standard.shadowOpacity - 0.45) < 1e-9)
+        let full = layout(1)
+        #expect(abs(full.shadowBlur - 48) < 1e-9 && abs(full.shadowOpacity - 0.9) < 1e-9)
+    }
+
     @Test func tallRecordingIsCentredInAWideFrame() {
         let plan = CompositionPlan(
             project: makeProject(recordingWidth: 1000, recordingHeight: 2000, style: Style(padding: 0)))

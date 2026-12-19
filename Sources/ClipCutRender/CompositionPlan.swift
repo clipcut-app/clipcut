@@ -56,14 +56,16 @@ public struct CompositionPlan: Sendable {
             y: Int(((frameHeight - rectHeight) / 2).rounded()),
             width: Int(rectWidth),
             height: Int(rectHeight))
+        // Grows evenly from none at 0. The default, 0.5, is a 24 px blur dropped 24 px
+        // at 45% opacity in a frame 450 px high, the shadow the app's designs show.
         let strength = style.shadow
-        let blur = shorterSide * (0.012 + 0.024 * strength)
+        let blur = shorterSide * strength * 48 / 450
         return CompositionLayout(
             recordingRect: rect,
             cornerRadius: style.cornerRadius * Double(min(rect.width, rect.height)),
             shadowBlur: blur,
-            shadowOpacity: 0.6 * strength,
-            shadowOffset: 0.5 * blur)
+            shadowOpacity: 0.9 * strength,
+            shadowOffset: blur)
     }
 
     func uniforms(
