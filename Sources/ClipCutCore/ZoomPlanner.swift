@@ -8,14 +8,20 @@ public enum ZoomPlanner {
     public static let joinGap = MediaTime.milliseconds(2_000)
     public static let hold = MediaTime.milliseconds(1_500)
 
-    /// Zoom regions for a recording of length `duration`, in time order, with IDs
-    /// `zoom-1`, `zoom-2`, and so on. Events that fail `InputEvent.isValid` or start
-    /// at or after `duration` are left out, and planning stops at
-    /// `ProjectLimits.maxZoomRegions`.
-    public static func regions(for events: [InputEvent], duration: MediaTime) -> [ZoomRegion] {
+    /// Zoom regions for `project`'s recording, in time order, with IDs `zoom-1`,
+    /// `zoom-2`, and so on. Only presses inside the recorded picture count: events
+    /// that fail `InputEvent.isValid`, fall outside the recording's pixels, or come at
+    /// or after the recording's end are left out. Planning stops at
+    /// `ProjectLimits.maxZoomRegions`. The project itself is not changed.
+    public static func regions(for events: [InputEvent], in project: Project) -> [ZoomRegion] {
+        let duration = project.timeline.sourceDuration
+        let width = Double(project.recording.pixelWidth)
+        let height = Double(project.recording.pixelHeight)
         var presses: [MediaTime] = []
         for event in events where event.isValid && event.time < duration {
-            if case .press = event.kind { presses.append(event.time) }
+            if case .press(_, let x, let y) = event.kind, x >= 0, x < width, y >= 0, y < height {
+                presses.append(event.time)
+            }
         }
         if !presses.isSorted() { presses.sort() }
 
