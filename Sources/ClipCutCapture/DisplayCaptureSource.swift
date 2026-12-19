@@ -56,13 +56,15 @@ public final class DisplayCaptureSource: CaptureSource {
     private struct State {
         var recording = 0
         var isStarting = false
-        /// `stop()` was called while the recording was starting and had no stream yet.
+        /// `stop()` was called, or the samples ended, while the recording was starting and
+        /// had no stream yet.
         var stopWasAsked = false
         var session: Session?
     }
 
-    /// One running recording. A stream is not Sendable; it is started once and stopped
-    /// after that, never from two places at a time.
+    /// One running recording. A stream is not Sendable. It is started once. A stop while it
+    /// is starting can ask it to stop from another task during the start; `start()` then
+    /// asks again once the start is over, so a stream is never left running.
     private struct Session: @unchecked Sendable {
         let recording: Int
         let stream: any CaptureStream
@@ -150,7 +152,11 @@ public final class DisplayCaptureSource: CaptureSource {
     /// Called once by a recording's channel when its samples end, for any reason.
     private func end(_ recording: Int) {
         let session = state.withLock { state -> Session? in
-            guard let session = state.session, session.recording == recording else { return nil }
+            guard let session = state.session, session.recording == recording else {
+                // Ended before `start()` stored its stream: the stream must not be started.
+                if state.isStarting, state.recording == recording { state.stopWasAsked = true }
+                return nil
+            }
             state.session = nil
             return session
         }
@@ -174,9 +180,8 @@ public final class DisplayCaptureSource: CaptureSource {
         guard let display = content.displays.first(where: { $0.displayID == wanted }) else {
             throw .sourceUnavailable("the display is not connected")
         }
-        let ownProcess = ProcessInfo.processInfo.processIdentifier
         let filter = SCContentFilter(
-            display: display, excludingApplications: content.applications.filter { $0.processID == ownProcess },
+            display: display, excludingApplications: try ownApplications(among: content.applications),
             exceptingWindows: [])
         let scale = Double(filter.pointPixelScale)
         let width = evenPixels(Double(filter.contentRect.width) * scale)
@@ -208,6 +213,20 @@ public final class DisplayCaptureSource: CaptureSource {
             display: display.displayID,
             interval: MediaTime(nanoseconds: 1_000_000_000 / Int64(configuration.framesPerSecond)))
         return stream
+    }
+
+    /// This process, as the application the filter leaves out, so its windows are never
+    /// recorded, including ones it opens after the start. The system lists a process only
+    /// while it has a window, and nothing else names it: asking for this process's own
+    /// content returns other apps. So a process with no window cannot be left out, and
+    /// the recording does not start. ClipCut records from its toolbar, which is a window.
+    static func ownApplications(
+        among apps: [SCRunningApplication], process own: pid_t = ProcessInfo.processInfo.processIdentifier
+    ) throws(CaptureError) -> [SCRunningApplication] {
+        guard let app = apps.first(where: { $0.processID == own }) else {
+            throw .ownWindowsNotHidden
+        }
+        return [app]
     }
 
     /// Video with halved colour resolution needs an even number of pixels each way.

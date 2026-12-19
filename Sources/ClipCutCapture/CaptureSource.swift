@@ -86,6 +86,10 @@ public enum CaptureError: Error, Equatable, Sendable, CustomStringConvertible {
     case interrupted(String)
     /// The consumer stopped reading for so long that pointer events could no longer be kept.
     case fellBehind
+    /// ClipCut's own windows could not be left out, so a recording could show them.
+    /// The system names a process for that only while it has a window open. Nothing was
+    /// recorded.
+    case ownWindowsNotHidden
 
     public var description: String {
         switch self {
@@ -96,6 +100,7 @@ public enum CaptureError: Error, Equatable, Sendable, CustomStringConvertible {
         case .resourceAllocation(let what): "could not allocate \(what)"
         case .interrupted(let detail): "capture stopped: \(detail)"
         case .fellBehind: "capture stopped: the recording fell too far behind to keep every pointer event"
+        case .ownWindowsNotHidden: "could not leave ClipCut's own windows out of the recording"
         }
     }
 }
