@@ -160,8 +160,8 @@ import Testing
                 return "ok"
             } catch { return "\(error)" }
         }
-        let forbid = [AVURLAssetReferenceRestrictionsKey: AVAssetReferenceRestrictions.forbidAll.rawValue]
-        let cross = [AVURLAssetReferenceRestrictionsKey: AVAssetReferenceRestrictions.forbidCrossSiteReference.rawValue]
+        let forbid: [String: Any] = [AVURLAssetReferenceRestrictionsKey: AVAssetReferenceRestrictions.forbidAll.rawValue]
+        let cross: [String: Any] = [AVURLAssetReferenceRestrictionsKey: AVAssetReferenceRestrictions.forbidCrossSiteReference.rawValue]
         Issue.record("plain 1e9: \(await attempt([:], 1_000_000_000))")
         Issue.record("plain 600: \(await attempt([:], 600))")
         Issue.record("forbidAll 1e9: \(await attempt(forbid, 1_000_000_000))")
