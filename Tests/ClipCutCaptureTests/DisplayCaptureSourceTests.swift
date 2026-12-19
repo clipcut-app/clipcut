@@ -383,7 +383,7 @@ struct RealDisplayCaptureTests {
 
         #expect(take.outcome.writtenFrames >= 2)
         // Every pointer event can be stored, in time order.
-        #expect(take.events.allSatisfy(\.isValid))
+        #expect(take.events.allSatisfy { $0.isValid })
         #expect(zip(take.events, take.events.dropFirst()).allSatisfy { $0.time <= $1.time })
         let size = try #require(Self.pixelSize(of: display))
         #expect(take.outcome.project.recording.pixelWidth == size.width)

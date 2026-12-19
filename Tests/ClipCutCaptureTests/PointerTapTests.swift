@@ -41,7 +41,8 @@ import Testing
             asked.store(true, ordering: .relaxed)
             return nil
         }
-        #expect(!asked.load(ordering: .relaxed))
+        let wasAsked = asked.load(ordering: .relaxed)
+        #expect(!wasAsked)
         #expect(!slot.isListening)
     }
 
