@@ -147,7 +147,7 @@ import Testing
         var style = try #require(object["style"] as? [String: Any])
         style["padding"] = 2
         object["style"] = style
-        let message = "must be between 0.0 and \(Style.paddingRange.upperBound)"
+        let message = "must be between 0 and 0.284 (0 to 128 px)"
         #expect(throws: ProjectFileError.invalid([ProjectIssue("style.padding", message)])) {
             try ProjectFile.decode(json(object))
         }
