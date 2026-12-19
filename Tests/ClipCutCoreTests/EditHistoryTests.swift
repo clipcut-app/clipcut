@@ -114,6 +114,20 @@ import Testing
         #expect(!history.canUndo)
     }
 
+    /// Only the redo half can be seen: `undo()` returns nil only when there are no
+    /// steps, and then an open gesture has no step and starts from the current project,
+    /// so merging into it and starting a new step give the same history.
+    @Test func aRedoWithNothingToDoLeavesTheGestureOpen() throws {
+        var history = EditHistory(project: project)
+        try history.apply(.setPadding(0.1))
+        #expect(history.redo() == nil)
+        try history.apply(.setPadding(0.2), mergingWithLast: true)
+
+        #expect(history.undo() == .setPadding(0.2))
+        #expect(history.project == project)
+        #expect(!history.canUndo)
+    }
+
     @Test func historyKeepsOnlyTheLatestSteps() throws {
         var history = EditHistory(project: project, limit: 3)
         for index in 1...5 {

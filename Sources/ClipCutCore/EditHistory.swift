@@ -52,8 +52,10 @@ public struct EditHistory: Sendable {
     /// Pass `mergingWithLast: true` for each change after the first in one
     /// gesture, such as a slider drag, so the whole gesture is one step. That
     /// step undoes to the project from before the gesture, and there is no step
-    /// if the gesture ends where it started. After an undo or redo there is no
-    /// gesture to merge into, so the next edit is a new step either way.
+    /// if the gesture ends where it started. After an undo or redo that changes
+    /// the project there is no gesture to merge into, so the next edit is a new
+    /// step either way. An `undo()` or `redo()` with nothing to do returns nil and
+    /// leaves the gesture open.
     public mutating func apply(_ command: EditCommand, mergingWithLast: Bool = false) throws(EditError) {
         let edited: Project
         do {

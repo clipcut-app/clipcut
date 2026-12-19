@@ -218,7 +218,7 @@ import Testing
         #expect(try ProjectFile.load(package: package) == project)
     }
 
-    /// Every ID and path at its longest, times with the most digits and numbers that
+    /// Every ID at its longest, paths of characters JSON escapes, times with the most digits and numbers that
     /// print as long as they can. Each cut and zoom region then takes the same number
     /// of bytes, so two small projects give the size with every list at its limit,
     /// without building it.
@@ -236,7 +236,8 @@ import Testing
                     start: MediaTime(nanoseconds: start), end: MediaTime(nanoseconds: start + 1_000_000_000))
             }
             let long = 1.2345678901234567e-05
-            let path = "media/" + String(repeating: "m", count: ProjectLimits.maxPathLength - 6)
+            // JSON writes each `"` as two bytes.
+            let path = "media/" + String(repeating: "\"", count: ProjectLimits.maxPathLength - 6)
             var project = Project(
                 recording: Recording(video: path, events: path, pixelWidth: 16_384, pixelHeight: 16_384),
                 duration: ProjectLimits.maxDuration,
