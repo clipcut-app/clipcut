@@ -70,6 +70,9 @@ protocol RecordingEngine: AnyObject, Sendable {
     func stop() async -> Bool
     /// Stops and removes the recording.
     func discard() async
+    /// Called when a recording that started ends without a stop or discard: its source
+    /// failed or it reached the longest a project allows. True when what was filmed was saved.
+    var onEnded: (@MainActor (_ saved: Bool) -> Void)? { get set }
 }
 
 /// Shows, hides and places the recording toolbar, and keeps its spot on each display.
@@ -77,7 +80,15 @@ protocol RecordingEngine: AnyObject, Sendable {
 final class RecorderToolbarController: NSObject, NSWindowDelegate {
     let model: RecorderToolbarModel
     /// Nil until capture is wired in; Record does nothing without one.
-    var engine: RecordingEngine?
+    var engine: RecordingEngine? {
+        didSet {
+            // A capture that ends by itself ends the recording as a stop would.
+            engine?.onEnded = { [weak self] saved in
+                guard let self, let id = self.flow.capture else { return }
+                self.apply { $0.captureEnded(id, saved: saved) }
+            }
+        }
+    }
     /// Opens the editor on the recording just saved.
     var onOpenEditor: () -> Void = {}
     /// Called as the countdown starts and ends, to hold Esc as a hot key while it runs.
@@ -464,6 +475,9 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
         }
         picker.cancel()
         wantsVisible = true
+        // Shown again during the fade after a save: it comes back as the toolbar.
+        model.showsStrip = false
+        model.lampLit = false
         model.displayName = screen.localizedName
         let offset = screen.displayIdentifier.flatMap(positions.offset(forDisplay:))
         let target = ToolbarPlacement.frame(display: screen.frame, visible: screen.visibleFrame, savedOffset: offset)

@@ -66,6 +66,67 @@ import Testing
         #expect(!engine.isRecording)
     }
 
+    @Test func aSourceThatFailsWhenRecordingStartsReportsFalseAndLeavesNothing() async throws {
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let engine = CaptureEngine(folder: folder) { _ in FailingStart() }
+        #expect(await engine.start(mode: .display, display: 1, area: nil) == false)
+        #expect(engine.lastError == .capture(.permissionDenied))
+        #expect(!engine.isRecording)
+        let left = (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
+        #expect(left.isEmpty)
+    }
+
+    @Test(arguments: [nil, CaptureError.sourceUnavailable("unplugged")])
+    func aTakeThatEndsByItselfIsReportedAndSaved(failure: CaptureError?) async throws {
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let engine = engine(
+            .init(
+                width: 320, height: 200, framesPerSecond: 30, frameCount: failure == nil ? 10 : nil, pacing: .realTime,
+                failure: failure.map { .init(afterFrames: 10, error: $0) }))
+        let (ends, report) = AsyncStream.makeStream(of: Bool.self)
+        engine.onEnded = { report.yield($0) }
+        #expect(await engine.start(mode: .display, display: 1, area: nil))
+        var saved: Bool?
+        for await value in ends {
+            saved = value
+            break
+        }
+        #expect(saved == true)
+        #expect(!engine.isRecording)
+        let package = try #require(engine.package)
+        #expect(FileManager.default.fileExists(atPath: package.appending(path: "project.json").path))
+        // Already ended: a later stop has nothing to stop.
+        #expect(await engine.stop() == false)
+    }
+
+    @Test func aStopIsNotReportedAsEndingByItself() async throws {
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let engine = engine()
+        let reported = Flag()
+        engine.onEnded = { _ in reported.raised = true }
+        #expect(await engine.start(mode: .display, display: 1, area: nil))
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(await engine.stop())
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(!reported.raised)
+    }
+
+    @Test func numbersARecordingStartedInTheSameSecond() throws {
+        defer { try? FileManager.default.removeItem(at: folder) }
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "UTC")!
+        let date = Date(timeIntervalSince1970: 1_797_700_864)
+        let first = CaptureEngine.unusedPackage(in: folder, at: date, calendar: calendar)
+        #expect(first.lastPathComponent == "ClipCut 2026-12-19 at 17.21.04.clipcut")
+        try FileManager.default.createDirectory(at: first, withIntermediateDirectories: true)
+        let second = CaptureEngine.unusedPackage(in: folder, at: date, calendar: calendar)
+        #expect(second.lastPathComponent == "ClipCut 2026-12-19 at 17.21.04 2.clipcut")
+        try FileManager.default.createDirectory(at: second, withIntermediateDirectories: true)
+        #expect(
+            CaptureEngine.unusedPackage(in: folder, at: date, calendar: calendar).lastPathComponent
+                == "ClipCut 2026-12-19 at 17.21.04 3.clipcut")
+    }
+
     @Test func windowAndAreaWaitForTheirSources() async {
         let engine = engine()
         #expect(await engine.start(mode: .window, display: 1, area: nil) == false)
@@ -83,4 +144,17 @@ private struct SlowStart: CaptureSource {
     }
 
     func stop() async { await inner.stop() }
+}
+
+/// A source that cannot start once the recording has created its package.
+private struct FailingStart: CaptureSource {
+    func start() async throws(CaptureError) -> SyntheticCaptureSource.Samples {
+        throw .permissionDenied
+    }
+
+    func stop() async {}
+}
+
+@MainActor private final class Flag {
+    var raised = false
 }

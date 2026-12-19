@@ -16,6 +16,11 @@ final class CaptureEngine: RecordingEngine {
     /// Set from the moment a stop or discard begins until the take has ended, so a start
     /// that reports after it does not count as a recording.
     private var ending = false
+    /// The take has started and `start` has said so.
+    private var started = false
+    /// The take ended by itself before `start` had said it started.
+    private var endedBeforeStartReturned = false
+    var onEnded: (@MainActor (_ saved: Bool) -> Void)?
     /// The package being recorded, then the last one saved.
     private(set) var package: URL?
     /// Why the last recording failed, if it did.
@@ -63,7 +68,7 @@ final class CaptureEngine: RecordingEngine {
         } catch {
             return false
         }
-        let package = folder.appending(path: Self.packageName(at: .now), directoryHint: .isDirectory)
+        let package = Self.unusedPackage(in: folder, at: .now)
         let (started, report) = AsyncStream.makeStream(of: Bool.self)
         self.source = source
         self.package = package
@@ -74,7 +79,13 @@ final class CaptureEngine: RecordingEngine {
             report.finish()
             return result
         }
+        // Set before the first suspension, so a discard queued after this start always finds
+        // the take. Keep any `await` below this line.
         self.take = take
+        Task { [weak self] in
+            let result = await take.value
+            self?.takeEnded(take, result)
+        }
         var didStart = false
         for await value in started {
             didStart = value
@@ -82,11 +93,50 @@ final class CaptureEngine: RecordingEngine {
         }
         // A discard or stop while starting is ending this take, or has ended it.
         guard self.take == take, !ending else { return false }
-        if !didStart {
+        if !didStart || endedBeforeStartReturned {
+            // Ended in the moment between starting and saying so: counted as a failed start.
             if case .failure(let error) = await take.value { lastError = error }
             end(take)
+            return false
         }
-        return didStart
+        self.started = true
+        return true
+    }
+
+    /// A take that ended without a stop or discard: its source failed, or it reached the
+    /// longest a project allows. What was filmed is saved.
+    private func takeEnded(
+        _ ended: Task<Result<Recorder.Outcome, RecordingError>, Never>,
+        _ result: Result<Recorder.Outcome, RecordingError>
+    ) {
+        guard take == ended, !ending else { return }
+        guard started else {
+            endedBeforeStartReturned = true
+            return
+        }
+        end(ended)
+        switch result {
+        case .success:
+            onEnded?(true)
+        case .failure(let error):
+            lastError = error
+            onEnded?(false)
+        }
+    }
+
+    /// The package for a recording started at `date`, numbered " 2", " 3" and on, as Finder
+    /// does, when one started in the same second is already there.
+    static func unusedPackage(in folder: URL, at date: Date, calendar: Calendar = .current) -> URL {
+        let name = packageName(at: date, calendar: calendar)
+        let stem = String(name.dropLast(ProjectFile.packageExtension.count + 1))
+        var url = folder.appending(path: name, directoryHint: .isDirectory)
+        var number = 2
+        while FileManager.default.fileExists(atPath: url.path), number < 100 {
+            url = folder.appending(
+                path: "\(stem) \(number).\(ProjectFile.packageExtension)", directoryHint: .isDirectory)
+            number += 1
+        }
+        return url
     }
 
     func stop() async -> Bool {
@@ -123,6 +173,8 @@ final class CaptureEngine: RecordingEngine {
         take = nil
         source = nil
         ending = false
+        started = false
+        endedBeforeStartReturned = false
     }
 
     /// Records `source`, reporting once whether it started.
