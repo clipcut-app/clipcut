@@ -103,6 +103,9 @@ private struct EditorHeader: View {
 private struct PreviewStage: View {
     let model: EditorModel
     let onShowInFinder: () -> Void
+    /// The row under the frame, as tall as it is drawn: a wrapped status line grows it,
+    /// and the frame moves up to stay clear of it.
+    @State private var rowHeight = 30.0
 
     var body: some View {
         ZStack {
@@ -118,7 +121,8 @@ private struct PreviewStage: View {
                     .buttonStyle(EditorButtonStyle(kind: .quiet))
                 }
             } else if let playback = model.playback {
-                PreviewFrame(playback: playback)
+                PreviewFrame(
+                    playback: playback, bottomMargin: rowHeight + Spacing.s4 + Spacing.s2)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -135,6 +139,12 @@ private struct PreviewStage: View {
                 if let status = model.status {
                     StatusLine(status: status, retry: { Task { await model.retrySaving() } })
                 }
+            }
+            .frame(minHeight: 30)
+            .onGeometryChange(for: Double.self) {
+                $0.size.height
+            } action: {
+                rowHeight = $0
             }
             .padding(.horizontal, Spacing.s6)
             .padding(.bottom, Spacing.s4)
@@ -173,16 +183,23 @@ private struct StatusLine: View {
 /// the renderer.
 private struct PreviewFrame: View {
     let playback: PreviewPlayback
+    let bottomMargin: Double
     @Environment(\.displayScale) private var displayScale
 
     var body: some View {
         GeometryReader { stage in
             let frame = PreviewFit.frame(
                 stage: stage.size, savedWidth: playback.plan.width, savedHeight: playback.plan.height,
-                scale: displayScale)
-            Rectangle()
-                .strokeBorder(Color(Palette.bench500), lineWidth: 1)
+                scale: displayScale, bottomMargin: bottomMargin)
+            Color.clear
                 .frame(width: frame.width, height: frame.height)
+                // A hair of bench-500 just outside the picture, as wide as the editor's other
+                // rules, so a background close to the stage colour still has an edge. The
+                // frame sits on whole pixels and the hair is whole points, so it stays sharp.
+                .overlay {
+                    Rectangle().strokeBorder(Color(Palette.bench500), lineWidth: Strokes.hair)
+                        .padding(-Strokes.hair)
+                }
                 .position(x: frame.midX, y: frame.midY)
                 .accessibilityElement()
                 .accessibilityLabel("Preview")
