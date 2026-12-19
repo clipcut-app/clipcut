@@ -137,12 +137,20 @@ jobs:
           DispatchQueue.concurrentPerform(iterations: 8) { _ in for _ in 0..<10_000 { counter += 1 } }
           print(counter)
           SWIFT
-          xcrun swiftc -sanitize=thread "$canary.swift" -o "$canary"
+          # The sanitizer runtime ships with the toolchain; give the program a path to it.
+          runtime="$(find "$(dirname "$(dirname "$(xcrun --find swiftc)")")/lib" \
+            -name libclang_rt.tsan_osx_dynamic.dylib -print -quit)"
+          xcrun swiftc -sanitize=thread "$canary.swift" -o "$canary" \
+            -Xlinker -rpath -Xlinker "$(dirname "$runtime")"
           if "$canary" 2> "$canary.log"; then
             echo "::error::A program with a data race ran to the end under ThreadSanitizer."
             exit 1
           fi
-          grep -q "ThreadSanitizer: data race" "$canary.log"
+          cat "$canary.log"
+          if ! grep -q "ThreadSanitizer: data race" "$canary.log"; then
+            echo "::error::The racy program failed, but not with a ThreadSanitizer report."
+            exit 1
+          fi
       - name: Build with ThreadSanitizer
         run: swift build --build-tests --sanitize=thread
       - name: The test binary is instrumented
