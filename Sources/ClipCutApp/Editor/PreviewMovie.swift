@@ -13,6 +13,9 @@ final class PreviewMovie {
     /// Zero if the movie does not say.
     let framesPerSecond: Double
 
+    /// Held for as long as the track is used: a track does not keep its asset, and
+    /// inserting from a track whose asset is gone fails.
+    private let asset: AVURLAsset
     private let track: AVAssetTrack
     /// The part of the recording the movie holds. Kept spans are clipped to it, since a
     /// movie can end a little before the length the project gives.
@@ -42,6 +45,7 @@ final class PreviewMovie {
         // A reference movie lists frames kept in another file, and playback follows that list
         // to local files even with references forbidden. Only a movie with its own frames opens.
         guard isSelfContained else { throw CocoaError(.fileReadCorruptFile) }
+        self.asset = asset
         self.track = track
         trackRange = TimeRange(start: Self.mediaTime(range.start), end: Self.mediaTime(range.end))
         framesPerSecond = shortest.isValid && shortest.seconds > 0 ? 1 / shortest.seconds : 0
