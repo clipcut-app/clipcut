@@ -90,9 +90,9 @@ final class EventsFile {
         } else {
             // Cut back to the last whole line, so the file still loads.
             hasFailed = true
-            _ = ftruncate(descriptor, off_t(written))
             size = written
-            count = writtenCount
+            // If even that fails, the file may end in part of a line, so it names no events.
+            count = ftruncate(descriptor, off_t(written)) == 0 ? writtenCount : 0
         }
         buffer.removeAll(keepingCapacity: true)
         bufferStart = nil
