@@ -58,7 +58,7 @@ import Testing
         let clock = RecordingClock()
         _ = clock.frameTime(at: DisplayCaptureSource.StreamOutput.now())
         let heard = Mutex<[InputEvent]>([])
-        let mapping = PointerTracker.Mapping(originX: 0, originY: 0, scale: 1)
+        let mapping = PointerTracker.Mapping(originX: 0, originY: 0, scale: 1, width: 1e5, height: 1e5)
         let tap = PointerTap.start(mapping: mapping, interval: .milliseconds(16), clock: clock) { event in
             heard.withLock { $0.append(event) }
         }

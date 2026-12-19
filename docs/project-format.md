@@ -162,7 +162,9 @@ ignored.
 
 `t` is the time in nanoseconds on the video's clock, from 0 to 24 hours. Positions
 are in recording pixels from the top left of the recorded area, and may fall
-outside it when the pointer leaves the area. Positions and scroll deltas must be
+outside it when the pointer leaves the area. ClipCut records one move to one
+pixel past the edge when the pointer leaves, and nothing more until it comes
+back, so a move outside the area means the cursor is not shown. Positions and scroll deltas must be
 numbers from -1,000,000 to 1,000,000. ClipCut refuses to read or write an event
 that breaks these rules, and code that produces events can check them with
 `InputEvent.isValid`. A cursor shape name is only a key: ClipCut draws the arrow

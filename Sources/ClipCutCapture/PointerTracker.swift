@@ -19,8 +19,9 @@ import ClipCutCore
 ///
 /// Only the recorded area is recorded. When the pointer leaves it, one move goes out to
 /// just past the edge it left by, so the cursor can be hidden, and nothing more until it
-/// comes back: no moves, scrolls or presses. Coming back sends a move to where it is
-/// before anything else. A button pressed inside the area is still released, at the edge.
+/// comes back: no moves, scrolls or presses. Leaving and coming back are moves like any
+/// other, so they are coalesced too, and coming back puts a move before any press or
+/// scroll. A button pressed inside the area is still released, at the edge.
 struct PointerTracker: Sendable {
     enum Input: Equatable, Sendable {
         case move(x: Double, y: Double)
@@ -38,8 +39,8 @@ struct PointerTracker: Sendable {
         /// Pixels in a point.
         var scale: Double
         /// The size of the recorded area, in pixels.
-        var width = Double.infinity
-        var height = Double.infinity
+        var width: Double
+        var height: Double
 
         func pixel(_ x: Double, _ y: Double) -> (x: Double, y: Double) {
             (Self.quarter((x - originX) * scale), Self.quarter((y - originY) * scale))
@@ -100,39 +101,22 @@ struct PointerTracker: Sendable {
             return []
         }
         var out = begin(at: kept)
-        if isInside, isOutside {
-            // Back inside: where the pointer is comes first.
-            heldMove = nil
-            deliver(InputEvent(time: time, kind: .move(x: point.x, y: point.y)), into: &out)
-            if case .move = input { return out }
-        }
-        if !isInside {
-            switch input {
-            case .move where !isOutside:
-                // Leaving: one move to the edge, sent now.
-                heldMove = nil
-                flush(move: false, scroll: true, into: &out)
-                deliver(InputEvent(time: time, kind: .move(x: kept.x, y: kept.y)), into: &out)
-            case .release(let button, _, _) where pressed.contains(button):
-                flush(move: true, scroll: true, into: &out)
-                if !isOutside { deliver(InputEvent(time: time, kind: .move(x: kept.x, y: kept.y)), into: &out) }
-                let at = position ?? kept
-                deliver(InputEvent(time: time, kind: .release(button, x: at.x, y: at.y)), into: &out)
-            default:
-                break
-            }
-            return out
-        }
+        let isComingBack = isInside && isOutside && heldMove == nil
         switch input {
         case .move:
-            if heldMove == nil, isAt(point) { break }
-            let event = InputEvent(time: time, kind: .move(x: point.x, y: point.y))
+            // Once out, with the way out sent, nothing more until the pointer comes back.
+            if !isInside, isOutside, heldMove == nil { break }
+            if heldMove == nil, isAt(kept) { break }
+            let event = InputEvent(time: time, kind: .move(x: kept.x, y: kept.y))
             if heldMove == nil, isDue(since: lastMove, at: time) {
                 deliver(event, into: &out)
             } else {
                 heldMove = event
             }
         case .scroll(var dx, var dy, _, _):
+            guard isInside else { break }
+            // Back inside: where the pointer is goes out before the scroll.
+            if isComingBack { heldMove = InputEvent(time: time, kind: .move(x: point.x, y: point.y)) }
             if case .scroll(let heldX, let heldY) = heldScroll?.kind {
                 dx += heldX
                 dy += heldY
@@ -143,17 +127,28 @@ struct PointerTracker: Sendable {
                 break
             }
             let event = InputEvent(time: time, kind: .scroll(dx: dx, dy: dy))
-            if heldScroll == nil, isDue(since: lastScroll, at: time) {
+            if heldScroll == nil, !(isOutside && heldMove != nil), isDue(since: lastScroll, at: time) {
                 deliver(event, into: &out)
             } else {
                 heldScroll = event
             }
         case .press(let button, _, _):
+            guard isInside else { break }
+            if isComingBack { heldMove = InputEvent(time: time, kind: .move(x: point.x, y: point.y)) }
             flush(move: true, scroll: true, into: &out)
             deliver(InputEvent(time: time, kind: .press(button, x: point.x, y: point.y)), into: &out)
         case .release(let button, _, _):
-            flush(move: true, scroll: true, into: &out)
-            deliver(InputEvent(time: time, kind: .release(button, x: point.x, y: point.y)), into: &out)
+            if isInside {
+                if isComingBack { heldMove = InputEvent(time: time, kind: .move(x: point.x, y: point.y)) }
+                flush(move: true, scroll: true, into: &out)
+                deliver(InputEvent(time: time, kind: .release(button, x: point.x, y: point.y)), into: &out)
+            } else if pressed.contains(button) {
+                // A button pressed inside is released where the pointer left.
+                flush(move: true, scroll: true, into: &out)
+                if !isOutside { deliver(InputEvent(time: time, kind: .move(x: kept.x, y: kept.y)), into: &out) }
+                let at = position ?? kept
+                deliver(InputEvent(time: time, kind: .release(button, x: at.x, y: at.y)), into: &out)
+            }
         }
         return out
     }
@@ -165,9 +160,12 @@ struct PointerTracker: Sendable {
         guard let time, time >= .zero else { return [] }
         let point = pointer.map { mapping.pixel($0.x, $0.y) }
         var out = begin(at: point.map { mapping.contains($0) ? $0 : mapping.edge($0) })
+        let moveIsDue = heldMove != nil && isDue(since: lastMove, at: time)
+        // Back inside, the scroll waits for the move to where the pointer came back.
+        let scrollWaits = isOutside && heldMove != nil && !moveIsDue
         flush(
-            move: heldMove != nil && isDue(since: lastMove, at: time),
-            scroll: heldScroll != nil && isDue(since: lastScroll, at: time), into: &out)
+            move: moveIsDue, scroll: heldScroll != nil && !scrollWaits && isDue(since: lastScroll, at: time),
+            into: &out)
         return out
     }
 
@@ -191,7 +189,9 @@ struct PointerTracker: Sendable {
             self.heldScroll = nil
             held.append(heldScroll)
         }
-        for event in held.sorted(by: { $0.time < $1.time }) { deliver(event, into: &out) }
+        // The move first when both are at one time: it may be where the pointer came back.
+        if held.count == 2, held[1].time < held[0].time { held.swapAt(0, 1) }
+        for event in held { deliver(event, into: &out) }
     }
 
     private mutating func deliver(_ event: InputEvent, into out: inout [InputEvent]) {

@@ -7,14 +7,16 @@ import Testing
     static let frame = MediaTime(nanoseconds: 16_000_000)
 
     func tracker(interval: MediaTime = frame) -> PointerTracker {
-        PointerTracker(mapping: .init(originX: 0, originY: 0, scale: 1), interval: interval)
+        PointerTracker(mapping: .init(originX: 0, originY: 0, scale: 1, width: 1e5, height: 1e5), interval: interval)
     }
 
     func ms(_ value: Int64) -> MediaTime { .milliseconds(value) }
 
     @Test func positionsArePixelsOnTheRecordedAreaToAQuarterPixel() {
         // A display left of and above the main one, at two pixels a point.
-        var tracker = PointerTracker(mapping: .init(originX: -1440, originY: -900, scale: 2), interval: Self.frame)
+        var tracker = PointerTracker(
+            mapping: .init(originX: -1440, originY: -900, scale: 2, width: 10_000, height: 10_000), interval: Self.frame
+        )
         let out = tracker.take(.press(.right, x: -1379.7, y: -800.1), at: ms(5))
         #expect(out.map(\.kind) == [.move(x: 120.5, y: 199.75), .press(.right, x: 120.5, y: 199.75)])
         // A button pressed inside is released at the edge the pointer left by.
@@ -31,8 +33,9 @@ import Testing
     @Test func outsideTheAreaOnlyTheWayOutIsKept() {
         var tracker = area()
         #expect(tracker.take(.move(x: 10, y: 10), at: ms(0)).count == 1)
-        // Leaving: one move to just past the edge, at once.
-        #expect(tracker.take(.move(x: 400, y: 20), at: ms(1)) == [InputEvent(time: ms(1), kind: .move(x: 100, y: 20))])
+        // Leaving: one move to just past the edge.
+        #expect(
+            tracker.take(.move(x: 400, y: 20), at: ms(20)) == [InputEvent(time: ms(20), kind: .move(x: 100, y: 20))])
         // Then nothing: moves, scrolls, presses and releases on another display.
         #expect(tracker.take(.move(x: 600, y: -300), at: ms(40)).isEmpty)
         #expect(tracker.take(.scroll(dx: 0, dy: -3, x: 600, y: -300), at: ms(41)).isEmpty)
@@ -53,7 +56,40 @@ import Testing
                 InputEvent(time: ms(330), kind: .release(.left, x: 50, y: 50))
             ])
         #expect(
-            tracker.take(.move(x: 20, y: 20), at: ms(331)) == [InputEvent(time: ms(331), kind: .move(x: 20, y: 20))])
+            tracker.take(.move(x: 20, y: 20), at: ms(340)) == [InputEvent(time: ms(340), kind: .move(x: 20, y: 20))])
+    }
+
+    @Test func crossingTheEdgeIsCoalescedLikeAnyMove() {
+        var tracker = area()
+        var out: [InputEvent] = []
+        // One second of a 1000 Hz mouse going back and forth across the right edge.
+        for step in Int64(0)...1000 {
+            out += tracker.take(.move(x: step.isMultiple(of: 2) ? 99.5 : 100.5, y: 25), at: ms(step))
+            out += tracker.tick(at: ms(step), pointer: nil)
+        }
+        out += tracker.tick(at: ms(2000), pointer: nil)
+        #expect(out.count <= 1000 / 16 + 3)
+        #expect(out.allSatisfy { if case .move(let x, _) = $0.kind { (-1...100).contains(x) } else { false } })
+    }
+
+    @Test func comingBackPlacesThePointerBeforeAScroll() {
+        var tracker = area()
+        #expect(tracker.take(.move(x: 10, y: 10), at: ms(0)).count == 1)
+        #expect(tracker.take(.move(x: 300, y: 10), at: ms(20)).count == 1)
+        #expect(tracker.take(.move(x: 40, y: 10), at: ms(25)).isEmpty)
+        // The scroll could go now, but the move back inside is not due yet, so both wait.
+        #expect(tracker.take(.scroll(dx: 0, dy: -2, x: 40, y: 10), at: ms(26)).isEmpty)
+        #expect(tracker.tick(at: ms(30), pointer: nil).isEmpty)
+        #expect(
+            tracker.tick(at: ms(36), pointer: nil) == [
+                InputEvent(time: ms(25), kind: .move(x: 40, y: 10)),
+                InputEvent(time: ms(26), kind: .scroll(dx: 0, dy: -2)),
+            ])
+        // Coming back by a scroll alone: the move comes first, at the same time.
+        #expect(tracker.take(.move(x: 300, y: 10), at: ms(60)).count == 1)
+        #expect(tracker.take(.scroll(dx: 0, dy: 1, x: 45, y: 10), at: ms(100)).isEmpty)
+        let back = tracker.tick(at: ms(120), pointer: nil)
+        #expect(back.map(\.kind) == [.move(x: 45, y: 10), .scroll(dx: 0, dy: 1)])
     }
 
     @Test func aPointerThatStartsOutsideIsPlacedAtTheEdge() {
@@ -189,7 +225,8 @@ import Testing
         _ = tracker.take(.move(x: 1, y: 1), at: MediaTime(nanoseconds: .max))
         _ = tracker.take(.move(x: 2, y: 1), at: .zero)
         _ = tracker.tick(at: MediaTime(nanoseconds: .max), pointer: nil)
-        var negative = PointerTracker(mapping: .init(originX: 0, originY: 0, scale: 1), interval: ms(-5))
+        var negative = PointerTracker(
+            mapping: .init(originX: 0, originY: 0, scale: 1, width: 1e5, height: 1e5), interval: ms(-5))
         #expect(negative.interval == .zero)
         #expect(negative.take(.move(x: 1, y: 1), at: ms(1)).count == 1)
     }
