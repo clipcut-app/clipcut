@@ -41,6 +41,8 @@ enum ToolbarPart: CaseIterable, Sendable {
     case close, modes, record
     case stop, discard
     case keep, confirmDiscard
+    /// The StatusSlip's button, after Record.
+    case statusButton
 }
 
 /// What a key press on the toolbar comes to.
@@ -147,7 +149,8 @@ final class RecorderToolbarModel {
         case .recording: [.stop, .discard]
         case .confirmingDiscard: [.keep, .confirmDiscard]
         case .starting, .stopping, .discarding, .countdown, .flash: []
-        case .idle: [.close, .modes] + (canRecord ? [.record] : [])
+        case .idle:
+            [.close, .modes] + (canRecord ? [.record] : []) + (status.shown?.buttonTitle != nil ? [.statusButton] : [])
         }
     }
 
@@ -196,6 +199,13 @@ final class RecorderToolbarModel {
         }
     }
 
+    /// Notices for the StatusSlip under the toolbar.
+    var status = StatusMessages() {
+        didSet { if !tabParts.contains(where: { $0 == keyFocus }) { keyFocus = nil } }
+    }
+    /// Whether macOS lets ClipCut record the screen. Record is off without it.
+    var hasScreenAccess = true
+
     /// The modes the app can record yet. Window and Area wait for their capture sources.
     var recordableModes = Set(RecordingMode.allCases)
 
@@ -224,7 +234,7 @@ final class RecorderToolbarModel {
 
     /// Record is off until there is something to film.
     var canRecord: Bool {
-        guard recordableModes.contains(mode) else { return false }
+        guard hasScreenAccess, recordableModes.contains(mode) else { return false }
         return switch mode {
         case .display: !displayName.isEmpty
         case .window: window != nil

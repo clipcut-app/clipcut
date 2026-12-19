@@ -160,9 +160,8 @@ import Testing
         // The engine sets up the take right after making the source, before it first waits,
         // so once the source is made the take is there to discard.
         for await _ in made { break }
-        await engine.discard()
+        #expect(await engine.discard() == nil)
         #expect(await started.value == false)
-        #expect(!engine.discardFailed)
         for url in taken {
             #expect(FileManager.default.fileExists(atPath: url.appending(path: "project.json").path))
         }

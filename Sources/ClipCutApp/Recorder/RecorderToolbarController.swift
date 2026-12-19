@@ -1,5 +1,6 @@
 import AppKit
 import ClipCutDesign
+import ScreenCaptureKit
 import SwiftUI
 
 /// A borderless panel that floats over every app, full-screen ones included, without
@@ -68,8 +69,8 @@ protocol RecordingEngine: AnyObject, Sendable {
     func start(mode: RecordingMode, display: CGDirectDisplayID, area: CGRect?) async -> Bool
     /// Stops and writes the recording. True when it was saved and the editor can open it.
     func stop() async -> Bool
-    /// Stops and removes the recording.
-    func discard() async
+    /// Stops and removes the recording. Returns it when it could not be deleted.
+    @discardableResult func discard() async -> URL?
     /// Called when a recording that started ends without a stop or discard: its source
     /// failed or it reached the longest a project allows. True when what was filmed was saved.
     var onEnded: (@MainActor (_ saved: Bool) -> Void)? { get set }
@@ -97,6 +98,8 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
     private let panel = RecorderToolbarPanel()
     private let picker: AreaPickerController
     private let countdown = CountdownPanel()
+    private let slip = StatusSlipPanel()
+    private var slipShown: StatusMessage?
     private var flow = RecordingFlow()
     /// The display the recording is on, from Record until the toolbar comes back.
     private var recordingScreen: NSScreen?
@@ -112,8 +115,10 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
         model.onPickArea = { [weak self] in self?.openPicker() }
         // Leaving Area mode closes the picker, so Record never confirms an area for another mode.
         model.onModeChanged = { [weak self] in
-            guard let self, model.mode != .area else { return }
-            picker.cancel()
+            guard let self else { return }
+            model.status.clearStartFailed()
+            updateSlip()
+            if model.mode != .area { picker.cancel() }
         }
         // The readout and Record follow the area as it is drawn.
         picker.onAreaChange = { [weak model] area in model?.area = area }
@@ -187,6 +192,7 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
         case .press(.discard): apply { $0.askToDiscard() }
         case .press(.keep): apply { $0.keep() }
         case .press(.confirmDiscard): apply { $0.confirmDiscard() }
+        case .press(.statusButton): pressStatusButton()
         }
         return true
     }
@@ -194,6 +200,9 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
     /// While the picker is open, Record confirms the area, and recording starts once it
     /// closes. Otherwise Record starts the countdown.
     private func onRecord() {
+        model.status.clearStartFailed()
+        model.status.clearDisplayGone()
+        updateSlip()
         if picker.isOpen {
             if model.mode == .area { picker.confirm() }
             return
@@ -269,17 +278,22 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
         case .discardCapture(let id):
             guard let engine else { return }
             Task { [weak self] in
-                await engine.discard()
-                self?.apply { $0.captureEnded(id, saved: false) }
+                let left = await engine.discard()
+                guard let self else { return }
+                // Shown under the toolbar once it is back.
+                if let left { self.model.status.set(.discardFailed(left)) }
+                self.apply { $0.captureEnded(id, saved: false) }
+                self.updateSlip()
             }
         case .fold:
             fold()
         case .unfold:
             unfold()
         case .startFailed:
-            // The sentence under the toolbar comes with the status line for permission and
-            // display messages; until then VoiceOver hears it.
-            announce(RecordingFlow.startFailedSentence)
+            model.status.set(.startFailed)
+            // Access turned off since the last check fails the start too: the access sentence
+            // then shows first.
+            checkScreenAccess()
         case .openEditor:
             wantsVisible = false
             fadeOutStrip()
@@ -349,6 +363,7 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
     private func fold() {
         model.lampLit = false
         model.showsStrip = true
+        updateSlip()  // The slip goes with a cut; notices stay on the strip while recording.
         let width = stripWidth()
         guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else {
             setBarWidth(width)
@@ -380,6 +395,9 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
             context.duration = animate ? Motion.fold : 0
             context.timingFunction = .clamp
             panel.animator().setFrame(target, display: true)
+        } completionHandler: { [weak self] in
+            // A notice that arrived while recording shows once the bar is back.
+            MainActor.assumeIsolated { self?.updateSlip() }
         }
     }
 
@@ -430,6 +448,7 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
     private func openPicker() {
         guard let screen = panel.screen ?? NSScreen.main else { return }
         picker.open(on: screen, displayID: screen.displayIdentifier)
+        updateSlip()
         panel.level = NSWindow.Level(rawValue: NSWindow.Level.statusBar.rawValue + 1)
         panel.orderFrontRegardless()
         NSAnimationContext.runAnimationGroup { context in
@@ -443,6 +462,7 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
         panel.level = .floating
         if wantsVisible { panel.alphaValue = 1 }
         updateArea()
+        updateSlip()
         if confirmed { startRecording() }
     }
 
@@ -479,6 +499,7 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
         model.showsStrip = false
         model.lampLit = false
         model.displayName = screen.localizedName
+        checkScreenAccess()
         let offset = screen.displayIdentifier.flatMap(positions.offset(forDisplay:))
         let target = ToolbarPlacement.frame(display: screen.frame, visible: screen.visibleFrame, savedOffset: offset)
 
@@ -498,6 +519,7 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
             panel.animator().alphaValue = 1
             panel.animator().setFrame(target, display: true)
         }
+        updateSlip()
     }
 
     /// Fades the bar out. Nothing is recorded while it is hidden.
@@ -506,6 +528,8 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
         guard flow.phase == .idle else { return }
         wantsVisible = false
         picker.cancel()
+        model.status.clearStartFailed()
+        updateSlip()
         let animate = !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         NSAnimationContext.runAnimationGroup { context in
             context.duration = animate ? Motion.hide : 0
@@ -524,6 +548,117 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
     private func saveSpot() {
         guard let screen = panel.screen, let id = screen.displayIdentifier else { return }
         positions.save(ToolbarPlacement.offset(of: panel.frame, on: screen.frame), forDisplay: id)
+    }
+
+    func windowDidBecomeKey(_ notification: Notification) {
+        if !model.hasScreenAccess { checkScreenAccess() }
+    }
+
+    func windowDidMove(_ notification: Notification) {
+        placeSlip()
+    }
+
+    // MARK: StatusSlip
+
+    /// Whether macOS lets ClipCut record the screen; checked when the bar shows and when
+    /// ClipCut becomes active again, so access granted in System Settings needs no relaunch.
+    func checkScreenAccess() {
+        setScreenAccess(CGPreflightScreenCaptureAccess())
+        // The preflight can stay false in a running app after access is turned on, so once the
+        // person has asked for access, ScreenCaptureKit is asked too. Not before: it may show
+        // macOS's own prompt.
+        guard !model.hasScreenAccess, askedForAccess else { return }
+        Task { [weak self] in
+            let content = try? await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+            if content != nil { self?.setScreenAccess(true) }
+        }
+    }
+
+    private var askedForAccess = false
+
+    private func setScreenAccess(_ granted: Bool) {
+        model.hasScreenAccess = granted
+        if granted {
+            model.status.clear { $0 == .permissionNeeded }
+        } else {
+            model.status.set(.permissionNeeded)
+        }
+        updateSlip()
+    }
+
+    /// The first time, macOS asks and adds ClipCut to the Screen Recording list; then the
+    /// list opens so the person can turn it on.
+    private func pressStatusButton() {
+        switch model.status.shown {
+        case .permissionNeeded: openScreenRecordingSettings()
+        case .discardFailed(let package):
+            NSWorkspace.shared.activateFileViewerSelecting([package])
+            model.status.clear { $0 == .discardFailed(package) }
+            updateSlip()
+        case .startFailed, .displayGone, nil: break
+        }
+    }
+
+    private func openScreenRecordingSettings() {
+        askedForAccess = true
+        _ = CGRequestScreenCaptureAccess()
+        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture") {
+            NSWorkspace.shared.open(url)
+        }
+    }
+
+    /// Shows, changes or hides the slip under the bar. Never two at once: a new message
+    /// replaces the old with a cut. It hides with the bar, while the picker is open, and
+    /// with a cut when the bar folds into the strip.
+    private func updateSlip() {
+        let message = wantsVisible && !picker.isOpen && !model.showsStrip ? model.status.shown : nil
+        guard message != slipShown else { return }
+        let was = slipShown
+        slipShown = message
+        let animate = !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        guard let message else {
+            if model.showsStrip || !animate {
+                slip.orderOut(nil)
+                return
+            }
+            NSAnimationContext.runAnimationGroup { context in
+                context.duration = Motion.hide
+                context.timingFunction = CAMediaTimingFunction(name: .linear)
+                slip.animator().alphaValue = 0
+            } completionHandler: { [weak self] in
+                MainActor.assumeIsolated {
+                    guard let self, self.slipShown == nil else { return }
+                    self.slip.orderOut(nil)
+                }
+            }
+            return
+        }
+        let view = StatusSlipView(
+            model: model, message: message,
+            onButton: { [weak self] in self?.pressStatusButton() })
+        slip.contentView = FirstClickHostingView(rootView: view)
+        placeSlip()
+        if slip.parent == nil { panel.addChildWindow(slip, ordered: .above) }
+        if was == nil, animate {
+            slip.alphaValue = 0
+            slip.orderFrontRegardless()
+            NSAnimationContext.runAnimationGroup { context in
+                context.duration = Motion.clamp
+                context.timingFunction = CAMediaTimingFunction(name: .linear)
+                slip.animator().alphaValue = 1
+            }
+        } else {
+            slip.alphaValue = 1
+            slip.orderFrontRegardless()
+        }
+        announce(message.sentence)
+    }
+
+    private func placeSlip() {
+        guard slipShown != nil, let host = slip.contentView, let screen = panel.screen else { return }
+        let frame = ToolbarPlacement.slipFrame(
+            width: ceil(host.fittingSize.width), bar: panel.frame, visible: screen.visibleFrame)
+        slip.setFrame(frame, display: true)
     }
 
     /// Display mode films the display the bar is on.

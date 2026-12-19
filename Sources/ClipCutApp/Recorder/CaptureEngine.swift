@@ -26,8 +26,6 @@ final class CaptureEngine: RecordingEngine {
     private(set) var package: URL?
     /// Why the last recording failed, if it did.
     private(set) var lastError: RecordingError?
-    /// The last discard could not delete what was filmed, so it is still on disk.
-    private(set) var discardFailed = false
 
     init(
         folder: URL = CaptureEngine.moviesFolder,
@@ -159,11 +157,11 @@ final class CaptureEngine: RecordingEngine {
         }
     }
 
-    /// Ends the recording and removes its package, also while it is still starting.
-    func discard() async {
-        guard let take, let source else { return }
+    /// Ends the recording and removes its package, also while it is still starting. Returns
+    /// the package when it could not be deleted, so it is still on disk.
+    @discardableResult func discard() async -> URL? {
+        guard let take, let source else { return nil }
         ending = true
-        discardFailed = false
         // Cancelling ends a recording whose source has not started yet, which a stop alone
         // would miss.
         take.cancel()
@@ -172,14 +170,15 @@ final class CaptureEngine: RecordingEngine {
         end(take)
         defer { package = nil }
         // Only a package this take made: one already at the name is someone else's.
-        guard let package, Self.madePackage(result) else { return }
+        guard let package, Self.madePackage(result) else { return nil }
         do {
             try FileManager.default.removeItem(at: package)
         } catch CocoaError.fileNoSuchFile {
             // Recorder already removed a package with nothing in it.
         } catch {
-            discardFailed = true
+            return package
         }
+        return nil
     }
 
     /// Whether the package at the path is the one `Recorder` made: not when the name was taken,
