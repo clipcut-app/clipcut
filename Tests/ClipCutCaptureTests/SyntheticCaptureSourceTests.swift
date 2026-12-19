@@ -142,7 +142,7 @@ import Testing
     }
 
     @Test func stopWakesAConsumerWaitingForTheNextFrame() async throws {
-        var settings = configuration(frames: nil, framesPerSecond: 1)
+        var settings = configuration(frames: 5, framesPerSecond: 1)
         settings.pacing = .realTime
         let source = try SyntheticCaptureSource(settings)
         let clock = ContinuousClock()
@@ -150,28 +150,22 @@ import Testing
         let consumer = Task {
             // If frame 0 never comes, the wait below ends and the count check fails.
             defer { received.finish() }
-            let startedAt = clock.now
             var count = 0
             for try await sample in try await source.start() {
                 guard case .frame = sample else { continue }
                 count += 1
                 if count == 1 { received.yield() }
             }
-            return (count, startedAt, clock.now)
+            return (count, clock.now)
         }
-        // Stop once frame 0 is in, while the consumer waits up to a second for its next frame.
+        // Stop as soon as frame 0 is in, while the consumer waits a second for frame 1.
         for await _ in firstFrame { break }
-        // Let the consumer get into that wait before stopping.
+        // Let the consumer get into its wait for frame 1 before stopping.
         try await Task.sleep(for: .milliseconds(20))
         let stoppedAt = clock.now
         await source.stop()
-        let stopReturnedAt = clock.now
-        let (count, startedAt, endedAt) = try await consumer.value
-        // Frame n is due n seconds in, and none may arrive after the stop. On a quick machine
-        // that is frame 0 alone. A busy one can take seconds to run this task, and the frames
-        // that came due in the meantime are not the stop's doing.
-        let dueBeforeStop = Int((stopReturnedAt - startedAt) / .seconds(1)) + 1
-        #expect((1...dueBeforeStop).contains(count))
+        let (count, endedAt) = try await consumer.value
+        #expect(count == 1)
         #expect(endedAt - stoppedAt < .milliseconds(500))
     }
 
