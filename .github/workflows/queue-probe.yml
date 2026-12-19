@@ -1,18 +1,19 @@
 name: Queue probe
 
-# Temporary: checks that GitHub accepts queue: max in a job's concurrency. Reverted before merge.
+# Temporary: checks whether GitHub accepts queue: max at the workflow level. Reverted before merge.
 on:
   pull_request:
 
 permissions: {}
 
+concurrency:
+  group: queue-probe-${{ github.event.pull_request.number }}
+  queue: max
+
 jobs:
   probe:
     name: queue max probe
-    concurrency:
-      group: queue-probe-${{ github.event.pull_request.number }}
-      queue: max
     runs-on: ubuntu-24.04
     timeout-minutes: 2
     steps:
-      - run: echo "queue: max accepted"
+      - run: echo "queue max accepted"
