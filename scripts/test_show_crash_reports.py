@@ -1,6 +1,8 @@
 """Tests for show-crash-reports.py. Run with: python3 -m unittest discover -s scripts -p 'test_*.py'"""
 
+import contextlib
 import importlib.util
+import io
 import json
 import os
 import pathlib
@@ -65,6 +67,53 @@ class FindReportsTests(unittest.TestCase):
             os.symlink(directory / names[0], directory / "swiftpm-testing-helper-link.ips")
             found = [p.name for p in crash.find_reports([directory, directory / "missing"], 1000)]
             self.assertEqual(found, sorted(names[:2]))
+
+
+class MainTests(unittest.TestCase):
+    def test_an_unreadable_report_is_skipped_and_the_script_exits_0(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            directory = pathlib.Path(tmp)
+            readable = directory / "swiftpm-testing-helper-a.ips"
+            unreadable = directory / "swiftpm-testing-helper-b.ips"
+            readable.write_text(HEADER + "\n" + json.dumps(BODY))
+            unreadable.write_text("x")
+            out = directory / "out"
+            original_dirs, original_copy = crash.REPORT_DIRS, crash.shutil.copy2
+
+            def copy_or_refuse(source, target):
+                if pathlib.Path(source).name.endswith("-b.ips"):
+                    raise PermissionError(source)
+                return original_copy(source, target)
+
+            crash.REPORT_DIRS = (directory, directory / "missing")
+            crash.shutil.copy2 = copy_or_refuse
+            try:
+                with contextlib.redirect_stdout(io.StringIO()) as printed:
+                    status = crash.main(["show-crash-reports.py", str(directory / "no-marker"), str(out)])
+            finally:
+                crash.REPORT_DIRS, crash.shutil.copy2 = original_dirs, original_copy
+            self.assertEqual(status, 0)
+            self.assertIn("MovieWriter.append(_:)", printed.getvalue())
+            self.assertIn(f"Could not read {unreadable}", printed.getvalue())
+            self.assertTrue((out / readable.name).exists())
+
+    def test_a_report_removed_while_listing_is_skipped(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            directory = pathlib.Path(tmp)
+            (directory / "swiftpm-testing-helper-a.ips").write_text("x")
+            original_stat = pathlib.Path.stat
+
+            def vanishing_stat(path, *args, **kwargs):
+                if path.name.endswith("-a.ips"):
+                    raise FileNotFoundError(path)
+                return original_stat(path, *args, **kwargs)
+
+            pathlib.Path.stat = vanishing_stat
+            try:
+                with contextlib.redirect_stdout(io.StringIO()):
+                    self.assertEqual(crash.find_reports([directory], 0), [])
+            finally:
+                pathlib.Path.stat = original_stat
 
 
 if __name__ == "__main__":

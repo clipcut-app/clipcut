@@ -29,17 +29,19 @@ def find_reports(dirs, since):
     """Reports from the test processes, modified after `since` (seconds since the epoch)."""
     found = []
     for directory in dirs:
-        if not directory.is_dir():
+        try:
+            paths = sorted(directory.iterdir()) if directory.is_dir() else []
+        except OSError as error:
+            print(f"Could not list {directory}: {error}")
             continue
-        for path in sorted(directory.iterdir()):
-            if (
-                path.is_file()
-                and not path.is_symlink()
-                and path.name.startswith(PROCESSES)
-                and path.suffix in (".ips", ".crash")
-                and path.stat().st_mtime > since
-            ):
-                found.append(path)
+        for path in paths:
+            if not path.name.startswith(PROCESSES) or path.suffix not in (".ips", ".crash"):
+                continue
+            try:
+                if path.is_file() and not path.is_symlink() and path.stat().st_mtime > since:
+                    found.append(path)
+            except OSError as error:
+                print(f"Could not read {path}: {error}")
     return found
 
 
@@ -92,16 +94,24 @@ def main(argv):
     if not reports:
         print("No crash reports from the test process. Newest reports:")
         for directory in REPORT_DIRS:
-            if directory.is_dir():
-                newest = sorted(directory.iterdir(), key=lambda p: p.stat().st_mtime)[-5:]
-                for path in newest:
-                    print(f"  {path}")
+            try:
+                if directory.is_dir():
+                    newest = sorted(directory.iterdir(), key=lambda p: p.stat().st_mtime)[-5:]
+                    for path in newest:
+                        print(f"  {path}")
+            except OSError as error:
+                print(f"  Could not list {directory}: {error}")
         return 0
     out_dir.mkdir(parents=True, exist_ok=True)
     for path in reports:
-        shutil.copy2(path, out_dir / path.name)
+        try:
+            shutil.copy2(path, out_dir / path.name)
+            text = path.read_text(errors="replace")
+        except OSError as error:
+            print(f"Could not read {path}: {error}")
+            continue
         print(f"::group::{path.name}")
-        print(summarize(path.read_text(errors="replace")))
+        print(summarize(text))
         print("::endgroup::")
     return 0
 
