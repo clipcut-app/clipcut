@@ -70,6 +70,9 @@ import Testing
         output.receive(.complete, at: stamp(10), picture: pictures[0])
         #expect(try await nextFrame()?.time == .zero)
 
+        // A frame timed far ahead of the present is left out, and so does not hide the frames after it.
+        output.receive(.complete, at: stamp(600_000), picture: pictures[0])
+        output.receive(.idle, at: stamp(600_000), picture: nil)
         output.receive(.complete, at: stamp(60), picture: pictures[1])
         #expect(try await nextFrame()?.time == .milliseconds(50))
 
@@ -87,6 +90,28 @@ import Testing
         #expect(last.time < .milliseconds(60_000))
         #expect(last.pixelBuffer === pictures[1])
         #expect(try await iterator.next() == nil)
+    }
+
+    @Test func aPictureInAnotherFormatEndsTheRecording() async throws {
+        let channel = SampleChannel {}
+        let output = DisplayCaptureSource.StreamOutput(channel: channel)
+        var iterator = LiveSamples(channel).makeAsyncIterator()
+        let start = DisplayCaptureSource.StreamOutput.now() - 1_000_000_000
+        var pictures: [CVPixelBuffer] = []
+        for format in [kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange, kCVPixelFormatType_32BGRA] {
+            var picture: CVPixelBuffer?
+            #expect(CVPixelBufferCreate(nil, 64, 16, format, nil, &picture) == kCVReturnSuccess)
+            pictures.append(try #require(picture))
+        }
+        output.receive(.complete, at: start, picture: pictures[0])
+        guard case .frame = try await iterator.next() else {
+            Issue.record("expected the first frame")
+            return
+        }
+        output.receive(.complete, at: start + 20_000_000, picture: pictures[1])
+        await #expect(throws: CaptureError.interrupted("the picture changed size or format")) {
+            _ = try await iterator.next()
+        }
     }
 
     @Test func aStreamStoppedFromTheSystemEndsLikeStop() async throws {

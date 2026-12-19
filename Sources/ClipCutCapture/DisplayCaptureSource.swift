@@ -37,9 +37,10 @@ public final class DisplayCaptureSource: CaptureSource {
     }
 
     public static let framesPerSecondRange = 1...240
-    /// Frames the system may have out at once: one waiting to be read, the newest one kept
-    /// to repeat, and those the encoder holds. With all of them out, the system sends no
-    /// more frames until one comes back, so this is also the limit on frames in flight.
+    /// Frames the system may have out at once: the first until it is read, one waiting to
+    /// be read, the newest one kept to repeat, and those the encoder holds. With all of them
+    /// out, the system sends no more frames until one comes back, so this is also the limit
+    /// on frames in flight.
     static let framesInFlight = 6
 
     typealias StreamMaker = @Sendable (Configuration, StreamOutput) async throws(CaptureError) -> any CaptureStream
@@ -216,9 +217,17 @@ public final class DisplayCaptureSource: CaptureSource {
             self.channel = channel
         }
 
+        /// How far ahead of the present a frame's time may be. Frames are timed by when they
+        /// are shown, which can be a little after they arrive.
+        static let longestLead: Int64 = 1_000_000_000
+
+        static func now() -> Int64 {
+            nanoseconds(CMClockGetTime(CMClockGetHostTimeClock()))
+        }
+
         /// Ends the samples, with the newest picture once more at this moment.
         func stop() {
-            channel.stop(at: clock.time(at: Self.nanoseconds(CMClockGetTime(CMClockGetHostTimeClock()))))
+            channel.stop(at: clock.time(at: Self.now()))
         }
 
         func stream(_ stream: SCStream, didOutputSampleBuffer buffer: CMSampleBuffer, of type: SCStreamOutputType) {
@@ -230,7 +239,11 @@ public final class DisplayCaptureSource: CaptureSource {
 
         /// A complete frame is offered to the reader. An idle one means the picture has not
         /// changed, and is a chance to deliver the newest picture again.
+        ///
+        /// A frame timed well ahead of the present is left out: every later frame would
+        /// count as earlier than it, and be left out in its place.
         func receive(_ status: SCFrameStatus?, at nanoseconds: Int64, picture: CVPixelBuffer?) {
+            guard nanoseconds <= Self.now().addingReportingOverflow(Self.longestLead).partialValue else { return }
             switch status {
             case .complete:
                 guard let picture else { return }
