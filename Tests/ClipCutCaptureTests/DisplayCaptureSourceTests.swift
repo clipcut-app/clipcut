@@ -172,13 +172,15 @@ final class FakeStream: CaptureStream, Sendable {
     /// `make` yields to `entered`, if there is one, then waits at `gate`, if there is one.
     func makeSource(
         _ stream: FakeStream, makeError: CaptureError? = nil, gate: AsyncStream<Void>? = nil,
-        entered: AsyncStream<Void>.Continuation? = nil
+        entered: AsyncStream<Void>.Continuation? = nil, endsWhileMaking: Bool = false
     ) throws -> DisplayCaptureSource {
         try DisplayCaptureSource(.init()) { _, output async throws(CaptureError) in
             entered?.yield()
             if let gate { for await _ in gate { break } }
             if let makeError { throw makeError }
             stream.output.withLock { $0 = output }
+            // As if the system ended the stream's samples before the start had stored it.
+            if endsWhileMaking { output.stop() }
             return stream
         }
     }
@@ -253,6 +255,18 @@ final class FakeStream: CaptureStream, Sendable {
         for try await _ in again {}
     }
 
+    @Test func samplesThatEndWhileStartingLeaveNothingRunning() async throws {
+        let stream = FakeStream()
+        let source = try makeSource(stream, endsWhileMaking: true)
+        let samples = try await source.start()
+        for try await _ in samples {}
+        #expect(stream.calls.withLock { $0.starts } == 0)
+        // And the source is free again.
+        let again = try await source.start()
+        await source.stop()
+        for try await _ in again {}
+    }
+
     @Test func aStreamThatCannotBeMadeOrStartedLeavesTheSourceFree() async throws {
         let refused = try makeSource(FakeStream(), makeError: .permissionDenied)
         await #expect(throws: CaptureError.permissionDenied) { _ = try await refused.start() }
@@ -290,6 +304,11 @@ final class FakeStream: CaptureStream, Sendable {
 @Suite(.serialized, .enabled(if: RealCapture.isAskedFor), .timeLimit(.minutes(2)))
 struct RealDisplayCaptureTests {
     static let environment = RealCapture.environment
+
+    /// A display recording needs this process to have a window, as ClipCut has its toolbar.
+    init() async {
+        if RealCapture.isAllowed { await KeeperWindow.ensure() }
+    }
 
     static func pixelSize(of display: CGDirectDisplayID) -> (width: Int, height: Int)? {
         guard let mode = CGDisplayCopyDisplayMode(display) else { return nil }
@@ -428,12 +447,12 @@ struct RealDisplayCaptureTests {
         let samples = try await source.start()
         await #expect(throws: CaptureError.alreadyRunning) { _ = try await source.start() }
         await source.stop()
-        var last: CaptureFrame?
+        var frames = 0
         for try await sample in samples {
-            if case .frame(let frame) = sample { last = frame }
+            if case .frame = sample { frames += 1 }
         }
         // After a stop, at most the picture at the moment of stop is delivered.
-        _ = last
+        #expect(frames <= 1)
         await source.stop()
     }
 
@@ -519,6 +538,7 @@ final class NotingSource<Base: CaptureSource>: CaptureSource {
 
 enum RealCapture {
     static let environment = ProcessInfo.processInfo.environment
-    static let isAskedFor = environment["CLIPCUT_REAL_CAPTURE"] != nil || environment["CI"] != nil
+    /// Set by the macOS CI jobs. Not keyed on `CI`, which other tools set too.
+    static let isAskedFor = environment["CLIPCUT_REAL_CAPTURE"] != nil
     static var isAllowed: Bool { CGPreflightScreenCaptureAccess() }
 }

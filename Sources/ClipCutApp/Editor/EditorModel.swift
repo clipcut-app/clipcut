@@ -1,4 +1,5 @@
 import ClipCutCore
+import ClipCutExport
 import Foundation
 import Observation
 
@@ -29,6 +30,13 @@ final class EditorModel {
     /// message again after Try again fails.
     private(set) var statusNews = 0
 
+    /// The preview's playhead and what saving would write. Nil only if the project could
+    /// not be planned, which validation rules out.
+    let playback: PreviewPlayback?
+    /// The recording's own frame rate, once the movie has been read. Until then saving is
+    /// planned at the highest rate allowed.
+    private(set) var recordingFramesPerSecond = 0.0
+
     @ObservationIgnored private let autosave: ProjectAutosave
     /// Kept in memory only: closing the window ends it.
     private var history: EditHistory
@@ -39,6 +47,9 @@ final class EditorModel {
         package = opened.package
         project = opened.project
         history = EditHistory(project: opened.project)
+        playback = (try? ExportPlan(project: opened.project, recordingFramesPerSecond: 0)).map {
+            PreviewPlayback(plan: $0, isRateKnown: false)
+        }
         isMediaMissing = opened.isMediaMissing
         self.autosave = autosave ?? ProjectAutosave(write: { [package = opened.package] in try package.write($0) })
         self.folderName = folderName
@@ -99,6 +110,20 @@ final class EditorModel {
         guard history.project != project else { return }
         project = history.project
         autosave.edited(project)
+        replan()
+    }
+
+    /// Records the movie's frame rate, read when the preview opens it.
+    func setRecordingFramesPerSecond(_ rate: Double) {
+        guard rate != recordingFramesPerSecond else { return }
+        recordingFramesPerSecond = rate
+        replan()
+    }
+
+    private func replan() {
+        if let plan = try? ExportPlan(project: project, recordingFramesPerSecond: recordingFramesPerSecond) {
+            playback?.update(plan, isRateKnown: recordingFramesPerSecond > 0)
+        }
     }
 
     /// Try again, after the project could not be written.

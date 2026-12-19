@@ -75,6 +75,9 @@ public struct ExportPlan: Hashable, Sendable {
         bitRate = max(width * height * framesPerSecond * Self.bitsPerPixelPercent / 100, Self.lowestBitRate)
     }
 
+    /// The spans of source time the export shows, in order.
+    public var keptSegments: [TimeRange] { map.keptSegments }
+
     /// When frame `index` is shown, in output time. `frameCount` gives the end of the last
     /// frame. An index outside `0...frameCount` gives the time of the nearest one inside.
     public func time(ofFrame index: Int) -> MediaTime {

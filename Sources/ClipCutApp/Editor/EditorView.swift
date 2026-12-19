@@ -105,7 +105,7 @@ private struct PreviewStage: View {
     let onShowInFinder: () -> Void
 
     var body: some View {
-        ZStack(alignment: .bottomTrailing) {
+        ZStack {
             Color(Palette.bench000)
             if model.isMediaMissing {
                 VStack(spacing: Spacing.s4) {
@@ -117,31 +117,76 @@ private struct PreviewStage: View {
                     }
                     .buttonStyle(EditorButtonStyle(kind: .quiet))
                 }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-            }
-            if let status = model.status {
-                HStack(spacing: Spacing.s3) {
-                    Text(status.text)
-                        .textStyle(Typography.label)
-                        .foregroundStyle(Color(Palette.text))
-                    if case .editsNotKept = status {
-                        Button {
-                            Task { await model.retrySaving() }
-                        } label: {
-                            Text("Try again").textStyle(Typography.label).padding(.horizontal, Spacing.s3)
-                        }
-                        .buttonStyle(EditorButtonStyle(kind: .quiet, height: 30))
-                    }
-                }
-                .accessibilityElement(children: .contain)
-                .padding(.trailing, Spacing.s6)
-                .padding(.bottom, Spacing.s4)
+            } else if let playback = model.playback {
+                PreviewFrame(playback: playback)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        // Under the frame: what saving writes at the left, the status line at the right.
+        .overlay(alignment: .bottom) {
+            HStack(alignment: .center, spacing: Spacing.s4) {
+                if !model.isMediaMissing, let playback = model.playback {
+                    Text(playback.readout)
+                        .textStyle(Typography.mono)
+                        .foregroundStyle(Color(Palette.textMuted))
+                        .fixedSize()
+                }
+                Spacer(minLength: 0)
+                if let status = model.status {
+                    StatusLine(status: status, retry: { Task { await model.retrySaving() } })
+                }
+            }
+            .padding(.horizontal, Spacing.s6)
+            .padding(.bottom, Spacing.s4)
+        }
         // Status messages are read when they appear.
         .onChange(of: model.statusNews) {
             if let status = model.status { AccessibilityNotification.Announcement(status.text).post() }
+        }
+    }
+}
+
+/// One status message, with Try again while edits can't be saved.
+private struct StatusLine: View {
+    let status: EditorStatus
+    let retry: () -> Void
+
+    var body: some View {
+        HStack(spacing: Spacing.s3) {
+            Text(status.text)
+                .textStyle(Typography.label)
+                .foregroundStyle(Color(Palette.text))
+                .multilineTextAlignment(.trailing)
+                .fixedSize(horizontal: false, vertical: true)
+            if case .editsNotKept = status {
+                Button(action: retry) {
+                    Text("Try again").textStyle(Typography.label).padding(.horizontal, Spacing.s3)
+                }
+                .buttonStyle(EditorButtonStyle(kind: .quiet, height: 30))
+            }
+        }
+        .accessibilityElement(children: .contain)
+    }
+}
+
+/// The saved frame's place on the stage. The picture itself is drawn into this place by
+/// the renderer.
+private struct PreviewFrame: View {
+    let playback: PreviewPlayback
+    @Environment(\.displayScale) private var displayScale
+
+    var body: some View {
+        GeometryReader { stage in
+            let frame = PreviewFit.frame(
+                stage: stage.size, savedWidth: playback.plan.width, savedHeight: playback.plan.height,
+                scale: displayScale)
+            Rectangle()
+                .strokeBorder(Color(Palette.bench500), lineWidth: 1)
+                .frame(width: frame.width, height: frame.height)
+                .position(x: frame.midX, y: frame.midY)
+                .accessibilityElement()
+                .accessibilityLabel("Preview")
+                .accessibilityValue(playback.accessibilityValue)
         }
     }
 }
