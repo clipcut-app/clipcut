@@ -34,7 +34,7 @@ public struct CommandLineTool {
               Apply one change and save. Times are in seconds. Changes:
                 trim <start> <end>            cut <start> <end>          uncut <cut-id>
                 background <#RRGGBB>          background <#from> <#to> <angle>
-                padding <0-0.4>               corner-radius <0-0.25>     shadow <0-1>
+                padding <0-0.4>               corner-radius <0-0.0296>   shadow <0-1>
                 cursor-scale <0.5-4>          cursor-smoothing <0-1>     cursor-hide-idle on|off
                 zoom on|off                   zoom-add <start> <end> <scale> [<x> <y>]
                 zoom-remove <zoom-id>

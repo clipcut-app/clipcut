@@ -13,13 +13,14 @@ import Testing
         try JSONSerialization.data(withJSONObject: object)
     }
 
-    func fixtureObject() throws -> [String: Any] {
-        try #require(JSONSerialization.jsonObject(with: fixture("project-v1")) as? [String: Any])
+    func fixtureObject(_ name: String = "project-v2") throws -> [String: Any] {
+        try #require(JSONSerialization.jsonObject(with: fixture(name)) as? [String: Any])
     }
 
-    @Test func version1FixtureStillOpens() throws {
-        let project = try ProjectFile.decode(fixture("project-v1"))
-        #expect(project.formatVersion == 1)
+    @Test(arguments: ["project-v1", "project-v2"])
+    func fixturesStillOpen(_ name: String) throws {
+        let project = try ProjectFile.decode(fixture(name))
+        #expect(project.formatVersion == Project.currentFormatVersion)
         #expect(project.recording.pixelWidth == 3024)
         #expect(project.timeline.trim == TimeRange(start: .seconds(1), end: .seconds(28)))
         #expect(project.timeline.outputDuration == .seconds(24.5))
@@ -27,10 +28,45 @@ import Testing
             project.style.background
                 == .linearGradient(from: RGBAColor(hex: "#0E3B43")!, to: RGBAColor(hex: "#F2C14E")!, angle: 135))
         #expect(project.zoom.regions.first?.focus == NormalizedPoint(x: 0.25, y: 0.4))
+        #expect(abs(project.style.cornerRadius - 0.024) < 1e-12)
+    }
+
+    @Test func version1CornerRadiusIsMeasuredAgainstTheFrame() throws {
+        // 0.03 of the recording, inside padding of 0.1 on each side, is 0.024 of the frame.
+        let project = try ProjectFile.decode(fixture("project-v1"))
+        #expect(abs(project.style.cornerRadius - 0.03 * 0.8) < 1e-12)
+
+        var object = try fixtureObject("project-v1")
+        var style = try #require(object["style"] as? [String: Any])
+        style["padding"] = 0
+        style["cornerRadius"] = 0.25
+        object["style"] = style
+        #expect(try ProjectFile.decode(json(object)).style.cornerRadius == Style.cornerRadiusRange.upperBound)
+    }
+
+    @Test func version1MigrationLeavesMalformedStylesToValidation() throws {
+        var object = try fixtureObject("project-v1")
+        var style = try #require(object["style"] as? [String: Any])
+        style["cornerRadius"] = "round"
+        object["style"] = style
+        #expect(throws: ProjectFileError.self) { try ProjectFile.decode(json(object)) }
+
+        style["cornerRadius"] = 0.01
+        style["padding"] = 0.9
+        object["style"] = style
+        #expect(throws: ProjectFileError.self) { try ProjectFile.decode(json(object)) }
+
+        // Version 1 refused these, so the migration must not quietly bring them into range.
+        for radius in [-1.0, 0.26, 7] {
+            style["padding"] = 0.1
+            style["cornerRadius"] = radius
+            object["style"] = style
+            #expect(throws: ProjectFileError.self) { try ProjectFile.decode(json(object)) }
+        }
     }
 
     @Test func encodingRoundTrips() throws {
-        let project = try ProjectFile.decode(fixture("project-v1"))
+        let project = try ProjectFile.decode(fixture("project-v2"))
         let encoded = try ProjectFile.encode(project)
         #expect(try ProjectFile.decode(encoded) == project)
         #expect(try ProjectFile.encode(ProjectFile.decode(encoded)) == encoded)
@@ -38,8 +74,9 @@ import Testing
 
     @Test func newerVersionsAreRefused() throws {
         var object = try fixtureObject()
-        object["formatVersion"] = 2
-        #expect(throws: ProjectFileError.newerVersion(2)) { try ProjectFile.decode(json(object)) }
+        let newer = Project.currentFormatVersion + 1
+        object["formatVersion"] = newer
+        #expect(throws: ProjectFileError.newerVersion(newer)) { try ProjectFile.decode(json(object)) }
     }
 
     @Test func versionZeroIsRefused() throws {
