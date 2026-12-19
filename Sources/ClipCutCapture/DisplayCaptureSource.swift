@@ -202,7 +202,9 @@ public final class DisplayCaptureSource: CaptureSource {
         }
         let bounds = CGDisplayBounds(display.displayID)
         output.recordPointer(
-            PointerTracker.Mapping(originX: Double(bounds.origin.x), originY: Double(bounds.origin.y), scale: scale),
+            PointerTracker.Mapping(
+                originX: Double(bounds.origin.x), originY: Double(bounds.origin.y), scale: scale,
+                width: Double(width), height: Double(height)),
             display: display.displayID,
             interval: MediaTime(nanoseconds: 1_000_000_000 / Int64(configuration.framesPerSecond)))
         return stream

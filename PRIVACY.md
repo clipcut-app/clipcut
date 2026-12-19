@@ -28,8 +28,8 @@ There is no account and no sign-in.
 Only the display, window or area you choose, only while you are recording.
 ClipCut's own windows, toolbar and notifications are left out of recordings.
 
-While recording, ClipCut also records pointer position, clicks and scrolls, so
-the cursor can be drawn again at any size, hidden, or followed by zooms. For now
-this covers the pointer wherever it is, on any of your displays, not only inside
-the display, window or area you chose. They are saved in the project on your Mac,
-in `events.jsonl`, and go nowhere else. ClipCut never records keystrokes.
+While recording, ClipCut also records pointer position, clicks and scrolls inside
+what you chose, so the cursor can be drawn again at any size, hidden, or followed
+by zooms. When the pointer leaves, ClipCut notes the edge it left by and nothing
+more until it comes back. Pointer data is saved in the project on your Mac, in
+`events.jsonl`, and goes nowhere else. ClipCut never records keystrokes.
