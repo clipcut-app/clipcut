@@ -14,6 +14,7 @@ extension Compositor {
             float4 rect;            // min x, min y, max x, max y in pixels, y down
             float4 shape;           // corner radius, shadow blur, shadow opacity, shadow offset
             float4 sampling;        // xy: source texels per pixel, z: decode source, w: encode output
+            float4 crop;            // part of the source shown, xy: top left, zw: size, in 0 to 1
         };
 
         struct VertexOut {
@@ -162,8 +163,15 @@ extension Compositor {
 
             if (coverage > 0.0) {
                 float2 size = upper - lower;
-                float4 s = read_source(source, source_sampler, (p - lower) / size, 1.0 / size, u.sampling.xy,
-                                       u.sampling.z > 0.5);
+                float2 uv = (p - lower) / size;
+                float2 pixel_uv = 1.0 / size;
+                // A zoom draws part of the source in the same rectangle. With no zoom the
+                // coordinates are left exactly as they were, so the output is too.
+                if (u.crop.z < 1.0) {
+                    uv = u.crop.xy + uv * u.crop.zw;
+                    pixel_uv *= u.crop.zw;
+                }
+                float4 s = read_source(source, source_sampler, uv, pixel_uv, u.sampling.xy, u.sampling.z > 0.5);
                 s.rgb *= s.a;
                 s *= coverage;
                 color = s + color * (1.0 - s.a);

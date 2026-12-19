@@ -3,6 +3,7 @@ import Metal
 
 /// Turns a decoded recording frame into a finished output frame: background,
 /// shadow, and the recording scaled into the padded area with rounded corners.
+/// A zoom shows part of the recording in that same area, which does not move.
 ///
 /// Preview and export both draw through this type, so what you see is what you export.
 /// Create one per thread that renders; it reuses its pass descriptor between frames.
@@ -83,7 +84,7 @@ public final class Compositor {
         _ plan: CompositionPlan, frame: any MTLTexture, at time: MediaTime, into target: any MTLTexture,
         on commandBuffer: any MTLCommandBuffer
     ) throws {
-        guard plan.map.sourceTime(atOutput: time) != nil else {
+        guard let sourceTime = plan.map.sourceTime(atOutput: time) else {
             throw RenderError.timeOutsideTimeline(time)
         }
         let device = renderDevice.device
@@ -105,7 +106,8 @@ public final class Compositor {
             width: target.width, height: target.height,
             sourceWidth: frame.width, sourceHeight: frame.height,
             decodeSource: Self.isEncodedSRGB(frame.pixelFormat),
-            encodeOutput: Self.isEncodedSRGB(pixelFormat))
+            encodeOutput: Self.isEncodedSRGB(pixelFormat),
+            view: plan.camera.view(at: sourceTime))
 
         pass.colorAttachments[0].texture = target
         defer { pass.colorAttachments[0].texture = nil }

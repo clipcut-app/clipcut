@@ -4,10 +4,13 @@ import Foundation
 /// Everything the compositor needs from a project, worked out once.
 ///
 /// Build a new plan when the project changes, not per frame: it holds the
-/// project's ``TimelineMap``, which costs up to a millisecond to build.
+/// project's ``TimelineMap``, which costs up to a millisecond to build, and its
+/// ``ZoomCamera``, which reads every event.
 public struct CompositionPlan: Sendable {
     /// Maps output time to source time. Decoders use it to pick the frame for a time.
     public let map: TimelineMap
+    /// How the picture moves for the project's zooms, by source time.
+    let camera: ZoomCamera
     public let recordingWidth: Int
     public let recordingHeight: Int
     /// The project's style with every value clamped to its documented range.
@@ -17,8 +20,16 @@ public struct CompositionPlan: Sendable {
     let backgroundFrom: SIMD4<Float>
     let backgroundTo: SIMD4<Float>
 
-    public init(project: Project) {
-        map = project.timeline.makeMap()
+    /// - Parameter events: The recording's pointer events, which zooms follow. They are
+    ///   read once, here. With none, a zoom that follows the pointer stays on the middle.
+    public init(project: Project, events: [InputEvent] = []) {
+        let map = project.timeline.makeMap()
+        self.map = map
+        // A zoom with no kept footage in its range is left out. The camera would still be
+        // pulling back from it for half a second after its end, in footage that was kept.
+        var shown = project
+        shown.zoom.regions = project.zoom.regions.filter { Self.hasKeptFootage(in: $0.range, of: map.keptSegments) }
+        camera = ZoomCamera(project: shown, events: events)
         recordingWidth = max(1, project.recording.pixelWidth)
         recordingHeight = max(1, project.recording.pixelHeight)
         var style = project.style
@@ -34,6 +45,46 @@ public struct CompositionPlan: Sendable {
             backgroundFrom = Oklab.convert(from)
             backgroundTo = Oklab.convert(to)
         }
+    }
+
+    /// The part of the recording shown at an output time. It is ``CameraView/whole`` with
+    /// zoom off, between zooms and outside the edited video.
+    ///
+    /// The camera is asked for the source time of the output time, and a zoom whose whole
+    /// range was cut or trimmed away is left out, so a zoom in removed footage is never
+    /// seen. At a cut the view jumps with the picture.
+    ///
+    /// A zoom happens inside the recording's rectangle, which stays where
+    /// ``layout(width:height:)`` puts it. A point `p` of the recording, from (0, 0) at its
+    /// top left to (1, 1) at its bottom right, is drawn at
+    /// `((p - center) * scale + 0.5) * rectangle size + rectangle origin`.
+    public func view(atOutput time: MediaTime) -> CameraView {
+        guard let sourceTime = map.sourceTime(atOutput: time) else { return .whole }
+        return camera.view(at: sourceTime)
+    }
+
+    /// Whether any of `segments` overlaps `range`. The segments are in order and apart.
+    private static func hasKeptFootage(in range: TimeRange, of segments: [TimeRange]) -> Bool {
+        // The first segment that ends after the range starts is the only one to check.
+        var low = 0
+        var high = segments.count
+        while low < high {
+            let middle = (low + high) / 2
+            if segments[middle].end > range.start { high = middle } else { low = middle + 1 }
+        }
+        return low < segments.count && segments[low].start < range.end
+    }
+
+    /// The part of the source a view shows. xy: its top left corner. zw: its size. Both
+    /// are fractions of the recording, finite and inside it whatever the view holds, so a
+    /// bad view can never reach the GPU. A scale of 1 or less gives exactly (0, 0, 1, 1).
+    static func crop(for view: CameraView) -> SIMD4<Float> {
+        let scale = view.scale.isFinite ? min(max(view.scale, 1), ZoomRegion.scaleRange.upperBound) : 1
+        let size = 1 / scale
+        func origin(_ center: Double) -> Float {
+            Float(min(max((center.isNaN ? 0.5 : center) - size / 2, 0), 1 - size))
+        }
+        return SIMD4(origin(view.center.x), origin(view.center.y), Float(size), Float(size))
     }
 
     /// Where the recording and its shadow sit in an output frame of the given size.
@@ -70,10 +121,12 @@ public struct CompositionPlan: Sendable {
     }
 
     func uniforms(
-        width: Int, height: Int, sourceWidth: Int, sourceHeight: Int, decodeSource: Bool, encodeOutput: Bool
+        width: Int, height: Int, sourceWidth: Int, sourceHeight: Int, decodeSource: Bool, encodeOutput: Bool,
+        view: CameraView = .whole
     ) -> CompositorUniforms {
         let layout = layout(width: width, height: height)
         let rect = layout.recordingRect
+        let crop = Self.crop(for: view)
         var gradient = SIMD4<Float>(0, 0, 0, 0)
         if case .linearGradient(_, _, let angle) = style.background, angle.isFinite {
             // 0 degrees runs left to right and 90 top to bottom, with y pointing down.
@@ -94,9 +147,11 @@ public struct CompositionPlan: Sendable {
             shape: SIMD4(
                 Float(layout.cornerRadius), Float(layout.shadowBlur), Float(layout.shadowOpacity),
                 Float(layout.shadowOffset)),
+            // A whole view multiplies by exactly 1, so the values match those without zooms.
             sampling: SIMD4(
-                Float(sourceWidth) / Float(rect.width), Float(sourceHeight) / Float(rect.height),
-                decodeSource ? 1 : 0, encodeOutput ? 1 : 0))
+                Float(sourceWidth) / Float(rect.width) * crop.z, Float(sourceHeight) / Float(rect.height) * crop.w,
+                decodeSource ? 1 : 0, encodeOutput ? 1 : 0),
+            crop: crop)
     }
 }
 
@@ -127,7 +182,7 @@ public struct CompositionLayout: Hashable, Sendable {
 }
 
 /// Matches `Uniforms` in the compositor shader. Only `SIMD4<Float>` fields, so the
-/// layout is the same on both sides: six 16-byte vectors, nothing in between.
+/// layout is the same on both sides: seven 16-byte vectors, nothing in between.
 struct CompositorUniforms {
     var backgroundFrom: SIMD4<Float>
     var backgroundTo: SIMD4<Float>
@@ -141,6 +196,9 @@ struct CompositorUniforms {
     /// xy: source texels per output pixel. z: 1 to decode sRGB from the source.
     /// w: 1 to encode sRGB on output.
     var sampling: SIMD4<Float>
+    /// The part of the source drawn in the rectangle. xy: top left corner. zw: size.
+    /// Fractions of the source; (0, 0, 1, 1) is all of it.
+    var crop: SIMD4<Float>
 }
 
 /// Gradients are mixed in Oklab, so the middle of a gradient between two saturated
