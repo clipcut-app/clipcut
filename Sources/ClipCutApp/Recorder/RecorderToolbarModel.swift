@@ -35,9 +35,12 @@ struct AreaSize: Equatable, Sendable {
 }
 
 /// The parts Tab moves between, in the order they sit on the bar. The modes are one stop,
-/// as a radio group is: the arrows and 1, 2, 3 change the choice.
+/// as a radio group is: the arrows and 1, 2, 3 change the choice. While recording the bar
+/// is the strip, with Stop and Discard, or its confirm row, with Keep and Discard.
 enum ToolbarPart: CaseIterable, Sendable {
     case close, modes, record
+    case stop, discard
+    case keep, confirmDiscard
 }
 
 /// What a key press on the toolbar comes to.
@@ -80,6 +83,17 @@ final class RecorderToolbarModel {
     /// The part with keyboard focus, which draws the focus box. Nil until Tab is pressed or
     /// the bar is opened with ⇧⌘1 or the menu; a click clears it.
     var keyFocus: ToolbarPart?
+    /// Where the recording is, from Record to the editor. The controller keeps it in step
+    /// with its `RecordingFlow`.
+    var phase = RecordingFlow.Phase.idle {
+        didSet { if !tabParts.contains(where: { $0 == keyFocus }) { keyFocus = defaultFocus } }
+    }
+    /// When capture started, for the strip's time.
+    var recordingStartedAt: Date?
+    /// When Stop was pressed: the strip's time stops there while the last fragment is written.
+    var recordingStoppedAt: Date?
+    /// The strip's lamp lights once the toolbar has folded into it.
+    var lampLit = false
     /// Whether Record starts a countdown first. On by default.
     var countdownOn: Bool {
         didSet { defaults.set(countdownOn, forKey: Self.countdownKey) }
@@ -123,10 +137,30 @@ final class RecorderToolbarModel {
         mode = all[((index + offset) % all.count + all.count) % all.count]
     }
 
-    /// Tab and Shift-Tab: Close, the modes, Record, wrapping at the ends. Record is skipped
-    /// while it is off.
+    /// Whether the bar is the strip. The toolbar stays in place, its parts inert, through the
+    /// countdown and the start, and the controller folds it into the strip once capture runs.
+    var showsStrip = false
+
+    /// The parts Tab visits on what the bar shows now.
+    var tabParts: [ToolbarPart] {
+        switch phase {
+        case .recording: [.stop, .discard]
+        case .confirmingDiscard: [.keep, .confirmDiscard]
+        case .starting, .stopping, .discarding, .countdown, .flash: []
+        case .idle: [.close, .modes] + (canRecord ? [.record] : [])
+        }
+    }
+
+    /// The confirm row opens with Keep focused, as its default button.
+    private var defaultFocus: ToolbarPart? {
+        phase == .confirmingDiscard ? .keep : nil
+    }
+
+    /// Tab and Shift-Tab move through `tabParts`, wrapping at the ends. On the toolbar that
+    /// is Close, the modes and Record, which is skipped while it is off.
     func moveFocus(forward: Bool) {
-        let parts = ToolbarPart.allCases.filter { $0 != .record || canRecord }
+        let parts = tabParts
+        guard !parts.isEmpty else { return }
         guard let current = keyFocus, let index = parts.firstIndex(of: current) else {
             keyFocus = forward ? parts.first : parts.last
             return
@@ -144,19 +178,20 @@ final class RecorderToolbarModel {
             return .ignored
         case ToolbarKeyCode.left, ToolbarKeyCode.right:
             // The arrows change the mode, unless Close or Record has focus.
-            guard keyFocus == nil || keyFocus == .modes else { return .ignored }
+            guard phase == .idle, keyFocus == nil || keyFocus == .modes else { return .ignored }
             stepMode(by: code == ToolbarKeyCode.left ? -1 : 1)
             return .handled
         case ToolbarKeyCode.space, ToolbarKeyCode.returnKey, ToolbarKeyCode.enter:
-            guard let keyFocus else { return .ignored }
+            guard let keyFocus, tabParts.contains(keyFocus) else { return .ignored }
             // Holding the key down presses once; Record must not start and stop on repeat.
-            if isRepeat || (keyFocus == .record && !canRecord) { return .handled }
+            if isRepeat { return .handled }
             if keyFocus == .modes {
                 choose(mode)
                 return .handled
             }
             return .press(keyFocus)
         default:
+            guard phase == .idle else { return .ignored }
             return handleKey(characters) ? .handled : .ignored
         }
     }

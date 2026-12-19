@@ -83,9 +83,52 @@ import Testing
         #expect(press(model, ToolbarKeyCode.returnKey, isRepeat: true) == .handled)
         model.keyFocus = .close
         #expect(press(model, ToolbarKeyCode.space) == .press(.close))
+        // Record is off with no area chosen, so it is no longer a part Return can press.
         model.mode = .area
         model.keyFocus = .record
-        #expect(press(model, ToolbarKeyCode.enter) == .handled)
+        #expect(press(model, ToolbarKeyCode.enter) == .ignored)
+    }
+
+    @Test @MainActor func whileRecordingTabMovesBetweenStopAndDiscard() {
+        let model = model()
+        model.keyFocus = .modes
+        model.phase = .recording
+        #expect(model.keyFocus == nil)
+        _ = press(model, ToolbarKeyCode.tab)
+        #expect(model.keyFocus == .stop)
+        _ = press(model, ToolbarKeyCode.tab)
+        #expect(model.keyFocus == .discard)
+        #expect(press(model, ToolbarKeyCode.space) == .press(.discard))
+        // Mode keys and arrows do nothing on the strip.
+        #expect(press(model, 0, "3") == .ignored)
+        #expect(press(model, ToolbarKeyCode.left) == .ignored)
+        #expect(model.mode == .display)
+    }
+
+    @Test @MainActor func theConfirmRowOpensWithKeepFocused() {
+        let model = model()
+        model.phase = .recording
+        model.keyFocus = .discard
+        model.phase = .confirmingDiscard
+        #expect(model.keyFocus == .keep)
+        #expect(press(model, ToolbarKeyCode.returnKey) == .press(.keep))
+        _ = press(model, ToolbarKeyCode.tab)
+        #expect(press(model, ToolbarKeyCode.returnKey) == .press(.confirmDiscard))
+        model.phase = .recording
+        #expect(model.keyFocus == nil)
+    }
+
+    @Test @MainActor func theToolbarIsInertFromTheCountdownUntilCaptureRuns() {
+        let model = model()
+        for phase: RecordingFlow.Phase in [.countdown(2), .flash, .starting] {
+            model.phase = phase
+            #expect(model.tabParts.isEmpty)
+            #expect(press(model, 0, "2") == .ignored)
+            #expect(press(model, ToolbarKeyCode.right) == .ignored)
+            #expect(model.mode == .display)
+        }
+        #expect(press(model, ToolbarKeyCode.tab) == .handled)
+        #expect(model.keyFocus == nil)
     }
 
     @Test @MainActor func numberKeysPickModes() {

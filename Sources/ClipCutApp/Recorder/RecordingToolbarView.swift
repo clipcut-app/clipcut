@@ -9,8 +9,34 @@ struct RecordingToolbarView: View {
     let onRecord: () -> Void
     /// Called when the person finishes dragging the bar by its grip.
     let onMoved: () -> Void
+    /// Stop, Discard and the confirm row's buttons, while the bar is the recording strip.
+    var stripActions = StripActions()
 
     var body: some View {
+        Group {
+            if model.showsStrip {
+                RecordingStripView(model: model, actions: stripActions, onMoved: onMoved)
+            } else {
+                toolbarParts
+                    .padding(.trailing, 14)
+                    .frame(width: ToolbarPlacement.barSize.width)
+                    // Through the countdown and the start the toolbar stays, but its parts
+                    // take no clicks; Esc still cancels.
+                    .allowsHitTesting(model.phase == .idle)
+            }
+        }
+        .frame(height: ToolbarPlacement.barSize.height)
+        // While the bar folds into the strip, the panel narrows from the right over the parts.
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(alignment: .top) { Perforations().padding(.top, 5) }
+        .background(alignment: .bottom) { Perforations().padding(.bottom, 5) }
+        .background(Color(Palette.bench300))
+        .overlay(alignment: .top) { Color(Elevation.floatTopEdge).frame(height: Strokes.hair) }
+        .clipShape(RoundedRectangle(cornerRadius: Corners.hairline))
+        .focusEffectDisabled()  // ToolbarButtonStyle draws the design's focus box instead.
+    }
+
+    private var toolbarParts: some View {
         HStack(spacing: 0) {
             ZStack {
                 GripHandle(onMoved: onMoved)
@@ -48,14 +74,6 @@ struct RecordingToolbarView: View {
                 .help("Record")
                 .accessibilityLabel(model.recordAccessibilityLabel)
         }
-        .padding(.trailing, 14)
-        .frame(width: ToolbarPlacement.barSize.width, height: ToolbarPlacement.barSize.height)
-        .background(alignment: .top) { Perforations().padding(.top, 5) }
-        .background(alignment: .bottom) { Perforations().padding(.bottom, 5) }
-        .background(Color(Palette.bench300))
-        .overlay(alignment: .top) { Color(Elevation.floatTopEdge).frame(height: Strokes.hair) }
-        .clipShape(RoundedRectangle(cornerRadius: Corners.hairline))
-        .focusEffectDisabled()  // ToolbarButtonStyle draws the design's focus box instead.
         .accessibilityElement(children: .contain)
         .accessibilityLabel("ClipCut recording toolbar")
     }
@@ -207,7 +225,7 @@ struct ToolbarButtonStyle: ButtonStyle {
 
 /// Dragging the grip moves the toolbar. The drag is tracked here rather than by the window
 /// server, so only a move the person makes is reported.
-private struct GripHandle: NSViewRepresentable {
+struct GripHandle: NSViewRepresentable {
     let onMoved: () -> Void
 
     func makeNSView(context: Context) -> GripView { GripView() }
