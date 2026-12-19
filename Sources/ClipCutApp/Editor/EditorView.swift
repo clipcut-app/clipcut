@@ -191,12 +191,15 @@ private struct PreviewFrame: View {
             let frame = PreviewFit.frame(
                 stage: stage.size, savedWidth: playback.plan.width, savedHeight: playback.plan.height,
                 scale: displayScale, bottomMargin: bottomMargin)
-            let pixel = 1 / max(displayScale, 1)
             Color.clear
                 .frame(width: frame.width, height: frame.height)
-                // One screen pixel of bench-500 just outside the picture, so a background
-                // close to the stage colour still has an edge.
-                .overlay { Rectangle().strokeBorder(Color(Palette.bench500), lineWidth: pixel).padding(-pixel) }
+                // A hair of bench-500 just outside the picture, as wide as the editor's other
+                // rules, so a background close to the stage colour still has an edge. The
+                // frame sits on whole pixels and the hair is whole points, so it stays sharp.
+                .overlay {
+                    Rectangle().strokeBorder(Color(Palette.bench500), lineWidth: Strokes.hair)
+                        .padding(-Strokes.hair)
+                }
                 .position(x: frame.midX, y: frame.midY)
                 .accessibilityElement()
                 .accessibilityLabel("Preview")
