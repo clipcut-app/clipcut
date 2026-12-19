@@ -129,6 +129,18 @@ import Testing
         #expect(standard.lines == InputEventLog.maxLines)
     }
 
+    @Test func publicEntryPointsApplyTheShippedLimits() {
+        // The size check comes first, so the zeroed buffer is never read.
+        let oversized = Data(count: InputEventLog.maxSize + 1)
+        #expect(throws: InputEventLogError.tooLarge(bytes: InputEventLog.maxSize + 1)) {
+            try InputEventLog.decode(oversized)
+        }
+        // The event count is checked before anything is encoded.
+        let event = InputEvent(time: .zero, kind: .move(x: 1, y: 2))
+        let events = Array(repeating: event, count: InputEventLog.maxEvents + 1)
+        #expect(throws: InputEventLogError.tooManyEvents) { try InputEventLog.encode(events) }
+    }
+
     @Test func blankLinesCountTowardTheLineLimit() throws {
         let limits = InputEventLog.Limits(lines: 10)
         // A header and n newlines make n lines: the header and n - 1 blank ones.
