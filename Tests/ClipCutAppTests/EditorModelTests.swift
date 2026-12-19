@@ -199,6 +199,29 @@ import Testing
         #expect(disk.written.isEmpty)
     }
 
+    @Test func theMenuUndoesTheEditorInFrontAndIsOffWithoutOne() throws {
+        let focus = EditorFocus()
+        #expect(!focus.canUndo)
+        #expect(!focus.canRedo)
+        focus.undo()
+
+        let model = makeModel()
+        let original = model.project
+        try model.apply(.setPadding(0.1))
+        focus.model = model
+        #expect(focus.canUndo)
+        #expect(!focus.canRedo)
+        focus.undo()
+        #expect(model.project == original)
+        #expect(!focus.canUndo)
+        #expect(focus.canRedo)
+        focus.redo()
+        #expect(model.project.style.padding == 0.1)
+
+        focus.model = nil
+        #expect(!focus.canUndo)
+    }
+
     @Test func aRecordingWithoutItsMovieHasNothingToUndo() throws {
         var missing = opened
         missing.isMediaMissing = true
