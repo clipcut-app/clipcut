@@ -72,6 +72,10 @@ public enum ProjectFile {
                 migrated = try step(migrated)
                 migrated["formatVersion"] = from + 1
             }
+            // Writing an object JSON can't hold ends the process on some platforms, so check first.
+            guard version == Project.currentFormatVersion || JSONSerialization.isValidJSONObject(migrated) else {
+                throw ProjectFileError.malformed("not valid JSON")
+            }
             let current =
                 version == Project.currentFormatVersion ? data : try JSONSerialization.data(withJSONObject: migrated)
             project = try makeDecoder().decode(Project.self, from: current)
