@@ -16,6 +16,11 @@ import ClipCutCore
 /// Input before the first frame is not delivered, but where the pointer was is kept: the
 /// first event after the first frame is a move at time zero, so the recording knows where
 /// the pointer is from its first frame.
+///
+/// Only the recorded area is recorded. When the pointer leaves it, one move goes out to
+/// just past the edge it left by, so the cursor can be hidden, and nothing more until it
+/// comes back: no moves, scrolls or presses. Coming back sends a move to where it is
+/// before anything else. A button pressed inside the area is still released, at the edge.
 struct PointerTracker: Sendable {
     enum Input: Equatable, Sendable {
         case move(x: Double, y: Double)
@@ -32,6 +37,9 @@ struct PointerTracker: Sendable {
         var originY: Double
         /// Pixels in a point.
         var scale: Double
+        /// The size of the recorded area, in pixels.
+        var width = Double.infinity
+        var height = Double.infinity
 
         func pixel(_ x: Double, _ y: Double) -> (x: Double, y: Double) {
             (Self.quarter((x - originX) * scale), Self.quarter((y - originY) * scale))
@@ -40,6 +48,16 @@ struct PointerTracker: Sendable {
         /// A quarter of a pixel is finer than anything a cursor is drawn at, and keeps
         /// numbers in the file short.
         static func quarter(_ value: Double) -> Double { (value * 4).rounded() / 4 }
+
+        func contains(_ point: (x: Double, y: Double)) -> Bool {
+            point.x >= 0 && point.x < width && point.y >= 0 && point.y < height
+        }
+
+        /// A point outside the area moved to one pixel past the edge, so where else the
+        /// pointer goes is not kept.
+        func edge(_ point: (x: Double, y: Double)) -> (x: Double, y: Double) {
+            (min(max(point.x, -1), width), min(max(point.y, -1), height))
+        }
     }
 
     /// Changed while recording if the recorded display moves on the global grid.
@@ -58,6 +76,10 @@ struct PointerTracker: Sendable {
     /// A move and a scroll held back until `interval` has passed since the last of each.
     private var heldMove: InputEvent?
     private var heldScroll: InputEvent?
+    /// Whether the last position delivered is outside the recorded area.
+    private var isOutside = false
+    /// Buttons whose press was delivered and whose release was not.
+    private var pressed: Set<InputEvent.MouseButton> = []
 
     init(mapping: Mapping, interval: MediaTime) {
         self.mapping = mapping
@@ -71,11 +93,36 @@ struct PointerTracker: Sendable {
     /// that is `nil` or below zero is before the first frame.
     mutating func take(_ input: Input, at time: MediaTime?) -> [InputEvent] {
         let point = point(of: input)
+        let isInside = mapping.contains(point)
+        let kept = isInside ? point : mapping.edge(point)
         guard let time, time >= .zero else {
-            positionBeforeStart = point
+            positionBeforeStart = kept
             return []
         }
-        var out = begin(at: point)
+        var out = begin(at: kept)
+        if isInside, isOutside {
+            // Back inside: where the pointer is comes first.
+            heldMove = nil
+            deliver(InputEvent(time: time, kind: .move(x: point.x, y: point.y)), into: &out)
+            if case .move = input { return out }
+        }
+        if !isInside {
+            switch input {
+            case .move where !isOutside:
+                // Leaving: one move to the edge, sent now.
+                heldMove = nil
+                flush(move: false, scroll: true, into: &out)
+                deliver(InputEvent(time: time, kind: .move(x: kept.x, y: kept.y)), into: &out)
+            case .release(let button, _, _) where pressed.contains(button):
+                flush(move: true, scroll: true, into: &out)
+                if !isOutside { deliver(InputEvent(time: time, kind: .move(x: kept.x, y: kept.y)), into: &out) }
+                let at = position ?? kept
+                deliver(InputEvent(time: time, kind: .release(button, x: at.x, y: at.y)), into: &out)
+            default:
+                break
+            }
+            return out
+        }
         switch input {
         case .move:
             if heldMove == nil, isAt(point) { break }
@@ -116,7 +163,8 @@ struct PointerTracker: Sendable {
     /// an interval with the time now and, if known, the pointer's global position.
     mutating func tick(at time: MediaTime?, pointer: (x: Double, y: Double)?) -> [InputEvent] {
         guard let time, time >= .zero else { return [] }
-        var out = begin(at: pointer.map { mapping.pixel($0.x, $0.y) })
+        let point = pointer.map { mapping.pixel($0.x, $0.y) }
+        var out = begin(at: point.map { mapping.contains($0) ? $0 : mapping.edge($0) })
         flush(
             move: heldMove != nil && isDue(since: lastMove, at: time),
             scroll: heldScroll != nil && isDue(since: lastScroll, at: time), into: &out)
@@ -151,8 +199,13 @@ struct PointerTracker: Sendable {
         case .move(let x, let y):
             lastMove = event.time
             position = (x, y)
-        case .press(_, let x, let y), .release(_, let x, let y):
+            isOutside = !mapping.contains((x, y))
+        case .press(let button, let x, let y):
             position = (x, y)
+            pressed.insert(button)
+        case .release(let button, let x, let y):
+            position = (x, y)
+            pressed.remove(button)
         case .scroll:
             lastScroll = event.time
         case .cursorShape:

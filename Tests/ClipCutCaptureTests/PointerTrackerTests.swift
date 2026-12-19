@@ -17,11 +17,51 @@ import Testing
         var tracker = PointerTracker(mapping: .init(originX: -1440, originY: -900, scale: 2), interval: Self.frame)
         let out = tracker.take(.press(.right, x: -1379.7, y: -800.1), at: ms(5))
         #expect(out.map(\.kind) == [.move(x: 120.5, y: 199.75), .press(.right, x: 120.5, y: 199.75)])
-        // Off the recorded area is still where the pointer was.
+        // A button pressed inside is released at the edge the pointer left by.
         #expect(
             tracker.take(.release(.right, x: -1500, y: 0), at: ms(6)).map(\.kind) == [
-                .release(.right, x: -120, y: 1800)
+                .move(x: -1, y: 1800), .release(.right, x: -1, y: 1800),
             ])
+    }
+
+    func area() -> PointerTracker {
+        PointerTracker(mapping: .init(originX: 0, originY: 0, scale: 1, width: 100, height: 50), interval: Self.frame)
+    }
+
+    @Test func outsideTheAreaOnlyTheWayOutIsKept() {
+        var tracker = area()
+        #expect(tracker.take(.move(x: 10, y: 10), at: ms(0)).count == 1)
+        // Leaving: one move to just past the edge, at once.
+        #expect(tracker.take(.move(x: 400, y: 20), at: ms(1)) == [InputEvent(time: ms(1), kind: .move(x: 100, y: 20))])
+        // Then nothing: moves, scrolls, presses and releases on another display.
+        #expect(tracker.take(.move(x: 600, y: -300), at: ms(40)).isEmpty)
+        #expect(tracker.take(.scroll(dx: 0, dy: -3, x: 600, y: -300), at: ms(41)).isEmpty)
+        #expect(tracker.take(.press(.left, x: 620, y: -310), at: ms(42)).isEmpty)
+        #expect(tracker.take(.release(.left, x: 620, y: -310), at: ms(43)).isEmpty)
+        #expect(tracker.tick(at: ms(200), pointer: (x: 600, y: -300)).isEmpty)
+        // Coming back: where the pointer is goes first, before the press that brought it.
+        #expect(
+            tracker.take(.press(.left, x: 30, y: 40), at: ms(300)) == [
+                InputEvent(time: ms(300), kind: .move(x: 30, y: 40)),
+                InputEvent(time: ms(300), kind: .press(.left, x: 30, y: 40)),
+            ])
+        // Dragging out still releases, at the edge.
+        #expect(
+            tracker.take(.move(x: 50, y: 90), at: ms(320)) == [InputEvent(time: ms(320), kind: .move(x: 50, y: 50))])
+        #expect(
+            tracker.take(.release(.left, x: 55, y: 95), at: ms(330)) == [
+                InputEvent(time: ms(330), kind: .release(.left, x: 50, y: 50))
+            ])
+        #expect(
+            tracker.take(.move(x: 20, y: 20), at: ms(331)) == [InputEvent(time: ms(331), kind: .move(x: 20, y: 20))])
+    }
+
+    @Test func aPointerThatStartsOutsideIsPlacedAtTheEdge() {
+        var tracker = area()
+        #expect(tracker.take(.move(x: -800, y: 30), at: nil).isEmpty)
+        #expect(
+            tracker.tick(at: ms(1), pointer: (x: -900, y: 30)) == [InputEvent(time: .zero, kind: .move(x: -1, y: 30))])
+        #expect(tracker.take(.move(x: -700, y: 20), at: ms(30)).isEmpty)
     }
 
     @Test func theFirstEventIsWhereThePointerWasAtTheFirstFrame() {
