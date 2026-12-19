@@ -1,0 +1,240 @@
+import AppKit
+import ClipCutCapture
+import ClipCutCore
+
+/// Records the display the toolbar is on into a new package in ~/Movies/ClipCut.
+@MainActor
+final class CaptureEngine: RecordingEngine {
+    /// Makes the source for a display. Tests pass a synthetic source.
+    typealias SourceMaker = @MainActor (CGDirectDisplayID) throws(CaptureError) -> any CaptureSource
+
+    /// Where recordings go. Fixed until the save folder setting lands.
+    let folder: URL
+    private let makeSource: SourceMaker
+    private let now: @MainActor () -> Date
+    private var source: (any CaptureSource)?
+    private var take: Task<Result<Recorder.Outcome, RecordingError>, Never>?
+    /// Set from the moment a stop or discard begins until the take has ended, so a start
+    /// that reports after it does not count as a recording.
+    private var ending = false
+    /// The take has started and `start` has said so.
+    private var started = false
+    /// The take ended by itself before `start` had said it started.
+    private var endedBeforeStartReturned = false
+    var onEnded: (@MainActor (_ saved: Bool) -> Void)?
+    /// The package being recorded, then the last one saved.
+    private(set) var package: URL?
+    /// Why the last recording failed, if it did.
+    private(set) var lastError: RecordingError?
+    /// The last discard could not delete what was filmed, so it is still on disk.
+    private(set) var discardFailed = false
+
+    init(
+        folder: URL = CaptureEngine.moviesFolder,
+        makeSource: @escaping SourceMaker = { display throws(CaptureError) in
+            try DisplayCaptureSource(.init(displayID: display))
+        },
+        now: @escaping @MainActor () -> Date = { .now }
+    ) {
+        self.folder = folder
+        self.now = now
+        self.makeSource = makeSource
+    }
+
+    /// ~/Movies/ClipCut in the person's own home folder, not the sandbox container's.
+    static var moviesFolder: URL {
+        let home = getpwuid(getuid()).flatMap { String(validatingCString: $0.pointee.pw_dir) } ?? NSHomeDirectory()
+        return URL(filePath: home, directoryHint: .isDirectory)
+            .appending(path: "Movies", directoryHint: .isDirectory)
+            .appending(path: "ClipCut", directoryHint: .isDirectory)
+    }
+
+    /// "ClipCut 2026-12-19 at 17.21.04.clipcut", as macOS names screenshots.
+    static func packageName(at date: Date, calendar: Calendar = .current) -> String {
+        let c = calendar.dateComponents([.year, .month, .day, .hour, .minute, .second], from: date)
+        let day = String(format: "%04d-%02d-%02d", c.year ?? 0, c.month ?? 0, c.day ?? 0)
+        let time = String(format: "%02d.%02d.%02d", c.hour ?? 0, c.minute ?? 0, c.second ?? 0)
+        return "ClipCut \(day) at \(time).\(ProjectFile.packageExtension)"
+    }
+
+    var isRecording: Bool { take != nil }
+
+    /// Window and Area record once their sources land.
+    static let recordableModes: Set<RecordingMode> = [.display]
+
+    func start(mode: RecordingMode, display: CGDirectDisplayID, area: CGRect?) async -> Bool {
+        // The toolbar keeps Record off for the other modes.
+        guard Self.recordableModes.contains(mode), take == nil else { return false }
+        lastError = nil
+        let source: any CaptureSource
+        do {
+            source = try makeSource(display)
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        } catch {
+            return false
+        }
+        let package = Self.unusedPackage(in: folder, at: now())
+        let (started, report) = AsyncStream.makeStream(of: Bool.self)
+        self.source = source
+        self.package = package
+        let take = Task.detached {
+            let result = await Self.record(source, to: package) { report.yield($0) }
+            // A recording that failed before its source started never reported.
+            report.yield(false)
+            report.finish()
+            return result
+        }
+        // Set before the first suspension, so a discard queued after this start always finds
+        // the take. Keep any `await` below this line.
+        self.take = take
+        Task { [weak self] in
+            let result = await take.value
+            self?.takeEnded(take, result)
+        }
+        var didStart = false
+        for await value in started {
+            didStart = value
+            break
+        }
+        // A discard or stop while starting is ending this take, or has ended it.
+        guard self.take == take, !ending else { return false }
+        if !didStart || endedBeforeStartReturned {
+            // Ended in the moment between starting and saying so: counted as a failed start.
+            if case .failure(let error) = await take.value { lastError = error }
+            end(take)
+            return false
+        }
+        self.started = true
+        return true
+    }
+
+    /// A take that ended without a stop or discard: its source failed, or it reached the
+    /// longest a project allows. What was filmed is saved.
+    private func takeEnded(
+        _ ended: Task<Result<Recorder.Outcome, RecordingError>, Never>,
+        _ result: Result<Recorder.Outcome, RecordingError>
+    ) {
+        guard take == ended, !ending else { return }
+        guard started else {
+            endedBeforeStartReturned = true
+            return
+        }
+        end(ended)
+        switch result {
+        case .success:
+            onEnded?(true)
+        case .failure(let error):
+            lastError = error
+            onEnded?(false)
+        }
+    }
+
+    /// The package for a recording started at `date`, numbered " 2", " 3" and on, as Finder
+    /// does, when one started in the same second is already there.
+    static func unusedPackage(in folder: URL, at date: Date, calendar: Calendar = .current) -> URL {
+        let name = packageName(at: date, calendar: calendar)
+        let stem = String(name.dropLast(ProjectFile.packageExtension.count + 1))
+        var url = folder.appending(path: name, directoryHint: .isDirectory)
+        var number = 2
+        while FileManager.default.fileExists(atPath: url.path), number < 100 {
+            url = folder.appending(
+                path: "\(stem) \(number).\(ProjectFile.packageExtension)", directoryHint: .isDirectory)
+            number += 1
+        }
+        return url
+    }
+
+    func stop() async -> Bool {
+        guard let take, let source, !ending else { return false }
+        ending = true
+        await source.stop()
+        let result = await take.value
+        end(take)
+        switch result {
+        case .success:
+            return true
+        case .failure(let error):
+            lastError = error
+            return false
+        }
+    }
+
+    /// Ends the recording and removes its package, also while it is still starting.
+    func discard() async {
+        guard let take, let source else { return }
+        ending = true
+        discardFailed = false
+        // Cancelling ends a recording whose source has not started yet, which a stop alone
+        // would miss.
+        take.cancel()
+        await source.stop()
+        let result = await take.value
+        end(take)
+        defer { package = nil }
+        // Only a package this take made: one already at the name is someone else's.
+        guard let package, Self.madePackage(result) else { return }
+        do {
+            try FileManager.default.removeItem(at: package)
+        } catch CocoaError.fileNoSuchFile {
+            // Recorder already removed a package with nothing in it.
+        } catch {
+            discardFailed = true
+        }
+    }
+
+    /// Whether the package at the path is the one `Recorder` made: not when the name was taken,
+    /// the folder could not be created, or the package was moved or replaced while recording.
+    static func madePackage(_ result: Result<Recorder.Outcome, RecordingError>) -> Bool {
+        switch result {
+        case .success: true
+        // packageMoved: the path no longer leads to the take's folder.
+        case .failure(.destinationExists), .failure(.cannotCreatePackage), .failure(.packageMoved): false
+        case .failure: true
+        }
+    }
+
+    private func end(_ ended: Task<Result<Recorder.Outcome, RecordingError>, Never>) {
+        guard take == ended else { return }
+        take = nil
+        source = nil
+        ending = false
+        started = false
+        endedBeforeStartReturned = false
+    }
+
+    /// Records `source`, reporting once whether it started.
+    nonisolated private static func record<Source: CaptureSource>(
+        _ source: Source, to package: URL, report: @escaping @Sendable (Bool) -> Void
+    ) async -> Result<Recorder.Outcome, RecordingError> {
+        do throws(RecordingError) {
+            return .success(try await Recorder.record(StartReporting(source, report: report), to: package))
+        } catch {
+            return .failure(error)
+        }
+    }
+}
+
+/// Passes a source through and reports whether it started, so the strip knows when
+/// filming began.
+private struct StartReporting<Inner: CaptureSource>: CaptureSource {
+    let inner: Inner
+    let report: @Sendable (Bool) -> Void
+
+    init(_ inner: Inner, report: @escaping @Sendable (Bool) -> Void) {
+        self.inner = inner
+        self.report = report
+    }
+
+    func start() async throws(CaptureError) -> Inner.Samples {
+        do throws(CaptureError) {
+            let samples = try await inner.start()
+            report(true)
+            return samples
+        } catch {
+            report(false)
+            throw error
+        }
+    }
+
+    func stop() async { await inner.stop() }
+}

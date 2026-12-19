@@ -8,8 +8,9 @@ and is kept up to date as the code lands.
 
 ## What ClipCut stores
 
-- Recordings and projects, in the folders you choose.
-- Recordings in progress, in the app's own container until you save them.
+- Recordings, in ~/Movies/ClipCut. Each one is written there from its first
+  frame while it records, and Discard deletes it.
+- Projects you open and exports you save, where you choose.
 - Settings, in the app's preferences.
 
 Nothing else. No analytics, no usage statistics, no crash reports sent anywhere.

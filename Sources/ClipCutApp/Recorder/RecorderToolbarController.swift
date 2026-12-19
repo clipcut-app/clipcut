@@ -6,6 +6,8 @@ import SwiftUI
 /// taking focus from the app in front.
 final class RecorderToolbarPanel: NSPanel {
     var onEscape: (() -> Void)?
+    /// ⌘., which reaches the panel as cancelOperation. Esc is caught in keyDown first.
+    var onCommandPeriod: (() -> Void)?
     /// Returns true when the toolbar handled the key.
     var onKey: ((NSEvent) -> Bool)?
     var onMouseDown: (() -> Void)?
@@ -52,7 +54,9 @@ final class RecorderToolbarPanel: NSPanel {
         super.sendEvent(event)
     }
 
-    override func cancelOperation(_ sender: Any?) { onEscape?() }
+    override func cancelOperation(_ sender: Any?) {
+        if let onCommandPeriod { onCommandPeriod() } else { onEscape?() }
+    }
 }
 
 /// What records: the toolbar's controller asks it to start, stop and discard, and waits for
@@ -66,6 +70,9 @@ protocol RecordingEngine: AnyObject, Sendable {
     func stop() async -> Bool
     /// Stops and removes the recording.
     func discard() async
+    /// Called when a recording that started ends without a stop or discard: its source
+    /// failed or it reached the longest a project allows. True when what was filmed was saved.
+    var onEnded: (@MainActor (_ saved: Bool) -> Void)? { get set }
 }
 
 /// Shows, hides and places the recording toolbar, and keeps its spot on each display.
@@ -73,7 +80,15 @@ protocol RecordingEngine: AnyObject, Sendable {
 final class RecorderToolbarController: NSObject, NSWindowDelegate {
     let model: RecorderToolbarModel
     /// Nil until capture is wired in; Record does nothing without one.
-    var engine: RecordingEngine?
+    var engine: RecordingEngine? {
+        didSet {
+            // A capture that ends by itself ends the recording as a stop would.
+            engine?.onEnded = { [weak self] saved in
+                guard let self, let id = self.flow.capture else { return }
+                self.apply { $0.captureEnded(id, saved: saved) }
+            }
+        }
+    }
     /// Opens the editor on the recording just saved.
     var onOpenEditor: () -> Void = {}
     /// Called as the countdown starts and ends, to hold Esc as a hot key while it runs.
@@ -126,6 +141,15 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
                 picker.cancel()
             } else {
                 hide()
+            }
+        }
+        // While recording ⌘. is Discard, which asks first; otherwise it steps back as Esc does.
+        panel.onCommandPeriod = { [weak self] in
+            guard let self else { return }
+            if flow.phase == .recording {
+                apply { $0.askToDiscard() }
+            } else {
+                panel.onEscape?()
             }
         }
         panel.onKey = { [weak self] event in self?.handleKey(event) ?? false }
@@ -183,6 +207,17 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
         let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         let refresh = Duration.seconds(screen.minimumRefreshInterval)
         apply { $0.record(countdown: model.countdownSeconds, reduceMotion: reduceMotion, refresh: refresh) }
+    }
+
+    /// ⇧⌘2: starts on the bar's display when nothing runs, and stops while recording. A
+    /// hidden bar comes back on the display under the pointer first.
+    func toggleRecording() {
+        if flow.isRecording {
+            apply { $0.stop() }
+        } else if flow.phase == .idle, !picker.isOpen {
+            if !wantsVisible { show(takingFocus: false) }
+            startRecording()
+        }
     }
 
     // MARK: Recording
@@ -440,6 +475,9 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
         }
         picker.cancel()
         wantsVisible = true
+        // Shown again during the fade after a save: it comes back as the toolbar.
+        model.showsStrip = false
+        model.lampLit = false
         model.displayName = screen.localizedName
         let offset = screen.displayIdentifier.flatMap(positions.offset(forDisplay:))
         let target = ToolbarPlacement.frame(display: screen.frame, visible: screen.visibleFrame, savedOffset: offset)

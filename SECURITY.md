@@ -47,6 +47,7 @@ version 1 is designed to ask for.
 | --- | --- | --- |
 | Screen Recording | To record the screen | When you first record |
 | Input Monitoring | To record pointer position, clicks and scrolls, so the cursor can be drawn again. Keys are never read | When you first record, if macOS asks for it |
+| Movies folder, read and write | To save recordings in ~/Movies/ClipCut. macOS grants the whole Movies folder; ClipCut only uses ~/Movies/ClipCut | Always |
 | User-selected files, read and write | To open projects and save exports where you choose | Always |
 | Outgoing network | To check for updates | Only if you allow update checks |
 
@@ -63,6 +64,7 @@ network at all.
 
 ```entitlements
 com.apple.security.app-sandbox
+com.apple.security.assets.movies.read-write
 com.apple.security.files.user-selected.read-write
 ```
 

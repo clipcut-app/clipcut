@@ -45,7 +45,8 @@ var targets: [Target] = [
         // Design tokens as plain values; the app turns them into SwiftUI colours and fonts.
         .target(name: "ClipCutDesign"),
         .testTarget(name: "ClipCutDesignTests", dependencies: ["ClipCutDesign"]),
-        .executableTarget(name: "ClipCutApp", dependencies: ["ClipCutCore", "ClipCutDesign", "ClipCutExport"]),
+        .executableTarget(
+            name: "ClipCutApp", dependencies: ["ClipCutCore", "ClipCutDesign", "ClipCutCapture", "ClipCutExport"]),
         .testTarget(name: "ClipCutAppTests", dependencies: ["ClipCutApp"]),
     ]
 #endif

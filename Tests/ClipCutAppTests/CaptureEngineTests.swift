@@ -1,0 +1,209 @@
+import ClipCutCapture
+import ClipCutCore
+import Foundation
+import Testing
+
+@testable import ClipCutApp
+
+// One at a time: each test writes a movie in real time, so the CI machine never runs many
+// movie writers for this suite at once.
+@Suite(.serialized, .timeLimit(.minutes(1))) @MainActor struct CaptureEngineTests {
+    let folder = FileManager.default.temporaryDirectory
+        .appending(path: "CaptureEngineTests-\(UUID().uuidString)", directoryHint: .isDirectory)
+
+    func engine(
+        _ configuration: SyntheticCaptureSource.Configuration = .init(
+            width: 320, height: 200, framesPerSecond: 30, pacing: .realTime)
+    ) -> CaptureEngine {
+        CaptureEngine(folder: folder) { _ throws(CaptureError) in try SyntheticCaptureSource(configuration) }
+    }
+
+    @Test func namesPackagesAsMacOSNamesScreenshots() {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "UTC")!
+        let date = Date(timeIntervalSince1970: 1_797_700_864)  // 2026-12-19 17:21:04 UTC
+        #expect(CaptureEngine.packageName(at: date, calendar: calendar) == "ClipCut 2026-12-19 at 17.21.04.clipcut")
+    }
+
+    @Test func recordsADisplayIntoANewPackage() async throws {
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let engine = engine()
+        #expect(await engine.start(mode: .display, display: 1, area: nil))
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(await engine.stop())
+        let package = try #require(engine.package)
+        #expect(package.deletingLastPathComponent().standardizedFileURL == folder.standardizedFileURL)
+        #expect(FileManager.default.fileExists(atPath: package.appending(path: "project.json").path))
+        #expect(!engine.isRecording)
+    }
+
+    @Test func discardRemovesThePackage() async throws {
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let engine = engine()
+        #expect(await engine.start(mode: .display, display: 1, area: nil))
+        let package = try #require(engine.package)
+        try await Task.sleep(for: .milliseconds(200))
+        await engine.discard()
+        #expect(!FileManager.default.fileExists(atPath: package.path))
+        #expect(!engine.isRecording)
+    }
+
+    @Test func aDiscardWhileStartingEndsTheRecordingAndLeavesNothing() async throws {
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let inner = try SyntheticCaptureSource(.init(width: 320, height: 200, framesPerSecond: 30, pacing: .realTime))
+        let (made, sourceMade) = AsyncStream.makeStream(of: Void.self)
+        let engine = CaptureEngine(folder: folder) { _ in
+            sourceMade.yield()
+            return SlowStart(inner: inner)
+        }
+        let started = Task { await engine.start(mode: .display, display: 1, area: nil) }
+        // The engine sets up the take right after making the source, before it first waits,
+        // so once the source is made the take is there to discard.
+        for await _ in made { break }
+        #expect(engine.isRecording)
+        await engine.discard()
+        #expect(await started.value == false)
+        #expect(!engine.isRecording)
+        let left = (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
+        #expect(left.isEmpty)
+    }
+
+    @Test func aSourceThatFailsToStartReportsFalse() async {
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let engine = CaptureEngine(folder: folder) { _ throws(CaptureError) in throw .permissionDenied }
+        #expect(await engine.start(mode: .display, display: 1, area: nil) == false)
+        #expect(!engine.isRecording)
+    }
+
+    @Test func aSourceThatFailsWhenRecordingStartsReportsFalseAndLeavesNothing() async throws {
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let engine = CaptureEngine(folder: folder) { _ in FailingStart() }
+        #expect(await engine.start(mode: .display, display: 1, area: nil) == false)
+        #expect(engine.lastError == .capture(.permissionDenied))
+        #expect(!engine.isRecording)
+        let left = (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
+        #expect(left.isEmpty)
+    }
+
+    @Test(arguments: [nil, CaptureError.sourceUnavailable("unplugged")])
+    func aTakeThatEndsByItselfIsReportedAndSaved(failure: CaptureError?) async throws {
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let engine = engine(
+            .init(
+                width: 320, height: 200, framesPerSecond: 30, frameCount: failure == nil ? 10 : nil, pacing: .realTime,
+                failure: failure.map { .init(afterFrames: 10, error: $0) }))
+        let (ends, report) = AsyncStream.makeStream(of: Bool.self)
+        engine.onEnded = { report.yield($0) }
+        #expect(await engine.start(mode: .display, display: 1, area: nil))
+        var saved: Bool?
+        for await value in ends {
+            saved = value
+            break
+        }
+        #expect(saved == true)
+        #expect(!engine.isRecording)
+        let package = try #require(engine.package)
+        #expect(FileManager.default.fileExists(atPath: package.appending(path: "project.json").path))
+        // Already ended: a later stop has nothing to stop.
+        #expect(await engine.stop() == false)
+    }
+
+    @Test func aStopIsNotReportedAsEndingByItself() async throws {
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let engine = engine()
+        let reported = Flag()
+        engine.onEnded = { _ in reported.raised = true }
+        #expect(await engine.start(mode: .display, display: 1, area: nil))
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(await engine.stop())
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(!reported.raised)
+    }
+
+    @Test func numbersARecordingStartedInTheSameSecond() throws {
+        defer { try? FileManager.default.removeItem(at: folder) }
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "UTC")!
+        let date = Date(timeIntervalSince1970: 1_797_700_864)
+        let first = CaptureEngine.unusedPackage(in: folder, at: date, calendar: calendar)
+        #expect(first.lastPathComponent == "ClipCut 2026-12-19 at 17.21.04.clipcut")
+        try FileManager.default.createDirectory(at: first, withIntermediateDirectories: true)
+        let second = CaptureEngine.unusedPackage(in: folder, at: date, calendar: calendar)
+        #expect(second.lastPathComponent == "ClipCut 2026-12-19 at 17.21.04 2.clipcut")
+        try FileManager.default.createDirectory(at: second, withIntermediateDirectories: true)
+        #expect(
+            CaptureEngine.unusedPackage(in: folder, at: date, calendar: calendar).lastPathComponent
+                == "ClipCut 2026-12-19 at 17.21.04 3.clipcut")
+    }
+
+    @Test func aDiscardNeverDeletesARecordingAlreadyAtTheName() async throws {
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let date = Date(timeIntervalSince1970: 1_797_700_864)
+        // Every name for that second is taken, so the take's package clashes.
+        var taken: [URL] = []
+        while true {
+            let url = CaptureEngine.unusedPackage(in: folder, at: date)
+            if taken.last == url { break }
+            try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+            try Data("earlier".utf8).write(to: url.appending(path: "project.json"))
+            taken.append(url)
+        }
+        let inner = try SyntheticCaptureSource(.init(width: 320, height: 200, framesPerSecond: 30, pacing: .realTime))
+        let (made, sourceMade) = AsyncStream.makeStream(of: Void.self)
+        let engine = CaptureEngine(
+            folder: folder,
+            makeSource: { _ in
+                sourceMade.yield()
+                return SlowStart(inner: inner)
+            }, now: { date })
+        let started = Task { await engine.start(mode: .display, display: 1, area: nil) }
+        // The engine sets up the take right after making the source, before it first waits,
+        // so once the source is made the take is there to discard.
+        for await _ in made { break }
+        await engine.discard()
+        #expect(await started.value == false)
+        #expect(!engine.discardFailed)
+        for url in taken {
+            #expect(FileManager.default.fileExists(atPath: url.appending(path: "project.json").path))
+        }
+    }
+
+    @Test func onlyAPackageTheTakeMadeIsItsToDelete() {
+        #expect(!CaptureEngine.madePackage(.failure(.destinationExists)))
+        #expect(!CaptureEngine.madePackage(.failure(.cannotCreatePackage("read-only"))))
+        #expect(!CaptureEngine.madePackage(.failure(.packageMoved)))
+        #expect(CaptureEngine.madePackage(.failure(.noFrames)))
+        #expect(CaptureEngine.madePackage(.failure(.writeFailed("disk full"))))
+    }
+
+    @Test func windowAndAreaWaitForTheirSources() async {
+        let engine = engine()
+        #expect(await engine.start(mode: .window, display: 1, area: nil) == false)
+        #expect(await engine.start(mode: .area, display: 1, area: CGRect(x: 0, y: 0, width: 100, height: 100)) == false)
+    }
+}
+
+/// A source whose start takes a moment, as ScreenCaptureKit's does.
+private struct SlowStart: CaptureSource {
+    let inner: SyntheticCaptureSource
+
+    func start() async throws(CaptureError) -> SyntheticCaptureSource.Samples {
+        try? await Task.sleep(for: .milliseconds(200))
+        return try await inner.start()
+    }
+
+    func stop() async { await inner.stop() }
+}
+
+/// A source that cannot start once the recording has created its package.
+private struct FailingStart: CaptureSource {
+    func start() async throws(CaptureError) -> SyntheticCaptureSource.Samples {
+        throw .permissionDenied
+    }
+
+    func stop() async {}
+}
+
+@MainActor private final class Flag {
+    var raised = false
+}
