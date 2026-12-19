@@ -13,6 +13,9 @@ final class CaptureEngine: RecordingEngine {
     private let makeSource: SourceMaker
     private var source: (any CaptureSource)?
     private var take: Task<Result<Recorder.Outcome, RecordingError>, Never>?
+    /// Set from the moment a stop or discard begins until the take has ended, so a start
+    /// that reports after it does not count as a recording.
+    private var ending = false
     /// The package being recorded, then the last one saved.
     private(set) var package: URL?
     /// Why the last recording failed, if it did.
@@ -77,8 +80,8 @@ final class CaptureEngine: RecordingEngine {
             didStart = value
             break
         }
-        // A discard or stop while starting has already ended this take.
-        guard self.take == take else { return false }
+        // A discard or stop while starting is ending this take, or has ended it.
+        guard self.take == take, !ending else { return false }
         if !didStart {
             if case .failure(let error) = await take.value { lastError = error }
             end(take)
@@ -87,7 +90,8 @@ final class CaptureEngine: RecordingEngine {
     }
 
     func stop() async -> Bool {
-        guard let take, let source else { return false }
+        guard let take, let source, !ending else { return false }
+        ending = true
         await source.stop()
         let result = await take.value
         end(take)
@@ -103,6 +107,7 @@ final class CaptureEngine: RecordingEngine {
     /// Ends the recording and removes its package, also while it is still starting.
     func discard() async {
         guard let take, let source else { return }
+        ending = true
         // Cancelling ends a recording whose source has not started yet, which a stop alone
         // would miss.
         take.cancel()
@@ -117,6 +122,7 @@ final class CaptureEngine: RecordingEngine {
         guard take == ended else { return }
         take = nil
         source = nil
+        ending = false
     }
 
     /// Records `source`, reporting once whether it started.
