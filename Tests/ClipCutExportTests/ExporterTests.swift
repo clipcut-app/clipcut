@@ -1,0 +1,380 @@
+import AVFoundation
+import ClipCutCapture
+import ClipCutCore
+import CoreVideo
+import Foundation
+import Synchronization
+import Testing
+
+@testable import ClipCutExport
+
+@Suite struct ExporterTests {
+    /// The recording with nothing around it, so an exported frame is a recorded frame.
+    let bare = Style(padding: 0, cornerRadius: 0, shadow: 0)
+
+    struct ExportedFrame: Sendable {
+        var seconds: Double
+        /// The number drawn in the frame's band, if it can be read.
+        var number: Int?
+        /// BGRA, tightly packed, top row first.
+        var pixels: [UInt8]
+        var width: Int
+
+        func pixel(x: Int, y: Int) -> [UInt8] { Array(pixels[(y * width + x) * 4..<(y * width + x) * 4 + 4]) }
+    }
+
+    struct Exported: Sendable {
+        var codec: CMVideoCodecType
+        var width: Int
+        var height: Int
+        var seconds: Double
+        var trackCount: Int
+        var frames: [ExportedFrame]
+    }
+
+    /// Reads a movie back: what it says about itself, and every frame in the order shown.
+    func open(_ movie: URL) async throws -> Exported {
+        let asset = AVURLAsset(url: movie)
+        let tracks = try await asset.load(.tracks)
+        // A track is not Sendable. This one is handed to the decoding thread and not used here again.
+        nonisolated(unsafe) let track = try #require(try await asset.loadTracks(withMediaType: .video).first)
+        let (size, formats) = try await track.load(.naturalSize, .formatDescriptions)
+        let duration = try await asset.load(.duration)
+        let frames = try await onItsOwnThread { () throws -> [ExportedFrame] in
+            let reader = try AVAssetReader(asset: asset)
+            let output = AVAssetReaderTrackOutput(
+                track: track, outputSettings: [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA])
+            reader.add(output)
+            guard reader.startReading() else { throw reader.error ?? CocoaError(.fileReadUnknown) }
+            var frames: [ExportedFrame] = []
+            while let sample = output.copyNextSampleBuffer() {
+                guard let picture = CMSampleBufferGetImageBuffer(sample) else { continue }
+                frames.append(
+                    ExportedFrame(
+                        seconds: CMSampleBufferGetPresentationTimeStamp(sample).seconds,
+                        number: SyntheticPattern.frameNumber(in: picture),
+                        pixels: SyntheticPattern.pixels(of: picture) ?? [], width: CVPixelBufferGetWidth(picture)))
+            }
+            guard reader.status == .completed else { throw reader.error ?? CocoaError(.fileReadUnknown) }
+            // In the order a player shows them, whatever order the file stores them in.
+            return frames.sorted { $0.seconds < $1.seconds }
+        }
+        return Exported(
+            codec: try #require(formats.first).mediaSubType.rawValue, width: Int(size.width), height: Int(size.height),
+            seconds: duration.seconds, trackCount: tracks.count, frames: frames)
+    }
+
+    func names(in folder: URL) throws -> [String] {
+        try FileManager.default.contentsOfDirectory(atPath: folder.path).sorted()
+    }
+
+    /// A folder to export into, next to the recording.
+    func destination(in folder: URL) throws -> URL {
+        let movies = folder.appendingPathComponent("Movies")
+        try FileManager.default.createDirectory(at: movies, withIntermediateDirectories: false)
+        return movies
+    }
+
+    @Test func exportsEveryFrameAsH264InAnMP4() async throws {
+        try await withTemporaryFolder { folder in
+            var recording = try await TestRecording.make(in: folder, frames: 45, rate: 30)
+            recording.project.style = bare
+            let movies = try destination(in: folder)
+
+            let result = try await Exporter.export(
+                recording.project, in: recording.package, toFolder: movies, name: "demo")
+
+            #expect(result.fileName == "demo.mp4")
+            #expect(result.url.lastPathComponent == "demo.mp4")
+            #expect(result.width == 320 && result.height == 180)
+            #expect(result.framesPerSecond == 30)
+            #expect(result.frameCount == 45)
+            #expect(result.duration == recording.project.timeline.outputDuration)
+            #expect(try names(in: movies) == ["demo.mp4"])
+            let size = try FileManager.default.attributesOfItem(atPath: result.url.path)[.size] as? Int
+            #expect(result.bytes == size)
+            #expect(result.bytes > 1000)
+
+            let exported = try await open(movies.appendingPathComponent("demo.mp4"))
+            #expect(exported.codec == kCMVideoCodecType_H264)
+            #expect(exported.width == 320 && exported.height == 180)
+            // Video only.
+            #expect(exported.trackCount == 1)
+            #expect(abs(exported.seconds - 1.5) < 1.0 / 30)
+            #expect(exported.frames.map(\.number) == Array(0..<45))
+            for (index, frame) in exported.frames.enumerated() {
+                #expect(abs(frame.seconds - Double(index) / 30) < 0.001)
+            }
+        }
+    }
+
+    @Test func leavesOutTrimmedAndCutSpans() async throws {
+        try await withTemporaryFolder { folder in
+            var recording = try await TestRecording.make(in: folder, frames: 45, rate: 30)
+            recording.project.style = bare
+            // Frame n is shown from n/30 s. Frames 6 to 14 and 30 to 38 are kept.
+            recording.project.timeline.trim = TimeRange(start: seconds(0.2), end: seconds(1.3))
+            recording.project.timeline.cuts = [
+                Timeline.Cut(id: "cut-1", range: TimeRange(start: seconds(0.5), end: seconds(1)))
+            ]
+            let movies = try destination(in: folder)
+
+            let result = try await Exporter.export(
+                recording.project, in: recording.package, toFolder: movies, name: "cut")
+
+            #expect(result.frameCount == 18)
+            #expect(result.duration == recording.project.timeline.outputDuration)
+            let exported = try await open(result.url)
+            #expect(exported.frames.map(\.number) == Array(6..<15) + Array(30..<39))
+            #expect(abs(exported.seconds - 0.6) < 1.0 / 30)
+        }
+    }
+
+    @Test func scalesDownAndDrawsTheBackground() async throws {
+        try await withTemporaryFolder { folder in
+            let recording = try await TestRecording.make(in: folder, frames: 6, rate: 30, width: 640, height: 360)
+            let movies = try destination(in: folder)
+            let half = ExportSettings(maxWidth: 320, maxHeight: 180)
+
+            let result = try await Exporter.export(
+                recording.project, in: recording.package, toFolder: movies, name: "small", settings: half)
+
+            #expect(result.width == 320 && result.height == 180)
+            let exported = try await open(result.url)
+            #expect(exported.width == 320 && exported.height == 180)
+            #expect(exported.frames.count == 6)
+            let frame = try #require(exported.frames.last)
+            // The default style: 56 px of #4A5233 around the recording on a 450 px frame,
+            // which is 22 px here. Video compression moves a flat colour by a few levels.
+            for (x, y) in [(4, 4), (315, 4), (4, 175), (315, 175), (160, 8)] {
+                let pixel = frame.pixel(x: x, y: y)
+                for (channel, expected) in zip(pixel, [0x33, 0x52, 0x4A]) {
+                    #expect(abs(Int(channel) - expected) <= 8, "background at \(x), \(y) is \(pixel)")
+                }
+            }
+            // The middle of the recording: half way along its red and green ramps, blue at 64.
+            let middle = frame.pixel(x: 160, y: 96)
+            #expect(abs(Int(middle[0]) - 64) <= 12, "\(middle)")
+            #expect(abs(Int(middle[2]) - 127) <= 12, "\(middle)")
+            #expect(Int(middle[1]) > 100, "\(middle)")
+        }
+    }
+
+    @Test func aZoomFollowsTheRecordedPointer() async throws {
+        try await withTemporaryFolder { folder in
+            var recording = try await TestRecording.make(in: folder, frames: 60, rate: 30)
+            let movies = try destination(in: folder)
+            recording.project.style = bare
+            let range = TimeRange(start: .milliseconds(200), end: .milliseconds(1800))
+            let zoom = ZoomRegion(id: "z", range: range, scale: 2)
+            recording.project.zoom = ZoomSettings(isEnabled: true, regions: [zoom])
+            // The pointer rests near the bottom right for the whole recording.
+            let pointer = [InputEvent(time: .zero, kind: .move(x: 300, y: 160))]
+            try InputEventLog.encode(pointer).write(to: recording.package.appendingPathComponent("pointer.jsonl"))
+            recording.project.recording.events = "pointer.jsonl"
+            #expect(Exporter.pointerEvents(of: recording.project, in: recording.package) == pointer)
+
+            /// How red the middle of the picture is at 1.5 s, when the zoom is fully in.
+            /// Red rises to the right, so it says where the zoomed view sits.
+            func redInTheMiddle(_ project: Project, name: String) async throws -> Int {
+                let result = try await Exporter.export(project, in: recording.package, toFolder: movies, name: name)
+                let exported = try await open(result.url)
+                #expect(exported.frames.count == 60)
+                return Int(try #require(exported.frames.dropFirst(45).first).pixel(x: 160, y: 96)[2])
+            }
+
+            // At twice the size the view is half the picture wide. It goes as far right as
+            // it can without leaving the picture: its middle is three quarters of the way along.
+            let following = try await redInTheMiddle(recording.project, name: "following")
+            #expect(abs(following - 191) <= 14, "\(following)")
+
+            // Without events the zoom stays on the middle, and the export still saves.
+            var noEvents = recording.project
+            noEvents.recording.events = nil
+            let centred = try await redInTheMiddle(noEvents, name: "centred")
+            #expect(abs(centred - 127) <= 14, "\(centred)")
+
+            try Data("not an events file".utf8).write(to: recording.package.appendingPathComponent("pointer.jsonl"))
+            #expect(Exporter.pointerEvents(of: recording.project, in: recording.package).isEmpty)
+            let damaged = try await redInTheMiddle(recording.project, name: "damaged")
+            #expect(abs(damaged - 127) <= 14, "\(damaged)")
+        }
+    }
+
+    @Test func eventsAreOnlyReadForAZoomThatFollowsThePointer() async throws {
+        try await withTemporaryFolder { folder in
+            let package = folder.appendingPathComponent("demo.clipcut")
+            try FileManager.default.createDirectory(at: package, withIntermediateDirectories: false)
+            let pointer = [InputEvent(time: .zero, kind: .move(x: 3, y: 4))]
+            try InputEventLog.encode(pointer).write(to: package.appendingPathComponent("pointer.jsonl"))
+            var project = makeProject(width: 320, height: 180, duration: seconds(4))
+            project.recording.events = "pointer.jsonl"
+            let range = TimeRange(start: seconds(1), end: seconds(2))
+            let fixed = ZoomRegion(id: "fixed", range: range, scale: 2, focus: NormalizedPoint(x: 0.2, y: 0.2))
+            let follows = ZoomRegion(id: "follows", range: range, scale: 2)
+
+            project.zoom = ZoomSettings(isEnabled: true, regions: [follows])
+            #expect(Exporter.pointerEvents(of: project, in: package) == pointer)
+            project.zoom = ZoomSettings(isEnabled: false, regions: [follows])
+            #expect(Exporter.pointerEvents(of: project, in: package).isEmpty)
+            project.zoom = ZoomSettings(isEnabled: true, regions: [fixed])
+            #expect(Exporter.pointerEvents(of: project, in: package).isEmpty)
+
+            // A path that leaves the package is not read.
+            try InputEventLog.encode(pointer).write(to: folder.appendingPathComponent("outside.jsonl"))
+            project.zoom = ZoomSettings(isEnabled: true, regions: [follows])
+            project.recording.events = "../outside.jsonl"
+            #expect(Exporter.pointerEvents(of: project, in: package).isEmpty)
+        }
+    }
+
+    @Test func aRecordingFasterThan60IsExportedAt60() async throws {
+        try await withTemporaryFolder { folder in
+            var recording = try await TestRecording.make(in: folder, frames: 24, rate: 120)
+            recording.project.style = bare
+            let movies = try destination(in: folder)
+
+            let result = try await Exporter.export(
+                recording.project, in: recording.package, toFolder: movies, name: "fast")
+
+            #expect(result.framesPerSecond == 60)
+            #expect(result.frameCount == 12)
+            let exported = try await open(result.url)
+            #expect(exported.frames.map(\.number) == stride(from: 0, to: 24, by: 2).map { $0 })
+        }
+    }
+
+    @Test func plansWithoutExporting() async throws {
+        try await withTemporaryFolder { folder in
+            let recording = try await TestRecording.make(in: folder, frames: 45, rate: 30)
+            let plan = try await Exporter.plan(recording.project, in: recording.package)
+            #expect(plan.width == 320 && plan.height == 180)
+            #expect(plan.framesPerSecond == 30)
+            #expect(plan.frameCount == 45)
+            #expect(plan.estimatedFileSize > 0)
+        }
+    }
+
+    @Test func reportsProgressUpToTheLastFrame() async throws {
+        try await withTemporaryFolder { folder in
+            let recording = try await TestRecording.make(in: folder, frames: 300, rate: 30)
+            let movies = try destination(in: folder)
+            let reports = Mutex<[ExportProgress]>([])
+
+            _ = try await Exporter.export(
+                recording.project, in: recording.package, toFolder: movies, name: "long"
+            ) { progress in reports.withLock { $0.append(progress) } }
+
+            let seen = reports.withLock { $0 }
+            #expect(seen.first?.framesDone ?? 0 > 0)
+            #expect(seen.last == ExportProgress(framesDone: 300, frameCount: 300))
+            #expect(seen.last?.fraction == 1)
+            #expect(zip(seen, seen.dropFirst()).allSatisfy { $0.framesDone < $1.framesDone })
+            // One report for each whole percent, not one for each frame.
+            #expect(seen.count == 100)
+        }
+    }
+
+    @Test func cancellingLeavesNoFile() async throws {
+        try await withTemporaryFolder { folder in
+            let recording = try await TestRecording.make(in: folder, frames: 300, rate: 30)
+            let movies = try destination(in: folder)
+            let (reports, report) = AsyncStream<Void>.makeStream()
+
+            let export = Task {
+                // An export that ends before its first report must not leave the test waiting.
+                defer { report.finish() }
+                return try await Exporter.export(
+                    recording.project, in: recording.package, toFolder: movies, name: "stopped"
+                ) { _ in report.yield() }
+            }
+            // Cancelled once the first frames are written, while most are still to come.
+            for await _ in reports { break }
+            export.cancel()
+
+            await #expect(throws: ExportError.cancelled) { try await export.value }
+            #expect(try names(in: movies).isEmpty)
+        }
+    }
+
+    @Test func savingAgainNeverReplacesAFile() async throws {
+        try await withTemporaryFolder { folder in
+            var recording = try await TestRecording.make(in: folder, frames: 6, rate: 30)
+            recording.project.style = bare
+            let movies = try destination(in: folder)
+            for expected in ["demo.mp4", "demo-2.mp4", "demo-3.mp4"] {
+                let result = try await Exporter.export(
+                    recording.project, in: recording.package, toFolder: movies, name: "demo")
+                #expect(result.fileName == expected)
+            }
+            #expect(try names(in: movies) == ["demo-2.mp4", "demo-3.mp4", "demo.mp4"])
+        }
+    }
+
+    @Test func aFailedExportLeavesNoFile() async throws {
+        try await withTemporaryFolder { folder in
+            let recording = try await TestRecording.make(in: folder, frames: 6, rate: 30)
+            let movies = try destination(in: folder)
+
+            // A project that is not valid.
+            var invalid = recording.project
+            invalid.style.padding = 2
+            await #expect(throws: ExportError.invalidProject(invalid.validate())) {
+                try await Exporter.export(invalid, in: recording.package, toFolder: movies, name: "demo")
+            }
+            // A name that is not a file name.
+            await #expect(throws: ExportError.invalidFileName) {
+                try await Exporter.export(recording.project, in: recording.package, toFolder: movies, name: "a/b")
+            }
+            // No folder to save into.
+            await #expect(throws: ExportError.destinationUnavailable("No such file or directory")) {
+                try await Exporter.export(
+                    recording.project, in: recording.package, toFolder: movies.appendingPathComponent("missing"),
+                    name: "demo")
+            }
+            #expect(try names(in: movies).isEmpty)
+
+            // The unfinished file is removed part of the way through.
+            let removed = Atomic(false)
+            let removeEverything: @Sendable (ExportProgress) -> Void = { _ in
+                guard !removed.exchange(true, ordering: .relaxed) else { return }
+                for name in (try? FileManager.default.contentsOfDirectory(atPath: movies.path)) ?? [] {
+                    try? FileManager.default.removeItem(at: movies.appendingPathComponent(name))
+                }
+            }
+            do throws(ExportError) {
+                _ = try await Exporter.export(
+                    recording.project, in: recording.package, toFolder: movies, name: "demo",
+                    progress: removeEverything)
+                Issue.record("an export whose file was removed still saved a video")
+            } catch {
+                // The encoder may notice first. Otherwise the move into place does.
+                let expected: Bool =
+                    switch error {
+                    case .destinationChanged, .encodeFailed: true
+                    default: false
+                    }
+                #expect(expected, "\(error)")
+            }
+            let wasRemoved = removed.load(ordering: .relaxed)
+            #expect(wasRemoved)
+            #expect(try names(in: movies).isEmpty)
+        }
+    }
+
+    @Test func aFullDiskIsItsOwnError() {
+        func error(_ domain: String, _ code: Int, underlying: NSError? = nil) -> NSError {
+            NSError(domain: domain, code: code, userInfo: underlying.map { [NSUnderlyingErrorKey: $0] })
+        }
+        let full = error(NSPOSIXErrorDomain, Int(ENOSPC))
+        #expect(ExportError.encoding(error(AVFoundationErrorDomain, AVError.Code.diskFull.rawValue)) == .diskFull)
+        #expect(ExportError.encoding(full) == .diskFull)
+        #expect(ExportError.encoding(error(NSPOSIXErrorDomain, Int(EDQUOT))) == .diskFull)
+        #expect(ExportError.encoding(error(NSCocoaErrorDomain, NSFileWriteOutOfSpaceError)) == .diskFull)
+        #expect(ExportError.encoding(error(AVFoundationErrorDomain, -11800, underlying: full)) == .diskFull)
+        #expect(
+            ExportError.encoding(error(AVFoundationErrorDomain, -11800))
+                == .encodeFailed("AVFoundationErrorDomain error -11800"))
+        #expect(ExportError.encoding(nil) == .encodeFailed("the encoder stopped"))
+    }
+}

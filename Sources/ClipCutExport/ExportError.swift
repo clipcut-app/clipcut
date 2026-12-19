@@ -1,3 +1,4 @@
+import AVFoundation
 import ClipCutCore
 import Foundation
 
@@ -19,6 +20,8 @@ public enum ExportError: Error, Equatable, Sendable, CustomStringConvertible {
     case unreadableRecording(String)
     /// The GPU could not draw a frame, or a resource for drawing could not be made.
     case renderFailed(String)
+    /// The video encoder could not start or stopped.
+    case encodeFailed(String)
     /// The task running the export was cancelled. No file was saved.
     case cancelled
 
@@ -34,6 +37,7 @@ public enum ExportError: Error, Equatable, Sendable, CustomStringConvertible {
         case .writeFailed(let detail): "could not write the video: \(detail)"
         case .unreadableRecording(let detail): "could not read the recording: \(detail)"
         case .renderFailed(let detail): "could not draw the video: \(detail)"
+        case .encodeFailed(let detail): "could not encode the video: \(detail)"
         case .cancelled: "the export was stopped"
         }
     }
@@ -42,6 +46,26 @@ public enum ExportError: Error, Equatable, Sendable, CustomStringConvertible {
     /// gets its own case so the app can say how much space is needed.
     static func writing(_ code: Int32) -> ExportError {
         code == ENOSPC || code == EDQUOT ? .diskFull : .writeFailed(String(cString: strerror(code)))
+    }
+
+    /// The error for an encoder that failed. A full disk is found by its own code, or by
+    /// the system error underneath, and gets its own case like a failed write does.
+    static func encoding(_ error: (any Error)?) -> ExportError {
+        guard let error else { return .encodeFailed("the encoder stopped") }
+        var next: NSError? = error as NSError
+        for _ in 0..<4 {
+            guard let current = next else { break }
+            let isFull =
+                switch (current.domain, current.code) {
+                case (AVFoundationErrorDomain, AVError.Code.diskFull.rawValue): true
+                case (NSPOSIXErrorDomain, Int(ENOSPC)), (NSPOSIXErrorDomain, Int(EDQUOT)): true
+                case (NSCocoaErrorDomain, NSFileWriteOutOfSpaceError): true
+                default: false
+                }
+            if isFull { return .diskFull }
+            next = current.userInfo[NSUnderlyingErrorKey] as? NSError
+        }
+        return .encodeFailed(brief(error))
     }
 
     /// An error's domain and code. Its description can hold a file path, which must not
