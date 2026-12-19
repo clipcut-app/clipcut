@@ -36,6 +36,8 @@ public enum RecordingError: Error, Equatable, Sendable, CustomStringConvertible 
 /// short, by a crash or a full disk, leaves a movie that plays up to its last fragment and
 /// events that load up to their last whole line, in a package without a `project.json`.
 /// Pointer events that cannot be written are left out; the recording goes on without them.
+/// When it ends, zooms are planned from the presses in the events file with
+/// `ZoomPlanner`, and saved with zoom turned off.
 ///
 /// The package's folders are held open while recording. Renaming the package after its
 /// movie has started is harmless: the recording finishes inside the renamed package.
@@ -108,11 +110,14 @@ public enum Recorder {
             try await movie.finish(at: end)
             let hasEvents = take.events?.finish() ?? false
             if take.events != nil, !hasEvents { folder.removeEvents() }
-            let project = Project(
+            var project = Project(
                 recording: Recording(
                     video: videoPath, events: hasEvents ? eventsPath : nil, pixelWidth: movie.width,
                     pixelHeight: movie.height),
                 duration: end)
+            // Planned once, here, so a zoom removed in the editor stays removed. Zoom stays
+            // off until it is turned on.
+            if hasEvents { project.zoom.regions = ZoomPlanner.regions(for: take.zoomPresses.presses, in: project) }
             try save(project, in: folder)
             var outcome = Outcome(
                 project: project, writtenFrames: take.written, droppedFrames: take.dropped, captureError: captureError)
@@ -148,6 +153,8 @@ public enum Recorder {
         /// Made at the first pointer event.
         var events: EventsFile?
         var hasTriedEvents = false
+        /// The presses written to the events file, for planning zooms.
+        var zoomPresses = ZoomPresses()
         var lastTime: MediaTime?
         /// How long the last frame is shown: the shortest time between two frames written, or
         /// one frame at 60 a second if there was only one. The shortest, because dropped
@@ -184,7 +191,7 @@ public enum Recorder {
                         hasTriedEvents = true
                         events = folder.makeEventsFile()
                     }
-                    events?.append(event)
+                    if events?.append(event) == true { zoomPresses.add(event) }
                     continue
                 case .frame(let next):
                     frame = next
@@ -198,6 +205,7 @@ public enum Recorder {
                     }
                     lastTime = frame.time
                     written += 1
+                    if let movie { zoomPresses.settle(through: frame.time, width: movie.width, height: movie.height) }
                 } else {
                     dropped += 1
                 }

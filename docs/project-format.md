@@ -137,6 +137,11 @@ cuts remove everything is invalid.
 | `regions[].scale` | number | 1 to 4. |
 | `regions[].focus` | point, optional | `{ "x": 0…1, "y": 0…1 }` from the top left. Leave it out to follow the cursor. |
 
+When a recording stops, ClipCut plans its zooms from the presses in its events file:
+presses less than 2 seconds apart share a zoom at 1.6, from the first press to 1.5
+seconds after the last. They are saved once, with `isEnabled` off, so a zoom removed in
+the editor stays removed.
+
 ## `events.jsonl`
 
 [JSON Lines](https://jsonlines.org): one JSON object per line, UTF-8, `\n`
