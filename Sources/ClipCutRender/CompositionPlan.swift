@@ -1,0 +1,175 @@
+import ClipCutCore
+import Foundation
+
+/// Everything the compositor needs from a project, worked out once.
+///
+/// Build a new plan when the project changes, not per frame: it holds the
+/// project's ``TimelineMap``, which costs up to a millisecond to build.
+public struct CompositionPlan: Sendable {
+    /// Maps output time to source time. Decoders use it to pick the frame for a time.
+    public let map: TimelineMap
+    public let recordingWidth: Int
+    public let recordingHeight: Int
+    /// The project's style with every value clamped to its documented range.
+    public let style: Style
+
+    /// Gradient ends in Oklab with straight alpha. A solid background has equal ends.
+    let backgroundFrom: SIMD4<Float>
+    let backgroundTo: SIMD4<Float>
+
+    public init(project: Project) {
+        map = project.timeline.makeMap()
+        recordingWidth = max(1, project.recording.pixelWidth)
+        recordingHeight = max(1, project.recording.pixelHeight)
+        var style = project.style
+        style.padding = style.padding.clamped(to: Style.paddingRange)
+        style.cornerRadius = style.cornerRadius.clamped(to: Style.cornerRadiusRange)
+        style.shadow = style.shadow.clamped(to: Style.shadowRange)
+        self.style = style
+        switch style.background {
+        case .solid(let color):
+            backgroundFrom = Oklab.convert(color)
+            backgroundTo = backgroundFrom
+        case .linearGradient(let from, let to, _):
+            backgroundFrom = Oklab.convert(from)
+            backgroundTo = Oklab.convert(to)
+        }
+    }
+
+    /// Where the recording and its shadow sit in an output frame of the given size.
+    ///
+    /// Padding, corner radius and shadow are fractions of the frame or the recording,
+    /// so the same project looks the same at every output size.
+    public func layout(width: Int, height: Int) -> CompositionLayout {
+        let frameWidth = Double(max(1, width))
+        let frameHeight = Double(max(1, height))
+        let shorterSide = min(frameWidth, frameHeight)
+        let padding = style.padding * shorterSide
+        let scale = min(
+            (frameWidth - 2 * padding) / Double(recordingWidth),
+            (frameHeight - 2 * padding) / Double(recordingHeight))
+        // Whole pixels keep the edges sharp and the result the same on every GPU.
+        let rectWidth = max(1, (Double(recordingWidth) * scale).rounded())
+        let rectHeight = max(1, (Double(recordingHeight) * scale).rounded())
+        let rect = PixelRect(
+            x: Int(((frameWidth - rectWidth) / 2).rounded()),
+            y: Int(((frameHeight - rectHeight) / 2).rounded()),
+            width: Int(rectWidth),
+            height: Int(rectHeight))
+        // Grows evenly from none at 0. The default, 0.5, is a Gaussian with a 24 px
+        // standard deviation (a CSS blur of 48 px), dropped 24 px at 45% opacity in a
+        // frame 450 px high: the shadow the app's designs show.
+        let strength = style.shadow
+        let blur = shorterSide * strength * 48 / 450
+        return CompositionLayout(
+            recordingRect: rect,
+            cornerRadius: style.cornerRadius * Double(min(rect.width, rect.height)),
+            shadowBlur: blur,
+            shadowOpacity: 0.9 * strength,
+            shadowOffset: blur)
+    }
+
+    func uniforms(
+        width: Int, height: Int, sourceWidth: Int, sourceHeight: Int, decodeSource: Bool, encodeOutput: Bool
+    ) -> CompositorUniforms {
+        let layout = layout(width: width, height: height)
+        let rect = layout.recordingRect
+        var gradient = SIMD4<Float>(0, 0, 0, 0)
+        if case .linearGradient(_, _, let angle) = style.background, angle.isFinite {
+            // 0 degrees runs left to right and 90 top to bottom, with y pointing down.
+            // As in CSS, the gradient line is long enough for the corners to reach both ends.
+            let radians = angle * .pi / 180
+            let direction = (x: cos(radians), y: sin(radians))
+            let length = abs(Double(width) * direction.x) + abs(Double(height) * direction.y)
+            let step = (x: direction.x / length, y: direction.y / length)
+            let offset = 0.5 - (Double(width) / 2 * step.x + Double(height) / 2 * step.y)
+            gradient = SIMD4(Float(step.x), Float(step.y), Float(offset), 0)
+        }
+        return CompositorUniforms(
+            backgroundFrom: backgroundFrom,
+            backgroundTo: backgroundTo,
+            gradient: gradient,
+            rect: SIMD4(
+                Float(rect.x), Float(rect.y), Float(rect.x + rect.width), Float(rect.y + rect.height)),
+            shape: SIMD4(
+                Float(layout.cornerRadius), Float(layout.shadowBlur), Float(layout.shadowOpacity),
+                Float(layout.shadowOffset)),
+            sampling: SIMD4(
+                Float(sourceWidth) / Float(rect.width), Float(sourceHeight) / Float(rect.height),
+                decodeSource ? 1 : 0, encodeOutput ? 1 : 0))
+    }
+}
+
+/// A rectangle in output pixels, from the top left.
+public struct PixelRect: Hashable, Sendable {
+    public var x: Int
+    public var y: Int
+    public var width: Int
+    public var height: Int
+
+    public init(x: Int, y: Int, width: Int, height: Int) {
+        self.x = x
+        self.y = y
+        self.width = width
+        self.height = height
+    }
+}
+
+public struct CompositionLayout: Hashable, Sendable {
+    public var recordingRect: PixelRect
+    /// In output pixels.
+    public var cornerRadius: Double
+    /// Standard deviation of the shadow's Gaussian blur, in output pixels.
+    public var shadowBlur: Double
+    public var shadowOpacity: Double
+    /// How far the shadow drops below the recording, in output pixels.
+    public var shadowOffset: Double
+}
+
+/// Matches `Uniforms` in the compositor shader. Only `SIMD4<Float>` fields, so the
+/// layout is the same on both sides: six 16-byte vectors, nothing in between.
+struct CompositorUniforms {
+    var backgroundFrom: SIMD4<Float>
+    var backgroundTo: SIMD4<Float>
+    /// xy: gradient direction divided by its length in pixels. z: offset, so that
+    /// `dot(pixel, xy) + z` is 0 at the start of the gradient and 1 at the end.
+    var gradient: SIMD4<Float>
+    /// Recording rectangle: min x, min y, max x, max y.
+    var rect: SIMD4<Float>
+    /// Corner radius, shadow blur, shadow opacity, shadow offset.
+    var shape: SIMD4<Float>
+    /// xy: source texels per output pixel. z: 1 to decode sRGB from the source.
+    /// w: 1 to encode sRGB on output.
+    var sampling: SIMD4<Float>
+}
+
+/// Gradients are mixed in Oklab, so the middle of a gradient between two saturated
+/// colours stays bright instead of turning grey.
+enum Oklab {
+    /// Oklab lightness, a, b and straight alpha for an sRGB colour.
+    static func convert(_ color: RGBAColor) -> SIMD4<Float> {
+        let r = linear(color.red)
+        let g = linear(color.green)
+        let b = linear(color.blue)
+        let l = cbrt(0.412_221_470_8 * r + 0.536_332_536_3 * g + 0.051_445_992_9 * b)
+        let m = cbrt(0.211_903_498_2 * r + 0.680_699_545_1 * g + 0.107_396_956_6 * b)
+        let s = cbrt(0.088_302_461_9 * r + 0.281_718_837_6 * g + 0.629_978_700_5 * b)
+        return SIMD4(
+            Float(0.210_454_255_3 * l + 0.793_617_785_0 * m - 0.004_072_046_8 * s),
+            Float(1.977_998_495_1 * l - 2.428_592_205_0 * m + 0.450_593_709_9 * s),
+            Float(0.025_904_037_1 * l + 0.782_771_766_2 * m - 0.808_675_766_0 * s),
+            Float(color.alpha) / 255)
+    }
+
+    static func linear(_ component: UInt8) -> Double {
+        let value = Double(component) / 255
+        return value <= 0.040_45 ? value / 12.92 : pow((value + 0.055) / 1.055, 2.4)
+    }
+}
+
+extension Double {
+    /// NaN becomes the lower bound, so a bad value can never reach the GPU.
+    fileprivate func clamped(to range: ClosedRange<Double>) -> Double {
+        isNaN ? range.lowerBound : Swift.min(Swift.max(self, range.lowerBound), range.upperBound)
+    }
+}

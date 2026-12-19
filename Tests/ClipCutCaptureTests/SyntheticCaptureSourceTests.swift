@@ -142,31 +142,38 @@ import Testing
     }
 
     @Test func stopWakesAConsumerWaitingForTheNextFrame() async throws {
-        var settings = configuration(frames: 5, framesPerSecond: 1)
+        // No frame count, so the samples can only end because of stop().
+        var settings = configuration(frames: nil, framesPerSecond: 1)
         settings.pacing = .realTime
         let source = try SyntheticCaptureSource(settings)
         let clock = ContinuousClock()
+        // Taken before start(), so it can only make the frame bound below looser.
+        let startedAt = clock.now
         let (firstFrame, received) = AsyncStream.makeStream(of: Void.self)
         let consumer = Task {
-            // If frame 0 never comes, the wait below ends and the count check fails.
+            // If frame 0 never comes, the wait below ends and the checks fail.
             defer { received.finish() }
-            var count = 0
+            var times: [MediaTime] = []
             for try await sample in try await source.start() {
-                guard case .frame = sample else { continue }
-                count += 1
-                if count == 1 { received.yield() }
+                guard case .frame(let frame) = sample else { continue }
+                times.append(frame.time)
+                if times.count == 1 { received.yield() }
             }
-            return (count, clock.now)
+            return (times, clock.now)
         }
-        // Stop as soon as frame 0 is in, while the consumer waits a second for frame 1.
+        // Stop while the consumer waits a second for frame 1.
         for await _ in firstFrame { break }
-        // Let the consumer get into its wait for frame 1 before stopping.
         try await Task.sleep(for: .milliseconds(20))
         let stoppedAt = clock.now
         await source.stop()
-        let (count, endedAt) = try await consumer.value
-        #expect(count == 1)
+        let (times, endedAt) = try await consumer.value
+        #expect(times.first == .zero)
         #expect(endedAt - stoppedAt < .milliseconds(500))
+        // No frame that falls due after the stop may arrive. Bound by when frames fall due, not
+        // by a count: other tests can hold this task back past frame 1 on a busy machine.
+        let dueBy = stoppedAt - startedAt + SyntheticCaptureSource.stopCheckInterval
+        let late = times.filter { .nanoseconds($0.nanoseconds) > dueBy }
+        #expect(late.isEmpty, "frames due after the stop: \(late)")
     }
 
     @Test func stopEndsTheSamples() async throws {
