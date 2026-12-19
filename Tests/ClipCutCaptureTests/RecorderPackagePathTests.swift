@@ -113,6 +113,38 @@ import Testing
         }
     }
 
+    @Test func aMovieOpenedOutsideThePackageEndsTheRecordingAtItsFirstFrame() async throws {
+        try await withFolder { folder in
+            let package = folder.appendingPathComponent("new.clipcut")
+            let aside = folder.appendingPathComponent("aside")
+            let other = folder.appendingPathComponent("other")
+            var settings = patient
+            // Another folder is at the package's path only while the writer opens the movie.
+            settings.whenMovieOpens = { opened in
+                let files = FileManager.default
+                if opened {
+                    try? files.moveItem(at: package, to: other)
+                    try? files.moveItem(at: aside, to: package)
+                } else {
+                    try? files.moveItem(at: package, to: aside)
+                    try? files.createDirectory(
+                        at: package.appendingPathComponent("media"), withIntermediateDirectories: true)
+                }
+            }
+            let askedForMore = Mutex(false)
+            let source = ScriptedSource(frames: try await frames(6), hookBeforeFrame: 1) {
+                askedForMore.withLock { $0 = true }
+            }
+            await #expect(throws: RecordingError.packageMoved) {
+                try await Recorder.record(source, to: package, settings: settings)
+            }
+            // The recording ended on its first frame, before any more could follow it out.
+            #expect(!askedForMore.withLock { $0 })
+            #expect(files.fileExists(atPath: other.appendingPathComponent("media").path))
+            #expect(!files.fileExists(atPath: package.path))
+        }
+    }
+
     @Test func theMovieIsAPrivateFileFromItsFirstFrame() async throws {
         try await withFolder { folder in
             let package = folder.appendingPathComponent("new.clipcut")

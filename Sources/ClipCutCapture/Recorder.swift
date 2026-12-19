@@ -50,6 +50,9 @@ public enum Recorder {
         var fragmentInterval = MediaTime.milliseconds(2000)
         /// Shorter in tests.
         var maxDuration = ProjectLimits.maxDuration
+        /// Called just before and just after the writer opens the movie, so a test can change
+        /// what the package's path means in between.
+        var whenMovieOpens: (@Sendable (_ opened: Bool) -> Void)?
 
         public init(dropsFramesWhenBusy: Bool = true) {
             self.dropsFramesWhenBusy = dropsFramesWhenBusy
@@ -177,9 +180,7 @@ public enum Recorder {
             let width = CVPixelBufferGetWidth(frame.pixelBuffer)
             let height = CVPixelBufferGetHeight(frame.pixelBuffer)
             if movie == nil {
-                movie = try MovieWriter(
-                    folder: folder, width: width, height: height, fragmentInterval: settings.fragmentInterval,
-                    waitsForEncoder: !settings.dropsFramesWhenBusy)
+                movie = try MovieWriter(folder: folder, width: width, height: height, settings: settings)
             }
             guard let movie, movie.width == width, movie.height == height, frame.time >= .zero,
                 lastTime.map({ frame.time > $0 }) ?? true

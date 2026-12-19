@@ -44,7 +44,10 @@ final class PackageFolder: Sendable {
             let code = errno
             throw code == EEXIST ? .destinationExists : .cannotCreatePackage(String(cString: strerror(code)))
         }
-        guard let root = Self.openOwnFolder(in: AT_FDCWD, url.path) else { throw .packageMoved }
+        // Not removed on failure: a folder that does not pass may not be the one made above.
+        guard let root = Self.openOwnFolder(in: AT_FDCWD, url.path) else {
+            throw .cannotCreatePackage("the new folder is not this user's own, or is open to other users")
+        }
         guard mkdirat(root, Self.mediaName, 0o700) == 0, let media = Self.openOwnFolder(in: root, Self.mediaName)
         else {
             Self.removeFolders(root: root, path: url.path)
@@ -84,7 +87,11 @@ final class PackageFolder: Sendable {
 
     /// Lets only this user read the movie. The writer creates it with the default mode.
     func makeMoviePrivate() {
-        if movie == .file { fchmodat(media, Self.movieName, 0o600, 0) }
+        // Opened without following a link, so the mode is set on the file in this folder or on nothing.
+        let descriptor = openat(media, Self.movieName, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
+        guard descriptor >= 0 else { return }
+        fchmod(descriptor, 0o600)
+        close(descriptor)
     }
 
     /// Writes `project.json` into the package: a new file under another name first, then a

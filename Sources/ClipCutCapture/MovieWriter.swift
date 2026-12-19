@@ -23,6 +23,7 @@ actor MovieWriter {
     private let folder: PackageFolder
     private let fragmentInterval: MediaTime
     private let waitsForEncoder: Bool
+    private let whenMovieOpens: (@Sendable (_ opened: Bool) -> Void)?
     private let queue = DispatchSerialQueue(label: "io.github.clipcut-app.movie-writer", qos: .userInitiated)
     private var session: Session?
     /// Whether this writer may have put a movie file in the folder.
@@ -43,7 +44,7 @@ actor MovieWriter {
 
     /// A writer for the movie of a new package. The file is created with the first frame.
     init(
-        folder: PackageFolder, width: Int, height: Int, fragmentInterval: MediaTime, waitsForEncoder: Bool
+        folder: PackageFolder, width: Int, height: Int, settings: Recorder.Settings
     ) throws(RecordingError) {
         let sizes = 1...ProjectLimits.maxPixelDimension
         guard sizes.contains(width), sizes.contains(height) else {
@@ -52,8 +53,9 @@ actor MovieWriter {
         self.folder = folder
         self.width = width
         self.height = height
-        self.fragmentInterval = fragmentInterval
-        self.waitsForEncoder = waitsForEncoder
+        self.fragmentInterval = settings.fragmentInterval
+        self.waitsForEncoder = !settings.dropsFramesWhenBusy
+        self.whenMovieOpens = settings.whenMovieOpens
     }
 
     private func start() throws(RecordingError) -> Session {
@@ -71,6 +73,7 @@ actor MovieWriter {
         // The writer opens the movie by path, so the path must still lead to the package's
         // own folders now, and the movie must be an ordinary file there once it is open.
         guard folder.isAtItsPath else { throw .packageMoved }
+        whenMovieOpens?(false)
         let writer: AVAssetWriter
         do {
             writer = try AVAssetWriter(outputURL: folder.movieURL, fileType: .mov)
@@ -91,7 +94,9 @@ actor MovieWriter {
         let session = Session(writer: writer, input: input, adaptor: adaptor)
         madeFile = true
         guard writer.startWriting() else { throw session.failure }
-        guard folder.isAtItsPath, folder.movie != .somethingElse else {
+        whenMovieOpens?(true)
+        // A movie that is not in the package's own media folder by now was opened somewhere else.
+        guard folder.isAtItsPath, folder.movie == .file else {
             writer.cancelWriting()
             throw .packageMoved
         }
