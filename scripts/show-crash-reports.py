@@ -1,0 +1,97 @@
+#!/usr/bin/env python3
+"""Print and collect macOS crash reports written by the test process during a CI run.
+
+Usage: show-crash-reports.py MARKER OUT_DIR
+
+Looks for reports from ClipCutPackageTests or swiftpm-testing-helper that are newer than the
+MARKER file, copies them to OUT_DIR and prints the crashing thread of each. Always exits 0: it
+runs after a failed test step and must not change the job's result.
+"""
+
+import json
+import pathlib
+import shutil
+import sys
+
+PROCESSES = ("ClipCutPackageTests", "swiftpm-testing-helper")
+REPORT_DIRS = (
+    pathlib.Path.home() / "Library/Logs/DiagnosticReports",
+    pathlib.Path("/Library/Logs/DiagnosticReports"),
+)
+MAX_FRAMES = 60
+
+
+def find_reports(dirs, since):
+    """Reports from the test processes, modified after `since` (seconds since the epoch)."""
+    found = []
+    for directory in dirs:
+        if not directory.is_dir():
+            continue
+        for path in sorted(directory.iterdir()):
+            if (
+                path.is_file()
+                and not path.is_symlink()
+                and path.name.startswith(PROCESSES)
+                and path.suffix in (".ips", ".crash")
+                and path.stat().st_mtime > since
+            ):
+                found.append(path)
+    return found
+
+
+def summarize(text):
+    """The exception and crashing thread of an .ips report, or the raw text of any other."""
+    _, _, body = text.partition("\n")
+    try:
+        report = json.loads(body)
+        threads = report["threads"]
+    except (ValueError, KeyError, TypeError):
+        return text[:20000]
+    images = report.get("usedImages", [])
+    lines = []
+    exception = report.get("exception", {})
+    lines.append(
+        "Exception: "
+        + " ".join(str(exception.get(k, "")) for k in ("type", "signal", "subtype")).strip()
+    )
+    for key in ("asi", "crashInfo"):
+        if key in report:
+            lines.append(f"{key}: {json.dumps(report[key])[:2000]}")
+    index = report.get("faultingThread", 0)
+    if not isinstance(index, int) or not 0 <= index < len(threads):
+        index = 0
+    thread = threads[index] if threads else {}
+    name = " ".join(str(thread.get(k, "")) for k in ("name", "queue")).strip()
+    lines.append(f"Crashed thread {index} {name}".rstrip())
+    for number, frame in enumerate(thread.get("frames", [])[:MAX_FRAMES]):
+        image_index = frame.get("imageIndex", -1)
+        image = "?"
+        if isinstance(image_index, int) and 0 <= image_index < len(images):
+            image = images[image_index].get("name", "?")
+        symbol = frame.get("symbol") or hex(frame.get("imageOffset", 0))
+        offset = frame.get("symbolLocation", 0)
+        lines.append(f"{number:3} {image:32} {symbol} + {offset}")
+    return "\n".join(lines)
+
+
+def main(argv):
+    if len(argv) != 3:
+        print(__doc__)
+        return 0
+    marker, out_dir = pathlib.Path(argv[1]), pathlib.Path(argv[2])
+    since = marker.stat().st_mtime if marker.exists() else 0
+    reports = find_reports(REPORT_DIRS, since)
+    if not reports:
+        print("No crash reports from the test process.")
+        return 0
+    out_dir.mkdir(parents=True, exist_ok=True)
+    for path in reports:
+        shutil.copy2(path, out_dir / path.name)
+        print(f"::group::{path.name}")
+        print(summarize(path.read_text(errors="replace")))
+        print("::endgroup::")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

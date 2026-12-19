@@ -62,12 +62,25 @@ jobs:
           system_profiler SPDisplaysDataType | sed -n '/Chipset Model/,/Metal/p'
       - name: Build
         run: swift build --build-tests -Xswiftc -warnings-as-errors
+      - name: Mark the start of the tests
+        run: touch "$RUNNER_TEMP/tests-started"
       - name: Test, including the Metal render probe
         run: swift test --skip-build
       - name: Build ClipCut.app
         run: scripts/build-app.sh release
       - name: Check the app's signature, entitlements and launch
         run: scripts/check-app.sh .build/app/ClipCut.app
+      - name: Show crash reports from the tests
+        if: failure()
+        run: python3 scripts/show-crash-reports.py "$RUNNER_TEMP/tests-started" "$RUNNER_TEMP/crash-reports"
+      - name: Keep crash reports
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: crash-reports-macos-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/crash-reports
+          if-no-files-found: ignore
+          retention-days: 7
 
   changes:
     name: Changed paths
@@ -183,8 +196,21 @@ jobs:
             fi
             echo "$binary links the ThreadSanitizer runtime."
           done <<< "$binaries"
+      - name: Mark the start of the tests
+        run: touch "$RUNNER_TEMP/tests-started"
       - name: Capture tests
         run: swift test --skip-build --sanitize=thread --filter ClipCutCaptureTests
+      - name: Show crash reports from the tests
+        if: failure()
+        run: python3 scripts/show-crash-reports.py "$RUNNER_TEMP/tests-started" "$RUNNER_TEMP/crash-reports"
+      - name: Keep crash reports
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: crash-reports-tsan-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/crash-reports
+          if-no-files-found: ignore
+          retention-days: 7
 
   licenses:
     name: Dependency licenses
