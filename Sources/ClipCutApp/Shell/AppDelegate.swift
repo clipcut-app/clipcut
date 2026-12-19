@@ -32,7 +32,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// A `.clipcut` package opened from Finder opens in an editor window.
     func application(_ application: NSApplication, open urls: [URL]) {
-        for url in urls where url.pathExtension == ProjectFile.packageExtension {
+        for url in urls where url.isFileURL && url.pathExtension.lowercased() == ProjectFile.packageExtension {
             Task { await editors.open(url) }
         }
     }

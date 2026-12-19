@@ -209,7 +209,8 @@ final class EditorPackage: Sendable {
 
 // The type's own `open` and `write` hide the system calls inside it.
 private func openFolder(_ path: String) -> Int32 {
-    open(path, O_RDONLY | O_DIRECTORY | O_CLOEXEC)
+    // O_NONBLOCK keeps a FIFO at the path from blocking the open; it then fails O_DIRECTORY.
+    open(path, O_RDONLY | O_DIRECTORY | O_NONBLOCK | O_CLOEXEC)
 }
 
 /// Asks the drive itself to store the file, so a power cut never leaves a damaged

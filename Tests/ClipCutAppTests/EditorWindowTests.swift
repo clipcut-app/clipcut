@@ -48,11 +48,34 @@ import Testing
         #expect(windows.controller(for: link) === first)
     }
 
-    @Test func closingTheWindowLetsTheRecordingOpenAgain() async throws {
+    @Test func reopeningRightAfterClosingStartsFromTheLastEdit() async throws {
         let windows = EditorWindows(showsWindows: false)
         await windows.open(package)
-        try #require(windows.controller(for: package)).window.close()
+        let first = try #require(windows.controller(for: package))
+        try first.model.apply(.setPadding(0))
+        first.window.close()
         #expect(windows.controller(for: package) == nil)
+
+        await windows.open(package)
+        let second = try #require(windows.controller(for: package))
+        defer { second.window.close() }
+        #expect(second !== first)
+        #expect(second.model.project == first.model.project)
+    }
+
+    @Test func quittingWaitsForEverySaveOfAPackageClosedTwice() async throws {
+        let windows = EditorWindows(showsWindows: false)
+        await windows.open(package)
+        let first = try #require(windows.controller(for: package))
+        try first.model.apply(.setPadding(0))
+        first.window.close()
+        await windows.open(package)
+        let second = try #require(windows.controller(for: package))
+        try second.model.apply(.setPadding(10 / Style.referenceSize))
+        second.window.close()
+
+        await windows.saveAll()
+        #expect(try ProjectFile.load(package: package) == second.model.project)
     }
 
     @Test func aRenamedRecordingIsStillTheOpenOne() async throws {

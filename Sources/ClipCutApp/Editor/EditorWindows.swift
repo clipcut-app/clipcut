@@ -12,8 +12,10 @@ final class EditorWindows {
     }
 
     private var windows: [EditorPackage.Identity: EditorWindowController] = [:]
-    /// Saves still running for windows that have closed.
-    private var closing: [EditorPackage.Identity: Task<Void, Never>] = [:]
+    /// Saves still running for windows that have closed. Each package keeps one chain, so
+    /// a second close waits for the first and quitting waits for both.
+    private var closing: [EditorPackage.Identity: (number: Int, task: Task<Void, Never>)] = [:]
+    private var closes = 0
     private var opening: Set<String> = []
 
     /// Opens the project package at `url`. A project that cannot be opened gets an alert
@@ -26,6 +28,10 @@ final class EditorWindows {
         let path = url.standardizedFileURL.path
         guard opening.insert(path).inserted else { return }
         defer { opening.remove(path) }
+
+        // A window on this package that just closed may still be saving: reading before
+        // that lands would start from the old project, and its save would then be lost.
+        await savesFinished(for: url)
 
         // Reading and migrating a project can take a moment for a large file.
         let result = await Task.detached { () -> Result<EditorPackage.Opened, EditorOpenFailure> in
@@ -43,6 +49,12 @@ final class EditorWindows {
             // would overwrite each other's edits.
             if let controller = windows[identity] {
                 bringForward(controller)
+                return
+            }
+            // A window reached by another path closed while this one was reading.
+            if closing[identity] != nil {
+                opening.remove(path)
+                await open(url)
                 return
             }
             let model = EditorModel(opened)
@@ -71,18 +83,30 @@ final class EditorWindows {
         for controller in windows.values {
             await controller.model.close()
         }
-        for task in closing.values {
-            await task.value
+        for entry in closing.values {
+            await entry.task.value
+        }
+    }
+
+    private func savesFinished(for url: URL) async {
+        guard let identity = EditorPackage.Identity(of: url) else { return }
+        while let entry = closing[identity] {
+            await entry.task.value
         }
     }
 
     /// Closing never asks a question: anything not yet written is written now.
     private func closed(_ identity: EditorPackage.Identity, _ model: EditorModel) {
         windows[identity] = nil
-        closing[identity] = Task {
+        closes += 1
+        let number = closes
+        let previous = closing[identity]?.task
+        let task = Task {
+            await previous?.value
             await model.close()
-            closing[identity] = nil
+            if closing[identity]?.number == number { closing[identity] = nil }
         }
+        closing[identity] = (number, task)
     }
 
     /// The two alerts the editor has, shown only when there is no window to say it in.
