@@ -72,6 +72,11 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
 
     var isVisible: Bool { wantsVisible }
 
+    /// Gives the bar keyboard focus where it is, for when it is already showing.
+    func focus() {
+        panel.makeKeyAndOrderFront(nil)
+    }
+
     /// Shows the bar on the display under the pointer, at its saved spot there. It takes
     /// keyboard focus only when asked, so opening it never pulls focus from the app in front.
     func show(takingFocus: Bool) {

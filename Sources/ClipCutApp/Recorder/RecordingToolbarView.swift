@@ -22,7 +22,7 @@ struct RecordingToolbarView: View {
             Button(action: onClose) {
                 ToolbarIcon(glyph: .close, size: 16).frame(width: 40, height: 40).contentShape(Rectangle())
             }
-            .buttonStyle(ToolbarButtonStyle())
+            .toolbarButton(onClose)
             .help("Close")
             .accessibilityLabel("Close")
 
@@ -43,7 +43,7 @@ struct RecordingToolbarView: View {
             .accessibilityElement(children: .combine)
 
             Button(action: onRecord) { RecordLabel() }
-                .buttonStyle(ToolbarButtonStyle())
+                .toolbarButton(onRecord)
                 .disabled(!model.canRecord)
                 .help("Record")
                 .accessibilityLabel(model.recordAccessibilityLabel)
@@ -100,6 +100,8 @@ struct ModeSwitch: View {
     /// The mode whose label is bold. It follows the marker box, so it changes when the box
     /// arrives, or at once with Reduce Motion.
     @State private var settledMode: RecordingMode?
+    /// Arrow keys move keyboard focus with the choice, as in any radio group.
+    @FocusState private var focusedMode: RecordingMode?
 
     var body: some View {
         HStack(spacing: 0) {
@@ -117,7 +119,8 @@ struct ModeSwitch: View {
                     .frame(width: 96, height: 60)
                     .contentShape(Rectangle())
                 }
-                .buttonStyle(ToolbarButtonStyle())
+                .toolbarButton { model.mode = mode }
+                .focused($focusedMode, equals: mode)
             }
         }
         .overlay(alignment: .bottomLeading) {
@@ -130,11 +133,15 @@ struct ModeSwitch: View {
                 .accessibilityHidden(true)
         }
         .task(id: model.mode) {
-            if !reduceMotion { try? await Task.sleep(for: .seconds(Motion.clamp)) }
+            if !reduceMotion {
+                // A newer choice cancels this one, so only the box that arrives turns its label bold.
+                do { try await Task.sleep(for: .seconds(Motion.clamp)) } catch { return }
+            }
             settledMode = model.mode
         }
         .onKeyPress(keys: [.leftArrow, .rightArrow]) { press in
             model.stepMode(by: press.key == .leftArrow ? -1 : 1)
+            focusedMode = model.mode
             return .handled
         }
         .accessibilityRepresentation {
@@ -156,6 +163,20 @@ extension RecordingMode {
         case .window: .window
         case .area: .area
         }
+    }
+}
+
+extension View {
+    /// Toolbar parts take Tab focus whether or not Keyboard navigation is on in System
+    /// Settings. Space presses the focused part, and so does Return, which macOS would
+    /// otherwise send to a default button.
+    func toolbarButton(_ action: @escaping () -> Void) -> some View {
+        buttonStyle(ToolbarButtonStyle())
+            .focusable(interactions: .activate)
+            .onKeyPress(.return) {
+                action()
+                return .handled
+            }
     }
 }
 
