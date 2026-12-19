@@ -29,21 +29,31 @@ import Testing
         try await body(folder)
     }
 
-    struct DecodedFrame {
+    struct DecodedFrame: Sendable {
         var seconds: Double
         /// The number drawn in the frame's band.
         var number: Int?
     }
 
     /// Decodes every frame of a movie, in the order a player shows them.
+    ///
+    /// Decoding blocks, so it runs on a thread of its own, away from the threads the tests share.
     func decode(_ movie: URL) async throws -> [DecodedFrame] {
         let asset = AVURLAsset(url: movie)
         let track = try #require(try await asset.loadTracks(withMediaType: .video).first)
+        return try await withCheckedThrowingContinuation { done in
+            DispatchQueue.global().async {
+                done.resume(with: Result { try Self.readFrames(of: track, in: asset) })
+            }
+        }
+    }
+
+    static func readFrames(of track: AVAssetTrack, in asset: AVURLAsset) throws -> [DecodedFrame] {
         let reader = try AVAssetReader(asset: asset)
         let output = AVAssetReaderTrackOutput(
             track: track, outputSettings: [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA])
         reader.add(output)
-        #expect(reader.startReading())
+        guard reader.startReading() else { throw reader.error ?? CocoaError(.fileReadUnknown) }
         var frames: [DecodedFrame] = []
         while let sample = output.copyNextSampleBuffer() {
             guard let picture = CMSampleBufferGetImageBuffer(sample) else { continue }
@@ -52,7 +62,7 @@ import Testing
                     seconds: CMSampleBufferGetPresentationTimeStamp(sample).seconds,
                     number: SyntheticPattern.frameNumber(in: picture)))
         }
-        #expect(reader.status == .completed)
+        guard reader.status == .completed else { throw reader.error ?? CocoaError(.fileReadUnknown) }
         return frames
     }
 
@@ -67,12 +77,14 @@ import Testing
             let project = try ProjectFile.load(package: package)
             #expect(project == outcome.project)
             #expect(project.recording == Recording(video: videoPath, pixelWidth: 320, pixelHeight: 180))
-            // The last frame lasts as long as the one before it.
+            // The last frame lasts one frame interval.
             let end = frameTime(44) + (frameTime(44) - frameTime(43))
             #expect(project.timeline.sourceDuration == end)
             // Only the user who made the recording can open the package.
-            let mode = try FileManager.default.attributesOfItem(atPath: package.path)[.posixPermissions] as? Int
-            #expect(mode == 0o700)
+            for folder in [package, package.appendingPathComponent("media")] {
+                let mode = try FileManager.default.attributesOfItem(atPath: folder.path)[.posixPermissions] as? Int
+                #expect(mode == 0o700)
+            }
 
             let asset = AVURLAsset(url: package.appendingPathComponent(videoPath))
             let track = try #require(try await asset.loadTracks(withMediaType: .video).first)
@@ -221,7 +233,7 @@ import Testing
             frames[3].time = MediaTime(nanoseconds: frames[1].time.nanoseconds / 2)
             frames[4].time = frameTime(4)
             frames[5].time = frameTime(5)
-            frames[6].time = frameTime(6)
+            frames[6].time = frameTime(12)
 
             let package = folder.appendingPathComponent("demo.clipcut")
             let outcome = try await Recorder.record(ScriptedSource(frames: frames), to: package, settings: patient)
@@ -229,6 +241,8 @@ import Testing
             #expect(outcome.droppedFrames == 3)
             let decoded = try await decode(package.appendingPathComponent(videoPath))
             #expect(decoded.compactMap(\.number) == [0, 1, 4, 5])
+            // The gaps the missing frames left do not make the last frame last longer.
+            #expect(outcome.project.timeline.sourceDuration == frameTime(12) + frameTime(1))
         }
     }
 }

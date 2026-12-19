@@ -81,11 +81,14 @@ public enum Recorder {
         var take = Take(movieURL: package.appendingPathComponent(videoPath), settings: settings)
         do throws(RecordingError) {
             let captureError = try await take.write(samples)
-            if !take.samplesEnded { await source.stop() }
+            if !take.sourceEnded {
+                await source.stop()
+                take.sourceEnded = true
+            }
             guard let movie = take.movie, let last = take.lastTime else {
                 throw captureError.map { .capture($0) } ?? .noFrames
             }
-            let end = min(last + take.lastInterval, settings.maxDuration)
+            let end = min(last + take.frameInterval, settings.maxDuration)
             try await movie.finish(at: end)
             let project = Project(
                 recording: Recording(video: videoPath, pixelWidth: movie.width, pixelHeight: movie.height),
@@ -94,9 +97,9 @@ public enum Recorder {
             return Outcome(
                 project: project, writtenFrames: take.written, droppedFrames: take.dropped, captureError: captureError)
         } catch {
-            if !take.samplesEnded { await source.stop() }
+            if !take.sourceEnded { await source.stop() }
             if take.written == 0 {
-                take.movie?.cancel()
+                await take.movie?.cancel()
                 removeEmptyPackage(package)
             }
             throw error
@@ -109,13 +112,15 @@ public enum Recorder {
         let settings: Settings
         var movie: MovieWriter?
         var lastTime: MediaTime?
-        /// The time between the last two frames written, or one frame at 60 a second.
-        var lastInterval = MediaTime(nanoseconds: 1_000_000_000 / 60)
+        /// How long the last frame is shown: the shortest time between two frames written, or
+        /// one frame at 60 a second if there was only one. The shortest, because dropped
+        /// frames and a screen that stopped changing leave longer gaps.
+        var frameInterval = MediaTime(nanoseconds: 1_000_000_000 / 60)
         var written = 0
         var dropped = 0
-        /// Whether the source ended the samples. If not, the recorder left early and must stop
-        /// the source. A source that has ended may already be recording again for someone else.
-        var samplesEnded = false
+        /// Whether the samples ended or the recorder stopped the source. The source is stopped
+        /// only while this is false: one that has ended may already be recording for someone else.
+        var sourceEnded = false
 
         /// Writes frames until the samples end or the recording is as long as a project
         /// allows. Returns the error the samples ended with, if any.
@@ -128,17 +133,20 @@ public enum Recorder {
                 do throws(CaptureError) {
                     sample = try await iterator.next(isolation: #isolation)
                 } catch {
-                    samplesEnded = true
+                    sourceEnded = true
                     return error
                 }
                 guard let sample else {
-                    samplesEnded = true
+                    sourceEnded = true
                     return nil
                 }
                 guard case .frame(let frame) = sample else { continue }
                 guard frame.time < settings.maxDuration else { return nil }
                 if try await append(frame) {
-                    if let lastTime { lastInterval = frame.time - lastTime }
+                    if let lastTime {
+                        let interval = frame.time - lastTime
+                        frameInterval = written == 1 ? interval : min(frameInterval, interval)
+                    }
                     lastTime = frame.time
                     written += 1
                 } else {
@@ -178,7 +186,7 @@ public enum Recorder {
             throw code == EEXIST ? .destinationExists : .cannotCreatePackage(String(cString: strerror(code)))
         }
         let media = package.appendingPathComponent(videoPath).deletingLastPathComponent()
-        guard mkdir(media.path, 0o777) == 0 else {
+        guard mkdir(media.path, 0o700) == 0 else {
             let code = errno
             rmdir(package.path)
             throw .cannotCreatePackage(String(cString: strerror(code)))
