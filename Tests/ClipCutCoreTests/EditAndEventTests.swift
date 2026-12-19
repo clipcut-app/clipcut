@@ -116,9 +116,42 @@ import Testing
         }
     }
 
-    @Test func blankLinesCountTowardTheLineLimit() {
-        let data = Data((header + String(repeating: "\n", count: InputEventLog.maxLines + 1)).utf8)
-        #expect(throws: InputEventLogError.tooManyLines) { try InputEventLog.decode(data) }
+    @Test func limitsAreTheDocumentedOnes() {
+        #expect(InputEventLog.maxSize == 64 * 1024 * 1024)
+        #expect(InputEventLog.maxLineLength == 4096)
+        #expect(InputEventLog.maxEvents == 2_000_000)
+        #expect(InputEventLog.maxLines == 4_000_000)
+        let standard = InputEventLog.Limits.standard
+        #expect(standard.size == InputEventLog.maxSize)
+        #expect(standard.lineLength == InputEventLog.maxLineLength)
+        #expect(standard.events == InputEventLog.maxEvents)
+        #expect(standard.lines == InputEventLog.maxLines)
+    }
+
+    @Test func blankLinesCountTowardTheLineLimit() throws {
+        let limits = InputEventLog.Limits(lines: 10)
+        // A header and n newlines make n lines: the header and n - 1 blank ones.
+        let atLimit = Data((header + String(repeating: "\n", count: 10)).utf8)
+        #expect(try InputEventLog.decode(atLimit, limits: limits).isEmpty)
+        let overLimit = Data((header + String(repeating: "\n", count: 11)).utf8)
+        #expect(throws: InputEventLogError.tooManyLines) { try InputEventLog.decode(overLimit, limits: limits) }
+    }
+
+    @Test func refusesToReadTooManyEvents() throws {
+        let limits = InputEventLog.Limits(events: 3)
+        let line = #"{"t":0,"type":"move","x":1,"y":2}"#
+        let three = Data(([header] + Array(repeating: line, count: 3)).joined(separator: "\n").utf8)
+        #expect(try InputEventLog.decode(three, limits: limits).count == 3)
+        let four = Data(([header] + Array(repeating: line, count: 4)).joined(separator: "\n").utf8)
+        #expect(throws: InputEventLogError.tooManyEvents) { try InputEventLog.decode(four, limits: limits) }
+    }
+
+    @Test func refusesToReadAFileOverTheSizeLimit() throws {
+        let data = try InputEventLog.encode([InputEvent(time: .zero, kind: .move(x: 1, y: 2))])
+        #expect(try InputEventLog.decode(data, limits: InputEventLog.Limits(size: data.count)).count == 1)
+        #expect(throws: InputEventLogError.tooLarge(bytes: data.count)) {
+            try InputEventLog.decode(data, limits: InputEventLog.Limits(size: data.count - 1))
+        }
     }
 
     @Test func longHeaderIsRefused() {
@@ -174,21 +207,24 @@ import Testing
         #expect(throws: InputEventLogError.outOfOrder(line: 3)) { try InputEventLog.encode(events) }
     }
 
-    @Test func refusesToWriteTooManyEvents() {
+    @Test func refusesToWriteTooManyEvents() throws {
+        let limits = InputEventLog.Limits(events: 3)
         let event = InputEvent(time: .zero, kind: .move(x: 1, y: 2))
-        let events = Array(repeating: event, count: InputEventLog.maxEvents + 1)
-        #expect(throws: InputEventLogError.tooManyEvents) { try InputEventLog.encode(events) }
+        let written = try InputEventLog.encode(Array(repeating: event, count: 3), limits: limits)
+        #expect(try InputEventLog.decode(written).count == 3)
+        #expect(throws: InputEventLogError.tooManyEvents) {
+            try InputEventLog.encode(Array(repeating: event, count: 4), limits: limits)
+        }
     }
 
-    @Test func refusesToWriteAFileOverTheSizeLimit() {
-        // About 100 bytes a line, so this passes the size limit before the event limit.
-        let shape = InputEvent(time: .zero, kind: .cursorShape(String(repeating: "a", count: 64)))
-        let events = Array(repeating: shape, count: InputEventLog.maxSize / 90)
-        #expect {
-            try InputEventLog.encode(events)
-        } throws: { error in
-            guard case .tooLarge = error as? InputEventLogError else { return false }
-            return true
+    @Test func refusesToWriteAFileOverTheSizeLimit() throws {
+        let events = Array(repeating: InputEvent(time: .zero, kind: .cursorShape("iBeam")), count: 5)
+        let size = try InputEventLog.encode(events).count
+        // A file of exactly the limit is written and reads back; one byte less refuses it.
+        let atLimit = try InputEventLog.encode(events, limits: InputEventLog.Limits(size: size))
+        #expect(try InputEventLog.decode(atLimit, limits: InputEventLog.Limits(size: size)) == events)
+        #expect(throws: InputEventLogError.tooLarge(bytes: size)) {
+            try InputEventLog.encode(events, limits: InputEventLog.Limits(size: size - 1))
         }
     }
 }

@@ -124,6 +124,17 @@ public enum InputEventLog {
         var version: Int
     }
 
+    /// The limits `decode` and `encode` apply. Tests pass smaller ones so that each
+    /// boundary can be checked without building a file at full size.
+    struct Limits {
+        var size = InputEventLog.maxSize
+        var lineLength = InputEventLog.maxLineLength
+        var events = InputEventLog.maxEvents
+        var lines = InputEventLog.maxLines
+
+        static let standard = Limits()
+    }
+
     /// Reads and decodes an events file, refusing links and files over `maxSize`.
     public static func load(_ url: URL) throws -> [InputEvent] {
         let data: Data
@@ -138,11 +149,15 @@ public enum InputEventLog {
     }
 
     public static func decode(_ data: Data) throws(InputEventLogError) -> [InputEvent] {
-        guard data.count <= maxSize else { throw .tooLarge(bytes: data.count) }
+        try decode(data, limits: .standard)
+    }
+
+    static func decode(_ data: Data, limits: Limits) throws(InputEventLogError) -> [InputEvent] {
+        guard data.count <= limits.size else { throw .tooLarge(bytes: data.count) }
         let decoder = JSONDecoder()
         var lines = LineIterator(data: data)
 
-        guard let first = lines.next(), first.count <= maxLineLength,
+        guard let first = lines.next(), first.count <= limits.lineLength,
             let header = try? decoder.decode(Header.self, from: first), header.format == formatName
         else { throw .missingHeader }
         guard header.version == currentVersion else { throw .unsupportedVersion(header.version) }
@@ -151,10 +166,10 @@ public enum InputEventLog {
         var lineNumber = 1
         while let line = lines.next() {
             lineNumber += 1
-            guard lineNumber <= maxLines else { throw .tooManyLines }
-            guard line.count <= maxLineLength else { throw .malformedLine(lineNumber, "line is too long") }
+            guard lineNumber <= limits.lines else { throw .tooManyLines }
+            guard line.count <= limits.lineLength else { throw .malformedLine(lineNumber, "line is too long") }
             if line.allSatisfy({ $0 == 0x20 || $0 == 0x0D }) { continue }
-            guard events.count < maxEvents else { throw .tooManyEvents }
+            guard events.count < limits.events else { throw .tooManyEvents }
             let event: InputEvent
             do {
                 event = try decoder.decode(InputEvent.self, from: line)
@@ -193,7 +208,11 @@ public enum InputEventLog {
     /// order, reporting the line the event would have been on, and output over the file
     /// limits, so every file this writes can be read back.
     public static func encode(_ events: [InputEvent]) throws -> Data {
-        guard events.count <= maxEvents else { throw InputEventLogError.tooManyEvents }
+        try encode(events, limits: .standard)
+    }
+
+    static func encode(_ events: [InputEvent], limits: Limits) throws -> Data {
+        guard events.count <= limits.events else { throw InputEventLogError.tooManyEvents }
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]
         var data = try encoder.encode(Header(format: formatName, version: currentVersion))
@@ -205,7 +224,7 @@ public enum InputEventLog {
             if !event.isValid { throw InputEventLogError.malformedLine(lineNumber, "has an invalid value") }
             data.append(0x0A)
             data.append(try encoder.encode(event))
-            if data.count >= maxSize { throw InputEventLogError.tooLarge(bytes: data.count + 1) }
+            if data.count >= limits.size { throw InputEventLogError.tooLarge(bytes: data.count + 1) }
         }
         data.append(0x0A)
         return data
