@@ -38,8 +38,10 @@ public enum ProjectFile {
     public static let packageExtension = "clipcut"
     public static let maxSize = 4 * 1024 * 1024
 
-    /// Migrations from each older format version to the next. Version 1 is the first, so none yet.
-    static let migrations: [Int: @Sendable ([String: Any]) throws -> [String: Any]] = [:]
+    /// Migrations from each older format version to the next, keyed by the older version.
+    static let migrations: [Int: @Sendable ([String: Any]) throws -> [String: Any]] = [
+        1: ProjectMigration.version1To2
+    ]
 
     public static func decode(_ data: Data) throws(ProjectFileError) -> Project {
         guard data.count <= maxSize else { throw .tooLarge(bytes: data.count) }

@@ -26,7 +26,8 @@ import Testing
     }
 
     @Test func invalidResultsAreRejected() {
-        #expect(throws: EditError.invalid([ProjectIssue("style.padding", "must be between 0.0 and 0.4")])) {
+        let message = "must be between 0.0 and \(Style.paddingRange.upperBound)"
+        #expect(throws: EditError.invalid([ProjectIssue("style.padding", message)])) {
             try project.applying(.setPadding(0.9))
         }
         #expect(throws: EditError.invalid([ProjectIssue("timeline.trim", "must be inside the recording")])) {

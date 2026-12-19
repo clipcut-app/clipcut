@@ -6,7 +6,7 @@ import Foundation
 /// applied when the video is previewed or exported. See `docs/project-format.md`.
 public struct Project: Hashable, Sendable, Codable {
     /// The format version this build writes. Older versions are migrated on load.
-    public static let currentFormatVersion = 1
+    public static let currentFormatVersion = 2
 
     public var formatVersion: Int
     public var id: UUID
@@ -55,23 +55,33 @@ public struct Recording: Hashable, Sendable, Codable {
 }
 
 /// How the recording sits in the frame.
+///
+/// Sizes are fractions of the frame's shorter side, so a project looks the same at
+/// any export size. Sizes given in pixels, such as the editor's sliders, refer to a
+/// frame whose shorter side is `referenceSize`.
 public struct Style: Hashable, Sendable, Codable {
     public var background: Background
-    /// Space around the recording, as a fraction of the frame's shorter side. 0 to 0.4.
+    /// Space around the recording, as a fraction of the frame's shorter side.
+    /// 0 to 128 px at `referenceSize`.
     public var padding: Double
-    /// Corner radius of the recording, as a fraction of its shorter side. 0 to 0.25.
+    /// Corner radius of the recording, as a fraction of the frame's shorter side.
+    /// 0 to 32 px at `referenceSize`.
     public var cornerRadius: Double
     /// Shadow strength behind the recording. 0 to 1.
     public var shadow: Double
 
-    public static let paddingRange = 0.0...0.4
-    public static let cornerRadiusRange = 0.0...0.25
+    /// The frame's shorter side, in pixels, that pixel sizes refer to: the 800 × 450 frame
+    /// the editor's design is drawn at. Shadow sizes use the same reference.
+    public static let referenceSize = 450.0
+
+    public static let paddingRange = 0.0...(128 / referenceSize)
+    public static let cornerRadiusRange = 0.0...(32 / referenceSize)
     public static let shadowRange = 0.0...1.0
 
     public init(
-        background: Background = .solid(RGBAColor(red: 0x20, green: 0x20, blue: 0x20)),
-        padding: Double = 0.08,
-        cornerRadius: Double = 0.02,
+        background: Background = .solid(RGBAColor(red: 0x4A, green: 0x52, blue: 0x33)),
+        padding: Double = 56 / Style.referenceSize,
+        cornerRadius: Double = 10 / Style.referenceSize,
         shadow: Double = 0.5
     ) {
         self.background = background
