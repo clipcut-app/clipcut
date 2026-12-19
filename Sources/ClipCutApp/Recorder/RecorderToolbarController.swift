@@ -114,6 +114,8 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
         case .press(.close): hide()
         case .press(.record): onRecord()
         case .press(.modes): break
+        // The strip's parts show only while recording, which is wired in a later change.
+        case .press(.stop), .press(.discard), .press(.keep), .press(.confirmDiscard): break
         }
         return true
     }
