@@ -128,11 +128,12 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
     /// above the picker and dimmed to 40%, so Record can still confirm.
     private func openPicker() {
         guard let screen = panel.screen ?? NSScreen.main else { return }
-        picker.open(on: screen, displayID: Self.identifier(of: screen))
+        picker.open(on: screen, displayID: screen.displayIdentifier)
         panel.level = NSWindow.Level(rawValue: NSWindow.Level.statusBar.rawValue + 1)
         panel.orderFrontRegardless()
         NSAnimationContext.runAnimationGroup { context in
             context.duration = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? 0 : Motion.clamp
+            context.timingFunction = .clamp
             panel.animator().alphaValue = Self.dimmedAlpha
         }
     }
@@ -146,7 +147,7 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
     /// Area mode reads the last area confirmed on the bar's display, so Record is ready
     /// after a relaunch. On a display with no saved area, or one it no longer fits, there is none.
     private func updateArea() {
-        guard let screen = panel.screen, let id = Self.identifier(of: screen) else {
+        guard let screen = panel.screen, let id = screen.displayIdentifier else {
             model.area = nil
             return
         }
@@ -171,7 +172,7 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
         picker.cancel()
         wantsVisible = true
         model.displayName = screen.localizedName
-        let offset = Self.identifier(of: screen).flatMap(positions.offset(forDisplay:))
+        let offset = screen.displayIdentifier.flatMap(positions.offset(forDisplay:))
         let target = ToolbarPlacement.frame(display: screen.frame, visible: screen.visibleFrame, savedOffset: offset)
 
         // Fades in and drops 4 pt into place; with Reduce Motion it appears in place.
@@ -186,7 +187,7 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
         }
         NSAnimationContext.runAnimationGroup { context in
             context.duration = animate ? Motion.clamp : 0
-            context.timingFunction = Self.clampTiming
+            context.timingFunction = .clamp
             panel.animator().alphaValue = 1
             panel.animator().setFrame(target, display: true)
         }
@@ -212,32 +213,33 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
     /// Keeps the spot the person dragged the bar to. Moves made by the app or by macOS, such
     /// as when a display is unplugged, are not saved.
     private func saveSpot() {
-        guard let screen = panel.screen, let id = Self.identifier(of: screen) else { return }
+        guard let screen = panel.screen, let id = screen.displayIdentifier else { return }
         positions.save(ToolbarPlacement.offset(of: panel.frame, on: screen.frame), forDisplay: id)
     }
 
     /// Display mode films the display the bar is on.
     func windowDidChangeScreen(_ notification: Notification) {
+        // The picker covers the display the bar was on; a bar dragged to another display ends it.
+        picker.cancel()
         if let screen = panel.screen { model.displayName = screen.localizedName }
         updateArea()
     }
 
+}
+
+extension NSScreen {
     /// The display's UUID, which stays the same across restarts and rearrangement. A display
-    /// without one, such as some virtual displays, is keyed by its display number instead.
-    private static func identifier(of screen: NSScreen) -> String? {
+    /// without one, such as some virtual displays, is keyed by its display number, which
+    /// macOS may later give another display; saved spots and areas are checked against the
+    /// display before use, so a stale one is dropped.
+    var displayIdentifier: String? {
         let key = NSDeviceDescriptionKey("NSScreenNumber")
-        guard let number = screen.deviceDescription[key] as? NSNumber else { return nil }
+        guard let number = deviceDescription[key] as? NSNumber else { return nil }
         guard let uuid = CGDisplayCreateUUIDFromDisplayID(number.uint32Value)?.takeRetainedValue(),
             let string = CFUUIDCreateString(nil, uuid)
         else { return "display-\(number.uint32Value)" }
         return string as String
     }
-
-    private static let clampTiming: CAMediaTimingFunction = {
-        let curve = Motion.clampCurve
-        return CAMediaTimingFunction(
-            controlPoints: Float(curve.x1), Float(curve.y1), Float(curve.x2), Float(curve.y2))
-    }()
 }
 
 /// The bar usually is not the key window when the person clicks it, so the first click

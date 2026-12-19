@@ -45,6 +45,10 @@ final class AreaPickerView: NSView {
     var onConfirm: () -> Void = {}
     var onCancel: () -> Void = {}
     var onAreaChange: (CGRect?) -> Void = { _ in }
+    /// How far the dim has faded in, from 0 to 1. Animatable through `animator()`.
+    @objc dynamic var dimLevel: CGFloat = 1 {
+        didSet { needsDisplay = true }
+    }
 
     private let scale: CGFloat
     private let tagFont = DesignFonts.appKitFont(for: Typography.tag)
@@ -62,6 +66,10 @@ final class AreaPickerView: NSView {
     }
 
     required init?(coder: NSCoder) { nil }
+
+    override class func defaultAnimation(forKey key: NSAnimatablePropertyKey) -> Any? {
+        key == "dimLevel" ? CABasicAnimation() : super.defaultAnimation(forKey: key)
+    }
 
     override var acceptsFirstResponder: Bool { true }
     override var isOpaque: Bool { false }
@@ -164,7 +172,7 @@ final class AreaPickerView: NSView {
         let increaseContrast = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
 
         // Outside the area the display is dimmed; inside is left exactly as it will be filmed.
-        NSColor(Palette.bench100, alpha: increaseContrast ? 0.7 : 0.5).setFill()
+        NSColor(Palette.bench100, alpha: (increaseContrast ? 0.7 : 0.5) * dimLevel).setFill()
         let dim = NSBezierPath(rect: bounds)
         if let area = selection.area {
             dim.appendRect(area)
@@ -239,7 +247,9 @@ final class AreaPickerView: NSView {
             width: (textSize.width + Spacing.s4 * 2).rounded(.up),
             height: (textSize.height + Spacing.s3 * 2).rounded(.up))
         fill(plate, Palette.bench300)
-        NSColor(Palette.divider).setStroke()
+        // Increase Contrast moves dividers to acetate-400.
+        let contrast = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
+        NSColor(contrast ? Palette.acetate400 : Palette.divider).setStroke()
         let edge = NSBezierPath(rect: plate.insetBy(dx: 0.5, dy: 0.5))
         edge.lineWidth = 1
         edge.stroke()

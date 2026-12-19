@@ -14,6 +14,7 @@ final class AreaPickerController {
     private var view: AreaPickerView?
     private var displayID: String?
     private var screenObserver: NSObjectProtocol?
+    private var screenFrame: CGRect?
 
     init(defaults: UserDefaults = .standard) {
         memory = AreaMemory(defaults: defaults)
@@ -55,20 +56,28 @@ final class AreaPickerController {
         self.view = view
         self.displayID = displayID
 
-        // The dim fades in; the brackets are there at full strength from the first frame.
+        self.screenFrame = screen.frame
+
+        // Only the dim fades in; the brackets, tag and hint are at full strength from the
+        // first frame.
         let animate = !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-        panel.alphaValue = animate ? 0 : 1
+        view.dimLevel = animate ? 0 : 1
         panel.makeKeyAndOrderFront(nil)
         panel.makeFirstResponder(view)
         NSAnimationContext.runAnimationGroup { context in
             context.duration = animate ? Motion.clamp : 0
-            panel.animator().alphaValue = 1
+            context.timingFunction = .clamp
+            view.animator().dimLevel = 1
         }
-        // A display that changes size or goes away under the picker ends it.
+        // A display that changes size or goes away under the picker ends it. Other changes,
+        // such as the Dock moving, leave it open.
         screenObserver = NotificationCenter.default.addObserver(
             forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main
         ) { [weak self] _ in
-            MainActor.assumeIsolated { self?.cancel() }
+            MainActor.assumeIsolated {
+                guard let self, !self.displayIsUnchanged else { return }
+                self.cancel()
+            }
         }
     }
 
@@ -86,6 +95,12 @@ final class AreaPickerController {
         guard isOpen else { return }
         close()
         onClose(false)
+    }
+
+    private var displayIsUnchanged: Bool {
+        NSScreen.screens.contains { screen in
+            screen.frame == screenFrame && (displayID == nil || screen.displayIdentifier == displayID)
+        }
     }
 
     private func close() {
