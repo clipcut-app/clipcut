@@ -28,6 +28,8 @@ final class EditorWindowController: NSObject, NSWindowDelegate {
     private let windowedInset: Double
     /// Called when the window closes. The owner saves anything not yet written.
     var onClose: (() -> Void)?
+    /// Called when the window becomes, or stops being, the one the keyboard goes to.
+    var onKeyChange: ((Bool) -> Void)?
 
     init(model: EditorModel) {
         self.model = model
@@ -63,6 +65,14 @@ final class EditorWindowController: NSObject, NSWindowDelegate {
 
     func windowWillClose(_ notification: Notification) {
         onClose?()
+    }
+
+    func windowDidBecomeKey(_ notification: Notification) {
+        onKeyChange?(true)
+    }
+
+    func windowDidResignKey(_ notification: Notification) {
+        onKeyChange?(false)
     }
 
     // Full screen hides the window buttons, so the header starts at its own margin.

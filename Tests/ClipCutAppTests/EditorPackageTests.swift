@@ -144,7 +144,7 @@ import Testing
         #expect(!FileManager.default.fileExists(atPath: recent.path))
     }
 
-    @Test func removesLeftoversOnlyInsideTheOpenedPackage() throws {
+    @Test func removesLeftoversOfTheOpenedPackageWhereverItMoved() throws {
         let (url, _) = try makePackage()
         let package = try EditorPackage.open(url).package
         let moved = url.deletingLastPathComponent().appendingPathComponent("moved")
@@ -153,8 +153,10 @@ import Testing
         let (other, _) = try makePackage()
         #expect(other.path == url.path)
         let part = try writePart(".project.json.\(UUID().uuidString).partial", in: other)
+        let own = try writePart(".project.json.\(UUID().uuidString).partial", in: moved)
         package.removeLeftoverParts()
         #expect(FileManager.default.fileExists(atPath: part.path))
+        #expect(!FileManager.default.fileExists(atPath: own.path))
     }
 
     @Test func refusesToWriteAProjectItCouldNotOpenAgain() throws {

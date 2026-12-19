@@ -144,7 +144,67 @@ import Testing
         #expect(model.project == before)
     }
 
-    @Test func undoWaitsForTheEditHistory() throws {
-        #expect(!makeModel().canUndo)
+    @Test func undoTakesBackTheLastEditAndSavesTheProjectBeforeIt() async throws {
+        let model = makeModel()
+        let original = model.project
+        #expect(!model.canUndo)
+        #expect(!model.canRedo)
+        try model.apply(.cut(range(10_000, 21_000)))
+        let cut = model.project
+        #expect(model.canUndo)
+
+        model.undo()
+        #expect(model.project == original)
+        #expect(model.lengthReadout == "0:42")
+        #expect(!model.canUndo)
+        #expect(model.canRedo)
+        await gate.open()
+        await model.settle()
+        #expect(disk.written == [original])
+
+        model.redo()
+        #expect(model.project == cut)
+        #expect(!model.canRedo)
+        await model.settle()
+        #expect(disk.written == [original, cut])
+    }
+
+    @Test func aWholeGestureIsOneStep() throws {
+        let model = makeModel()
+        let original = model.project
+        try model.apply(.setPadding(0.1))
+        try model.apply(.setPadding(0.2), mergingWithLast: true)
+        try model.apply(.setPadding(0.25), mergingWithLast: true)
+        model.undo()
+        #expect(model.project == original)
+        #expect(!model.canUndo)
+    }
+
+    @Test func aNewEditAfterUndoCannotBeRedone() throws {
+        let model = makeModel()
+        try model.apply(.setPadding(0.1))
+        model.undo()
+        try model.apply(.setPadding(0.2))
+        #expect(!model.canRedo)
+        model.redo()
+        #expect(model.project.style.padding == 0.2)
+    }
+
+    @Test func undoAndRedoWithNothingToDoWriteNothing() async throws {
+        let model = makeModel()
+        model.undo()
+        model.redo()
+        await gate.open()
+        await model.settle()
+        #expect(disk.written.isEmpty)
+    }
+
+    @Test func aRecordingWithoutItsMovieHasNothingToUndo() throws {
+        var missing = opened
+        missing.isMediaMissing = true
+        let model = makeModel(missing)
+        model.undo()
+        #expect(!model.canUndo)
+        #expect(!model.canRedo)
     }
 }

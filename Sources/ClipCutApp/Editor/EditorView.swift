@@ -60,8 +60,8 @@ private struct EditorHeader: View {
                 .accessibilityLabel(model.lengthAccessibilityLabel)
             Spacer(minLength: Spacing.s4)
 
-            // Wired to the edit history once it exists (#22).
             Button {
+                model.undo()
             } label: {
                 HStack(spacing: Spacing.s2) {
                     EditorIcon(glyph: .undo)

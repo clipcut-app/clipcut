@@ -156,11 +156,10 @@ final class EditorPackage: Sendable {
     /// Only files untouched for `age` go: another ClipCut, or another Mac on a shared
     /// volume, may be part way through a write, and a write takes seconds at most.
     func removeLeftoverParts(olderThan age: TimeInterval = 3600, now: Date = Date()) {
-        let names = (try? FileManager.default.contentsOfDirectory(atPath: currentURL.path)) ?? []
         let cutoff = now.timeIntervalSince1970 - age
-        // Names are matched exactly and deleted relative to the held folder, so a folder
-        // swapped in at the old path never loses a file.
-        for name in names where Self.isLeftoverPart(name) {
+        // Listed and deleted through the held folder, never its path, so a folder swapped
+        // in at the old path is never touched and this package's own leftovers are found.
+        for name in entryNames() where Self.isLeftoverPart(name) {
             var info = stat()
             guard fstatat(root, name, &info, AT_SYMLINK_NOFOLLOW) == 0 else { continue }
             #if canImport(Darwin)
@@ -171,6 +170,28 @@ final class EditorPackage: Sendable {
             guard Double(modified) < cutoff else { continue }
             unlinkat(root, name, 0)
         }
+    }
+
+    /// The names in the package folder, read through the held descriptor.
+    private func entryNames() -> [String] {
+        // A new open of the folder, so the listing has its own position.
+        let descriptor = openat(root, ".", O_RDONLY | O_DIRECTORY | O_NONBLOCK | O_CLOEXEC)
+        guard descriptor >= 0 else { return [] }
+        guard let folder = fdopendir(descriptor) else {
+            close(descriptor)
+            return []
+        }
+        defer { closedir(folder) }
+        var names: [String] = []
+        while let entry = readdir(folder) {
+            let name = withUnsafePointer(to: &entry.pointee.d_name) { field in
+                field.withMemoryRebound(to: CChar.self, capacity: MemoryLayout.size(ofValue: field.pointee)) {
+                    String(validatingCString: $0)
+                }
+            }
+            if let name { names.append(name) }
+        }
+        return names
     }
 
     /// Whether `name` is a part file `write` makes: `.project.json.<UUID>.partial`.
