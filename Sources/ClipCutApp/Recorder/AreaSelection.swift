@@ -47,6 +47,8 @@ struct AreaSelection {
     static let gripReach: CGFloat = 6
     /// The size tag flips above the area when the area is closer than this to the bottom.
     static let tagFlipDistance: CGFloat = 24
+    /// From the area's edge to the tag: the bracket with its keylines, then a 4 pt gap.
+    static let tagGap: CGFloat = 10
 
     let bounds: CGRect
     private(set) var area: CGRect?
@@ -123,9 +125,11 @@ struct AreaSelection {
         default:
             area = drawn(from: press.point, to: point, snap: snap, lines: &lines)
         }
-        // Keep only lines an edge still sits on, after the minimum size and display edges.
+        // Keep only lines an edge still sits on, after the minimum size and display edges,
+        // and each line once.
+        var seen = Set<SnapLine>()
         snapLines = lines.filter { line in
-            guard let area else { return false }
+            guard let area, seen.insert(line).inserted else { return false }
             return switch line.axis {
             case .vertical: line.position == area.minX || line.position == area.maxX
             case .horizontal: line.position == area.minY || line.position == area.maxY
@@ -303,9 +307,10 @@ struct AreaSelection {
     // MARK: Size tag
 
     /// The size the recording is encoded at: the area in pixels, rounded down to even numbers.
-    static func encodedSize(_ size: CGSize, scale: CGFloat) -> AreaSize {
+    static func encodedSize(_ size: CGSize, scale: CGFloat) -> PixelSize {
+        precondition(scale.isFinite && scale > 0, "A display's backing scale is a positive number")
         let even = { (points: CGFloat) in Int((points * scale / 2).rounded(.down)) * 2 }
-        return AreaSize(width: even(size.width), height: even(size.height))
+        return PixelSize(width: even(size.width), height: even(size.height))
     }
 
     /// The encoded size in points, which is what the tag and the toolbar readout show.
@@ -326,10 +331,28 @@ struct AreaSelection {
         return "\(shown.width) by \(shown.height) points"
     }
 
-    /// The tag sits under the bottom-left bracket, or above the top-left one near the bottom.
-    static func tagFlipsAbove(_ area: CGRect) -> Bool {
-        area.minY < tagFlipDistance
+    enum TagPlacement: Equatable, Sendable {
+        /// Under the bottom-left bracket.
+        case below
+        /// Above the top-left bracket, when the area is near the bottom of the display.
+        case above
+        /// Inside the area at the bottom-left bracket, when it fills the display's height.
+        case inside
     }
+
+    /// Where the size tag goes, so it always stays on the display.
+    static func tagPlacement(for area: CGRect, displayHeight: CGFloat, tagHeight: CGFloat) -> TagPlacement {
+        if area.minY >= tagFlipDistance, area.minY - tagGap - tagHeight >= 0 { return .below }
+        if area.maxY + tagGap + tagHeight <= displayHeight { return .above }
+        return .inside
+    }
+}
+
+/// A size in pixels, as the recording is encoded. The toolbar never shows it: it shows
+/// `AreaSize`, in points.
+struct PixelSize: Equatable, Sendable {
+    var width: Int
+    var height: Int
 }
 
 /// The last confirmed area on each display, keyed by the display's UUID, in points

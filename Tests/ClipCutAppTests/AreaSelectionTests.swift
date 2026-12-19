@@ -195,9 +195,10 @@ import Testing
 
     @Test func encodedSizeIsEvenPixels() {
         #expect(
-            AreaSelection.encodedSize(CGSize(width: 937, height: 537), scale: 1) == AreaSize(width: 936, height: 536))
+            AreaSelection.encodedSize(CGSize(width: 937, height: 537), scale: 1) == PixelSize(width: 936, height: 536))
         #expect(
-            AreaSelection.encodedSize(CGSize(width: 937, height: 537), scale: 2) == AreaSize(width: 1874, height: 1074))
+            AreaSelection.encodedSize(CGSize(width: 937, height: 537), scale: 2) == PixelSize(width: 1874, height: 1074)
+        )
     }
 
     @Test func tagShowsRoundedPointsAndScale() {
@@ -206,9 +207,22 @@ import Testing
         #expect(AreaSelection.accessibilityValue(for: CGSize(width: 937, height: 537), scale: 1) == "936 by 536 points")
     }
 
-    @Test func tagFlipsAboveNearTheBottom() {
-        #expect(AreaSelection.tagFlipsAbove(CGRect(x: 0, y: 23, width: 100, height: 100)))
-        #expect(!AreaSelection.tagFlipsAbove(CGRect(x: 0, y: 24, width: 100, height: 100)))
+    @Test func tagStaysOnTheDisplay() {
+        let place = { (area: CGRect) in
+            AreaSelection.tagPlacement(for: area, displayHeight: size.height, tagHeight: 22)
+        }
+        #expect(place(CGRect(x: 0, y: 40, width: 100, height: 100)) == .below)
+        #expect(place(CGRect(x: 0, y: 23, width: 100, height: 100)) == .above)
+        #expect(place(CGRect(x: 0, y: 24, width: 100, height: 100)) == .above)  // Too close for a 22 pt tag.
+        #expect(place(CGRect(x: 0, y: 0, width: 1512, height: 982)) == .inside)
+        #expect(place(CGRect(x: 0, y: 10, width: 1512, height: 960)) == .inside)
+    }
+
+    @Test func eachHairlineOnce() {
+        var selection = picker(windows: [window])
+        selection.press(at: CGPoint(x: 997, y: 400))
+        selection.drag(to: CGPoint(x: 1003, y: 450), keepRatio: false, snap: true)
+        #expect(selection.snapLines == [SnapLine(axis: .vertical, position: 1000)])
     }
 
     // MARK: Memory
@@ -223,6 +237,7 @@ import Testing
     @Test func remembersTheLastAreaPerDisplay() throws {
         let defaults = try #require(UserDefaults(suiteName: "AreaSelectionTests.memory"))
         defaults.removePersistentDomain(forName: "AreaSelectionTests.memory")
+        defer { defaults.removePersistentDomain(forName: "AreaSelectionTests.memory") }
         let memory = AreaMemory(defaults: defaults)
         let area = CGRect(x: 10, y: 20, width: 300, height: 200)
         memory.save(area, forDisplay: "A")
