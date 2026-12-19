@@ -159,10 +159,13 @@ public struct ZoomCamera: Sendable {
         return closedIn * (1 - ease((t - end) / zoomOut))
     }
 
-    /// The pointer seen through a critically damped response: a weighted mean of where
-    /// it has been, so it never goes past any place it was.
+    /// The pointer seen through a critically damped response, cut off at
+    /// `followWindow` and scaled back to a whole: a weighted mean of where it has
+    /// been, so it never goes past any place it was. Each position's weight fades to
+    /// nothing as it ages out of the window, so the view never jumps.
     private func followedPointer(at t: Double) -> NormalizedPoint {
         let rate = Self.followRate
+        let window = Self.followWindow
         /// Share of the response that comes from more than `age` seconds ago.
         func older(_ age: Double) -> Double { exp(-rate * age) * (1 + rate * age) }
 
@@ -170,21 +173,18 @@ public struct ZoomCamera: Sendable {
         var y = 0.0
         var newerAge = 0.0
         var index = lastIndex(in: pointerTimes, atOrBefore: t) ?? -1
-        while index >= 0 {
-            let age = t - pointerTimes[index]
-            let point = pointerPoints[index]
-            if age >= Self.followWindow {
-                break
-            }
+        while index >= 0, newerAge < window {
+            let age = min(t - pointerTimes[index], window)
             let share = older(newerAge) - older(age)
-            x += share * point.x
-            y += share * point.y
+            x += share * pointerPoints[index].x
+            y += share * pointerPoints[index].y
             newerAge = age
             index -= 1
         }
-        let rest = older(newerAge)
-        let earlier = index >= 0 ? pointerPoints[index] : NormalizedPoint(x: 0.5, y: 0.5)
-        return NormalizedPoint(x: x + rest * earlier.x, y: y + rest * earlier.y)
+        // Before the first pointer event, the pointer counts as in the middle.
+        let unknown = older(newerAge) - older(window)
+        let whole = 1 - older(window)
+        return NormalizedPoint(x: (x + unknown * 0.5) / whole, y: (y + unknown * 0.5) / whole)
     }
 
     private func lastIndex(in times: [Double], atOrBefore t: Double) -> Int? {

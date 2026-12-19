@@ -86,6 +86,16 @@ import Testing
         #expect(abs(last - 0.8) < 1e-3)
     }
 
+    @Test func noJumpWhenAPositionAgesOutOfTheWindow() {
+        let events = [move(0, 200, 250), move(1, 800, 250)]
+        let camera = ZoomCamera(project: project([region(0.5, 6, scale: 4)]), events: events)
+        for crossing in [1.0, 2.0] {
+            let before = camera.view(at: MediaTime(nanoseconds: Int64(crossing * 1e9) - 1_000)).center.x
+            let after = camera.view(at: MediaTime(nanoseconds: Int64(crossing * 1e9) + 1_000)).center.x
+            #expect(abs(after - before) < 1e-6)
+        }
+    }
+
     /// Random projects: views stay in frame, never jump between neighbouring
     /// milliseconds, and do not depend on the order they are asked for.
     @Test func viewsAreContinuousInFrameAndOrderFree() {
