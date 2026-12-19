@@ -49,11 +49,12 @@ import Testing
                     Bool.random(using: &random) ? .press(.left, x: x, y: y) : .release(.left, x: x, y: y)
                 events.append(InputEvent(time: time, kind: kind))
             }
-            // Frames stop before the last events, so some come after the recording's end.
+            // Frames stop before the last events, so some come after the recording's end. A frame
+            // every 100 ms keeps the test quick; how often frames come does not change the answer.
             let end = MediaTime(nanoseconds: time.nanoseconds / 10 * Int64.random(in: 5...11, using: &random))
             let project = project(duration: end + Self.frame)
             #expect(
-                ZoomPlanner.regions(for: kept(events, framesUntil: end), in: project)
+                ZoomPlanner.regions(for: kept(events, framesUntil: end, every: .milliseconds(100)), in: project)
                     == ZoomPlanner.regions(for: events, in: project))
         }
     }
