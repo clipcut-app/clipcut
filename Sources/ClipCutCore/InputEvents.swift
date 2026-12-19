@@ -163,7 +163,7 @@ public enum InputEventLog {
                 throw .malformedLine(lineNumber, "not valid JSON")
             }
             if let previous = events.last, event.time < previous.time { throw .outOfOrder(line: lineNumber) }
-            if !event.hasValidValues { throw .malformedLine(lineNumber, "has an invalid value") }
+            if !event.isValid { throw .malformedLine(lineNumber, "has an invalid value") }
             events.append(event)
         }
         return events
@@ -188,13 +188,23 @@ public enum InputEventLog {
         }
     }
 
+    /// Writes events in the file format. Refuses an invalid event or events out of time
+    /// order, reporting the line the event would have been on, and output over the file
+    /// limits, so every file this writes can be read back.
     public static func encode(_ events: [InputEvent]) throws -> Data {
+        guard events.count <= maxEvents else { throw InputEventLogError.tooManyEvents }
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]
         var data = try encoder.encode(Header(format: formatName, version: currentVersion))
-        for event in events {
+        for (index, event) in events.enumerated() {
+            let lineNumber = index + 2
+            if index > 0, event.time < events[index - 1].time {
+                throw InputEventLogError.outOfOrder(line: lineNumber)
+            }
+            if !event.isValid { throw InputEventLogError.malformedLine(lineNumber, "has an invalid value") }
             data.append(0x0A)
             data.append(try encoder.encode(event))
+            if data.count >= maxSize { throw InputEventLogError.tooLarge(bytes: data.count + 1) }
         }
         data.append(0x0A)
         return data
@@ -202,8 +212,14 @@ public enum InputEventLog {
 }
 
 extension InputEvent {
-    var hasValidValues: Bool {
-        switch kind {
+    /// Whether the event can be stored in an events file: its time is zero or later,
+    /// positions and scroll deltas are finite, and a cursor shape name is a valid ID.
+    ///
+    /// `InputEventLog` applies this rule when it reads and writes. Anything that
+    /// produces events, such as a capture source, should check events with it too.
+    public var isValid: Bool {
+        guard time >= .zero else { return false }
+        return switch kind {
         case .move(let x, let y), .press(_, let x, let y), .release(_, let x, let y): x.isFinite && y.isFinite
         case .scroll(let dx, let dy): dx.isFinite && dy.isFinite
         case .cursorShape(let shape): ElementID.isValid(shape)

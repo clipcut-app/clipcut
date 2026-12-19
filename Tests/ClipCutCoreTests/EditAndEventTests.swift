@@ -139,4 +139,76 @@ import Testing
             try decode([header, #"{"t":50,"type":"move","x":1,"y":2}"#, #"{"t":10,"type":"move","x":1,"y":2}"#])
         }
     }
+
+    @Test func refusesNegativeTimes() {
+        #expect(throws: InputEventLogError.malformedLine(2, "has an invalid value")) {
+            try decode([header, #"{"t":-1,"type":"move","x":1,"y":2}"#])
+        }
+    }
+
+    @Test func refusesToWriteAnInvalidEvent() {
+        let good = InputEvent(time: .zero, kind: .move(x: 1, y: 2))
+        let bad = InputEvent(time: .milliseconds(5), kind: .scroll(dx: .nan, dy: 0))
+        #expect(throws: InputEventLogError.malformedLine(3, "has an invalid value")) {
+            try InputEventLog.encode([good, bad])
+        }
+    }
+
+    @Test func refusesToWriteEventsOutOfOrder() {
+        let events = [
+            InputEvent(time: .milliseconds(50), kind: .move(x: 1, y: 2)),
+            InputEvent(time: .milliseconds(10), kind: .move(x: 1, y: 2)),
+        ]
+        #expect(throws: InputEventLogError.outOfOrder(line: 3)) { try InputEventLog.encode(events) }
+    }
+
+    @Test func refusesToWriteTooManyEvents() {
+        let event = InputEvent(time: .zero, kind: .move(x: 1, y: 2))
+        let events = Array(repeating: event, count: InputEventLog.maxEvents + 1)
+        #expect(throws: InputEventLogError.tooManyEvents) { try InputEventLog.encode(events) }
+    }
+
+    @Test func refusesToWriteAFileOverTheSizeLimit() {
+        // About 100 bytes a line, so this passes the size limit before the event limit.
+        let shape = InputEvent(time: .zero, kind: .cursorShape(String(repeating: "a", count: 64)))
+        let events = Array(repeating: shape, count: InputEventLog.maxSize / 90)
+        #expect {
+            try InputEventLog.encode(events)
+        } throws: { error in
+            guard case .tooLarge = error as? InputEventLogError else { return false }
+            return true
+        }
+    }
+}
+
+@Suite struct InputEventValidityTests {
+    @Test(arguments: [
+        InputEvent(time: .zero, kind: .move(x: 0, y: 0)),
+        InputEvent(time: .milliseconds(1), kind: .move(x: -40, y: 99_999)),
+        InputEvent(time: .milliseconds(2), kind: .press(.left, x: 1.5, y: 2)),
+        InputEvent(time: .milliseconds(3), kind: .release(.other, x: 1, y: 2)),
+        InputEvent(time: .milliseconds(4), kind: .scroll(dx: 0, dy: -3)),
+        InputEvent(time: .milliseconds(5), kind: .cursorShape("iBeam")),
+        InputEvent(time: .milliseconds(6), kind: .cursorShape(String(repeating: "a", count: 64))),
+    ])
+    func acceptsWellFormedEvents(_ event: InputEvent) {
+        #expect(event.isValid)
+    }
+
+    @Test(arguments: [
+        InputEvent(time: MediaTime(nanoseconds: -1), kind: .move(x: 0, y: 0)),
+        InputEvent(time: .zero, kind: .move(x: .nan, y: 0)),
+        InputEvent(time: .zero, kind: .move(x: 0, y: .infinity)),
+        InputEvent(time: .zero, kind: .press(.left, x: -.infinity, y: 0)),
+        InputEvent(time: .zero, kind: .release(.right, x: 0, y: .nan)),
+        InputEvent(time: .zero, kind: .scroll(dx: .infinity, dy: 0)),
+        InputEvent(time: .zero, kind: .scroll(dx: 0, dy: .nan)),
+        InputEvent(time: .zero, kind: .cursorShape("")),
+        InputEvent(time: .zero, kind: .cursorShape("a b")),
+        InputEvent(time: .zero, kind: .cursorShape("../x")),
+        InputEvent(time: .zero, kind: .cursorShape(String(repeating: "a", count: 65))),
+    ])
+    func refusesMalformedEvents(_ event: InputEvent) {
+        #expect(!event.isValid)
+    }
 }
