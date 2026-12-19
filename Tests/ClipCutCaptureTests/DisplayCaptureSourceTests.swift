@@ -378,13 +378,17 @@ struct RealDisplayCaptureTests {
         let displays = Self.displays()
         let number = Int(Self.environment["CLIPCUT_QA_DISPLAY"] ?? "") ?? 1
         let display = try #require(displays.indices.contains(number - 1) ? displays[number - 1] : nil)
-        let source = try DisplayCaptureSource(.init(displayID: display, recordsPointer: true))
+        let source = try DisplayCaptureSource(.init(displayID: display))
         let take = try await Self.record(source, for: seconds, to: package)
 
         #expect(take.outcome.writtenFrames >= 2)
         // Every pointer event can be stored, in time order.
         #expect(take.events.allSatisfy { $0.isValid })
         #expect(zip(take.events, take.events.dropFirst()).allSatisfy { $0.time <= $1.time })
+        if take.outcome.pointerEvents > 0 {
+            let saved = try InputEventLog.load(package.appendingPathComponent(Recorder.eventsPath))
+            #expect(saved.count == take.outcome.pointerEvents)
+        }
         let size = try #require(Self.pixelSize(of: display))
         #expect(take.outcome.project.recording.pixelWidth == size.width)
         #expect(take.outcome.project.recording.pixelHeight == size.height)
