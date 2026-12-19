@@ -86,8 +86,9 @@ public enum CaptureError: Error, Equatable, Sendable, CustomStringConvertible {
     case interrupted(String)
     /// The consumer stopped reading for so long that pointer events could no longer be kept.
     case fellBehind
-    /// The system did not say how to leave ClipCut's own windows out, so a recording
-    /// could show them. Nothing was recorded.
+    /// ClipCut's own windows could not be left out, so a recording could show them.
+    /// The system names a process for that only while it has a window open. Nothing was
+    /// recorded.
     case ownWindowsNotHidden
 
     public var description: String {

@@ -305,6 +305,11 @@ final class FakeStream: CaptureStream, Sendable {
 struct RealDisplayCaptureTests {
     static let environment = RealCapture.environment
 
+    /// A display recording needs this process to have a window, as ClipCut has its toolbar.
+    init() async {
+        if RealCapture.isAllowed { await KeeperWindow.ensure() }
+    }
+
     static func pixelSize(of display: CGDirectDisplayID) -> (width: Int, height: Int)? {
         guard let mode = CGDisplayCopyDisplayMode(display) else { return nil }
         return (mode.pixelWidth / 2 * 2, mode.pixelHeight / 2 * 2)

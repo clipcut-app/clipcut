@@ -181,7 +181,7 @@ public final class DisplayCaptureSource: CaptureSource {
             throw .sourceUnavailable("the display is not connected")
         }
         let filter = SCContentFilter(
-            display: display, excludingApplications: try await ownApplications(in: content), exceptingWindows: [])
+            display: display, excludingApplications: try ownApplications(in: content), exceptingWindows: [])
         let scale = Double(filter.pointPixelScale)
         let width = evenPixels(Double(filter.contentRect.width) * scale)
         let height = evenPixels(Double(filter.contentRect.height) * scale)
@@ -214,17 +214,17 @@ public final class DisplayCaptureSource: CaptureSource {
         return stream
     }
 
-    /// The applications the filter leaves out, so this process's windows are never
-    /// recorded, including ones it opens later. The system lists only apps that have a
-    /// window, so for a process with none yet it is asked for the content of this process
-    /// alone, which names the applications its windows would belong to. If there are none,
-    /// the recording does not start.
-    static func ownApplications(in content: SCShareableContent) async throws(CaptureError) -> [SCRunningApplication] {
+    /// This process, as the application the filter leaves out, so its windows are never
+    /// recorded, including ones it opens after the start. The system lists a process only
+    /// while it has a window, and nothing else names it: asking for this process's own
+    /// content returns other apps. So a process with no window cannot be left out, and
+    /// the recording does not start. ClipCut records from its toolbar, which is a window.
+    static func ownApplications(in content: SCShareableContent) throws(CaptureError) -> [SCRunningApplication] {
         let own = ProcessInfo.processInfo.processIdentifier
-        if let app = content.applications.first(where: { $0.processID == own }) { return [app] }
-        let alone = try? await SCShareableContent.currentProcess
-        guard let apps = alone?.applications, !apps.isEmpty else { throw .ownWindowsNotHidden }
-        return apps
+        guard let app = content.applications.first(where: { $0.processID == own }) else {
+            throw .ownWindowsNotHidden
+        }
+        return [app]
     }
 
     /// Video with halved colour resolution needs an even number of pixels each way.

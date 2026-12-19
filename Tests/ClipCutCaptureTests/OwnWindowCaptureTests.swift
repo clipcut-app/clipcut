@@ -14,17 +14,25 @@ import Testing
 /// screenshot of everything on the display must show and the recording must not.
 @Suite(.serialized, .enabled(if: RealCapture.isAskedFor), .timeLimit(.minutes(1)))
 struct OwnWindowCaptureTests {
-    @Test(.enabled(if: RealCapture.isAllowed)) func windowsOpenedWhileRecordingAreLeftOut() async throws {
-        let display = CGMainDisplayID()
-        let listed = try await Self.isOwnProcessListed()
-        print("QA own windows: process listed with no window: \(listed ? "yes" : "no")")
-        let alone = try await SCShareableContent.currentProcess
-        let own = ProcessInfo.processInfo.processIdentifier
-        print("QA own windows: this process is \(own), its parent \(getppid())")
-        for app in alone.applications {
-            print("QA own windows: asked for this process alone: \(app.processID) \(app.bundleIdentifier)")
+    /// Runs before this suite opens a window, but another suite may already have one open.
+    @Test(.enabled(if: RealCapture.isAllowed)) func withNoWindowARecordingDoesNotStart() async throws {
+        guard try await !Self.isOwnProcessListed() else {
+            print("QA own windows: a window was already open, so the no-window start was not tried")
+            return
         }
+        let source = try DisplayCaptureSource(.init(framesPerSecond: 30))
+        await #expect(throws: CaptureError.ownWindowsNotHidden) { _ = try await source.start() }
+        print("QA own windows: with no window the start was refused")
+        // And the refused start left nothing running.
+        await KeeperWindow.ensure()
+        let samples = try await source.start()
+        await source.stop()
+        for try await _ in samples {}
+    }
 
+    @Test(.enabled(if: RealCapture.isAllowed)) func windowsOpenedWhileRecordingAreLeftOut() async throws {
+        await KeeperWindow.ensure()
+        let display = CGMainDisplayID()
         let source = try DisplayCaptureSource(.init(displayID: display, framesPerSecond: 30))
         let samples = try await source.start()
         let watching = Task { try await Self.markerFrames(in: samples) }
@@ -152,5 +160,32 @@ struct OwnWindowCaptureTests {
     func close() {
         window.orderOut(nil)
         window.close()
+    }
+}
+
+/// A small window kept open for the rest of the test process, as ClipCut keeps its
+/// toolbar, so the system lists the process and its windows can be left out.
+@MainActor enum KeeperWindow {
+    private static var window: NSWindow?
+
+    static func ensure() async {
+        if window == nil {
+            let app = NSApplication.shared
+            if app.activationPolicy() == .prohibited { app.setActivationPolicy(.accessory) }
+            let keeper = NSWindow(
+                contentRect: NSRect(x: 0, y: 0, width: 24, height: 24), styleMask: .borderless, backing: .buffered,
+                defer: false)
+            keeper.isReleasedWhenClosed = false
+            keeper.backgroundColor = .gray
+            keeper.orderFrontRegardless()
+            keeper.display()
+            CATransaction.flush()
+            window = keeper
+        }
+        // The system's list of windows catches up a moment later.
+        for _ in 0..<40 {
+            if (try? await OwnWindowCaptureTests.isOwnProcessListed()) == true { return }
+            try? await Task.sleep(for: .milliseconds(50))
+        }
     }
 }
