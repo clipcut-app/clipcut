@@ -42,6 +42,14 @@ import Testing
         style["cornerRadius"] = 0.25
         object["style"] = style
         #expect(try ProjectFile.decode(json(object)).style.cornerRadius == Style.cornerRadiusRange.upperBound)
+
+        // The radius is converted with the old padding, then padding is capped.
+        style["padding"] = 0.4
+        style["cornerRadius"] = 0.1
+        object["style"] = style
+        let capped = try ProjectFile.decode(json(object)).style
+        #expect(capped.padding == Style.paddingRange.upperBound)
+        #expect(abs(capped.cornerRadius - 0.1 * 0.2) < 1e-12)
     }
 
     @Test func version1MigrationLeavesMalformedStylesToValidation() throws {
@@ -109,7 +117,8 @@ import Testing
         var style = try #require(object["style"] as? [String: Any])
         style["padding"] = 2
         object["style"] = style
-        #expect(throws: ProjectFileError.invalid([ProjectIssue("style.padding", "must be between 0.0 and 0.4")])) {
+        let message = "must be between 0.0 and \(Style.paddingRange.upperBound)"
+        #expect(throws: ProjectFileError.invalid([ProjectIssue("style.padding", message)])) {
             try ProjectFile.decode(json(object))
         }
     }

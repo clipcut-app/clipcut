@@ -13,6 +13,8 @@ import Testing
         #expect(style.cornerRadius == 10 / Style.referenceSize)
         #expect(Style.cornerRadiusRange.upperBound == 32 / Style.referenceSize)
         #expect(Style.cornerRadiusRange.lowerBound == 0)
+        #expect(style.padding == 56 / Style.referenceSize)
+        #expect(Style.paddingRange == 0...(128 / Style.referenceSize))
         #expect(project.validate().isEmpty)
     }
 
@@ -26,5 +28,13 @@ import Testing
         var crafted = project
         crafted.style.cornerRadius = top.nextUp
         #expect(crafted.validate().map(\.path) == ["style.cornerRadius"])
+    }
+
+    @Test func paddingRangeEdges() throws {
+        let top = Style.paddingRange.upperBound
+        #expect(try project.applying(.setPadding(0)).style.padding == 0)
+        #expect(try project.applying(.setPadding(top)).style.padding == top)
+        #expect(throws: EditError.self) { try project.applying(.setPadding(top.nextUp)) }
+        #expect(throws: EditError.self) { try project.applying(.setPadding(-0.001)) }
     }
 }

@@ -32,7 +32,8 @@ resolves outside the package, including through a symbolic link, is refused.
 - **Colours** are sRGB hex strings, `#RRGGBB` or `#RRGGBBAA`.
 - **Fractions** such as padding are relative sizes, so a project looks the same
   at any export resolution. Where ClipCut shows a size in pixels, it means
-  pixels on a frame whose shorter side is 1080 px.
+  pixels on a frame whose shorter side is 450 px, the size the editor's design is
+  drawn at.
 - ClipCut writes keys sorted and indented so that projects diff cleanly. Readers
   must not depend on key order.
 - Unknown keys are ignored when reading and dropped when ClipCut saves.
@@ -112,8 +113,8 @@ cuts remove everything is invalid.
 | Key | Type | Range | Notes |
 | --- | --- | --- | --- |
 | `background` | object | | `{ "kind": "solid", "color": "#…" }` or `{ "kind": "linearGradient", "from": "#…", "to": "#…", "angle": degrees }`. Angle 0 runs left to right, 90 runs top to bottom. |
-| `padding` | number | 0 to 0.4 | Space around the recording, as a fraction of the frame's shorter side. |
-| `cornerRadius` | number | 0 to 32/1080 (about 0.0296) | Corner radius of the recording, as a fraction of the frame's shorter side. |
+| `padding` | number | 0 to 128/450 (about 0.284) | Space around the recording, as a fraction of the frame's shorter side. |
+| `cornerRadius` | number | 0 to 32/450 (about 0.071) | Corner radius of the recording, as a fraction of the frame's shorter side. |
 | `shadow` | number | 0 to 1 | Shadow strength. |
 
 ### `cursor`
@@ -182,4 +183,4 @@ fixture in `Tests/ClipCutCoreTests/Fixtures` that must keep opening.
 | Version | Change |
 | --- | --- |
 | 1 | First version. |
-| 2 | `style.cornerRadius` is a fraction of the frame's shorter side, at most 32/1080. Version 1 measured it against the recording's shorter side, up to 0.25: migration multiplies it by `1 - 2 × padding` and caps it. |
+| 2 | `style.cornerRadius` is a fraction of the frame's shorter side, at most 32/450; version 1 measured it against the recording's shorter side, up to 0.25. `style.padding` is at most 128/450; version 1 allowed 0.4. Migration multiplies the radius by `1 - 2 × padding`, then caps both. |

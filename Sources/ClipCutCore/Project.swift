@@ -61,7 +61,8 @@ public struct Recording: Hashable, Sendable, Codable {
 /// frame whose shorter side is `referenceSize`.
 public struct Style: Hashable, Sendable, Codable {
     public var background: Background
-    /// Space around the recording, as a fraction of the frame's shorter side. 0 to 0.4.
+    /// Space around the recording, as a fraction of the frame's shorter side.
+    /// 0 to 128 px at `referenceSize`.
     public var padding: Double
     /// Corner radius of the recording, as a fraction of the frame's shorter side.
     /// 0 to 32 px at `referenceSize`.
@@ -69,16 +70,17 @@ public struct Style: Hashable, Sendable, Codable {
     /// Shadow strength behind the recording. 0 to 1.
     public var shadow: Double
 
-    /// The frame's shorter side, in pixels, that pixel sizes refer to: a 1920 × 1080 frame.
-    public static let referenceSize = 1080.0
+    /// The frame's shorter side, in pixels, that pixel sizes refer to: the 800 × 450 frame
+    /// the editor's design is drawn at. Shadow sizes use the same reference.
+    public static let referenceSize = 450.0
 
-    public static let paddingRange = 0.0...0.4
+    public static let paddingRange = 0.0...(128 / referenceSize)
     public static let cornerRadiusRange = 0.0...(32 / referenceSize)
     public static let shadowRange = 0.0...1.0
 
     public init(
         background: Background = .solid(RGBAColor(red: 0x4A, green: 0x52, blue: 0x33)),
-        padding: Double = 0.08,
+        padding: Double = 56 / Style.referenceSize,
         cornerRadius: Double = 10 / Style.referenceSize,
         shadow: Double = 0.5
     ) {
