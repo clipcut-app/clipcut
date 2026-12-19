@@ -24,6 +24,9 @@ final class EditorModel {
     /// The recording's movie is gone. The preview says so, and nothing can be edited.
     let isMediaMissing: Bool
     private(set) var status: EditorStatus?
+    /// Counts each time the status line has news to read out, including the same
+    /// message again after Try again fails.
+    private(set) var statusNews = 0
 
     @ObservationIgnored private let autosave: ProjectAutosave
     /// Tests name the folder; otherwise it is where the package is when saving fails.
@@ -76,6 +79,8 @@ final class EditorModel {
     /// Try again, after the project could not be written.
     func retrySaving() async {
         await autosave.saveNow()
+        // Failing again leaves the same message, which still has to be read out.
+        if autosave.isFailing { statusNews += 1 }
     }
 
     /// Saves anything not yet written, for when the window closes.
@@ -91,6 +96,7 @@ final class EditorModel {
     private func savingFailed(_ failing: Bool) {
         if failing {
             status = .editsNotKept(folder: folderName ?? EditorPackage.folderName(of: package.currentURL))
+            statusNews += 1
         } else if case .editsNotKept = status {
             status = nil
         }

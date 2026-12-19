@@ -100,6 +100,25 @@ import Testing
         #expect(disk.written == [model.project])
     }
 
+    @Test func aRetryThatFailsAgainIsNewsToReadOut() async throws {
+        let model = makeModel()
+        await gate.open()
+        disk.setFailing(true)
+        #expect(model.statusNews == 0)
+        try model.apply(.setPadding(0))
+        await model.settle()
+        #expect(model.statusNews == 1)
+
+        await model.retrySaving()
+        #expect(model.status == .editsNotKept(folder: "~/Movies/ClipCut"))
+        #expect(model.statusNews == 2)
+
+        disk.setFailing(false)
+        await model.retrySaving()
+        #expect(model.status == nil)
+        #expect(model.statusNews == 2)
+    }
+
     @Test func closingSavesWhatIsNotWrittenYet() async throws {
         let model = makeModel()
         try model.apply(.setPadding(0))

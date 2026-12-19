@@ -1,6 +1,18 @@
 import AppKit
 import ClipCutDesign
+import Observation
 import SwiftUI
+
+/// Window state the header lays itself out around.
+@MainActor @Observable
+final class EditorChrome {
+    /// Room left at the header's start for the window's close, minimise and zoom buttons.
+    var leadingInset: Double
+
+    init(leadingInset: Double) {
+        self.leadingInset = leadingInset
+    }
+}
 
 /// One editor window for one recording. The title bar is hidden, and the window's own
 /// buttons sit in their usual place at the left of the header.
@@ -11,6 +23,9 @@ final class EditorWindowController: NSObject, NSWindowDelegate {
 
     let model: EditorModel
     let window: NSWindow
+    let chrome: EditorChrome
+    /// The header's inset beside the window buttons, outside full screen.
+    private let windowedInset: Double
     /// Called when the window closes. The owner saves anything not yet written.
     var onClose: (() -> Void)?
 
@@ -20,6 +35,8 @@ final class EditorWindowController: NSObject, NSWindowDelegate {
             contentRect: CGRect(origin: .zero, size: Self.defaultSize),
             styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
             backing: .buffered, defer: true)
+        windowedInset = Self.leadingInset(of: window)
+        chrome = EditorChrome(leadingInset: windowedInset)
         super.init()
         window.titlebarAppearsTransparent = true
         window.titleVisibility = .hidden
@@ -34,7 +51,7 @@ final class EditorWindowController: NSObject, NSWindowDelegate {
 
         let package = model.package
         let view = EditorView(
-            model: model, leadingInset: Self.leadingInset(of: window),
+            model: model, chrome: chrome,
             onShowInFinder: { NSWorkspace.shared.activateFileViewerSelecting([package.currentURL]) })
         window.contentView = NSHostingView(rootView: view)
         window.center()
@@ -46,6 +63,23 @@ final class EditorWindowController: NSObject, NSWindowDelegate {
 
     func windowWillClose(_ notification: Notification) {
         onClose?()
+    }
+
+    // Full screen hides the window buttons, so the header starts at its own margin.
+    func windowWillEnterFullScreen(_ notification: Notification) {
+        chrome.leadingInset = Spacing.s5
+    }
+
+    func windowDidFailToEnterFullScreen(_ window: NSWindow) {
+        chrome.leadingInset = windowedInset
+    }
+
+    func windowWillExitFullScreen(_ notification: Notification) {
+        chrome.leadingInset = windowedInset
+    }
+
+    func windowDidFailToExitFullScreen(_ window: NSWindow) {
+        chrome.leadingInset = Spacing.s5
     }
 
     /// The header starts one gap past the zoom button.

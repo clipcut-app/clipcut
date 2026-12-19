@@ -57,6 +57,8 @@ final class EditorWindows {
                 await open(url)
                 return
             }
+            // Nothing writes this package now, so half-written files left by a crash can go.
+            opened.package.removeLeftoverParts()
             let model = EditorModel(opened)
             let controller = EditorWindowController(model: model)
             controller.onClose = { [weak self] in self?.closed(identity, model) }
