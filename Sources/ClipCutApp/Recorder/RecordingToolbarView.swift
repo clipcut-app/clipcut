@@ -22,7 +22,7 @@ struct RecordingToolbarView: View {
             Button(action: onClose) {
                 ToolbarIcon(glyph: .close, size: 16).frame(width: 40, height: 40).contentShape(Rectangle())
             }
-            .buttonStyle(ToolbarButtonStyle())
+            .toolbarButton(focused: model.keyFocus == .close)
             .help("Close")
             .accessibilityLabel("Close")
 
@@ -43,7 +43,7 @@ struct RecordingToolbarView: View {
             .accessibilityElement(children: .combine)
 
             Button(action: onRecord) { RecordLabel() }
-                .buttonStyle(ToolbarButtonStyle())
+                .toolbarButton(focused: model.keyFocus == .record)
                 .disabled(!model.canRecord)
                 .help("Record")
                 .accessibilityLabel(model.recordAccessibilityLabel)
@@ -117,12 +117,21 @@ struct ModeSwitch: View {
                     .frame(width: 96, height: 60)
                     .contentShape(Rectangle())
                 }
-                .buttonStyle(ToolbarButtonStyle())
+                .toolbarButton(focused: false)
             }
         }
         .overlay(alignment: .bottomLeading) {
+            // The focus box for the modes sits inside the marker box and travels with it, since
+            // the marker already reaches the perforations below.
             Rectangle()
                 .strokeBorder(Color(Palette.marker), lineWidth: Strokes.mark)
+                .overlay {
+                    if model.keyFocus == .modes {
+                        Rectangle()
+                            .strokeBorder(Color(Palette.focus), lineWidth: Strokes.focus)
+                            .padding(Strokes.mark + Strokes.focusOffset)
+                    }
+                }
                 .frame(width: 96, height: 66)
                 .offset(x: 96 * CGFloat(RecordingMode.allCases.firstIndex(of: model.mode) ?? 0), y: 6)
                 .animation(reduceMotion ? nil : .clamp(), value: model.mode)
@@ -130,12 +139,12 @@ struct ModeSwitch: View {
                 .accessibilityHidden(true)
         }
         .task(id: model.mode) {
-            if !reduceMotion { try? await Task.sleep(for: .seconds(Motion.clamp)) }
-            settledMode = model.mode
-        }
-        .onKeyPress(keys: [.leftArrow, .rightArrow]) { press in
-            model.stepMode(by: press.key == .leftArrow ? -1 : 1)
-            return .handled
+            let target = model.mode
+            if !reduceMotion {
+                // A newer choice cancels this one, so only the box that arrives turns its label bold.
+                do { try await Task.sleep(for: .seconds(Motion.clamp)) } catch { return }
+            }
+            settledMode = target
         }
         .accessibilityRepresentation {
             Picker("Mode", selection: $model.mode) {
@@ -159,16 +168,27 @@ extension RecordingMode {
     }
 }
 
+extension View {
+    /// Keyboard focus on the bar is the model's `keyFocus`, moved by the panel's own Tab
+    /// handling, so it works the same whether or not Keyboard navigation is on in System
+    /// Settings. SwiftUI's focus is turned off so the parts never get a second set of stops.
+    func toolbarButton(focused: Bool) -> some View {
+        buttonStyle(ToolbarButtonStyle(focused: focused)).focusable(false)
+    }
+}
+
 /// Plain toolbar buttons: a press steps the colour one notch darker, and keyboard focus
 /// draws the box shape in off-white, 2 pt, 2 pt outside the part.
 struct ToolbarButtonStyle: ButtonStyle {
+    var focused = false
+
     func makeBody(configuration: Configuration) -> some View {
-        Styled(configuration: configuration)
+        Styled(configuration: configuration, isFocused: focused)
     }
 
     private struct Styled: View {
         let configuration: Configuration
-        @Environment(\.isFocused) private var isFocused
+        let isFocused: Bool
 
         var body: some View {
             configuration.label

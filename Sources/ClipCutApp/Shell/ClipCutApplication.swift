@@ -11,5 +11,10 @@ struct ClipCutApplication: App {
             Color.clear
                 .frame(minWidth: 640, minHeight: 400)
         }
+        MenuBarExtra {
+            RecorderMenu(model: appDelegate.toolbarModel, showToolbar: { appDelegate.showToolbar() })
+        } label: {
+            Image(nsImage: MenuBarMark.image)
+        }
     }
 }

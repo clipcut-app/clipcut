@@ -34,6 +34,30 @@ struct AreaSize: Equatable, Sendable {
     var height: Int
 }
 
+/// The parts Tab moves between, in the order they sit on the bar. The modes are one stop,
+/// as a radio group is: the arrows and 1, 2, 3 change the choice.
+enum ToolbarPart: CaseIterable, Sendable {
+    case close, modes, record
+}
+
+/// What a key press on the toolbar comes to.
+enum ToolbarKeyResult: Equatable, Sendable {
+    case handled, ignored
+    /// Press Close or Record, which the controller carries out.
+    case press(ToolbarPart)
+}
+
+/// Key codes the toolbar handles itself, so Tab, the arrows, Space and Return work whether
+/// or not Keyboard navigation is on in System Settings.
+enum ToolbarKeyCode {
+    static let tab: UInt16 = 48
+    static let space: UInt16 = 49
+    static let returnKey: UInt16 = 36
+    static let enter: UInt16 = 76
+    static let left: UInt16 = 123
+    static let right: UInt16 = 124
+}
+
 /// State behind the recording toolbar: the chosen mode, what it will record, and the
 /// countdown setting. The mode and countdown are kept across launches.
 @MainActor @Observable
@@ -50,6 +74,9 @@ final class RecorderToolbarModel {
     var displayName = ""
     var window: WindowChoice?
     var area: AreaSize?
+    /// The part with keyboard focus, which draws the focus box. Nil until Tab is pressed or
+    /// the bar is opened with ⇧⌘1 or the menu; a click clears it.
+    var keyFocus: ToolbarPart?
     /// Whether Record starts a countdown first. On by default.
     var countdownOn: Bool {
         didSet { defaults.set(countdownOn, forKey: Self.countdownKey) }
@@ -80,6 +107,40 @@ final class RecorderToolbarModel {
         let all = RecordingMode.allCases
         let index = all.firstIndex(of: mode) ?? 0
         mode = all[((index + offset) % all.count + all.count) % all.count]
+    }
+
+    /// Tab and Shift-Tab: Close, the modes, Record, wrapping at the ends. Record is skipped
+    /// while it is off.
+    func moveFocus(forward: Bool) {
+        let parts = ToolbarPart.allCases.filter { $0 != .record || canRecord }
+        guard let current = keyFocus, let index = parts.firstIndex(of: current) else {
+            keyFocus = forward ? parts.first : parts.last
+            return
+        }
+        keyFocus = parts[(index + (forward ? 1 : -1) + parts.count) % parts.count]
+    }
+
+    /// Handles a key press on the toolbar. Command, Option and Control are left to the caller.
+    func handleKey(code: UInt16, characters: String, shift: Bool, isRepeat: Bool) -> ToolbarKeyResult {
+        switch code {
+        case ToolbarKeyCode.tab:
+            moveFocus(forward: !shift)
+            return .handled
+        case _ where shift:
+            return .ignored
+        case ToolbarKeyCode.left, ToolbarKeyCode.right:
+            // The arrows change the mode, unless Close or Record has focus.
+            guard keyFocus == nil || keyFocus == .modes else { return .ignored }
+            stepMode(by: code == ToolbarKeyCode.left ? -1 : 1)
+            return .handled
+        case ToolbarKeyCode.space, ToolbarKeyCode.returnKey, ToolbarKeyCode.enter:
+            guard let keyFocus else { return .ignored }
+            // Holding the key down presses once; Record must not start and stop on repeat.
+            if isRepeat || keyFocus == .modes || (keyFocus == .record && !canRecord) { return .handled }
+            return .press(keyFocus)
+        default:
+            return handleKey(characters) ? .handled : .ignored
+        }
     }
 
     /// Exactly what Record will film.

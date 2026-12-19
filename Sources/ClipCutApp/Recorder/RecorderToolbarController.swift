@@ -6,7 +6,9 @@ import SwiftUI
 /// taking focus from the app in front.
 final class RecorderToolbarPanel: NSPanel {
     var onEscape: (() -> Void)?
-    var onKey: ((String) -> Bool)?
+    /// Returns true when the toolbar handled the key.
+    var onKey: ((NSEvent) -> Bool)?
+    var onMouseDown: (() -> Void)?
 
     init() {
         super.init(
@@ -35,14 +37,19 @@ final class RecorderToolbarPanel: NSPanel {
     override var canBecomeMain: Bool { false }
 
     override func keyDown(with event: NSEvent) {
-        let modifiers = event.modifierFlags.intersection([.command, .option, .control, .shift])
+        let modifiers = event.modifierFlags.intersection([.command, .option, .control])
         if event.keyCode == 53 {  // Esc
             onEscape?()
-        } else if modifiers.isEmpty, let characters = event.charactersIgnoringModifiers, onKey?(characters) == true {
+        } else if modifiers.isEmpty, onKey?(event) == true {
             return
         } else {
             super.keyDown(with: event)
         }
+    }
+
+    override func sendEvent(_ event: NSEvent) {
+        if event.type == .leftMouseDown { onMouseDown?() }
+        super.sendEvent(event)
     }
 
     override func cancelOperation(_ sender: Any?) { onEscape?() }
@@ -60,17 +67,46 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
         self.model = model
         positions = ToolbarPositions(defaults: defaults)
         super.init()
-        // Record is wired to the countdown and capture in a later change.
         let view = RecordingToolbarView(
-            model: model, onClose: { [weak self] in self?.hide() }, onRecord: {},
+            model: model, onClose: { [weak self] in self?.hide() }, onRecord: { [weak self] in self?.onRecord() },
             onMoved: { [weak self] in self?.saveSpot() })
         panel.contentView = FirstClickHostingView(rootView: view)
         panel.delegate = self
         panel.onEscape = { [weak self] in self?.hide() }
-        panel.onKey = { [weak model] characters in model?.handleKey(characters) ?? false }
+        panel.onKey = { [weak self] event in self?.handleKey(event) ?? false }
+        // A click hides the focus box, as on any Mac control.
+        panel.onMouseDown = { [weak model] in model?.keyFocus = nil }
     }
 
     var isVisible: Bool { wantsVisible }
+
+    /// Gives the bar keyboard focus where it is, for when it is already showing. Focus
+    /// starts on the chosen mode, so Space or Return straight after never hides the bar.
+    func focus() {
+        model.keyFocus = .modes
+        panel.makeKeyAndOrderFront(nil)
+    }
+
+    private func handleKey(_ event: NSEvent) -> Bool {
+        let result = model.handleKey(
+            code: event.keyCode, characters: event.charactersIgnoringModifiers ?? "",
+            shift: event.modifierFlags.contains(.shift), isRepeat: event.isARepeat)
+        switch result {
+        case .ignored: return false
+        case .handled: return true
+        case .press(.close): hide()
+        case .press(.record): onRecord()
+        case .press(.modes): break
+        }
+        return true
+    }
+
+    /// Record is wired to the countdown and capture in a later change.
+    private func onRecord() {}
+
+    func windowDidResignKey(_ notification: Notification) {
+        model.keyFocus = nil
+    }
 
     /// Shows the bar on the display under the pointer, at its saved spot there. It takes
     /// keyboard focus only when asked, so opening it never pulls focus from the app in front.
@@ -91,7 +127,7 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
         panel.setFrame(animate ? target.offsetBy(dx: 0, dy: 4) : target, display: false)
         panel.alphaValue = animate ? 0 : 1
         if takingFocus {
-            panel.makeKeyAndOrderFront(nil)
+            focus()
         } else {
             panel.orderFrontRegardless()
         }
