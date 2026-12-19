@@ -43,10 +43,10 @@ struct CountdownView: View {
     static let size = CGSize(width: frameSide * 3 + gap * 2, height: frameSide)
 }
 
-/// A borderless panel above everything else for the countdown. It takes Esc without
-/// making ClipCut the active app, and is left out of the recording.
+/// A borderless panel above everything else for the countdown, left out of the recording.
+/// It never takes keyboard focus, so typing stays with the app about to be recorded; Esc
+/// reaches the countdown as a hot key held while it runs.
 final class CountdownPanel: NSPanel {
-    var onEscape: () -> Void = {}
 
     init() {
         super.init(
@@ -56,7 +56,6 @@ final class CountdownPanel: NSPanel {
         level = NSWindow.Level(rawValue: NSWindow.Level.statusBar.rawValue + 1)
         collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         hidesOnDeactivate = false
-        becomesKeyOnlyIfNeeded = false
         isReleasedWhenClosed = false
         isOpaque = false
         backgroundColor = .clear
@@ -67,14 +66,8 @@ final class CountdownPanel: NSPanel {
         ignoresMouseEvents = true
     }
 
-    override var canBecomeKey: Bool { true }
+    override var canBecomeKey: Bool { false }
     override var canBecomeMain: Bool { false }
-
-    override func keyDown(with event: NSEvent) {
-        if event.keyCode == 53 { onEscape() } else { super.keyDown(with: event) }
-    }
-
-    override func cancelOperation(_ sender: Any?) { onEscape() }
 
     /// Shows `current` in the middle of `screen`, or the flash when it is nil.
     func show(_ current: Int?, on screen: NSScreen) {
@@ -89,6 +82,6 @@ final class CountdownPanel: NSPanel {
                 x: (screen.frame.midX - size.width / 2).rounded(), y: (screen.frame.midY - size.height / 2).rounded(),
                 width: size.width, height: size.height),
             display: true)
-        if !isVisible { makeKeyAndOrderFront(nil) }
+        if !isVisible { orderFrontRegardless() }
     }
 }
