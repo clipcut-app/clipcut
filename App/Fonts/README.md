@@ -1,7 +1,8 @@
 # Fonts
 
 ClipCut's two typefaces, copied unchanged into `ClipCut.app/Contents/Resources/Fonts`
-by `scripts/build-app.sh`. The app registers them for its own process at launch.
+by `scripts/build-app.sh`. The app builds each face straight from its bundled file,
+so a copy installed on the Mac is never used and nothing is registered with the system.
 
 | File | Typeface | License | Source |
 | --- | --- | --- | --- |
@@ -17,6 +18,9 @@ c3467843ec1c2574b05fbcfd7147c7bfbcf63ddca8fc2bcb9d117f1bfb1b22e7  MartianMono-Va
 ddafd2c3f37ef1d83ef284ca63e159befd3820850c5e9eded14ca52eee92c256  OFL-MartianMono.txt
 ```
 
-Martian Mono's default instance is its SemiExpanded width, which is the width the
-design uses, so its PostScript name is `MartianMono-SemiExpandedRegular`. Looking it up
-as "Martian Mono" finds nothing.
+Martian Mono's default instance is its SemiExpanded width (112.5), so its PostScript
+name is `MartianMono-SemiExpandedRegular`, not "Martian Mono". The design uses the
+normal width, 100, like every named instance in the file, so the app sets `wdth` to 100
+on every Martian Mono style.
+
+`scripts/check-app.sh` checks the files against the hashes above.

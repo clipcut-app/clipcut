@@ -54,6 +54,12 @@ if not any(isinstance(e, dict) and e.get("Name") == "AppIcon" for e in entries):
 PY
 echo "App icon is compiled for macOS 26 and macOS 15."
 
+# The files in App/Fonts must match the hashes recorded in its README.
+hashes="$(grep -E '^[0-9a-f]{64}  [A-Za-z-]+\.(ttf|txt)$' App/Fonts/README.md)"
+if [ "$(wc -l <<< "$hashes")" -ne 4 ] || ! (cd App/Fonts && shasum -a 256 -c - <<< "$hashes"); then
+    echo "::error::App/Fonts does not match the SHA-256 hashes in App/Fonts/README.md."
+    exit 1
+fi
 for file in SchibstedGrotesk-Variable.ttf MartianMono-Variable.ttf OFL-SchibstedGrotesk.txt OFL-MartianMono.txt; do
     bundled="$app/Contents/Resources/Fonts/$file"
     if [ -L "$bundled" ] || [ ! -f "$bundled" ] || ! cmp -s "$bundled" "App/Fonts/$file"; then

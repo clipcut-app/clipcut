@@ -2,6 +2,7 @@ import AppKit
 import ClipCutDesign
 import CoreText
 import Foundation
+import SwiftUI
 import Testing
 
 @testable import ClipCutApp
@@ -13,34 +14,39 @@ import Testing
         .appending(path: "../../App/Fonts", directoryHint: .isDirectory)
         .standardized
 
-    init() {
-        #expect(DesignFonts.register(from: Self.fonts) == [])
+    static func variation(_ font: CTFont) -> [Int: Double] {
+        CTFontCopyVariation(font) as? [Int: Double] ?? [:]
     }
 
-    @Test func bothFacesResolveFromTheRegisteredFiles() throws {
+    @Test func bothFacesComeFromTheBundledFiles() throws {
         for face in DesignFonts.all {
-            let name = face.postScriptName
-            let font = try #require(NSFont(name: name, size: 12), "\(name) did not resolve")
-            #expect(font.fontName == name)
-            // The face comes from the registered file, not a copy installed on the machine.
-            let url = try #require(CTFontCopyAttribute(font as CTFont, kCTFontURLAttribute) as? URL)
+            let font = try #require(DesignFonts.font(face, in: Self.fonts, size: 12, weight: 400))
+            #expect(CTFontCopyPostScriptName(font) as String == face.postScriptName)
+            // Built from the file itself, never a copy installed on the machine.
+            let url = try #require(CTFontCopyAttribute(font, kCTFontURLAttribute) as? URL)
             let expected = Self.fonts.appending(path: face.file)
             #expect(url.resolvingSymlinksInPath().path == expected.resolvingSymlinksInPath().path)
         }
     }
 
-    @Test func typeStylesUseTheDesignFaces() {
-        #expect(FontFace.resolve(.sans) == .design(DesignFonts.sans))
-        #expect(FontFace.resolve(.mono) == .design(DesignFonts.mono))
+    @Test(arguments: [400, 600])
+    func martianMonoIsTheNormalWidth(weight: Int) throws {
+        let font = try #require(DesignFonts.font(DesignFonts.mono, in: Self.fonts, size: 12, weight: weight))
+        #expect((font as NSFont).isFixedPitch)
+        // Not the file's default of 112.5, which a variation dictionary may leave out.
+        #expect(Self.variation(font)[DesignFonts.widthAxis] == 100)
     }
 
-    @Test func martianMonoIsTheSemiExpandedWidth() throws {
-        let font = try #require(DesignFonts.font(DesignFonts.mono, size: 12, weight: 400))
-        #expect(font.isFixedPitch)
-        let width = 0x7764_7468  // 'wdth'
-        let variation = CTFontCopyVariation(font as CTFont) as? [Int: Double] ?? [:]
-        // The default instance, which a variation dictionary may leave out.
-        #expect((variation[width] ?? 112.5) == 112.5)
+    @Test func martianMonoIsNarrowerThanItsDefaultInstance() throws {
+        let normal = try #require(DesignFonts.font(DesignFonts.mono, in: Self.fonts, size: 100, weight: 400))
+        let url = Self.fonts.appending(path: DesignFonts.mono.file)
+        let descriptors = try #require(CTFontManagerCreateFontDescriptorsFromURL(url as CFURL) as? [CTFontDescriptor])
+        let defaultInstance = try #require(descriptors.first)
+        let semiExpanded = CTFontCreateWithFontDescriptor(defaultInstance, 100, nil)
+        func width(_ font: CTFont) -> Double {
+            (String(repeating: "0", count: 10) as NSString).size(withAttributes: [.font: font as NSFont]).width
+        }
+        #expect(width(normal) < width(semiExpanded))
     }
 
     @Test(arguments: [
@@ -48,11 +54,10 @@ import Testing
         Typography.timecode, Typography.mono,
     ])
     func eachStyleGetsItsWeight(_ style: TypeStyle) throws {
-        let face = style.family == .sans ? DesignFonts.sans : DesignFonts.mono
-        let font = try #require(DesignFonts.font(face, size: style.size, weight: style.weight))
-        let variation = CTFontCopyVariation(font as CTFont) as? [Int: Double] ?? [:]
+        let face = DesignFonts.face(for: style.family)
+        let font = try #require(DesignFonts.font(face, in: Self.fonts, size: style.size, weight: style.weight))
         // The default weight, 400, may be left out of the variation dictionary.
-        #expect((variation[DesignFonts.weightAxis] ?? 400) == Double(style.weight))
+        #expect((Self.variation(font)[DesignFonts.weightAxis] ?? 400) == Double(style.weight))
     }
 
     @Test func refusesMissingFilesAndLinks() throws {
@@ -60,12 +65,20 @@ import Testing
             .appending(path: "DesignFontsTests-\(UUID().uuidString)", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: scratch, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: scratch) }
-        #expect(DesignFonts.register(from: scratch) == DesignFonts.all.map(\.file))
-
         for face in DesignFonts.all {
+            #expect(DesignFonts.font(face, in: scratch, size: 12, weight: 400) == nil)
             try FileManager.default.createSymbolicLink(
                 at: scratch.appending(path: face.file), withDestinationURL: Self.fonts.appending(path: face.file))
+            #expect(DesignFonts.font(face, in: scratch, size: 12, weight: 400) == nil)
         }
-        #expect(DesignFonts.register(from: scratch) == DesignFonts.all.map(\.file))
+    }
+
+    @Test func stylesFallBackToTheSystemFaceWithoutTheFiles() {
+        #expect(
+            DesignFonts.makeFont(Typography.timecode, in: nil)
+                == Font.system(size: Typography.timecode.size, weight: .semibold, design: .monospaced))
+        #expect(
+            DesignFonts.makeFont(Typography.body, in: nil)
+                == Font.system(size: Typography.body.size, weight: .regular, design: .default))
     }
 }

@@ -13,37 +13,10 @@ extension Color {
     }
 }
 
-/// Where a type style's face comes from: the bundled design font when it is registered,
-/// otherwise the system face of the same kind, so numbers stay fixed-pitch.
-enum FontFace: Equatable {
-    case design(DesignFonts.Face)
-    case system(Font.Design)
-
-    static func resolve(_ family: TypeStyle.Family, isAvailable: (String) -> Bool = Self.isInstalled) -> FontFace {
-        switch family {
-        case .sans: isAvailable(DesignFonts.sans.postScriptName) ? .design(DesignFonts.sans) : .system(.default)
-        case .mono: isAvailable(DesignFonts.mono.postScriptName) ? .design(DesignFonts.mono) : .system(.monospaced)
-        }
-    }
-
-    static func isInstalled(_ name: String) -> Bool {
-        _ = DesignFonts.bundled
-        return NSFont(name: name, size: 12) != nil
-    }
-}
-
 extension Font {
-    /// The design system's face for a style, or the matching system face when the
-    /// design fonts are not registered.
+    /// The design system's face for a style, from the fonts bundled with the app.
     init(_ style: TypeStyle) {
-        if case .design(let face) = FontFace.resolve(style.family),
-            let font = DesignFonts.font(face, size: style.size, weight: style.weight)
-        {
-            self = Font(font as CTFont)
-            return
-        }
-        let design: Font.Design = style.family == .mono ? .monospaced : .default
-        self = Font.system(size: style.size, weight: Font.Weight(cssWeight: style.weight), design: design)
+        self = DesignFonts.swiftUIFont(for: style)
     }
 }
 
