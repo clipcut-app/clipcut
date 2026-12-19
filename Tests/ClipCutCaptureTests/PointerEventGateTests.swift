@@ -49,18 +49,67 @@ import Testing
         #expect(gate.admit(event(70, .move(x: 2, y: 1)))?.time == .milliseconds(70))
     }
 
-    @Test func nearTheLimitOnlyPressesReleasesAndCursorChangesAreKept() {
-        var gate = PointerEventGate(limit: 6, reserve: 3)
-        for index in 0..<3 { #expect(gate.admit(event(Int64(index), .move(x: 1, y: 1))) != nil) }
-        #expect(gate.admit(event(3, .move(x: 2, y: 2))) == nil)
-        #expect(gate.admit(event(3, .scroll(dx: 1, dy: 1))) == nil)
-        #expect(gate.admit(event(4, .press(.left, x: 2, y: 2))) != nil)
-        #expect(gate.admit(event(5, .cursorShape("text"))) != nil)
-        #expect(gate.admit(event(6, .release(.left, x: 2, y: 2))) != nil)
+    @Test func nearTheEventCountLimitOnlyPressesReleasesAndCursorChangesAreKept() {
+        var gate = PointerEventGate(maxEvents: 20)
+        for index in 0..<19 { #expect(gate.admit(event(Int64(index), .move(x: 1, y: 1))) != nil) }
+        #expect(gate.admit(event(19, .move(x: 2, y: 2))) == nil)
+        #expect(gate.admit(event(19, .scroll(dx: 1, dy: 1))) == nil)
+        #expect(gate.admit(event(20, .cursorShape("text"))) != nil)
         // The file is full.
-        #expect(gate.admit(event(7, .press(.left, x: 2, y: 2))) == nil)
-        #expect(gate.admitted == 6)
+        #expect(gate.admit(event(21, .press(.left, x: 2, y: 2))) == nil)
+        #expect(gate.admitted == 20)
         #expect(gate.leftOut == 3)
+    }
+
+    @Test func nearTheSizeLimitOnlyPressesReleasesAndCursorChangesAreKept() throws {
+        // Room for 18 moves of 51 bytes below 95% of the file, then one press of 71 bytes.
+        var gate = PointerEventGate(maxSize: 1064)
+        var admitted: [InputEvent] = []
+        for index in 0..<30 { admitted += [gate.admit(event(Int64(index), .move(x: 1, y: 1)))].compactMap { $0 } }
+        #expect(admitted.count == 18)
+        #expect(gate.admit(event(40, .scroll(dx: 1, dy: 1))) == nil)
+        admitted += [gate.admit(event(41, .press(.left, x: 1, y: 1)))].compactMap { $0 }
+        #expect(admitted.count == 19)
+        #expect(gate.admit(event(42, .release(.left, x: 1, y: 1))) == nil)
+        #expect(gate.admit(event(43, .cursorShape("text"))) == nil)
+        let file = try InputEventLog.encode(admitted)
+        #expect(file.count <= gate.size)
+        #expect(gate.size < 1064)
+    }
+
+    /// The gate counts bytes without writing the file, so its count must never be under.
+    @Test func noLineIsLongerThanTheGateCountsForIt() throws {
+        let header = try InputEventLog.encode([]).count
+        let numbers: [Double] = [
+            0, -0.0, 1, -1, 0.1, 1.0 / 3, -2.0 / 3, 1e-7, -1e-7, Double.leastNonzeroMagnitude, 123456.789,
+            999999.999999, most, -most,
+            1234.5, 0.30000000000000004, -Double.leastNormalMagnitude, 4.9e-5, 100000.00000000001,
+        ]
+        let late = ProjectLimits.maxDuration
+        var events: [InputEvent] = [
+            InputEvent(time: late, kind: .cursorShape(String(repeating: "w", count: ProjectLimits.maxIDLength))),
+            InputEvent(time: .zero, kind: .cursorShape("a")),
+        ]
+        for (index, a) in numbers.enumerated() {
+            let b = numbers[(index * 5 + 2) % numbers.count]
+            for time in [MediaTime.zero, late] {
+                events += [
+                    InputEvent(time: time, kind: .move(x: a, y: b)),
+                    InputEvent(time: time, kind: .press(.other, x: a, y: b)),
+                    InputEvent(time: time, kind: .release(.right, x: b, y: a)),
+                    InputEvent(time: time, kind: .press(.left, x: a, y: a)),
+                    InputEvent(time: time, kind: .scroll(dx: a, dy: b)),
+                ]
+            }
+        }
+        for event in events {
+            let line = try InputEventLog.encode([event]).count - header
+            let counted = PointerEventGate.lineSize(of: event)
+            #expect(line <= counted, "\(event)")
+            // And not so far over that a file fills long before it is full.
+            #expect(counted - line <= 24, "\(event)")
+        }
+        #expect(header + 1 <= PointerEventGate.fileOverhead)
     }
 
     @Test func whatComesThroughCanBeWrittenToAnEventsFile() throws {
@@ -82,12 +131,14 @@ import Testing
         #expect(admitted.count + gate.leftOut == offered.count)
         #expect(admitted.count > 10)
         #expect(admitted.filter(\.isValid).count == admitted.count)
-        #expect(try InputEventLog.decode(InputEventLog.encode(admitted)) == admitted)
+        let file = try InputEventLog.encode(admitted)
+        #expect(try InputEventLog.decode(file) == admitted)
+        #expect(file.count <= gate.size)
     }
 
     @Test func theLimitsAreThoseOfAnEventsFile() {
         let gate = PointerEventGate()
-        #expect(gate.limit == InputEventLog.maxEvents)
-        #expect(gate.moveLimit == InputEventLog.maxEvents - InputEventLog.maxEvents / 20)
+        #expect(gate.maxEvents == InputEventLog.maxEvents)
+        #expect(gate.maxSize == InputEventLog.maxSize)
     }
 }
