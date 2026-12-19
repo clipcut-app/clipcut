@@ -48,6 +48,7 @@ import Testing
         for ground in grounds {
             #expect(Palette.border.contrast(with: ground) >= 3, "border on \(ground)")
             #expect(Palette.focus.contrast(with: ground) >= 11.5, "focus on \(ground)")
+            #expect(Palette.marker.contrast(with: ground) >= 3, "marker on \(ground)")
         }
     }
 

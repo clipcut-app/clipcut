@@ -61,8 +61,9 @@ public enum Strokes {
     /// The marker box. Area brackets on the desktop use `markOverlay`.
     public static let mark = 2.5
     public static let markOverlay = 4.0
-    /// The keyboard focus box, drawn outside the part with the same offset.
+    /// The keyboard focus box, drawn `focusOffset` outside the part.
     public static let focus = 2.0
+    public static let focusOffset = 2.0
 }
 
 /// A drop shadow. Offsets and blur are in points.
@@ -71,7 +72,12 @@ public struct Shadow: Hashable, Sendable {
     public var opacity: Double
     public var x: Double
     public var y: Double
+    /// The CSS blur length, as the design gives it.
     public var blur: Double
+
+    /// The radius SwiftUI's `shadow(radius:)` and `CALayer.shadowRadius` take: about half
+    /// the CSS blur.
+    public var radius: Double { blur / 2 }
 }
 
 public enum Elevation {

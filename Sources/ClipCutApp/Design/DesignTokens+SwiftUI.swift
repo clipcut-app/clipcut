@@ -1,3 +1,4 @@
+import AppKit
 import ClipCutDesign
 import SwiftUI
 
@@ -12,16 +13,35 @@ extension Color {
     }
 }
 
+/// Where a type style's face comes from: the design font when it is installed or
+/// bundled, otherwise the system face of the same kind, so numbers stay fixed-pitch.
+enum FontFace: Equatable {
+    case named(String)
+    case system(Font.Design)
+
+    static func resolve(_ family: TypeStyle.Family, isAvailable: (String) -> Bool = Self.isInstalled) -> FontFace {
+        switch family {
+        case .sans: isAvailable(sansName) ? .named(sansName) : .system(.default)
+        case .mono: isAvailable(monoName) ? .named(monoName) : .system(.monospaced)
+        }
+    }
+
+    static let sansName = "Schibsted Grotesk"
+    static let monoName = "Martian Mono"
+
+    static func isInstalled(_ name: String) -> Bool { NSFont(name: name, size: 12) != nil }
+}
+
 extension Font {
-    /// The design system's face for a style. Until the fonts are bundled with the app,
-    /// macOS substitutes its own sans and mono faces at the same size and weight.
+    /// The design system's face for a style, or the matching system face until the fonts
+    /// are bundled with the app.
     init(_ style: TypeStyle) {
-        let name =
-            switch style.family {
-            case .sans: "Schibsted Grotesk"
-            case .mono: "Martian Mono"
+        let weight = Font.Weight(cssWeight: style.weight)
+        self =
+            switch FontFace.resolve(style.family) {
+            case .named(let name): Font.custom(name, fixedSize: style.size).weight(weight)
+            case .system(let design): Font.system(size: style.size, weight: weight, design: design)
             }
-        self = Font.custom(name, fixedSize: style.size).weight(Font.Weight(cssWeight: style.weight))
     }
 }
 

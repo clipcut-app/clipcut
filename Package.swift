@@ -42,6 +42,7 @@ var targets: [Target] = [
         .target(name: "ClipCutDesign"),
         .testTarget(name: "ClipCutDesignTests", dependencies: ["ClipCutDesign"]),
         .executableTarget(name: "ClipCutApp", dependencies: ["ClipCutDesign"]),
+        .testTarget(name: "ClipCutAppTests", dependencies: ["ClipCutApp"]),
     ]
 #endif
 

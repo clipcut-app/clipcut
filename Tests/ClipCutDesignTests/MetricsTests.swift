@@ -32,4 +32,8 @@ import Testing
             #expect(duration > 0 && duration <= 0.2)
         }
     }
+
+    @Test func shadowRadiusIsHalfTheCSSBlur() {
+        #expect(Elevation.float.radius == 20)
+    }
 }
