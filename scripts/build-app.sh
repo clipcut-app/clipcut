@@ -33,6 +33,13 @@ xcrun actool App/AppIcon.icon --compile "$app/Contents/Resources" \
     --output-partial-info-plist "$icon_plist" --output-format human-readable-text \
     --errors --warnings
 
+# The design fonts and their licenses, unchanged. The app reads the fonts from here
+# and nowhere else; see App/Fonts/README.md.
+mkdir -p "$app/Contents/Resources/Fonts"
+for file in SchibstedGrotesk-Variable.ttf MartianMono-Variable.ttf OFL-SchibstedGrotesk.txt OFL-MartianMono.txt; do
+    cp "App/Fonts/$file" "$app/Contents/Resources/Fonts/$file"
+done
+
 timestamp=--timestamp
 if [ "$identity" = "-" ]; then timestamp=--timestamp=none; fi
 codesign --force --sign "$identity" "$timestamp" --options runtime \

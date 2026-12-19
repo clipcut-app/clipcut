@@ -6,14 +6,12 @@ import Testing
 @testable import ClipCutApp
 
 @Suite struct FontFaceTests {
-    @Test func usesTheDesignFacesWhenTheyAreThere() {
-        #expect(FontFace.resolve(.sans, isAvailable: { _ in true }) == .named("Schibsted Grotesk"))
-        #expect(FontFace.resolve(.mono, isAvailable: { _ in true }) == .named("Martian Mono"))
+    @Test func picksTheFaceForEachFamily() {
+        #expect(DesignFonts.face(for: .sans) == DesignFonts.sans)
+        #expect(DesignFonts.face(for: .mono) == DesignFonts.mono)
     }
 
-    @Test func fallsBackToAFixedPitchFaceForNumbers() {
-        #expect(FontFace.resolve(.mono, isAvailable: { _ in false }) == .system(.monospaced))
-        #expect(FontFace.resolve(.sans, isAvailable: { _ in false }) == .system(.default))
+    @Test func theMonoFallbackIsFixedPitch() {
         // The system face the mono fallback stands for keeps digits a fixed width.
         #expect(NSFont.monospacedSystemFont(ofSize: Typography.timecode.size, weight: .semibold).isFixedPitch)
     }
