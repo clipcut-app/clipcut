@@ -37,4 +37,21 @@ import Testing
         #expect(throws: EditError.self) { try project.applying(.setPadding(top.nextUp)) }
         #expect(throws: EditError.self) { try project.applying(.setPadding(-0.001)) }
     }
+
+    /// Messages show bounds rounded, and in design pixels for sizes, but the check
+    /// itself still uses the exact bound.
+    @Test func rangeMessagesShowRoundedBounds() {
+        var edited = project
+        edited.style.padding = Style.paddingRange.upperBound.nextUp
+        edited.style.cornerRadius = Style.cornerRadiusRange.upperBound.nextUp
+        edited.style.shadow = 2
+        edited.cursor.scale = 0.25
+        #expect(
+            edited.validate() == [
+                ProjectIssue("style.padding", "must be between 0 and 0.284 (0 to 128 px)"),
+                ProjectIssue("style.cornerRadius", "must be between 0 and 0.071 (0 to 32 px)"),
+                ProjectIssue("style.shadow", "must be between 0 and 1"),
+                ProjectIssue("cursor.scale", "must be between 0.5 and 4"),
+            ])
+    }
 }
