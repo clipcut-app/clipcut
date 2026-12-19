@@ -51,13 +51,16 @@ import Testing
     @Test func aDiscardWhileStartingEndsTheRecordingAndLeavesNothing() async throws {
         defer { try? FileManager.default.removeItem(at: folder) }
         let inner = try SyntheticCaptureSource(.init(width: 320, height: 200, framesPerSecond: 30, pacing: .realTime))
-        let engine = CaptureEngine(folder: folder) { _ in SlowStart(inner: inner) }
-        let started = Task { await engine.start(mode: .display, display: 1, area: nil) }
-        while !engine.isRecording {
-            // Ends with the time limit rather than holding the run.
-            try Task.checkCancellation()
-            await Task.yield()
+        let (made, sourceMade) = AsyncStream.makeStream(of: Void.self)
+        let engine = CaptureEngine(folder: folder) { _ in
+            sourceMade.yield()
+            return SlowStart(inner: inner)
         }
+        let started = Task { await engine.start(mode: .display, display: 1, area: nil) }
+        // The engine sets up the take right after making the source, before it first waits,
+        // so once the source is made the take is there to discard.
+        for await _ in made { break }
+        #expect(engine.isRecording)
         await engine.discard()
         #expect(await started.value == false)
         #expect(!engine.isRecording)
@@ -146,13 +149,17 @@ import Testing
             taken.append(url)
         }
         let inner = try SyntheticCaptureSource(.init(width: 320, height: 200, framesPerSecond: 30, pacing: .realTime))
-        let engine = CaptureEngine(folder: folder, makeSource: { _ in SlowStart(inner: inner) }, now: { date })
+        let (made, sourceMade) = AsyncStream.makeStream(of: Void.self)
+        let engine = CaptureEngine(
+            folder: folder,
+            makeSource: { _ in
+                sourceMade.yield()
+                return SlowStart(inner: inner)
+            }, now: { date })
         let started = Task { await engine.start(mode: .display, display: 1, area: nil) }
-        while !engine.isRecording {
-            // Ends with the time limit rather than holding the run.
-            try Task.checkCancellation()
-            await Task.yield()
-        }
+        // The engine sets up the take right after making the source, before it first waits,
+        // so once the source is made the take is there to discard.
+        for await _ in made { break }
         await engine.discard()
         #expect(await started.value == false)
         #expect(!engine.discardFailed)
