@@ -287,20 +287,19 @@ struct RealDisplayCaptureTests {
         await source.stop()
     }
 
-    @Test(.enabled(if: RealCapture.isAllowed)) func recordsADisplayIntoAPackage() async throws {
-        let keep = Self.environment["CLIPCUT_QA_FOLDER"].map { URL(fileURLWithPath: $0, isDirectory: true) }
-        let folder =
-            keep ?? FileManager.default.temporaryDirectory.appendingPathComponent("clipcut-\(UUID().uuidString)")
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        defer { if keep == nil { try? FileManager.default.removeItem(at: folder) } }
-        let package = folder.appendingPathComponent("display-\(UUID().uuidString.prefix(8)).clipcut")
-        let seconds = Double(Self.environment["CLIPCUT_QA_SECONDS"] ?? "") ?? 3
+    /// One recording made through the recorder, and what its movie decodes to.
+    struct Take {
+        var outcome: Recorder.Outcome
+        var decoded: [RecorderTests.DecodedFrame]
+        var firstFrameAfter: Duration
+        /// Seconds from the first written frame to the call to `stop()`.
+        var asked: Double
+        var stopToSaved: Duration
+        var movieSize: Int
+    }
 
-        // The first display in the list is the main one.
-        let displays = Self.displays()
-        let number = Int(Self.environment["CLIPCUT_QA_DISPLAY"] ?? "") ?? 1
-        let display = try #require(displays.indices.contains(number - 1) ? displays[number - 1] : nil)
-        let source = try DisplayCaptureSource(.init(displayID: display))
+    /// Records `display` for `seconds` after its first frame is written, then stops.
+    static func record(_ source: DisplayCaptureSource, for seconds: Double, to package: URL) async throws -> Take {
         let clock = ContinuousClock()
         let begun = clock.now
         let recording = Task { try await Recorder.record(source, to: package) }
@@ -319,34 +318,71 @@ struct RealDisplayCaptureTests {
         let saved = clock.now
 
         #expect(outcome.captureError == nil)
-        #expect(outcome.writtenFrames >= 2)
-        let size = try #require(Self.pixelSize(of: display))
-        #expect(outcome.project.recording.pixelWidth == size.width)
-        #expect(outcome.project.recording.pixelHeight == size.height)
+        let decoded = try await RecorderTests().decode(movie)
+        // Every frame the recorder counted is in the movie once, and nothing else is.
+        #expect(
+            decoded.count == outcome.writtenFrames,
+            "decoded at \(decoded.map { ($0.seconds * 1e6).rounded() / 1e6 })")
+        #expect(try ProjectFile.load(package: package) == outcome.project)
         // The recording runs from its first frame to the stop, however still the screen was.
         let length = outcome.project.timeline.sourceDuration.seconds
         let asked = (stopAsked - firstFrame) / .seconds(1)
-        #expect(length > asked - 1.5)
-        #expect(length < asked + 0.5)
-        let frames = try await RecorderTests().decode(movie)
-        #expect(
-            frames.count == outcome.writtenFrames,
-            "decoded at \(frames.map { ($0.seconds * 1e6).rounded() / 1e6 })")
-        #expect(try ProjectFile.load(package: package) == outcome.project)
+        #expect(length > asked - 0.5)
+        #expect(length < (stopAsked - begun) / .seconds(1) + 0.5)
+        let size = (try FileManager.default.attributesOfItem(atPath: movie.path)[.size] as? Int) ?? 0
+        return Take(
+            outcome: outcome, decoded: decoded, firstFrameAfter: firstFrame - begun, asked: asked,
+            stopToSaved: saved - stopAsked, movieSize: size)
+    }
 
-        let bytes = (try FileManager.default.attributesOfItem(atPath: movie.path)[.size] as? Int) ?? 0
+    @Test(.enabled(if: RealCapture.isAllowed)) func recordsADisplayIntoAPackage() async throws {
+        let keep = Self.environment["CLIPCUT_QA_FOLDER"].map { URL(fileURLWithPath: $0, isDirectory: true) }
+        let folder =
+            keep ?? FileManager.default.temporaryDirectory.appendingPathComponent("clipcut-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { if keep == nil { try? FileManager.default.removeItem(at: folder) } }
+        let package = folder.appendingPathComponent("display-\(UUID().uuidString.prefix(8)).clipcut")
+        let seconds = Double(Self.environment["CLIPCUT_QA_SECONDS"] ?? "") ?? 3
+
+        // The first display in the list is the main one.
+        let displays = Self.displays()
+        let number = Int(Self.environment["CLIPCUT_QA_DISPLAY"] ?? "") ?? 1
+        let display = try #require(displays.indices.contains(number - 1) ? displays[number - 1] : nil)
+        let source = try DisplayCaptureSource(.init(displayID: display))
+        let take = try await Self.record(source, for: seconds, to: package)
+
+        #expect(take.outcome.writtenFrames >= 2)
+        let size = try #require(Self.pixelSize(of: display))
+        #expect(take.outcome.project.recording.pixelWidth == size.width)
+        #expect(take.outcome.project.recording.pixelHeight == size.height)
+        let length = take.outcome.project.timeline.sourceDuration.seconds
         print(
             """
-            QA display \(number) recording: \(size.width)x\(size.height), first frame written after \(firstFrame - begun), asked for \(asked) s, movie \(length) s, \
-            \(outcome.writtenFrames) frames written, \(outcome.droppedFrames) left out by the recorder, \
-            \(bytes) bytes (\(Int(Double(bytes) / max(length, 0.001))) bytes a second), \
-            \(saved - stopAsked) from stop to saved\(keep == nil ? "" : ", kept at \(package.path)")
+            QA display \(number) recording: \(size.width)x\(size.height), \
+            first frame written after \(take.firstFrameAfter), asked for \(take.asked) s, movie \(length) s, \
+            \(take.outcome.writtenFrames) frames written, \(take.outcome.droppedFrames) left out by the recorder, \
+            \(take.movieSize) bytes (\(Int(Double(take.movieSize) / max(length, 0.001))) bytes a second), \
+            \(take.stopToSaved) from stop to saved\(keep == nil ? "" : ", kept at \(package.path)")
             """)
 
         // The source can record again.
         let again = try await source.start()
         await source.stop()
         for try await _ in again {}
+    }
+
+    /// Short recordings one after another, each with a new encoder: starting and stopping
+    /// are where a frame is most easily lost or counted twice.
+    @Test(.enabled(if: RealCapture.isAllowed)) func shortRecordingsHoldEveryFrameOnce() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("clipcut-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let source = try DisplayCaptureSource()
+        for round in 0..<5 {
+            let take = try await Self.record(
+                source, for: 0.3 * Double(round), to: folder.appendingPathComponent("\(round).clipcut"))
+            #expect(take.outcome.writtenFrames >= 1)
+        }
     }
 
     @Test(.enabled(if: RealCapture.isAllowed)) func aSecondStartIsRefusedWhileRecording() async throws {
