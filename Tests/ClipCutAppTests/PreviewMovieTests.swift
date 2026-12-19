@@ -161,13 +161,13 @@ import Testing
         let compositor = renderer.compositor
 
         let preview = try compositor.makeTarget(width: 160, height: 90)
-        try renderer.draw(frame, plan: plan, at: .milliseconds(250), into: preview).waitUntilCompleted()
+        try await renderer.draw(frame, plan: plan, at: .milliseconds(250), into: preview).completed()
         let direct = try compositor.makeTarget(width: 160, height: 90)
         let texture = try #require(renderer.texture(for: frame))
         let commands = try #require(compositor.renderDevice.queue.makeCommandBuffer())
         try compositor.encode(plan, frame: texture.texture, at: .milliseconds(250), into: direct, on: commands)
         commands.commit()
-        commands.waitUntilCompleted()
+        await commands.completed()
 
         #expect(try read(preview, on: compositor.renderDevice) == read(direct, on: compositor.renderDevice))
     }
