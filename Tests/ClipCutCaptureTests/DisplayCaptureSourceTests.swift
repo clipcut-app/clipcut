@@ -143,11 +143,14 @@ final class FakeStream: CaptureStream, Sendable {
 }
 
 /// Starting and stopping, with a stream that needs no screen.
-@Suite struct DisplayCaptureSourceLifecycleTests {
-    func makeSource(_ stream: FakeStream, makeError: CaptureError? = nil, gate: AsyncStream<Void>? = nil) throws
-        -> DisplayCaptureSource
-    {
+@Suite(.timeLimit(.minutes(1))) struct DisplayCaptureSourceLifecycleTests {
+    /// `make` yields to `entered`, if there is one, then waits at `gate`, if there is one.
+    func makeSource(
+        _ stream: FakeStream, makeError: CaptureError? = nil, gate: AsyncStream<Void>? = nil,
+        entered: AsyncStream<Void>.Continuation? = nil
+    ) throws -> DisplayCaptureSource {
         try DisplayCaptureSource(.init()) { _, output async throws(CaptureError) in
+            entered?.yield()
             if let gate { for await _ in gate { break } }
             if let makeError { throw makeError }
             stream.output.withLock { $0 = output }
@@ -206,21 +209,12 @@ final class FakeStream: CaptureStream, Sendable {
     @Test func aStopWhileStartingLeavesNothingRunning() async throws {
         let stream = FakeStream()
         let (gate, open) = AsyncStream.makeStream(of: Void.self)
-        let source = try makeSource(stream, gate: gate)
+        let (entered, enter) = AsyncStream.makeStream(of: Void.self)
+        let source = try makeSource(stream, gate: gate, entered: enter)
         let starting = Task { try await source.start() }
-        // Wait until start() is under way: only then is a second start refused.
-        var isStarting = false
-        for _ in 0..<30_000 where !isStarting {
-            do throws(CaptureError) {
-                _ = try await source.start()
-                Issue.record("a second start was let through")
-                return
-            } catch {
-                isStarting = error == .alreadyRunning
-            }
-            if !isStarting { try? await Task.sleep(for: .milliseconds(1)) }
-        }
-        #expect(isStarting)
+        // Wait until that start is making its stream, so the stop arrives in the middle of it.
+        for await _ in entered { break }
+        await #expect(throws: CaptureError.alreadyRunning) { _ = try await source.start() }
         await source.stop()
         open.yield()
         let samples = try await starting.value
@@ -265,7 +259,9 @@ final class FakeStream: CaptureStream, Sendable {
 /// on CI. Without the Screen Recording permission they check that its absence is reported;
 /// with it they record the displays of the machine they run on.
 ///
-/// Set `CLIPCUT_QA_FOLDER` to a folder to keep the recordings there and look at them.
+/// Set `CLIPCUT_QA_FOLDER` to a folder to keep the recording there and look at it,
+/// `CLIPCUT_QA_SECONDS` for its length, and `CLIPCUT_QA_DISPLAY` to 2 or more to record
+/// another display than the main one.
 @Suite(.serialized, .enabled(if: RealCapture.isAskedFor), .timeLimit(.minutes(2)))
 struct RealDisplayCaptureTests {
     static let environment = RealCapture.environment
@@ -291,7 +287,7 @@ struct RealDisplayCaptureTests {
         await source.stop()
     }
 
-    @Test(.enabled(if: RealCapture.isAllowed)) func recordsTheMainDisplayIntoAPackage() async throws {
+    @Test(.enabled(if: RealCapture.isAllowed)) func recordsADisplayIntoAPackage() async throws {
         let keep = Self.environment["CLIPCUT_QA_FOLDER"].map { URL(fileURLWithPath: $0, isDirectory: true) }
         let folder =
             keep ?? FileManager.default.temporaryDirectory.appendingPathComponent("clipcut-\(UUID().uuidString)")
@@ -300,7 +296,11 @@ struct RealDisplayCaptureTests {
         let package = folder.appendingPathComponent("display-\(UUID().uuidString.prefix(8)).clipcut")
         let seconds = Double(Self.environment["CLIPCUT_QA_SECONDS"] ?? "") ?? 3
 
-        let source = try DisplayCaptureSource()
+        // The first display in the list is the main one.
+        let displays = Self.displays()
+        let number = Int(Self.environment["CLIPCUT_QA_DISPLAY"] ?? "") ?? 1
+        let display = try #require(displays.indices.contains(number - 1) ? displays[number - 1] : nil)
+        let source = try DisplayCaptureSource(.init(displayID: display))
         let clock = ContinuousClock()
         let begun = clock.now
         let recording = Task { try await Recorder.record(source, to: package) }
@@ -312,7 +312,7 @@ struct RealDisplayCaptureTests {
 
         #expect(outcome.captureError == nil)
         #expect(outcome.writtenFrames >= 2)
-        let size = try #require(Self.pixelSize(of: CGMainDisplayID()))
+        let size = try #require(Self.pixelSize(of: display))
         #expect(outcome.project.recording.pixelWidth == size.width)
         #expect(outcome.project.recording.pixelHeight == size.height)
         // The recording runs from its first frame to the stop, however still the screen was.
@@ -328,7 +328,7 @@ struct RealDisplayCaptureTests {
         let bytes = (try FileManager.default.attributesOfItem(atPath: movie.path)[.size] as? Int) ?? 0
         print(
             """
-            QA display recording: \(size.width)x\(size.height), asked for \(asked) s, movie \(length) s, \
+            QA display \(number) recording: \(size.width)x\(size.height), asked for \(asked) s, movie \(length) s, \
             \(outcome.writtenFrames) frames written, \(outcome.droppedFrames) left out by the recorder, \
             \(bytes) bytes (\(Int(Double(bytes) / max(length, 0.001))) bytes a second), \
             \(saved - stopAsked) from stop to saved\(keep == nil ? "" : ", kept at \(package.path)")
