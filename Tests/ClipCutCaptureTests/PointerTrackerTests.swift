@@ -96,6 +96,17 @@ import Testing
         #expect(tracker.take(.scroll(dx: 0, dy: 1), at: ms(20)).isEmpty)
         #expect(tracker.take(.move(x: 9, y: 9), at: ms(21)) == [InputEvent(time: ms(20), kind: .scroll(dx: 0, dy: 1))])
         #expect(tracker.tick(at: ms(36), pointer: nil) == [InputEvent(time: ms(21), kind: .move(x: 9, y: 9))])
+        // A scroll of nothing is nothing.
+        #expect(tracker.take(.scroll(dx: 0, dy: 0), at: ms(60)).isEmpty)
+        #expect(tracker.tick(at: ms(90), pointer: nil).isEmpty)
+    }
+
+    @Test func aStopSendsTheMoveHeldBack() {
+        var tracker = tracker()
+        #expect(tracker.take(.move(x: 1, y: 1), at: ms(0)).count == 1)
+        #expect(tracker.take(.move(x: 5, y: 1), at: ms(3)).isEmpty)
+        #expect(tracker.flush() == [InputEvent(time: ms(3), kind: .move(x: 5, y: 1))])
+        #expect(tracker.flush().isEmpty)
     }
 
     @Test func timesThatCannotBeSubtractedDoNotTrap() {

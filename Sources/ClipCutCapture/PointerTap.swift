@@ -18,6 +18,8 @@ final class PointerTap: Sendable {
     ].reduce(0) { $0 | (1 << CGEventMask($1.rawValue)) }
 
     private let tracker: Mutex<PointerTracker>
+    /// The recorded display, to follow it if it moves on the global grid while recording.
+    private let display: CGDirectDisplayID?
     private let clock: RecordingClock
     private let offer: @Sendable (InputEvent) -> Void
     private let isStopped = Atomic(false)
@@ -28,10 +30,12 @@ final class PointerTap: Sendable {
     /// the user has not allowed ClipCut to monitor input; the recording goes on without
     /// pointer events then.
     static func start(
-        mapping: PointerTracker.Mapping, interval: MediaTime, clock: RecordingClock,
-        offer: @escaping @Sendable (InputEvent) -> Void
+        mapping: PointerTracker.Mapping, display: CGDirectDisplayID? = nil, interval: MediaTime,
+        clock: RecordingClock, offer: @escaping @Sendable (InputEvent) -> Void
     ) -> PointerTap? {
-        let tap = PointerTap(tracker: PointerTracker(mapping: mapping, interval: interval), clock: clock, offer: offer)
+        let tap = PointerTap(
+            tracker: PointerTracker(mapping: mapping, interval: interval), display: display, clock: clock,
+            offer: offer)
         guard
             let port = CGEvent.tapCreate(
                 tap: .cgSessionEventTap, place: .headInsertEventTap, options: .listenOnly,
@@ -50,11 +54,19 @@ final class PointerTap: Sendable {
     }
 
     private init(
-        tracker: PointerTracker, clock: RecordingClock, offer: @escaping @Sendable (InputEvent) -> Void
+        tracker: PointerTracker, display: CGDirectDisplayID?, clock: RecordingClock,
+        offer: @escaping @Sendable (InputEvent) -> Void
     ) {
         self.tracker = Mutex(tracker)
+        self.display = display
         self.clock = clock
         self.offer = offer
+    }
+
+    /// Offers a move or scroll still held back, for a recording that is about to stop.
+    func flush() {
+        guard !isStopped.load(ordering: .sequentiallyConsistent) else { return }
+        send(tracker.withLock { $0.flush() })
     }
 
     /// Stops listening at once. The thread ends at its next tick.
@@ -92,7 +104,15 @@ final class PointerTap: Sendable {
     private func tick() {
         let time = clock.time(at: DisplayCaptureSource.StreamOutput.now())
         let pointer = CGEvent(source: nil).map { (x: Double($0.location.x), y: Double($0.location.y)) }
-        send(tracker.withLock { $0.tick(at: time, pointer: pointer) })
+        let origin = display.map { CGDisplayBounds($0).origin }
+        send(
+            tracker.withLock { tracker in
+                if let origin {
+                    tracker.mapping.originX = Double(origin.x)
+                    tracker.mapping.originY = Double(origin.y)
+                }
+                return tracker.tick(at: time, pointer: pointer)
+            })
     }
 
     fileprivate func hear(_ type: CGEventType, _ event: CGEvent) {
@@ -127,8 +147,8 @@ final class PointerTap: Sendable {
         case .otherMouseUp: .release(.other, x: x, y: y)
         case .scrollWheel:
             .scroll(
-                dx: Double(event.getIntegerValueField(.scrollWheelEventPointDeltaAxis2)),
-                dy: Double(event.getIntegerValueField(.scrollWheelEventPointDeltaAxis1)))
+                dx: event.getDoubleValueField(.scrollWheelEventPointDeltaAxis2),
+                dy: event.getDoubleValueField(.scrollWheelEventPointDeltaAxis1))
         default: nil
         }
     }
@@ -155,6 +175,10 @@ final class PointerSlot: Sendable {
             return true
         }
         if !isKept { tap.stop() }
+    }
+
+    func flush() {
+        state.withLock { $0.tap }?.flush()
     }
 
     func end() {

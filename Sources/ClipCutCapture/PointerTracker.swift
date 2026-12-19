@@ -3,7 +3,8 @@ import ClipCutCore
 /// Turns what the pointer does, as the system reports it, into the events of one recording.
 ///
 /// Positions come in display points on the system's global grid and leave in recording
-/// pixels from the top left of the recorded area, to a quarter of a pixel. Times are
+/// pixels from the top left of the recorded area, to a quarter of a pixel. Scroll amounts
+/// stay in points, as the events file has them. Times are
 /// recording times read from the clock the frames use when the input arrives, never from
 /// the system event, which the app that posted it can set to anything.
 ///
@@ -40,7 +41,8 @@ struct PointerTracker: Sendable {
         static func quarter(_ value: Double) -> Double { (value * 4).rounded() / 4 }
     }
 
-    let mapping: Mapping
+    /// Changed while recording if the recorded display moves on the global grid.
+    var mapping: Mapping
     /// The shortest time between two moves or scrolls delivered.
     let interval: MediaTime
 
@@ -75,6 +77,7 @@ struct PointerTracker: Sendable {
             if pending == nil, isAt(x, y) { break }
             hold(InputEvent(time: time, kind: kind), into: &out)
         case .scroll(let dx, let dy):
+            if dx == 0, dy == 0 { break }
             if case .move = pending?.kind { flush(into: &out) }
             var event = InputEvent(time: time, kind: kind)
             if case .scroll(let heldX, let heldY) = pending?.kind {
@@ -95,6 +98,13 @@ struct PointerTracker: Sendable {
         guard let time, time >= .zero else { return [] }
         var out = begin(at: pointer.map { mapping.pixel($0.x, $0.y) })
         if pending != nil, isDue(at: time) { flush(into: &out) }
+        return out
+    }
+
+    /// Delivers a held move or scroll now, for the end of a recording.
+    mutating func flush() -> [InputEvent] {
+        var out: [InputEvent] = []
+        flush(into: &out)
         return out
     }
 

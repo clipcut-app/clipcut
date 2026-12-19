@@ -209,6 +209,7 @@ public final class DisplayCaptureSource: CaptureSource {
             output.recordPointer(
                 PointerTracker.Mapping(
                     originX: Double(bounds.origin.x), originY: Double(bounds.origin.y), scale: scale),
+                display: display.displayID,
                 interval: MediaTime(nanoseconds: 1_000_000_000 / Int64(configuration.framesPerSecond)))
         }
         return stream
@@ -240,9 +241,11 @@ public final class DisplayCaptureSource: CaptureSource {
         }
 
         /// Starts offering pointer events to the channel, on this output's clock.
-        func recordPointer(_ mapping: PointerTracker.Mapping, interval: MediaTime) {
+        func recordPointer(_ mapping: PointerTracker.Mapping, display: CGDirectDisplayID, interval: MediaTime) {
             pointer.start { [channel, clock] in
-                PointerTap.start(mapping: mapping, interval: interval, clock: clock) { channel.offer($0) }
+                PointerTap.start(mapping: mapping, display: display, interval: interval, clock: clock) {
+                    channel.offer($0)
+                }
             }
         }
 
@@ -254,8 +257,10 @@ public final class DisplayCaptureSource: CaptureSource {
             nanoseconds(CMClockGetTime(CMClockGetHostTimeClock()))
         }
 
-        /// Ends the samples, with the newest picture once more at this moment.
+        /// Ends the samples, with the newest picture once more at this moment and the
+        /// pointer where it was.
         func stop() {
+            pointer.flush()
             channel.stop(at: clock.time(at: Self.now()))
         }
 
