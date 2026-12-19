@@ -74,6 +74,21 @@ import Testing
         #expect(!FileManager.default.fileExists(atPath: leftover.path))
     }
 
+    @Test func undoInTheMenuGoesToTheEditorInFront() async throws {
+        let windows = EditorWindows(showsWindows: false)
+        await windows.open(package)
+        let controller = try #require(windows.controller(for: package))
+        #expect(windows.focus.model == nil)
+        controller.windowDidBecomeKey(Notification(name: NSWindow.didBecomeKeyNotification))
+        #expect(windows.focus.model === controller.model)
+        controller.windowDidResignKey(Notification(name: NSWindow.didResignKeyNotification))
+        #expect(windows.focus.model == nil)
+
+        controller.windowDidBecomeKey(Notification(name: NSWindow.didBecomeKeyNotification))
+        controller.window.close()
+        #expect(windows.focus.model == nil)
+    }
+
     @Test func reopeningRightAfterClosingStartsFromTheLastEdit() async throws {
         let windows = EditorWindows(showsWindows: false)
         await windows.open(package)

@@ -20,6 +20,7 @@ enum EditorStatus: Equatable {
 @MainActor @Observable
 final class EditorModel {
     let package: EditorPackage
+    /// The project with every edit so far. Undo and redo step through `history`.
     private(set) var project: Project
     /// The recording's movie is gone. The preview says so, and nothing can be edited.
     let isMediaMissing: Bool
@@ -29,12 +30,15 @@ final class EditorModel {
     private(set) var statusNews = 0
 
     @ObservationIgnored private let autosave: ProjectAutosave
+    /// Kept in memory only: closing the window ends it.
+    private var history: EditHistory
     /// Tests name the folder; otherwise it is where the package is when saving fails.
     @ObservationIgnored private let folderName: String?
 
     init(_ opened: EditorPackage.Opened, autosave: ProjectAutosave? = nil, folderName: String? = nil) {
         package = opened.package
         project = opened.project
+        history = EditHistory(project: opened.project)
         isMediaMissing = opened.isMediaMissing
         self.autosave = autosave ?? ProjectAutosave(write: { [package = opened.package] in try package.write($0) })
         self.folderName = folderName
@@ -46,8 +50,8 @@ final class EditorModel {
 
     var canEdit: Bool { !isMediaMissing }
 
-    /// Undo needs the edit history (#22). Until then there is never anything to undo.
-    var canUndo: Bool { false }
+    var canUndo: Bool { canEdit && history.canUndo }
+    var canRedo: Bool { canEdit && history.canRedo }
 
     /// `0:42` for an untouched recording, `0:42 → 0:31` once anything is trimmed or cut.
     var lengthReadout: String {
@@ -68,11 +72,32 @@ final class EditorModel {
         return timeline.cuts.isEmpty && timeline.trim == TimeRange(start: .zero, end: timeline.sourceDuration)
     }
 
-    /// Applies an edit and saves it shortly after. Throws, changing nothing, if the edit
-    /// would make the project invalid.
-    func apply(_ command: EditCommand) throws(EditError) {
+    /// Applies an edit as one step for Undo and saves it shortly after. Throws, changing
+    /// nothing, if the edit would make the project invalid.
+    ///
+    /// Pass `mergingWithLast: true` for each change after the first in one gesture, such
+    /// as a slider drag, so the whole gesture is undone at once.
+    func apply(_ command: EditCommand, mergingWithLast: Bool = false) throws(EditError) {
         guard canEdit else { return }
-        project = try project.applying(command)
+        try history.apply(command, mergingWithLast: mergingWithLast)
+        projectChanged()
+    }
+
+    /// Takes back the last edit, and saves the project as it was before it.
+    func undo() {
+        guard canEdit, history.undo() != nil else { return }
+        projectChanged()
+    }
+
+    /// Applies the last undone edit again.
+    func redo() {
+        guard canEdit, history.redo() != nil else { return }
+        projectChanged()
+    }
+
+    private func projectChanged() {
+        guard history.project != project else { return }
+        project = history.project
         autosave.edited(project)
     }
 

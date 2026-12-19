@@ -1,4 +1,11 @@
 import AppKit
+import Observation
+
+/// The editor the keyboard goes to, for menu commands such as Undo.
+@MainActor @Observable
+final class EditorFocus {
+    var model: EditorModel?
+}
 
 /// Opens recordings in editor windows: one window per recording, and opening one that is
 /// already open brings its window forward.
@@ -11,6 +18,8 @@ final class EditorWindows {
         self.showsWindows = showsWindows
     }
 
+    /// The editor in front, if an editor window is key.
+    let focus = EditorFocus()
     private var windows: [EditorPackage.Identity: EditorWindowController] = [:]
     /// Saves still running for windows that have closed. Each package keeps one chain, so
     /// a second close waits for the first and quitting waits for both.
@@ -36,7 +45,11 @@ final class EditorWindows {
         // Reading and migrating a project can take a moment for a large file.
         let result = await Task.detached { () -> Result<EditorPackage.Opened, EditorOpenFailure> in
             do throws(EditorOpenFailure) {
-                return .success(try EditorPackage.open(url))
+                let opened = try EditorPackage.open(url)
+                // Half-written files a crash left behind. Only old ones go, so a write
+                // under way elsewhere keeps its file.
+                opened.package.removeLeftoverParts()
+                return .success(opened)
             } catch {
                 return .failure(error)
             }
@@ -57,11 +70,17 @@ final class EditorWindows {
                 await open(url)
                 return
             }
-            // Nothing writes this package now, so half-written files left by a crash can go.
-            opened.package.removeLeftoverParts()
             let model = EditorModel(opened)
             let controller = EditorWindowController(model: model)
             controller.onClose = { [weak self] in self?.closed(identity, model) }
+            controller.onKeyChange = { [weak self, weak model] isKey in
+                guard let self, let model else { return }
+                if isKey {
+                    focus.model = model
+                } else if focus.model === model {
+                    focus.model = nil
+                }
+            }
             windows[identity] = controller
             bringForward(controller)
         case .failure(let failure):
@@ -100,6 +119,7 @@ final class EditorWindows {
     /// Closing never asks a question: anything not yet written is written now.
     private func closed(_ identity: EditorPackage.Identity, _ model: EditorModel) {
         windows[identity] = nil
+        if focus.model === model { focus.model = nil }
         closes += 1
         let number = closes
         let previous = closing[identity]?.task
