@@ -20,6 +20,11 @@
               - Sources/ClipCutCommandLine/**
               - Sources/ClipCutCapture/**
               - Sources/ClipCutExport/**
+              # The editor opens recording packages from disk; the save folder setting
+              # keeps a security-scoped bookmark and picks where recordings are written.
+              - Sources/ClipCutApp/**/*Package*.swift
+              - Sources/ClipCutApp/**/*SaveFolder*.swift
+              - Sources/ClipCutApp/**/*Bookmark*.swift
               - "**/*.entitlements"
               - "**/Info.plist"
               - SECURITY.md
@@ -29,11 +34,15 @@
               - "!.github/ISSUE_TEMPLATE/**"
               - "!.github/pull_request_template.md"
 
+# UI code only: the app's shell (launch, menus, app delegate) needs no design review.
 "requires:design":
-  - changed-files:
-      - any-glob-to-any-file:
-          - Sources/ClipCutApp/**
-          - Sources/ClipCutDesign/**
+  - any:
+      - changed-files:
+          - any-glob-to-any-file: Sources/ClipCutDesign/**
+      - changed-files:
+          - all-globs-to-any-file:
+              - Sources/ClipCutApp/**
+              - "!Sources/ClipCutApp/Shell/**"
 
 "requires:perf":
   - changed-files:

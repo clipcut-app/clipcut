@@ -176,6 +176,16 @@ Limits: 64 MiB per file, 4096 bytes per line including the header, 2 million
 events, and 4 million lines counting blank ones. That covers several hours of
 pointer data.
 
+While recording, ClipCut writes at most one move and one scroll per video frame,
+and no move while the pointer is still, so a recording of any length makes a file
+within these limits. A recording that keeps the pointer moving for hours can still
+get near them. Once the file is nearly full, by size or by count, ClipCut stops
+recording moves and scrolls and keeps presses, releases and cursor changes. When
+it is full, it records no more pointer events. The video goes on either way, and
+the cursor stays where it was last recorded. The file is written as the recording
+runs, so a recording that is cut short keeps the pointer data up to its last whole
+line.
+
 ## Versions and migration
 
 When the format changes, `formatVersion` goes up by one, and ClipCut gains a

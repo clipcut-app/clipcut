@@ -68,7 +68,10 @@ final class RecorderToolbarModel {
     static let countdownLength = 3
 
     var mode: RecordingMode {
-        didSet { defaults.set(mode.rawValue, forKey: Self.modeKey) }
+        didSet {
+            defaults.set(mode.rawValue, forKey: Self.modeKey)
+            if mode != oldValue { onModeChanged() }
+        }
     }
     /// The name of the display the toolbar records in Display mode.
     var displayName = ""
@@ -85,6 +88,10 @@ final class RecorderToolbarModel {
     /// Seconds of countdown before recording, or nil when the countdown is off.
     var countdownSeconds: Int? { countdownOn ? Self.countdownLength : nil }
 
+    /// Opens the area picker. Set by the toolbar's controller.
+    @ObservationIgnored var onPickArea: () -> Void = {}
+    /// Runs after the mode changes, by any route. Set by the toolbar's controller.
+    @ObservationIgnored var onModeChanged: () -> Void = {}
     @ObservationIgnored private let defaults: UserDefaults
 
     init(defaults: UserDefaults = .standard) {
@@ -97,8 +104,15 @@ final class RecorderToolbarModel {
     func handleKey(_ characters: String) -> Bool {
         guard characters.count == 1, let mode = RecordingMode.allCases.first(where: { $0.key == characters.first })
         else { return false }
-        self.mode = mode
+        choose(mode)
         return true
+    }
+
+    /// A press on a mode, by click, key or Space. Pressing Area opens the area picker, also
+    /// when Area is already chosen. The arrows only change the choice.
+    func choose(_ mode: RecordingMode) {
+        self.mode = mode
+        if mode == .area { onPickArea() }
     }
 
     /// Moves the choice to the next or previous mode, wrapping at the ends, as arrow keys do
@@ -136,7 +150,11 @@ final class RecorderToolbarModel {
         case ToolbarKeyCode.space, ToolbarKeyCode.returnKey, ToolbarKeyCode.enter:
             guard let keyFocus else { return .ignored }
             // Holding the key down presses once; Record must not start and stop on repeat.
-            if isRepeat || keyFocus == .modes || (keyFocus == .record && !canRecord) { return .handled }
+            if isRepeat || (keyFocus == .record && !canRecord) { return .handled }
+            if keyFocus == .modes {
+                choose(mode)
+                return .handled
+            }
             return .press(keyFocus)
         default:
             return handleKey(characters) ? .handled : .ignored

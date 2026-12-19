@@ -106,7 +106,7 @@ struct ModeSwitch: View {
             ForEach(RecordingMode.allCases, id: \.self) { mode in
                 let chosen = mode == (settledMode ?? model.mode)
                 Button {
-                    model.mode = mode
+                    model.choose(mode)
                 } label: {
                     VStack(spacing: 6) {
                         ToolbarIcon(glyph: mode.glyph)
