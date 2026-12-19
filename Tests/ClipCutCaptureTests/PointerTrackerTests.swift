@@ -86,27 +86,53 @@ import Testing
 
     @Test func scrollsInOneFrameAreAddedUp() {
         var tracker = tracker()
+        // A scroll first still places the pointer, where the scroll was.
         #expect(
-            tracker.take(.scroll(dx: 0, dy: -3), at: ms(0)) == [InputEvent(time: ms(0), kind: .scroll(dx: 0, dy: -3))])
-        #expect(tracker.take(.scroll(dx: 0, dy: -2), at: ms(4)).isEmpty)
-        #expect(tracker.take(.scroll(dx: 1, dy: -2), at: ms(8)).isEmpty)
+            tracker.take(.scroll(dx: 0, dy: -3, x: 5, y: 5), at: ms(0)) == [
+                InputEvent(time: .zero, kind: .move(x: 5, y: 5)),
+                InputEvent(time: ms(0), kind: .scroll(dx: 0, dy: -3)),
+            ])
+        #expect(tracker.take(.scroll(dx: 0, dy: -2, x: 5, y: 5), at: ms(4)).isEmpty)
+        #expect(tracker.take(.scroll(dx: 1, dy: -2, x: 5, y: 5), at: ms(8)).isEmpty)
         #expect(tracker.tick(at: ms(12), pointer: nil).isEmpty)
         #expect(tracker.tick(at: ms(16), pointer: nil) == [InputEvent(time: ms(8), kind: .scroll(dx: 1, dy: -4))])
-        // A move after a held scroll sends the scroll first.
-        #expect(tracker.take(.scroll(dx: 0, dy: 1), at: ms(20)).isEmpty)
-        #expect(tracker.take(.move(x: 9, y: 9), at: ms(21)) == [InputEvent(time: ms(20), kind: .scroll(dx: 0, dy: 1))])
-        #expect(tracker.tick(at: ms(36), pointer: nil) == [InputEvent(time: ms(21), kind: .move(x: 9, y: 9))])
         // A scroll of nothing is nothing.
-        #expect(tracker.take(.scroll(dx: 0, dy: 0), at: ms(60)).isEmpty)
+        #expect(tracker.take(.scroll(dx: 0, dy: 0, x: 5, y: 5), at: ms(60)).isEmpty)
         #expect(tracker.tick(at: ms(90), pointer: nil).isEmpty)
     }
 
-    @Test func aStopSendsTheMoveHeldBack() {
+    @Test func movingWhileScrollingSendsOneOfEachAFrame() {
+        var tracker = tracker()
+        var out: [InputEvent] = []
+        // One second of a 1000 Hz mouse that moves and scrolls at once.
+        for step in Int64(0)...1000 {
+            out += tracker.take(.move(x: Double(step), y: 0), at: ms(step))
+            out += tracker.take(.scroll(dx: 0, dy: -1, x: Double(step), y: 0), at: ms(step))
+            out += tracker.tick(at: ms(step), pointer: nil)
+        }
+        out += tracker.tick(at: ms(2000), pointer: nil)
+        let moves = out.filter { if case .move = $0.kind { true } else { false } }
+        let scrolls = out.compactMap { if case .scroll(_, let dy) = $0.kind { dy } else { nil } }
+        #expect(moves.count <= 1000 / 16 + 2)
+        #expect(scrolls.count <= 1000 / 16 + 2)
+        // No scrolling is lost, and the pointer ends where it stopped.
+        #expect(scrolls.reduce(0, +) == -1001)
+        #expect(moves.last == InputEvent(time: ms(1000), kind: .move(x: 1000, y: 0)))
+        #expect(zip(out, out.dropFirst()).allSatisfy { $0.time <= $1.time })
+    }
+
+    @Test func aPressSendsTheHeldMoveAndScrollInTimeOrder() {
         var tracker = tracker()
         #expect(tracker.take(.move(x: 1, y: 1), at: ms(0)).count == 1)
-        #expect(tracker.take(.move(x: 5, y: 1), at: ms(3)).isEmpty)
-        #expect(tracker.flush() == [InputEvent(time: ms(3), kind: .move(x: 5, y: 1))])
-        #expect(tracker.flush().isEmpty)
+        #expect(tracker.take(.scroll(dx: 0, dy: -1, x: 1, y: 1), at: ms(1)).count == 1)
+        #expect(tracker.take(.scroll(dx: 0, dy: -1, x: 1, y: 1), at: ms(3)).isEmpty)
+        #expect(tracker.take(.move(x: 2, y: 1), at: ms(4)).isEmpty)
+        #expect(
+            tracker.take(.press(.left, x: 2, y: 1), at: ms(9)) == [
+                InputEvent(time: ms(3), kind: .scroll(dx: 0, dy: -1)),
+                InputEvent(time: ms(4), kind: .move(x: 2, y: 1)),
+                InputEvent(time: ms(9), kind: .press(.left, x: 2, y: 1)),
+            ])
     }
 
     @Test func timesThatCannotBeSubtractedDoNotTrap() {

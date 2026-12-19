@@ -43,9 +43,10 @@ final class PointerTap: Sendable {
                 userInfo: Unmanaged.passUnretained(tap).toOpaque())
         else { return nil }
         tap.port = port
-        // How often a held move is checked: no less often than moves may go out, and at
-        // least ten times a second so a stop ends the thread soon.
-        let period = min(max(interval.seconds, 0.001), 0.1)
+        // How often a held move is checked: twice an interval, so a tick that comes a little
+        // early does not hold a move back a whole interval, and at least ten times a second
+        // so a stop ends the thread soon.
+        let period = min(max(interval.seconds / 2, 0.001), 0.1)
         let thread = Thread { tap.listen(period: period) }
         thread.name = "ClipCut pointer"
         thread.qualityOfService = .userInteractive
@@ -61,12 +62,6 @@ final class PointerTap: Sendable {
         self.display = display
         self.clock = clock
         self.offer = offer
-    }
-
-    /// Offers a move or scroll still held back, for a recording that is about to stop.
-    func flush() {
-        guard !isStopped.load(ordering: .sequentiallyConsistent) else { return }
-        send(tracker.withLock { $0.flush() })
     }
 
     /// Stops listening at once. The thread ends at its next tick.
@@ -92,6 +87,7 @@ final class PointerTap: Sendable {
                 tick()
             }
         }
+        CFRunLoopTimerSetTolerance(timer, period / 10)
         CFRunLoopAddTimer(loop, timer, .commonModes)
         while !isStopped.load(ordering: .sequentiallyConsistent) {
             _ = CFRunLoopRunInMode(.defaultMode, 1, false)
@@ -103,7 +99,10 @@ final class PointerTap: Sendable {
 
     private func tick() {
         let time = clock.time(at: DisplayCaptureSource.StreamOutput.now())
-        let pointer = CGEvent(source: nil).map { (x: Double($0.location.x), y: Double($0.location.y)) }
+        // Read only until the recording knows where the pointer is.
+        let pointer =
+            tracker.withLock { $0.needsPointer }
+            ? CGEvent(source: nil).map { (x: Double($0.location.x), y: Double($0.location.y)) } : nil
         let origin = display.map { CGDisplayBounds($0).origin }
         send(
             tracker.withLock { tracker in
@@ -148,7 +147,7 @@ final class PointerTap: Sendable {
         case .scrollWheel:
             .scroll(
                 dx: event.getDoubleValueField(.scrollWheelEventPointDeltaAxis2),
-                dy: event.getDoubleValueField(.scrollWheelEventPointDeltaAxis1))
+                dy: event.getDoubleValueField(.scrollWheelEventPointDeltaAxis1), x: x, y: y)
         default: nil
         }
     }
@@ -175,10 +174,6 @@ final class PointerSlot: Sendable {
             return true
         }
         if !isKept { tap.stop() }
-    }
-
-    func flush() {
-        state.withLock { $0.tap }?.flush()
     }
 
     func end() {

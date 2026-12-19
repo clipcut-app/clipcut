@@ -257,10 +257,8 @@ public final class DisplayCaptureSource: CaptureSource {
             nanoseconds(CMClockGetTime(CMClockGetHostTimeClock()))
         }
 
-        /// Ends the samples, with the newest picture once more at this moment and the
-        /// pointer where it was.
+        /// Ends the samples, with the newest picture once more at this moment.
         func stop() {
-            pointer.flush()
             channel.stop(at: clock.time(at: Self.now()))
         }
 

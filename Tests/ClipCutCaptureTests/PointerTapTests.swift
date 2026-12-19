@@ -30,7 +30,13 @@ import Testing
         #expect(try mouse(.otherMouseDown, .center) == .press(.other, x: 10.5, y: -20))
         let scroll = try #require(
             CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 2, wheel1: -3, wheel2: 4, wheel3: 0))
-        #expect(PointerTap.input(.scrollWheel, scroll) == .scroll(dx: 4, dy: -3))
+        let input = PointerTap.input(.scrollWheel, scroll)
+        guard case .scroll(let dx, let dy, _, _) = input else {
+            Issue.record("\(String(describing: input))")
+            return
+        }
+        #expect(dx == 4)
+        #expect(dy == -3)
     }
 
     @Test func anEndedRecordingStartsNoTap() {
