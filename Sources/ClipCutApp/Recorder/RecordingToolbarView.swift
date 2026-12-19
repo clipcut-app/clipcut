@@ -97,11 +97,14 @@ private struct RecordLabel: View {
 struct ModeSwitch: View {
     @Bindable var model: RecorderToolbarModel
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// The mode whose label is bold. It follows the marker box, so it changes when the box
+    /// arrives, or at once with Reduce Motion.
+    @State private var settledMode: RecordingMode?
 
     var body: some View {
         HStack(spacing: 0) {
             ForEach(RecordingMode.allCases, id: \.self) { mode in
-                let chosen = mode == model.mode
+                let chosen = mode == (settledMode ?? model.mode)
                 Button {
                     model.mode = mode
                 } label: {
@@ -125,6 +128,14 @@ struct ModeSwitch: View {
                 .animation(reduceMotion ? nil : .clamp(), value: model.mode)
                 .allowsHitTesting(false)
                 .accessibilityHidden(true)
+        }
+        .task(id: model.mode) {
+            if !reduceMotion { try? await Task.sleep(for: .seconds(Motion.clamp)) }
+            settledMode = model.mode
+        }
+        .onKeyPress(keys: [.leftArrow, .rightArrow]) { press in
+            model.stepMode(by: press.key == .leftArrow ? -1 : 1)
+            return .handled
         }
         .accessibilityRepresentation {
             Picker("Mode", selection: $model.mode) {
@@ -194,6 +205,9 @@ private struct GripHandle: NSViewRepresentable {
         }
 
         required init?(coder: NSCoder) { nil }
+
+        // The bar is rarely key when the person reaches for it; the first click drags.
+        override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
         override func mouseDown(with event: NSEvent) {
             guard let window else { return }

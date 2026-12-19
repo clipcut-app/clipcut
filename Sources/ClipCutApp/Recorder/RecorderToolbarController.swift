@@ -64,7 +64,7 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
         let view = RecordingToolbarView(
             model: model, onClose: { [weak self] in self?.hide() }, onRecord: {},
             onMoved: { [weak self] in self?.saveSpot() })
-        panel.contentView = NSHostingView(rootView: view)
+        panel.contentView = FirstClickHostingView(rootView: view)
         panel.delegate = self
         panel.onEscape = { [weak self] in self?.hide() }
         panel.onKey = { [weak model] characters in model?.handleKey(characters) ?? false }
@@ -109,6 +109,7 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
         let animate = !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         NSAnimationContext.runAnimationGroup { context in
             context.duration = animate ? Motion.hide : 0
+            context.timingFunction = CAMediaTimingFunction(name: .linear)
             panel.animator().alphaValue = 0
         } completionHandler: { [weak self] in
             MainActor.assumeIsolated {
@@ -145,4 +146,10 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
         return CAMediaTimingFunction(
             controlPoints: Float(curve.x1), Float(curve.y1), Float(curve.x2), Float(curve.y2))
     }()
+}
+
+/// The bar usually is not the key window when the person clicks it, so the first click
+/// goes straight to the control under it instead of only making the panel key.
+final class FirstClickHostingView<Content: View>: NSHostingView<Content> {
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 }
