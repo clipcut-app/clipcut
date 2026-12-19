@@ -2,6 +2,9 @@ import Carbon.HIToolbox
 
 /// Registers ClipCut's global shortcuts with the system while the app runs. Carbon hot keys
 /// need no Accessibility or Input Monitoring permission and work in the sandbox.
+///
+/// The event handler holds this object unretained, so it must live until `unregister()`;
+/// the app delegate keeps it for the life of the app.
 @MainActor
 final class GlobalHotKeys {
     private let onPress: (ToolbarShortcut) -> Void
@@ -16,7 +19,7 @@ final class GlobalHotKeys {
         guard handler == nil else { return }
         var pressed = EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))
         let context = Unmanaged.passUnretained(self).toOpaque()
-        InstallEventHandler(
+        let installed = InstallEventHandler(
             GetApplicationEventTarget(),
             { _, event, context in
                 var id = EventHotKeyID()
@@ -32,6 +35,11 @@ final class GlobalHotKeys {
                 }
                 return noErr
             }, 1, &pressed, context, &handler)
+        // With no handler nothing would receive the keys, so leave them free for other apps.
+        guard installed == noErr else {
+            handler = nil
+            return
+        }
 
         for shortcut in ToolbarShortcut.allCases {
             guard let keyCode = Self.keyCodes[shortcut.number] else { continue }

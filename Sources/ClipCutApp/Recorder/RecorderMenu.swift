@@ -7,7 +7,10 @@ struct RecorderMenu: View {
     let showToolbar: () -> Void
 
     var body: some View {
-        Button("Show Recording Toolbar  \(ToolbarShortcut.toggleToolbar.label)", action: showToolbar)
+        // Shown in the menu's shortcut column. The global hot key does the work: it takes the
+        // keys before the menu sees them.
+        Button("Show Recording Toolbar", action: showToolbar)
+            .keyboardShortcut("1", modifiers: [.shift, .command])
         Divider()
         Picker("Countdown", selection: $model.countdownOn) {
             Text("Off").tag(false)
