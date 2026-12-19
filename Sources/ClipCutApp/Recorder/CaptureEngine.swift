@@ -182,12 +182,13 @@ final class CaptureEngine: RecordingEngine {
         }
     }
 
-    /// Whether `Recorder` made the package: it fails before making one only when the name is
-    /// taken or the folder cannot be created.
+    /// Whether the package at the path is the one `Recorder` made: not when the name was taken,
+    /// the folder could not be created, or the package was moved or replaced while recording.
     static func madePackage(_ result: Result<Recorder.Outcome, RecordingError>) -> Bool {
         switch result {
         case .success: true
-        case .failure(.destinationExists), .failure(.cannotCreatePackage): false
+        // packageMoved: the path no longer leads to the take's folder.
+        case .failure(.destinationExists), .failure(.cannotCreatePackage), .failure(.packageMoved): false
         case .failure: true
         }
     }

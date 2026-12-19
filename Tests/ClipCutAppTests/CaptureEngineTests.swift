@@ -154,6 +154,7 @@ import Testing
     @Test func onlyAPackageTheTakeMadeIsItsToDelete() {
         #expect(!CaptureEngine.madePackage(.failure(.destinationExists)))
         #expect(!CaptureEngine.madePackage(.failure(.cannotCreatePackage("read-only"))))
+        #expect(!CaptureEngine.madePackage(.failure(.packageMoved)))
         #expect(CaptureEngine.madePackage(.failure(.noFrames)))
         #expect(CaptureEngine.madePackage(.failure(.writeFailed("disk full"))))
     }
