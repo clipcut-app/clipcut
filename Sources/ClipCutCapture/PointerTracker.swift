@@ -12,6 +12,8 @@ import ClipCutCore
 /// the newest position and the summed scroll, so a fast mouse does not fill the events
 /// file or the samples backlog. A move to where the pointer already is goes nowhere.
 /// Presses and releases always go out, after any move or scroll held back before them.
+/// Events go out in time order: one held back goes out at no earlier a time than the
+/// last one sent.
 ///
 /// Input before the first frame is not delivered, but where the pointer was is kept: the
 /// first event after the first frame is a move at time zero, so the recording knows where
@@ -74,6 +76,8 @@ struct PointerTracker: Sendable {
     /// When the last move and the last scroll were delivered.
     private var lastMove: MediaTime?
     private var lastScroll: MediaTime?
+    /// The time of the last event delivered.
+    private var lastDelivered: MediaTime?
     /// A move and a scroll held back until `interval` has passed since the last of each.
     private var heldMove: InputEvent?
     private var heldScroll: InputEvent?
@@ -101,11 +105,18 @@ struct PointerTracker: Sendable {
             return []
         }
         var out = begin(at: kept)
-        let isComingBack = isInside && isOutside && heldMove == nil
+        // Judged by where the recording will have the pointer once the held move is out,
+        // so input inside right after leaving, with the way out still held, counts too.
+        let isComingBack = isInside && endsOutside
         switch input {
         case .move:
-            // Once out, with the way out sent, nothing more until the pointer comes back.
-            if !isInside, isOutside, heldMove == nil { break }
+            if !isInside, isOutside {
+                // Once out, nothing more until the pointer comes back. A way back that
+                // has not gone out yet is dropped, with any scroll held behind it.
+                heldMove = nil
+                heldScroll = nil
+                break
+            }
             if heldMove == nil, isAt(kept) { break }
             let event = InputEvent(time: time, kind: .move(x: kept.x, y: kept.y))
             if heldMove == nil, isDue(since: lastMove, at: time) {
@@ -189,12 +200,24 @@ struct PointerTracker: Sendable {
             self.heldScroll = nil
             held.append(heldScroll)
         }
-        // The move first when both are at one time: it may be where the pointer came back.
-        if held.count == 2, held[1].time < held[0].time { held.swapAt(0, 1) }
+        if held.count == 2, case .move(let x, let y) = held[0].kind, !isOutside {
+            // The scroll happened inside, so it goes after a move back inside and before
+            // a move out. Otherwise the earlier goes first.
+            if !mapping.contains((x, y)) || held[1].time < held[0].time { held.swapAt(0, 1) }
+        }
         for event in held { deliver(event, into: &out) }
     }
 
+    /// Delivers `event`, at the time of the last event delivered if it is earlier: an event
+    /// held back can be older than one sent since, and the events file keeps time order.
     private mutating func deliver(_ event: InputEvent, into out: inout [InputEvent]) {
+        var event = event
+        if case .move(let x, let y) = event.kind, !mapping.contains((x, y)), !isOutside, let heldScroll {
+            // A scroll held from inside goes before the way out.
+            self.heldScroll = nil
+            deliver(heldScroll, into: &out)
+        }
+        if let lastDelivered, event.time < lastDelivered { event.time = lastDelivered }
         switch event.kind {
         case .move(let x, let y):
             lastMove = event.time
@@ -212,7 +235,14 @@ struct PointerTracker: Sendable {
             break
         }
         hasBegun = true
+        lastDelivered = event.time
         out.append(event)
+    }
+
+    /// Whether the recording has the pointer outside once the held move, if any, is out.
+    private var endsOutside: Bool {
+        if case .move(let x, let y) = heldMove?.kind { return !mapping.contains((x, y)) }
+        return isOutside
     }
 
     private func isAt(_ point: (x: Double, y: Double)) -> Bool {

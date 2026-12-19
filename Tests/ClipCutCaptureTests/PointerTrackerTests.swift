@@ -92,6 +92,46 @@ import Testing
         #expect(back.map(\.kind) == [.move(x: 45, y: 10), .scroll(dx: 0, dy: 1)])
     }
 
+    @Test func aPressInsideBeforeTheWayOutHasGoneIsWhereThePointerIs() {
+        var tracker = area()
+        #expect(tracker.take(.move(x: 10, y: 10), at: ms(0)).count == 1)
+        // The way out is held, then a click inside with no move before it.
+        #expect(tracker.take(.move(x: 300, y: 10), at: ms(5)).isEmpty)
+        #expect(
+            tracker.take(.press(.left, x: 40, y: 20), at: ms(8)) == [
+                InputEvent(time: ms(8), kind: .move(x: 40, y: 20)),
+                InputEvent(time: ms(8), kind: .press(.left, x: 40, y: 20)),
+            ])
+        #expect(tracker.tick(at: ms(100), pointer: nil).isEmpty)
+    }
+
+    @Test func aScrollInsideBeforeTheWayOutHasGoneLeavesThePointerInside() {
+        var tracker = area()
+        #expect(tracker.take(.move(x: 10, y: 10), at: ms(0)).count == 1)
+        #expect(tracker.take(.move(x: 300, y: 10), at: ms(5)).isEmpty)
+        var out = tracker.take(.scroll(dx: 0, dy: 2, x: 40, y: 20), at: ms(30))
+        out += tracker.tick(at: ms(100), pointer: nil)
+        #expect(out.map(\.kind).contains(.scroll(dx: 0, dy: 2)))
+        let moves = out.compactMap { event -> (Double, Double)? in
+            if case .move(let x, let y) = event.kind { (x, y) } else { nil }
+        }
+        // The way out never goes, and the recording ends with the pointer where it is.
+        #expect(moves.count == 1)
+        #expect(moves.last.map { $0 == (40, 20) } == true)
+        // Then leaving works as before.
+        #expect(
+            tracker.take(.move(x: 300, y: 10), at: ms(200)) == [InputEvent(time: ms(200), kind: .move(x: 100, y: 10))])
+    }
+
+    @Test func aWayBackThatHasNotGoneIsDroppedWhenThePointerLeavesAgain() {
+        var tracker = area()
+        #expect(tracker.take(.move(x: 10, y: 10), at: ms(0)).count == 1)
+        #expect(tracker.take(.move(x: 300, y: 10), at: ms(20)).count == 1)
+        #expect(tracker.take(.move(x: 40, y: 10), at: ms(25)).isEmpty)
+        #expect(tracker.take(.move(x: 50, y: 300), at: ms(30)).isEmpty)
+        #expect(tracker.tick(at: ms(100), pointer: nil).isEmpty)
+    }
+
     @Test func aPointerThatStartsOutsideIsPlacedAtTheEdge() {
         var tracker = area()
         #expect(tracker.take(.move(x: -800, y: 30), at: nil).isEmpty)
@@ -218,6 +258,32 @@ import Testing
                 InputEvent(time: ms(4), kind: .move(x: 2, y: 1)),
                 InputEvent(time: ms(9), kind: .press(.left, x: 2, y: 1)),
             ])
+    }
+
+    @Test func aHeldScrollNeverGoesOutBeforeAMoveSentSince() {
+        var tracker = tracker()
+        var out = tracker.take(.move(x: 10, y: 10), at: ms(0))
+        out += tracker.take(.scroll(dx: 0, dy: 1, x: 10, y: 10), at: ms(2))
+        out += tracker.take(.scroll(dx: 0, dy: 1, x: 10, y: 10), at: ms(10))
+        out += tracker.take(.move(x: 20, y: 10), at: ms(20))
+        out += tracker.tick(at: ms(20), pointer: nil)
+        // The events file leaves out an event earlier than the one before it.
+        #expect(out.map(\.time) == [ms(0), ms(2), ms(20), ms(20)])
+        #expect(out.last?.kind == .scroll(dx: 0, dy: 1))
+    }
+
+    @Test func aScrollHeldInsideGoesBeforeTheWayOut() {
+        var tracker = area()
+        var out = tracker.take(.move(x: 10, y: 10), at: ms(0))
+        out += tracker.take(.scroll(dx: 0, dy: 1, x: 10, y: 10), at: ms(1))
+        out += tracker.take(.scroll(dx: 0, dy: 1, x: 10, y: 10), at: ms(5))
+        out += tracker.take(.move(x: 300, y: 10), at: ms(20))
+        out += tracker.tick(at: ms(100), pointer: nil)
+        #expect(
+            out.map(\.kind) == [
+                .move(x: 10, y: 10), .scroll(dx: 0, dy: 1), .scroll(dx: 0, dy: 1), .move(x: 100, y: 10),
+            ])
+        #expect(out.map(\.time) == [ms(0), ms(1), ms(5), ms(20)])
     }
 
     @Test func timesThatCannotBeSubtractedDoNotTrap() {
