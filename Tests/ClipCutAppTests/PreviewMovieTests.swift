@@ -146,4 +146,27 @@ import Testing
         try Data("not a movie".utf8).write(to: text)
         await #expect(throws: (any Error).self) { try await PreviewMovie(url: text) }
     }
+
+    // TEMPORARY: which insert works on CI.
+    @Test func probeInsert() async throws {
+        func attempt(_ options: [String: Any], _ scale: Int32) async -> String {
+            let asset = AVURLAsset(url: movieURL, options: options)
+            do {
+                guard let track = try await asset.loadTracks(withMediaType: .video).first else { return "no track" }
+                let composition = AVMutableComposition()
+                let joined = composition.addMutableTrack(withMediaType: .video, preferredTrackID: kCMPersistentTrackID_Invalid)!
+                let range = CMTimeRange(start: CMTime(value: 0, timescale: scale), duration: CMTime(value: Int64(scale) / 2, timescale: scale))
+                try joined.insertTimeRange(range, of: track, at: .zero)
+                return "ok"
+            } catch { return "\(error)" }
+        }
+        let forbid = [AVURLAssetReferenceRestrictionsKey: AVAssetReferenceRestrictions.forbidAll.rawValue]
+        let cross = [AVURLAssetReferenceRestrictionsKey: AVAssetReferenceRestrictions.forbidCrossSiteReference.rawValue]
+        Issue.record("plain 1e9: \(await attempt([:], 1_000_000_000))")
+        Issue.record("plain 600: \(await attempt([:], 600))")
+        Issue.record("forbidAll 1e9: \(await attempt(forbid, 1_000_000_000))")
+        Issue.record("forbidAll 600: \(await attempt(forbid, 600))")
+        Issue.record("cross 1e9: \(await attempt(cross, 1_000_000_000))")
+        Issue.record("precise forbidAll 1e9: \(await attempt(forbid.merging([AVURLAssetPreferPreciseDurationAndTimingKey: true]) { a, _ in a }, 1_000_000_000))")
+    }
 }
