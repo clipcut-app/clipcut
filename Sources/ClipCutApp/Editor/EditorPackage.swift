@@ -69,13 +69,23 @@ final class EditorPackage: Sendable {
     /// Writes `project.json`: a new file under another name first, then a rename, so the
     /// project on disk is always whole. Each write has a name of its own, so two writers on
     /// one package never rename each other's half-written file into place.
+    ///
+    /// A project that `open` would refuse, because it is invalid or its file would be over
+    /// the size limit, is not written, and the project on disk stays as it was.
     func write(_ project: Project) throws(WriteError) {
+        try write(project, limit: ProjectFile.maxSize)
+    }
+
+    /// `write`, with the size limit smaller in tests.
+    func write(_ project: Project, limit: Int) throws(WriteError) {
+        guard project.validate().isEmpty else { throw WriteError(code: EINVAL) }
         let data: Data
         do {
             data = try ProjectFile.encode(project)
         } catch {
             throw WriteError(code: EINVAL)
         }
+        guard data.count <= limit else { throw WriteError(code: EFBIG) }
         let partialName = ".project.json.\(UUID().uuidString).partial"
         let flags = O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC
         let descriptor = openat(root, partialName, flags, 0o600)
@@ -93,7 +103,7 @@ final class EditorPackage: Sendable {
                 offset += count
             }
         }
-        if failure == nil, fsync(descriptor) != 0 { failure = errno }
+        if failure == nil, !flushToDisk(descriptor) { failure = errno }
         close(descriptor)
         if failure == nil, renameat(root, partialName, root, ProjectFile.fileName) != 0 { failure = errno }
         if let failure {
@@ -161,6 +171,15 @@ final class EditorPackage: Sendable {
 // The type's own `open` and `write` hide the system calls inside it.
 private func openFolder(_ path: String) -> Int32 {
     open(path, O_RDONLY | O_DIRECTORY | O_CLOEXEC)
+}
+
+/// Asks the drive itself to store the file, so a power cut never leaves a damaged
+/// project after the rename. On macOS `fsync` only reaches the drive's cache.
+private func flushToDisk(_ descriptor: Int32) -> Bool {
+    #if canImport(Darwin)
+        if fcntl(descriptor, F_FULLFSYNC) == 0 { return true }
+    #endif
+    return fsync(descriptor) == 0
 }
 
 private func writeBytes(_ descriptor: Int32, _ bytes: UnsafeRawPointer, _ count: Int) -> Int {

@@ -92,6 +92,32 @@ import Testing
         #expect(names == ["media", "project.json"])
     }
 
+    @Test func refusesToWriteAProjectItCouldNotOpenAgain() throws {
+        let (url, project) = try makePackage()
+        let package = try EditorPackage.open(url).package
+        let size = try ProjectFile.encode(project).count
+
+        let longer = try project.applying(
+            .cut(TimeRange(start: .milliseconds(1_000), end: .milliseconds(2_000))))
+        #expect(try ProjectFile.encode(longer).count > size)
+        #expect(throws: EditorPackage.WriteError(code: EFBIG)) { try package.write(longer, limit: size) }
+        var invalid = project
+        invalid.style.padding = -1
+        #expect(throws: EditorPackage.WriteError(code: EINVAL)) { try package.write(invalid) }
+
+        #expect(try EditorPackage.open(url).project == project)
+        let names = try FileManager.default.contentsOfDirectory(atPath: url.path).sorted()
+        #expect(names == ["media", "project.json"])
+    }
+
+    @Test func refusesAPipeInPlaceOfTheProjectFile() throws {
+        let (url, _) = try makePackage()
+        let projectFile = url.appendingPathComponent("project.json")
+        try FileManager.default.removeItem(at: projectFile)
+        #expect(mkfifo(projectFile.path, 0o600) == 0)
+        #expect(throws: EditorOpenFailure.unreadable) { try EditorPackage.open(url) }
+    }
+
     @Test func twoWritersOnOnePackageEachLandAWholeProject() async throws {
         let (url, project) = try makePackage()
         let first = try EditorPackage.open(url).package
