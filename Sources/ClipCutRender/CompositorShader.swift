@@ -126,8 +126,11 @@ extension Compositor {
             float opacity = u.shape.z;
             if (opacity > 0.0 && sigma > 0.0 && coverage < 1.0) {
                 float2 below = centered - float2(0.0, u.shape.w);
-                float shadow = opacity * saturate(rounded_rect_shadow(below, half_size, radius, sigma));
-                color = color * (1.0 - shadow) + float4(shadow_tint * shadow, shadow);
+                // Past 3 sigma from the shape the shadow is under 0.0014, so skip it.
+                if (rounded_rect_distance(below, half_size, radius) < 3.0 * sigma) {
+                    float shadow = opacity * saturate(rounded_rect_shadow(below, half_size, radius, sigma));
+                    color = color * (1.0 - shadow) + float4(shadow_tint * shadow, shadow);
+                }
             }
 
             if (coverage > 0.0) {
