@@ -5,7 +5,9 @@ import Testing
 
 @testable import ClipCutApp
 
-@Suite(.timeLimit(.minutes(1))) @MainActor struct CaptureEngineTests {
+// One at a time: each test writes a movie in real time, so the CI machine never runs many
+// movie writers for this suite at once.
+@Suite(.serialized, .timeLimit(.minutes(1))) @MainActor struct CaptureEngineTests {
     let folder = FileManager.default.temporaryDirectory
         .appending(path: "CaptureEngineTests-\(UUID().uuidString)", directoryHint: .isDirectory)
 
@@ -51,7 +53,11 @@ import Testing
         let inner = try SyntheticCaptureSource(.init(width: 320, height: 200, framesPerSecond: 30, pacing: .realTime))
         let engine = CaptureEngine(folder: folder) { _ in SlowStart(inner: inner) }
         let started = Task { await engine.start(mode: .display, display: 1, area: nil) }
-        while !engine.isRecording { await Task.yield() }
+        while !engine.isRecording {
+            // Ends with the time limit rather than holding the run.
+            try Task.checkCancellation()
+            await Task.yield()
+        }
         await engine.discard()
         #expect(await started.value == false)
         #expect(!engine.isRecording)
@@ -142,7 +148,11 @@ import Testing
         let inner = try SyntheticCaptureSource(.init(width: 320, height: 200, framesPerSecond: 30, pacing: .realTime))
         let engine = CaptureEngine(folder: folder, makeSource: { _ in SlowStart(inner: inner) }, now: { date })
         let started = Task { await engine.start(mode: .display, display: 1, area: nil) }
-        while !engine.isRecording { await Task.yield() }
+        while !engine.isRecording {
+            // Ends with the time limit rather than holding the run.
+            try Task.checkCancellation()
+            await Task.yield()
+        }
         await engine.discard()
         #expect(await started.value == false)
         #expect(!engine.discardFailed)
