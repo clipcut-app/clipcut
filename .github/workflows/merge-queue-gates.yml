@@ -1,0 +1,60 @@
+name: Merge queue gates
+
+# Review gates runs on pull_request_target, which never fires for merge queue
+# branches, so the required `gates` check needs this workflow in the queue.
+# It checks out nothing and only reads the queued pull request's labels, so a
+# changes: label added after queueing still blocks the merge.
+# Keep the label rule in step with the gates job in review-gates.yml.
+on:
+  merge_group:
+    types: [checks_requested]
+
+permissions: {}
+
+jobs:
+  gates:
+    name: gates
+    # Runs one at a time per queue entry and is never cancelled.
+    concurrency:
+      group: merge-queue-gates-${{ github.event.merge_group.head_ref }}
+      cancel-in-progress: false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      pull-requests: read
+    steps:
+      - name: Every requires label has a passed label
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          HEAD_REF: ${{ github.event.merge_group.head_ref }}
+        run: |
+          # The queue branch is gh-readonly-queue/<base>/pr-<number>-<sha>, as a full ref.
+          # Fails closed: anything else is an error, never a pass.
+          pattern='^(refs/heads/)?gh-readonly-queue/.+/pr-([1-9][0-9]*)-[0-9a-f]+$'
+          if [[ ! "$HEAD_REF" =~ $pattern ]]; then
+            echo "::error::Cannot read a pull request number from '$HEAD_REF'."
+            exit 1
+          fi
+          number="${BASH_REMATCH[2]}"
+          echo "Pull request #$number"
+          labels=$(gh api "repos/$REPO/issues/$number/labels?per_page=100" --jq '.[].name')
+          # One page only: a full page might hide a changes: label on the next one.
+          if [ "$(echo "$labels" | wc -l)" -ge 100 ]; then
+            echo "::error::Pull request #$number has 100 or more labels."
+            exit 1
+          fi
+          echo "Labels:"; echo "$labels" | sed 's/^/  /'
+          status=0
+          for kind in $(echo "$labels" | sed -n 's/^changes://p'); do
+            echo "::error::Changes requested by the $kind review."
+            status=1
+          done
+          for need in $(echo "$labels" | sed -n 's/^requires://p'); do
+            if ! echo "$labels" | grep -qx "passed:$need"; then
+              echo "::error::Waiting for the $need review (requires:$need without passed:$need)."
+              status=1
+            fi
+          done
+          exit $status
