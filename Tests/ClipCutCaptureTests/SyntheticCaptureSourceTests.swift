@@ -148,6 +148,8 @@ import Testing
         let clock = ContinuousClock()
         let (firstFrame, received) = AsyncStream.makeStream(of: Void.self)
         let consumer = Task {
+            // If frame 0 never comes, the wait below ends and the count check fails.
+            defer { received.finish() }
             var count = 0
             for try await sample in try await source.start() {
                 guard case .frame = sample else { continue }
@@ -158,6 +160,8 @@ import Testing
         }
         // Stop as soon as frame 0 is in, while the consumer waits a second for frame 1.
         for await _ in firstFrame { break }
+        // Let the consumer get into its wait for frame 1 before stopping.
+        try await Task.sleep(for: .milliseconds(20))
         let stoppedAt = clock.now
         await source.stop()
         let (count, endedAt) = try await consumer.value
@@ -293,6 +297,25 @@ import Testing
             let failure = SyntheticCaptureSource.Failure(afterFrames: afterFrames, error: .interrupted("x"))
             let settings = configuration(frames: 10, failure: failure)
             #expect(throws: CaptureError.self) { try SyntheticCaptureSource(settings) }
+        }
+    }
+
+    @Test func acceptsExactlyTheEventsAProjectCanStore() {
+        let far = MediaTime(nanoseconds: .max)
+        let candidates: [InputEvent] = [
+            InputEvent(time: .zero, kind: .move(x: 1, y: 1)),
+            InputEvent(time: .zero, kind: .move(x: 1e9, y: -1e9)),
+            InputEvent(time: .zero, kind: .press(.left, x: .infinity, y: 1)),
+            InputEvent(time: .zero, kind: .scroll(dx: 1e12, dy: 0)),
+            InputEvent(time: .zero, kind: .scroll(dx: 0, dy: .nan)),
+            InputEvent(time: .zero, kind: .cursorShape("arrow")),
+            InputEvent(time: .zero, kind: .cursorShape("")),
+            InputEvent(time: far, kind: .move(x: 1, y: 1)),
+            InputEvent(time: .milliseconds(-1), kind: .release(.left, x: 1, y: 1)),
+        ]
+        for event in candidates {
+            let accepted = (try? SyntheticCaptureSource(configuration(pointer: [event]))) != nil
+            #expect(accepted == event.isValid, "\(event)")
         }
     }
 }
