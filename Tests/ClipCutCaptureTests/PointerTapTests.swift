@@ -73,4 +73,28 @@ import Testing
         if case .move = first.kind {} else { Issue.record("the first event is \(first)") }
         #expect(first.isValid)
     }
+
+    /// A stop that crossed the thread's own end of the tap crashed the test process (#137).
+    /// Stops land at random points of a tap's life, some from two places at once.
+    @Test(.enabled(if: RealCapture.isAskedFor), .timeLimit(.minutes(1)))
+    func tapsStoppedAtAnyMomentEndCleanly() async throws {
+        let clock = RecordingClock()
+        _ = clock.frameTime(at: DisplayCaptureSource.StreamOutput.now())
+        let mapping = PointerTracker.Mapping(originX: 0, originY: 0, scale: 1, width: 10_000, height: 10_000)
+        for round in 0..<150 {
+            guard
+                let tap = PointerTap.start(mapping: mapping, interval: .milliseconds(1), clock: clock, offer: { _ in })
+            else { return }
+            try await Task.sleep(for: .microseconds(Int.random(in: 0...3_000)))
+            if round.isMultiple(of: 3) {
+                async let other: Void = Task.detached { tap.stop() }.value
+                tap.stop()
+                await other
+            } else {
+                tap.stop()
+            }
+        }
+        // The last threads end at their next tick, a millisecond or so later.
+        try await Task.sleep(for: .milliseconds(50))
+    }
 }
