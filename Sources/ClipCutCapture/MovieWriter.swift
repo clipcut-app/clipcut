@@ -97,7 +97,7 @@ actor MovieWriter {
         whenMovieOpens?(true)
         // A movie that is not in the package's own media folder by now was opened somewhere else.
         guard folder.isAtItsPath, folder.movie == .file else {
-            writer.cancelWriting()
+            abandon(writer)
             throw .packageMoved
         }
         folder.makeMoviePrivate()
@@ -139,8 +139,17 @@ actor MovieWriter {
 
     /// Stops writing and removes the movie, if this writer made one.
     func discard() {
-        if let session, session.writer.status == .writing { session.writer.cancelWriting() }
+        if let session { abandon(session.writer) }
         if madeFile { folder.removeMovie() }
+    }
+
+    /// Stops a writer whose movie is not being kept.
+    ///
+    /// Cancelling removes whatever is at the writer's path. A writer whose path no longer
+    /// leads to the package's own folders is left to be released instead, and its movie is
+    /// removed through the folder.
+    private func abandon(_ writer: AVAssetWriter) {
+        if writer.status == .writing, folder.isAtItsPath { writer.cancelWriting() }
     }
 
     private static func time(_ time: MediaTime) -> CMTime {

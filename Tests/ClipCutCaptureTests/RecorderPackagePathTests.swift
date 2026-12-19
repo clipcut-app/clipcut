@@ -145,6 +145,28 @@ import Testing
         }
     }
 
+    @Test func aRecordingEndedBecauseItsPackageMovedRemovesNothingAtThePath() async throws {
+        try await withFolder { folder in
+            let earlier = try makeEarlierPackage(in: folder)
+            let package = folder.appendingPathComponent("new.clipcut")
+            let aside = folder.appendingPathComponent("aside")
+            var settings = patient
+            // Once the movie is open, the path comes to mean the earlier package.
+            settings.whenMovieOpens = { opened in
+                guard opened else { return }
+                try? FileManager.default.moveItem(at: package, to: aside)
+                try? FileManager.default.createSymbolicLink(at: package, withDestinationURL: earlier)
+            }
+            let source = ScriptedSource(frames: try await frames(6))
+            await #expect(throws: RecordingError.packageMoved) {
+                try await Recorder.record(source, to: package, settings: settings)
+            }
+            #expect(isUntouched(earlier))
+            // The movie this recording made is gone from where its package now is.
+            #expect(try files.contentsOfDirectory(atPath: aside.path).isEmpty)
+        }
+    }
+
     @Test func theMovieIsAPrivateFileFromItsFirstFrame() async throws {
         try await withFolder { folder in
             let package = folder.appendingPathComponent("new.clipcut")
