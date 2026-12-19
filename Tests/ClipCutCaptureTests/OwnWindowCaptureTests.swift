@@ -14,20 +14,19 @@ import Testing
 /// screenshot of everything on the display must show and the recording must not.
 @Suite(.serialized, .enabled(if: RealCapture.isAskedFor), .timeLimit(.minutes(1)))
 struct OwnWindowCaptureTests {
-    /// Runs before this suite opens a window, but another suite may already have one open.
-    @Test(.enabled(if: RealCapture.isAllowed)) func withNoWindowARecordingDoesNotStart() async throws {
-        guard try await !Self.isOwnProcessListed() else {
-            print("QA own windows: a window was already open, so the no-window start was not tried")
-            return
-        }
-        let source = try DisplayCaptureSource(.init(framesPerSecond: 30))
-        await #expect(throws: CaptureError.ownWindowsNotHidden) { _ = try await source.start() }
-        print("QA own windows: with no window the start was refused")
-        // And the refused start left nothing running.
+    /// A process the system does not list, as with no window open, cannot be left out, so
+    /// the recording does not start. Asked of the system's real list, for a process in it
+    /// and one that is not, since whether this test process is listed depends on the
+    /// suites running beside it.
+    @Test(.enabled(if: RealCapture.isAllowed)) func aProcessThatIsNotListedIsRefused() async throws {
         await KeeperWindow.ensure()
-        let samples = try await source.start()
-        await source.stop()
-        for try await _ in samples {}
+        let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
+        let own = ProcessInfo.processInfo.processIdentifier
+        let found = try DisplayCaptureSource.ownApplications(among: content.applications)
+        #expect(found.map(\.processID) == [own])
+        #expect(throws: CaptureError.ownWindowsNotHidden) {
+            try DisplayCaptureSource.ownApplications(among: content.applications, process: -1)
+        }
     }
 
     @Test(.enabled(if: RealCapture.isAllowed)) func windowsOpenedWhileRecordingAreLeftOut() async throws {

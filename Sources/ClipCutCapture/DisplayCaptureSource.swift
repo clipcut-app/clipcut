@@ -181,7 +181,8 @@ public final class DisplayCaptureSource: CaptureSource {
             throw .sourceUnavailable("the display is not connected")
         }
         let filter = SCContentFilter(
-            display: display, excludingApplications: try ownApplications(in: content), exceptingWindows: [])
+            display: display, excludingApplications: try ownApplications(among: content.applications),
+            exceptingWindows: [])
         let scale = Double(filter.pointPixelScale)
         let width = evenPixels(Double(filter.contentRect.width) * scale)
         let height = evenPixels(Double(filter.contentRect.height) * scale)
@@ -219,9 +220,10 @@ public final class DisplayCaptureSource: CaptureSource {
     /// while it has a window, and nothing else names it: asking for this process's own
     /// content returns other apps. So a process with no window cannot be left out, and
     /// the recording does not start. ClipCut records from its toolbar, which is a window.
-    static func ownApplications(in content: SCShareableContent) throws(CaptureError) -> [SCRunningApplication] {
-        let own = ProcessInfo.processInfo.processIdentifier
-        guard let app = content.applications.first(where: { $0.processID == own }) else {
+    static func ownApplications(
+        among apps: [SCRunningApplication], process own: pid_t = ProcessInfo.processInfo.processIdentifier
+    ) throws(CaptureError) -> [SCRunningApplication] {
+        guard let app = apps.first(where: { $0.processID == own }) else {
             throw .ownWindowsNotHidden
         }
         return [app]
