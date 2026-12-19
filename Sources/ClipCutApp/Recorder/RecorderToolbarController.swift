@@ -359,11 +359,11 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
         } completionHandler: { [weak self] in
             MainActor.assumeIsolated {
                 // A recording started again from the editor keeps its strip.
-                guard let self, flow.phase == .idle, !wantsVisible else { return }
-                panel.orderOut(nil)
-                model.showsStrip = false
-                model.lampLit = false
-                setBarWidth(ToolbarPlacement.barSize.width)
+                guard let self, self.flow.phase == .idle, !self.wantsVisible else { return }
+                self.panel.orderOut(nil)
+                self.model.showsStrip = false
+                self.model.lampLit = false
+                self.setBarWidth(ToolbarPlacement.barSize.width)
             }
         }
     }
