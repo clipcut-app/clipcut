@@ -18,6 +18,9 @@ struct RecordingStripView: View {
             .padding(.trailing, -Self.groupGap)
             .help("Move strip")
 
+            // The lamp stays in the confirm row too: capture is still running.
+            Lamp(lit: model.lampLit)
+
             ZStack(alignment: .leading) {
                 if model.phase == .confirmingDiscard {
                     confirmRow.transition(.opacity)
@@ -25,7 +28,7 @@ struct RecordingStripView: View {
                     stripParts.transition(.opacity)
                 }
             }
-            .animation(reduceMotion ? nil : .linear(duration: Motion.clamp), value: model.phase == .confirmingDiscard)
+            .animation(reduceMotion ? nil : Self.crossFade, value: model.phase == .confirmingDiscard)
         }
         .padding(.trailing, Self.groupGap)
         .frame(height: ToolbarPlacement.barSize.height)
@@ -37,7 +40,6 @@ struct RecordingStripView: View {
 
     private var stripParts: some View {
         HStack(spacing: Self.groupGap) {
-            Lamp(lit: model.lampLit)
             time
             Color(Palette.divider).frame(width: Strokes.hair, height: 44)
             Button(action: actions.stop) {
@@ -46,7 +48,7 @@ struct RecordingStripView: View {
                     Text("Stop").textStyle(QuietLabel.style)
                     Text(RecordingShortcut.label).textStyle(Typography.tag).foregroundStyle(Color(Palette.textMuted))
                 }
-                .quietButton(height: 56)
+                .quietButton(height: 56, isDefault: true)
             }
             .toolbarButton(focused: model.keyFocus == .stop)
             .disabled(model.phase != .recording)
@@ -86,7 +88,7 @@ struct RecordingStripView: View {
                     .fixedSize()
             }
             Button(action: actions.keep) {
-                Text("Keep").textStyle(QuietLabel.style).quietButton(height: 40)
+                Text("Keep").textStyle(QuietLabel.style).quietButton(height: 40, isDefault: true)
             }
             .toolbarButton(focused: model.keyFocus == .keep)
             Button(action: actions.confirmDiscard) {
@@ -109,6 +111,9 @@ struct RecordingStripView: View {
     }
 
     static let groupGap: CGFloat = 16
+    /// The confirm row's cross-fade, on the clamp curve like all motion.
+    static let crossFade = Animation.timingCurve(
+        Motion.clampCurve.x1, Motion.clampCurve.y1, Motion.clampCurve.x2, Motion.clampCurve.y2, duration: Motion.clamp)
 }
 
 /// The strip's presses, carried out by the controller.
@@ -137,25 +142,29 @@ private struct Lamp: View {
     }
 }
 
-/// Quiet buttons: a 1 pt border edge and acetate-600 text.
+/// Quiet buttons: a 1 pt border edge and acetate-600 text, or acetate-800 for the strip's
+/// main action and the confirm row's default.
 enum QuietLabel {
     static let style = TypeStyle(family: .sans, size: 13, lineHeight: 18, weight: 500)
     static let strong = TypeStyle(family: .sans, size: 13, lineHeight: 18, weight: 700)
 }
 
 extension View {
-    fileprivate func quietButton(height: CGFloat) -> some View {
-        modifier(QuietButtonBody(height: height))
+    fileprivate func quietButton(height: CGFloat, isDefault: Bool = false) -> some View {
+        modifier(QuietButtonBody(height: height, isDefault: isDefault))
     }
 }
 
 private struct QuietButtonBody: ViewModifier {
     let height: CGFloat
+    let isDefault: Bool
     @Environment(\.isEnabled) private var isEnabled
 
     func body(content: Content) -> some View {
         content
-            .foregroundStyle(Color(isEnabled ? Palette.acetate600 : Palette.bench700))
+            .foregroundStyle(
+                Color(isEnabled ? (isDefault ? Palette.acetate800 : Palette.acetate600) : Palette.bench700)
+            )
             .padding(.horizontal, 16)
             .frame(height: height)
             .overlay {

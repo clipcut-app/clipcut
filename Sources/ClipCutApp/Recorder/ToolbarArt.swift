@@ -54,8 +54,8 @@ struct ToolbarIcon: View {
             }
             context.fill(diamond, with: .foreground)  // splice-ink on Record, bench-700 when off
         case .stop:
-            // A filled 10 pt square, as the design's stop icon.
-            context.fill(Path(CGRect(x: 7, y: 7, width: 10, height: 10)), with: .color(Color(Palette.acetate800)))
+            // A filled 10 pt square, as the design's stop icon, in the button's label colour.
+            context.fill(Path(CGRect(x: 7, y: 7, width: 10, height: 10)), with: .foreground)
         case .grip:
             // Six 3 pt squares in an 8 × 22 block, centred on the grid.
             for (x, y) in [(8.0, 1.0), (13, 1), (8, 10.5), (13, 10.5), (8, 20), (13, 20)] {

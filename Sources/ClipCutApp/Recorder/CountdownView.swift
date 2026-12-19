@@ -13,16 +13,21 @@ struct CountdownView: View {
         HStack(spacing: Self.gap) {
             ForEach([3, 2, 1], id: \.self) { number in
                 let isCurrent = number == current
-                Text("\(number)")
-                    .textStyle(Self.numeral)
-                    .foregroundStyle(Color(isCurrent ? Palette.text : Palette.bench700))
-                    .frame(width: Self.frameSide, height: Self.frameSide)
-                    .background(Color(current == nil ? Palette.splice : Palette.bench300))
-                    .overlay {
-                        Rectangle().strokeBorder(
-                            Color(isCurrent ? Palette.marker : Palette.divider),
-                            lineWidth: isCurrent ? Strokes.mark : Self.edge)
-                    }
+                if current == nil {
+                    // The flash: a plain splice row.
+                    Color(Palette.splice).frame(width: Self.frameSide, height: Self.frameSide)
+                } else {
+                    Text("\(number)")
+                        .textStyle(Self.numeral)
+                        .foregroundStyle(Color(isCurrent ? Palette.text : Palette.bench700))
+                        .frame(width: Self.frameSide, height: Self.frameSide)
+                        .background(Color(Palette.bench300))
+                        .overlay {
+                            Rectangle().strokeBorder(
+                                Color(isCurrent ? Palette.marker : Palette.divider),
+                                lineWidth: isCurrent ? Strokes.mark : Self.edge)
+                        }
+                }
             }
         }
         .accessibilityElement(children: .ignore)
