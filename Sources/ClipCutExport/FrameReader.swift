@@ -35,6 +35,7 @@ final class FrameReader {
 
     private let movie: RecordingMovie
     private let segments: [TimeRange]
+    private let usesMovieIndex: Bool
     private let cache: CVMetalTextureCache
     private var segmentIndex: Int?
     private var reader: AVAssetReader?
@@ -47,15 +48,21 @@ final class FrameReader {
     /// Frames decoded so far, so tests can see that cut spans are skipped.
     private(set) var decodedFrames = 0
 
-    /// - Parameter keptSegments: The spans of source time the export shows, in order, as in
-    ///   `ExportPlan.keptSegments`.
-    init(movie: RecordingMovie, keptSegments: [TimeRange], device: any MTLDevice) throws(ExportError) {
+    /// - Parameters:
+    ///   - keptSegments: The spans of source time the export shows, in order, as in
+    ///     `ExportPlan.keptSegments`.
+    ///   - usesMovieIndex: Tests pass `false` to read a movie as if it had no index of its
+    ///     frames' times.
+    init(
+        movie: RecordingMovie, keptSegments: [TimeRange], device: any MTLDevice, usesMovieIndex: Bool = true
+    ) throws(ExportError) {
         var cache: CVMetalTextureCache?
         guard CVMetalTextureCacheCreate(kCFAllocatorDefault, nil, device, nil, &cache) == kCVReturnSuccess,
             let cache
         else { throw .renderFailed("could not make a texture cache") }
         self.movie = movie
         self.cache = cache
+        self.usesMovieIndex = usesMovieIndex
         segments = keptSegments.isEmpty ? [TimeRange(start: .zero, end: ProjectLimits.maxDuration)] : keptSegments
     }
 
@@ -68,7 +75,8 @@ final class FrameReader {
     ///
     /// Ask in increasing order of time. Each kept span is then decoded once, front to back.
     /// A time before the last one asked for works, but starts the span's decoding again.
-    /// The frame returned by the call before this one must no longer be in use by the GPU.
+    /// Keep the returned frame until the GPU is done with it: the reader does not hold on
+    /// to a frame once it has returned the next one.
     func frame(at time: MediaTime) throws(ExportError) -> Frame {
         let index = segment(for: time)
         let wentBack = current.map { time + Self.tolerance < $0.time } ?? false
@@ -95,27 +103,42 @@ final class FrameReader {
 
     /// Starts decoding span `index` so that the first frame read is the one showing at `time`.
     ///
-    /// That frame can be much earlier than `time`, when the picture was still. If the
-    /// decoder's first frame comes after `time`, decoding starts again from further back:
-    /// one second, then four, then sixteen, until a frame at or before `time` turns up or
-    /// the start of the recording is reached.
+    /// That frame can be much earlier than `time`, when the picture was still. The movie's
+    /// index says when it started, and decoding starts exactly there, so no frame before it
+    /// is decoded. Without an index, decoding starts at `time`. If the first frame then comes
+    /// after `time`, decoding starts again from further back: one second, then four, then
+    /// sixteen, until a frame at or before `time` turns up or the start of the recording
+    /// is reached.
     private func open(_ index: Int, at time: MediaTime) throws(ExportError) {
         let segment = segments[index]
         let from = min(max(time, segment.start), segment.end)
+        var start = startOfFrame(showingAt: from) ?? Self.time(from)
         var back: Int64 = 0
         while true {
-            let start = MediaTime(nanoseconds: max(0, from.nanoseconds - back))
             try startReading(from: start, to: max(segment.end, from))
             current = nil
             upcoming = try read()
             let found = upcoming.map { $0.time <= from + Self.tolerance } ?? false
-            if found || start == .zero { break }
+            if found || start <= .zero { break }
             back = back == 0 ? 1_000_000_000 : back * 4
+            start = Self.time(MediaTime(nanoseconds: max(0, from.nanoseconds - back)))
         }
         segmentIndex = index
     }
 
-    private func startReading(from start: MediaTime, to end: MediaTime) throws(ExportError) {
+    /// When the frame showing at `time` started, read from the movie's index of frame times
+    /// without decoding a frame. `nil` if the movie has no index or it gives no usable time.
+    private func startOfFrame(showingAt time: MediaTime) -> CMTime? {
+        let latest = Self.time(time + Self.tolerance)
+        guard usesMovieIndex, let cursor = movie.track.makeSampleCursor(presentationTimeStamp: latest) else {
+            return nil
+        }
+        let start = cursor.presentationTimeStamp
+        guard start.isNumeric, start >= .zero, start <= latest else { return nil }
+        return start
+    }
+
+    private func startReading(from start: CMTime, to end: MediaTime) throws(ExportError) {
         self.reader?.cancelReading()
         self.reader = nil
         self.output = nil
@@ -135,7 +158,7 @@ final class FrameReader {
         output.alwaysCopiesSampleData = false
         guard reader.canAdd(output) else { throw .unreadableRecording("its video cannot be decoded") }
         reader.add(output)
-        reader.timeRange = CMTimeRange(start: Self.time(start), end: Self.time(end))
+        reader.timeRange = CMTimeRange(start: start, end: max(Self.time(end), start))
         guard reader.startReading() else { throw Self.failure(of: reader) }
         self.reader = reader
         self.output = output

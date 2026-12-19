@@ -14,15 +14,66 @@ struct TestRecording {
     var project: Project
 
     /// Records `frames` frames at `rate` a second into a new package inside `folder`.
-    static func make(in folder: URL, frames: Int, rate: Int, width: Int = 320, height: Int = 180) async throws -> Self {
-        let source = try SyntheticCaptureSource(
+    ///
+    /// - Parameter still: A stretch with no new frame, as when nothing on screen changes:
+    ///   the frame before `beforeFrame` stays up for that much longer.
+    static func make(
+        in folder: URL, frames: Int, rate: Int, width: Int = 320, height: Int = 180,
+        still: (beforeFrame: Int, lasting: MediaTime)? = nil
+    ) async throws -> Self {
+        let synthetic = try SyntheticCaptureSource(
             .init(width: width, height: height, framesPerSecond: rate, frameCount: frames))
+        let firstLate = MediaTime(nanoseconds: Int64(still?.beforeFrame ?? frames) * 1_000_000_000 / Int64(rate))
+        let source = SourceWithAStill(source: synthetic, firstLate: firstLate, delay: still?.lasting ?? .zero)
         let package = folder.appendingPathComponent("demo-\(UUID().uuidString).clipcut")
         // Waits for the encoder, so every frame of a source that does not wait is written.
         let outcome = try await Recorder.record(source, to: package, settings: .init(dropsFramesWhenBusy: false))
         try #require(outcome.writtenFrames == frames)
         return TestRecording(package: package, project: outcome.project)
     }
+}
+
+/// The synthetic source, with every frame from `firstLate` on delivered `delay` later.
+struct SourceWithAStill: CaptureSource {
+    let source: SyntheticCaptureSource
+    let firstLate: MediaTime
+    let delay: MediaTime
+
+    struct Samples: AsyncSequence, Sendable {
+        typealias Element = CaptureSample
+        typealias Failure = CaptureError
+
+        let samples: SyntheticCaptureSource.Samples
+        let firstLate: MediaTime
+        let delay: MediaTime
+
+        func makeAsyncIterator() -> Iterator {
+            Iterator(samples: samples.makeAsyncIterator(), firstLate: firstLate, delay: delay)
+        }
+    }
+
+    struct Iterator: AsyncIteratorProtocol {
+        typealias Element = CaptureSample
+        typealias Failure = CaptureError
+
+        var samples: SyntheticCaptureSource.Iterator
+        let firstLate: MediaTime
+        let delay: MediaTime
+
+        mutating func next() async throws(CaptureError) -> CaptureSample? {
+            guard let sample = try await samples.next() else { return nil }
+            guard case .frame(var frame) = sample, frame.time >= firstLate else { return sample }
+            frame.time += delay
+            return .frame(frame)
+        }
+    }
+
+    func start() async throws(CaptureError) -> Samples {
+        let samples = try await source.start()
+        return Samples(samples: samples, firstLate: firstLate, delay: delay)
+    }
+
+    func stop() async { await source.stop() }
 }
 
 /// Runs `body` with an empty folder that is removed afterwards.
@@ -52,13 +103,14 @@ func onItsOwnThread<T: Sendable>(_ body: @escaping @Sendable () throws -> T) asy
 
     /// Opens the recording's movie and reads the frame at each time, in the order given.
     func read(
-        _ recording: TestRecording, kept: [TimeRange]? = nil, at times: [MediaTime]
+        _ recording: TestRecording, kept: [TimeRange]? = nil, at times: [MediaTime], usesMovieIndex: Bool = true
     ) async throws -> (seen: [Seen], decoded: Int) {
         let movie = try await RecordingMovie.open(recording.project, in: recording.package)
         let segments = kept ?? recording.project.timeline.keptSegments
         return try await onItsOwnThread {
             guard let device = MTLCreateSystemDefaultDevice() else { throw ExportError.renderFailed("no GPU") }
-            let reader = try FrameReader(movie: movie, keptSegments: segments, device: device)
+            let reader = try FrameReader(
+                movie: movie, keptSegments: segments, device: device, usesMovieIndex: usesMovieIndex)
             let seen = try times.map { time in
                 let frame = try reader.frame(at: time)
                 return Seen(number: SyntheticPattern.frameNumber(in: frame.pixelBuffer), time: frame.time)
@@ -88,15 +140,36 @@ func onItsOwnThread<T: Sendable>(_ body: @escaping @Sendable () throws -> T) asy
         }
     }
 
-    @Test func aSpanThatStartsInAStillPictureShowsThatPicture() async throws {
+    @Test(arguments: [true, false])
+    func aSpanThatStartsInAStillPictureShowsThatPicture(usesMovieIndex: Bool) async throws {
         try await withTemporaryFolder { folder in
             // Two frames a second: frame n is on screen from n/2 s for half a second.
             let recording = try await TestRecording.make(in: folder, frames: 8, rate: 2)
             let kept = [
                 TimeRange(start: ms(750), end: ms(1200)), TimeRange(start: ms(2900), end: ms(3400)),
             ]
-            let result = try await read(recording, kept: kept, at: [ms(750), ms(999), ms(1100), ms(2900), ms(3200)])
+            let result = try await read(
+                recording, kept: kept, at: [ms(750), ms(999), ms(1100), ms(2900), ms(3200)],
+                usesMovieIndex: usesMovieIndex)
             #expect(result.seen.map(\.number) == [1, 1, 2, 5, 6])
+        }
+    }
+
+    @Test(arguments: [true, false])
+    func aSpanThatStartsLateInALongStillDecodesNothingBeforeIt(usesMovieIndex: Bool) async throws {
+        try await withTemporaryFolder { folder in
+            // Three seconds of 30 frames a second, then nothing changes for 20 seconds:
+            // frame 89 is on screen from 2.967 s until frame 90 arrives at 23 s.
+            let recording = try await TestRecording.make(
+                in: folder, frames: 150, rate: 30, still: (beforeFrame: 90, lasting: ms(20_000)))
+            let kept = [TimeRange(start: ms(18_000), end: ms(24_000))]
+            let result = try await read(
+                recording, kept: kept, at: [ms(18_000), ms(22_900), ms(23_000), ms(23_500)],
+                usesMovieIndex: usesMovieIndex)
+            #expect(result.seen.map(\.number) == [89, 89, 90, 105])
+            // Frame 89, then frames 90 to 105 and the one waiting after them. None of the
+            // 89 frames before the still is decoded to find the one that is showing.
+            if usesMovieIndex { #expect(result.decoded <= 20, "\(result.decoded)") }
         }
     }
 
@@ -128,6 +201,7 @@ func onItsOwnThread<T: Sendable>(_ body: @escaping @Sendable () throws -> T) asy
             let movie = try await RecordingMovie.open(recording.project, in: recording.package)
             #expect(movie.width == 320 && movie.height == 180)
             #expect(abs(movie.framesPerSecond - 30) < 0.01)
+            #expect(movie.asset.referenceRestrictions == .forbidAll)
 
             let segments = recording.project.timeline.keptSegments
             // Checked on the reader's thread, reported here.
@@ -179,6 +253,48 @@ func onItsOwnThread<T: Sendable>(_ body: @escaping @Sendable () throws -> T) asy
             project.recording.video = "media"
             await #expect(throws: ExportError.unreadableRecording("its movie is missing")) {
                 try await RecordingMovie.open(project, in: recording.package)
+            }
+        }
+    }
+
+    @Test func refusesAMovieWhoseFramesAreInAnotherFile() async throws {
+        try await withTemporaryFolder { folder in
+            let recording = try await TestRecording.make(in: folder, frames: 4, rate: 30)
+            let other = try await TestRecording.make(in: folder, frames: 4, rate: 30)
+            let inside = recording.package.appendingPathComponent("media/screen.mov")
+            let outside = AVURLAsset(url: other.package.appendingPathComponent("media/screen.mov"))
+            let whole = CMTimeRange(start: .zero, duration: try await outside.load(.duration))
+
+            // The recording's movie becomes a list of where the other movie keeps its frames.
+            let reference = try AVMutableMovie(settingsFrom: nil, options: nil)
+            try reference.insertTimeRange(whole, of: outside, at: .zero, copySampleData: false)
+            try reference.writeHeader(to: inside, fileType: .mov, options: .truncateDestinationToMovieHeaderOnly)
+
+            // Opened the usual way, the list is followed and the other movie's frames are read.
+            let followed = AVURLAsset(url: inside)
+            // A track is not Sendable. This one is handed to the decoding thread and not used here again.
+            nonisolated(unsafe) let track = try #require(try await followed.loadTracks(withMediaType: .video).first)
+            let played = try await onItsOwnThread { () throws -> Int in
+                let reader = try AVAssetReader(asset: followed)
+                let settings = [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA]
+                let output = AVAssetReaderTrackOutput(track: track, outputSettings: settings)
+                reader.add(output)
+                guard reader.startReading() else { throw reader.error ?? CocoaError(.fileReadUnknown) }
+                var frames = 0
+                while output.copyNextSampleBuffer() != nil { frames += 1 }
+                return frames
+            }
+            #expect(played == 4)
+
+            // The export does not.
+            do {
+                let result = try await read(recording, at: [.zero])
+                Issue.record("read frames stored outside the package: \(result.seen)")
+            } catch let error as ExportError {
+                guard case .unreadableRecording = error else {
+                    Issue.record("\(error)")
+                    return
+                }
             }
         }
     }

@@ -20,7 +20,8 @@ struct RecordingMovie: @unchecked Sendable {
     ///
     /// The path comes from a file anyone could have written, so it is resolved by
     /// `ProjectFile.resolve`, which refuses a path that leaves the package, also through a
-    /// link. Call this with the package's location as it is now, not one kept from earlier.
+    /// link. The movie may not point at frames in another file either. Call this with the
+    /// package's location as it is now, not one kept from earlier.
     static func open(_ project: Project, in package: URL) async throws(ExportError) -> RecordingMovie {
         let url: URL
         do {
@@ -33,7 +34,10 @@ struct RecordingMovie: @unchecked Sendable {
             throw .unreadableRecording("its movie is missing")
         }
 
-        let asset = AVURLAsset(url: url)
+        // A QuickTime movie can say that its frames are stored in other files, anywhere on
+        // the disk. Only frames inside the movie's own file are read.
+        let asset = AVURLAsset(
+            url: url, options: [AVURLAssetReferenceRestrictionsKey: AVAssetReferenceRestrictions.forbidAll.rawValue])
         do {
             nonisolated(unsafe) let track = try await asset.loadTracks(withMediaType: .video).first
             guard let track else { throw ExportError.unreadableRecording("its movie has no video") }
