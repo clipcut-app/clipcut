@@ -1,0 +1,85 @@
+import Foundation
+import Testing
+
+@testable import ClipCutApp
+
+@MainActor @Suite struct RecorderToolbarModelTests {
+    let defaults = UserDefaults(suiteName: "RecorderToolbarModelTests-\(UUID().uuidString)")!
+
+    @Test func opensInDisplayModeWithTheCountdownOn() {
+        let model = RecorderToolbarModel(defaults: defaults)
+        #expect(model.mode == .display)
+        #expect(model.countdownSeconds == 3)
+    }
+
+    @Test func remembersTheLastModeAndCountdown() {
+        let model = RecorderToolbarModel(defaults: defaults)
+        model.mode = .area
+        model.countdownOn = false
+        let reopened = RecorderToolbarModel(defaults: defaults)
+        #expect(reopened.mode == .area)
+        #expect(reopened.countdownSeconds == nil)
+    }
+
+    @Test func ignoresAStoredModeItDoesNotKnow() {
+        defaults.set("camera", forKey: RecorderToolbarModel.modeKey)
+        #expect(RecorderToolbarModel(defaults: defaults).mode == .display)
+    }
+
+    @Test func numberKeysPickModes() {
+        let model = RecorderToolbarModel(defaults: defaults)
+        #expect(model.handleKey("2"))
+        #expect(model.mode == .window)
+        #expect(model.handleKey("3"))
+        #expect(model.mode == .area)
+        #expect(model.handleKey("1"))
+        #expect(model.mode == .display)
+        #expect(!model.handleKey("4"))
+        #expect(!model.handleKey("12"))
+        #expect(model.mode == .display)
+    }
+
+    @Test func readoutNamesWhatWillBeRecorded() {
+        let model = RecorderToolbarModel(defaults: defaults)
+        model.displayName = "Built-in display"
+        #expect(model.sourceReadout == "Built-in display")
+
+        model.mode = .window
+        #expect(model.sourceReadout == "No window chosen")
+        model.window = WindowChoice(app: "Safari", title: "Release notes")
+        #expect(model.sourceReadout == "Safari, Release notes")
+        model.window = WindowChoice(app: "Finder", title: "")
+        #expect(model.sourceReadout == "Finder")
+
+        model.mode = .area
+        #expect(model.sourceReadout == "No area chosen")
+        model.area = AreaSize(width: 936, height: 536)
+        #expect(model.sourceReadout == "936 × 536")
+    }
+
+    @Test func recordWaitsUntilThereIsSomethingToFilm() {
+        let model = RecorderToolbarModel(defaults: defaults)
+        model.displayName = "Built-in display"
+        #expect(model.canRecord)
+        model.mode = .window
+        #expect(!model.canRecord)
+        model.window = WindowChoice(app: "Safari", title: "Release notes")
+        #expect(model.canRecord)
+        model.mode = .area
+        #expect(!model.canRecord)
+        model.area = AreaSize(width: 936, height: 536)
+        #expect(model.canRecord)
+    }
+
+    @Test func recordLabelSaysWhenACountdownRuns() {
+        let model = RecorderToolbarModel(defaults: defaults)
+        #expect(model.recordAccessibilityLabel == "Record, starts a 3 second countdown")
+        model.countdownOn = false
+        #expect(model.recordAccessibilityLabel == "Record")
+    }
+
+    @Test func modesHaveTheirSpecNamesAndKeys() {
+        #expect(RecordingMode.allCases.map(\.title) == ["Display", "Window", "Area"])
+        #expect(RecordingMode.allCases.map(\.key) == ["1", "2", "3"])
+    }
+}
