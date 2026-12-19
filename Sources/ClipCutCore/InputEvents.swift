@@ -19,6 +19,7 @@ public struct InputEvent: Hashable, Sendable {
         case release(MouseButton, x: Double, y: Double)
         case scroll(dx: Double, dy: Double)
         /// The system cursor changed, for example to a text beam. Names use the same characters as IDs.
+        /// Treat a name as a lookup key with a fallback for unknown names, never as part of a file path.
         case cursorShape(String)
     }
 
@@ -212,17 +213,30 @@ public enum InputEventLog {
 }
 
 extension InputEvent {
-    /// Whether the event can be stored in an events file: its time is zero or later,
-    /// positions and scroll deltas are finite, and a cursor shape name is a valid ID.
+    /// The largest absolute value of a position or scroll delta. About 60 times the
+    /// largest recording, so a pointer far outside the recorded area still fits, while
+    /// any valid value can be scaled and converted to a 32-bit integer without overflow.
+    public static let maxMagnitude = 1_000_000.0
+
+    /// Whether the event can be stored in an events file: its time is from zero to
+    /// `ProjectLimits.maxDuration`, positions and scroll deltas are within
+    /// `±maxMagnitude`, and a cursor shape name is a valid ID.
     ///
-    /// `InputEventLog` applies this rule when it reads and writes. Anything that
-    /// produces events, such as a capture source, should check events with it too.
+    /// `InputEventLog` applies this rule when it reads and writes, so code that reads
+    /// loaded events can rely on it. Anything that produces events, such as a capture
+    /// source, should check events with it too.
     public var isValid: Bool {
-        guard time >= .zero else { return false }
+        guard time >= .zero, time <= ProjectLimits.maxDuration else { return false }
         return switch kind {
-        case .move(let x, let y), .press(_, let x, let y), .release(_, let x, let y): x.isFinite && y.isFinite
-        case .scroll(let dx, let dy): dx.isFinite && dy.isFinite
+        case .move(let x, let y), .press(_, let x, let y), .release(_, let x, let y):
+            Self.isInRange(x) && Self.isInRange(y)
+        case .scroll(let dx, let dy): Self.isInRange(dx) && Self.isInRange(dy)
         case .cursorShape(let shape): ElementID.isValid(shape)
         }
+    }
+
+    /// False for NaN as well as for values out of range.
+    private static func isInRange(_ value: Double) -> Bool {
+        (-maxMagnitude...maxMagnitude).contains(value)
     }
 }

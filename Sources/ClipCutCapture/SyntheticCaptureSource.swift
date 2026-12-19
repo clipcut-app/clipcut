@@ -100,7 +100,7 @@ public final class SyntheticCaptureSource: CaptureSource {
         var previous = MediaTime.zero
         for event in c.pointerEvents {
             guard event.time >= previous else { throw .invalidConfiguration("pointer events must be in time order") }
-            guard event.isWellFormed else { throw .invalidConfiguration("pointer event at \(event.time) is invalid") }
+            guard event.isValid else { throw .invalidConfiguration("pointer event at \(event.time) is invalid") }
             previous = event.time
         }
         self.configuration = configuration
@@ -284,17 +284,6 @@ public final class SyntheticCaptureSource: CaptureSource {
         private mutating func failed(_ what: String) -> CaptureError {
             _ = end()
             return .resourceAllocation(what)
-        }
-    }
-}
-
-extension InputEvent {
-    var isWellFormed: Bool {
-        guard time >= .zero else { return false }
-        switch kind {
-        case .move(let x, let y), .press(_, let x, let y), .release(_, let x, let y): return x.isFinite && y.isFinite
-        case .scroll(let dx, let dy): return dx.isFinite && dy.isFinite
-        case .cursorShape(let shape): return ElementID.isValid(shape)
         }
     }
 }

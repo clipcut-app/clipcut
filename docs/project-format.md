@@ -159,11 +159,13 @@ ignored.
 | `scroll` | `dx`, `dy` | Scroll delta in points |
 | `cursor` | `shape` | The system cursor changed, for example to `iBeam`. Uses the same characters as IDs. |
 
-`t` is the time in nanoseconds on the video's clock, 0 or more. Positions are in
-recording pixels from the top left of the recorded area, and may fall outside it
-when the pointer leaves the area. Positions and scroll deltas must be finite
-numbers. ClipCut refuses to read or write an event that breaks these rules, and
-code that produces events can check them with `InputEvent.isValid`.
+`t` is the time in nanoseconds on the video's clock, from 0 to 24 hours. Positions
+are in recording pixels from the top left of the recorded area, and may fall
+outside it when the pointer leaves the area. Positions and scroll deltas must be
+numbers from -1,000,000 to 1,000,000. ClipCut refuses to read or write an event
+that breaks these rules, and code that produces events can check them with
+`InputEvent.isValid`. A cursor shape name is only a key: ClipCut draws the arrow
+for a name it doesn't know.
 
 The file can be written by ClipCut during recording or supplied by another tool.
 Browser automation, for example, clicks without moving the real pointer, so it
