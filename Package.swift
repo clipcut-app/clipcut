@@ -28,6 +28,7 @@ var targets: [Target] = [
     products += [
         .library(name: "ClipCutRender", targets: ["ClipCutRender"]),
         .library(name: "ClipCutCapture", targets: ["ClipCutCapture"]),
+        .library(name: "ClipCutDesign", targets: ["ClipCutDesign"]),
         // The app's executable. scripts/build-app.sh wraps it in ClipCut.app; the product
         // is not called ClipCut because it would clash with `clipcut` on a case-insensitive disk.
         .executable(name: "ClipCutApp", targets: ["ClipCutApp"]),
@@ -37,7 +38,10 @@ var targets: [Target] = [
         .testTarget(name: "ClipCutRenderTests", dependencies: ["ClipCutRender"]),
         .target(name: "ClipCutCapture", dependencies: ["ClipCutCore"]),
         .testTarget(name: "ClipCutCaptureTests", dependencies: ["ClipCutCapture", "ClipCutCore"]),
-        .executableTarget(name: "ClipCutApp"),
+        // Design tokens as plain values; the app turns them into SwiftUI colours and fonts.
+        .target(name: "ClipCutDesign"),
+        .testTarget(name: "ClipCutDesignTests", dependencies: ["ClipCutDesign"]),
+        .executableTarget(name: "ClipCutApp", dependencies: ["ClipCutDesign"]),
     ]
 #endif
 
