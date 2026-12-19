@@ -100,8 +100,9 @@ Every pull request and merge queue entry runs these. CI also runs nightly on mai
 | gates | Every `requires:` label has a matching `passed:` label |
 
 Labels are added by path. `requires:review` is on every pull request. Changes to
-file parsing, capture, export, workflows or dependencies also get
-`requires:security`; UI changes get `requires:design`; capture, render and export get
+file parsing, capture, export, the editor's package reading, the save folder,
+workflows or dependencies also get `requires:security`, and so does any pull request
+that renames or moves a file; UI changes get `requires:design`; capture, render and export get
 `requires:perf`. A reviewer adds `passed:<kind>` or `changes:<kind>` and leaves the
 `requires:` label in place. Any `changes:` label holds the pull request, and every
 new push removes all `passed:` and `changes:` labels, so the latest commit is
