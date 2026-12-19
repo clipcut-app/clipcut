@@ -21,7 +21,7 @@ struct StatusSlipView: View {
                 Button(action: onButton) {
                     Text(title)
                         .textStyle(Typography.bodyStrong)
-                        .foregroundStyle(Color(Palette.acetate600))
+                        .foregroundStyle(Color(Palette.acetate800))
                         .padding(.horizontal, 16)
                         .frame(height: 36)
                         .overlay { Rectangle().strokeBorder(Color(Palette.border), lineWidth: Strokes.hair) }
