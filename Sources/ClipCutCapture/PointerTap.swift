@@ -64,13 +64,17 @@ final class PointerTap: Sendable {
         self.offer = offer
     }
 
-    /// Stops listening at once. The thread ends at its next tick.
+    /// Stops listening at once: nothing heard after this is offered. The thread turns the
+    /// tap off and ends at its next tick.
+    ///
+    /// Only the thread touches the tap once it has started. Turning the tap off from here
+    /// could reach it after the thread has seen the stop and invalidated it, which crashes.
     func stop() {
-        guard !isStopped.exchange(true, ordering: .sequentiallyConsistent), let port else { return }
-        CGEvent.tapEnable(tap: port, enable: false)
+        isStopped.store(true, ordering: .sequentiallyConsistent)
     }
 
-    /// The thread's body. Holds the tap, and so this object, until `stop()`.
+    /// The thread's body. Holds the tap, and so this object, until `stop()`. The tap is
+    /// turned off and invalidated here, on this thread, and nowhere else.
     private func listen(period: Double) {
         guard let port else { return }
         guard let source = CFMachPortCreateRunLoopSource(nil, port, 0) else {
@@ -92,6 +96,7 @@ final class PointerTap: Sendable {
         while !isStopped.load(ordering: .sequentiallyConsistent) {
             _ = CFRunLoopRunInMode(.defaultMode, 1, false)
         }
+        CGEvent.tapEnable(tap: port, enable: false)
         CFRunLoopTimerInvalidate(timer)
         CFRunLoopRemoveSource(loop, source, .commonModes)
         CFMachPortInvalidate(port)
@@ -114,6 +119,8 @@ final class PointerTap: Sendable {
             })
     }
 
+    /// Called on the listen thread: the tap's run loop source is on that thread's run loop,
+    /// so turning the tap back on here cannot cross the thread's own teardown of it.
     fileprivate func hear(_ type: CGEventType, _ event: CGEvent) {
         guard !isStopped.load(ordering: .sequentiallyConsistent) else { return }
         // The system turns off a tap that is slow to answer; a listening tap is turned back on.
