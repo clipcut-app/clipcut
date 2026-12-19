@@ -45,10 +45,10 @@ struct AreaSelection {
     static let bracketLength: CGFloat = 30
     /// How far either side of an edge a press still grabs it.
     static let gripReach: CGFloat = 6
-    /// The size tag flips above the area when the area is closer than this to the bottom.
-    static let tagFlipDistance: CGFloat = 24
-    /// From the area's edge to the tag: the bracket with its keylines, then a 4 pt gap.
-    static let tagGap: CGFloat = 10
+    /// The band a bracket's stroke fills beside an edge: 1 pt keyline, 4 pt marker, 1 pt keyline.
+    static let bracketBand: CGFloat = 6
+    /// The space between the bracket's outer edge and the size tag.
+    static let tagGap: CGFloat = 4
 
     let bounds: CGRect
     private(set) var area: CGRect?
@@ -331,21 +331,34 @@ struct AreaSelection {
         return "\(shown.width) by \(shown.height) points"
     }
 
-    enum TagPlacement: Equatable, Sendable {
-        /// Under the bottom-left bracket.
-        case below
-        /// Above the top-left bracket, when the area is near the bottom of the display.
-        case above
-        /// Inside the area at the bottom-left bracket, when it fills the display's height.
-        case inside
+    /// The size tag's frame. It hangs under the bottom-left bracket; where that would leave
+    /// the display it sits above the top-left bracket, and where neither fits, inside the area
+    /// 10 pt in from its bottom-left corner. It never runs past the display's sides.
+    func tagFrame(for area: CGRect, tagSize: CGSize) -> CGRect {
+        let offset = Self.bracketBand + Self.tagGap
+        var origin: CGPoint
+        if area.minY - bounds.minY >= offset + tagSize.height {
+            origin = CGPoint(x: area.minX - Self.bracketBand, y: area.minY - offset - tagSize.height)
+        } else if area.maxY + offset + tagSize.height <= bounds.maxY {
+            origin = CGPoint(x: area.minX - Self.bracketBand, y: area.maxY + offset)
+        } else {
+            origin = CGPoint(x: area.minX + offset, y: area.minY + offset)
+        }
+        origin.x = min(max(origin.x, bounds.minX), bounds.maxX - tagSize.width)
+        return CGRect(origin: origin, size: tagSize)
     }
 
-    /// Where the size tag goes, so it always stays on the display.
-    static func tagPlacement(for area: CGRect, displayHeight: CGFloat, tagHeight: CGFloat) -> TagPlacement {
-        if area.minY >= tagFlipDistance, area.minY - tagGap - tagHeight >= 0 { return .below }
-        if area.maxY + tagGap + tagHeight <= displayHeight { return .above }
-        return .inside
+    /// Which sides draw their bracket arms inside the area instead of outside: those within
+    /// the bracket band of the display's edge, so the brackets stay on screen.
+    func bracketsInside(_ area: CGRect) -> BracketSides {
+        BracketSides(
+            left: area.minX - bounds.minX < Self.bracketBand, right: bounds.maxX - area.maxX < Self.bracketBand,
+            bottom: area.minY - bounds.minY < Self.bracketBand, top: bounds.maxY - area.maxY < Self.bracketBand)
     }
+}
+
+struct BracketSides: Equatable, Sendable {
+    var left, right, bottom, top: Bool
 }
 
 /// A size in pixels, as the recording is encoded. The toolbar never shows it: it shows

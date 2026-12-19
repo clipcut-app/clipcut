@@ -207,15 +207,36 @@ import Testing
         #expect(AreaSelection.accessibilityValue(for: CGSize(width: 937, height: 537), scale: 1) == "936 by 536 points")
     }
 
-    @Test func tagStaysOnTheDisplay() {
-        let place = { (area: CGRect) in
-            AreaSelection.tagPlacement(for: area, displayHeight: size.height, tagHeight: 22)
-        }
-        #expect(place(CGRect(x: 0, y: 40, width: 100, height: 100)) == .below)
-        #expect(place(CGRect(x: 0, y: 23, width: 100, height: 100)) == .above)
-        #expect(place(CGRect(x: 0, y: 24, width: 100, height: 100)) == .above)  // Too close for a 22 pt tag.
-        #expect(place(CGRect(x: 0, y: 0, width: 1512, height: 982)) == .inside)
-        #expect(place(CGRect(x: 0, y: 10, width: 1512, height: 960)) == .inside)
+    @Test func tagHangsBelowThenAboveThenInside() {
+        let tag = CGSize(width: 120, height: 22)
+        let selection = picker()
+        let below = selection.tagFrame(for: CGRect(x: 100, y: 32, width: 300, height: 200), tagSize: tag)
+        #expect(below == CGRect(x: 94, y: 0, width: 120, height: 22))
+        let above = selection.tagFrame(for: CGRect(x: 100, y: 31, width: 300, height: 200), tagSize: tag)
+        #expect(above == CGRect(x: 94, y: 241, width: 120, height: 22))
+        let inside = selection.tagFrame(for: CGRect(x: 0, y: 0, width: 1512, height: 982), tagSize: tag)
+        #expect(inside == CGRect(x: 10, y: 10, width: 120, height: 22))
+    }
+
+    @Test func tagStaysWithinTheDisplaySides() {
+        let tag = CGSize(width: 120, height: 22)
+        let selection = picker()
+        #expect(selection.tagFrame(for: CGRect(x: 0, y: 400, width: 300, height: 200), tagSize: tag).minX == 0)
+        let narrow = selection.tagFrame(for: CGRect(x: 1440, y: 400, width: 72, height: 200), tagSize: tag)
+        #expect(narrow.maxX == 1512)
+    }
+
+    @Test func bracketsMoveInsideAtTheDisplayEdges() {
+        let selection = picker()
+        #expect(
+            selection.bracketsInside(CGRect(x: 100, y: 100, width: 300, height: 200))
+                == BracketSides(left: false, right: false, bottom: false, top: false))
+        #expect(
+            selection.bracketsInside(CGRect(x: 0, y: 0, width: 1512, height: 982))
+                == BracketSides(left: true, right: true, bottom: true, top: true))
+        #expect(
+            selection.bracketsInside(CGRect(x: 5, y: 6, width: 300, height: 200))
+                == BracketSides(left: true, right: false, bottom: false, top: false))
     }
 
     @Test func eachHairlineOnce() {
