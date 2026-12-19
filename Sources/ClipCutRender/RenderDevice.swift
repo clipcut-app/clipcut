@@ -8,6 +8,7 @@ public enum RenderError: Error, CustomStringConvertible {
     case commandFailed(String)
     case unsupportedPixelFormat(UInt)
     case invalidTarget(String)
+    case invalidFrame(String)
     case timeOutsideTimeline(MediaTime)
 
     public var description: String {
@@ -18,6 +19,7 @@ public enum RenderError: Error, CustomStringConvertible {
         case .commandFailed(let detail): "GPU command failed: \(detail)"
         case .unsupportedPixelFormat(let raw): "the compositor cannot draw into pixel format \(raw)"
         case .invalidTarget(let detail): "invalid render target: \(detail)"
+        case .invalidFrame(let detail): "invalid frame: \(detail)"
         case .timeOutsideTimeline(let time): "\(time) is outside the edited video"
         }
     }

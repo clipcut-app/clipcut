@@ -92,17 +92,28 @@ extension Compositor {
             return total * step / (sigma * 2.5066282746);
         }
 
-        static float4 read_source(texture2d<float> source, sampler source_sampler, float2 uv, float2 pixel_uv,
-                                  float2 texels_per_pixel) {
-            if (max(texels_per_pixel.x, texels_per_pixel.y) <= 1.0) {
-                return source.sample(source_sampler, uv);
+        // One filtered tap, in linear light with straight alpha.
+        static float4 tap(texture2d<float> source, sampler source_sampler, float2 uv, bool decode) {
+            float4 s = source.sample(source_sampler, uv);
+            if (decode) {
+                s.rgb = srgb_decode(s.rgb);
             }
-            // Shrinking: average four samples across the pixel instead of one.
+            return s;
+        }
+
+        // Every tap is decoded before taps are averaged, so plain and `_srgb` frames
+        // of the same picture shrink to the same pixels.
+        static float4 read_source(texture2d<float> source, sampler source_sampler, float2 uv, float2 pixel_uv,
+                                  float2 texels_per_pixel, bool decode) {
+            if (max(texels_per_pixel.x, texels_per_pixel.y) <= 1.0) {
+                return tap(source, source_sampler, uv, decode);
+            }
+            // Shrinking: average four taps across the pixel instead of one.
             float2 d = 0.25 * pixel_uv;
-            return 0.25 * (source.sample(source_sampler, uv + float2(-d.x, -d.y)) +
-                           source.sample(source_sampler, uv + float2( d.x, -d.y)) +
-                           source.sample(source_sampler, uv + float2(-d.x,  d.y)) +
-                           source.sample(source_sampler, uv + float2( d.x,  d.y)));
+            return 0.25 * (tap(source, source_sampler, uv + float2(-d.x, -d.y), decode) +
+                           tap(source, source_sampler, uv + float2( d.x, -d.y), decode) +
+                           tap(source, source_sampler, uv + float2(-d.x,  d.y), decode) +
+                           tap(source, source_sampler, uv + float2( d.x,  d.y), decode));
         }
 
         fragment float4 compositor_fragment(VertexOut in [[stage_in]],
@@ -135,10 +146,8 @@ extension Compositor {
 
             if (coverage > 0.0) {
                 float2 size = upper - lower;
-                float4 s = read_source(source, source_sampler, (p - lower) / size, 1.0 / size, u.sampling.xy);
-                if (u.sampling.z > 0.5) {
-                    s.rgb = srgb_decode(s.rgb);
-                }
+                float4 s = read_source(source, source_sampler, (p - lower) / size, 1.0 / size, u.sampling.xy,
+                                       u.sampling.z > 0.5);
                 s.rgb *= s.a;
                 s *= coverage;
                 color = s + color * (1.0 - s.a);

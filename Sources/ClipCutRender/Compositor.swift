@@ -97,8 +97,8 @@ public final class Compositor {
         guard Self.frameFormats.contains(frame.pixelFormat), frame.usage.contains(.shaderRead),
             frame.textureType == .type2D, frame.sampleCount == 1, frame.device === device
         else {
-            throw RenderError.invalidTarget(
-                "the frame needs to be a single-sample 2D colour texture on this device with shader read usage")
+            throw RenderError.invalidFrame(
+                "needs a single-sample 2D colour texture on this device with shader read usage")
         }
 
         var uniforms = plan.uniforms(

@@ -22,9 +22,12 @@ extension GPUTests {
         // MARK: Helpers
 
         /// A frame texture from RGBA rows, top row first.
-        func makeFrame(width: Int, height: Int, pixels: [UInt8]) throws -> any MTLTexture {
+        /// Four bytes per pixel; the format says how they are read.
+        func makeFrame(
+            width: Int, height: Int, pixels: [UInt8], format: MTLPixelFormat = .rgba8Unorm
+        ) throws -> any MTLTexture {
             let descriptor = MTLTextureDescriptor.texture2DDescriptor(
-                pixelFormat: .rgba8Unorm, width: width, height: height, mipmapped: false)
+                pixelFormat: format, width: width, height: height, mipmapped: false)
             descriptor.usage = [.shaderRead]
             let texture = try #require(renderDevice.device.makeTexture(descriptor: descriptor))
             texture.replace(
@@ -213,7 +216,32 @@ extension GPUTests {
             #expect(worst <= 8, "largest difference \(worst)")
         }
 
-        @Test func noTexturesOrBuffersAreAllocatedPerFrame() throws {
+        /// A black and white checkerboard of single texels, shrunk 2:1, averages to half
+        /// the light: linear 0.5, stored as 188. The same in every frame format.
+        @Test(arguments: [MTLPixelFormat.rgba8Unorm, .rgba8Unorm_srgb, .bgr10a2Unorm])
+        func shrinkingAveragesInLinearLight(format: MTLPixelFormat) throws {
+            let size = 64
+            var pixels: [UInt8] = []
+            for y in 0..<size {
+                for x in 0..<size {
+                    // White and opaque black in all three formats. Packed 10-bit pixels are
+                    // little-endian with alpha in the top two bits, and every colour channel
+                    // is all ones or all zeros, so channel order does not matter.
+                    let isWhite = (x + y) % 2 == 0
+                    let alpha: UInt8 = format == .bgr10a2Unorm ? 0xC0 : 0xFF
+                    pixels += isWhite ? [0xFF, 0xFF, 0xFF, 0xFF] : [0, 0, 0, alpha]
+                }
+            }
+            let frame = try makeFrame(width: size, height: size, pixels: pixels, format: format)
+            let style = Style(padding: 0, cornerRadius: 0, shadow: 0)
+            let project = makeProject(recordingWidth: size, recordingHeight: size, style: style)
+            let image = try render(project, frame: frame, width: size / 2, height: size / 2)
+            for (x, y) in [(8, 8), (16, 16), (23, 9)] {
+                #expect(isClose(image[x, y], [188, 188, 188, 255]), "\(format.rawValue) at \(x), \(y): \(image[x, y])")
+            }
+        }
+
+        @Test func gpuMemoryDoesNotGrowAcrossFrames() throws {
             let project = makeProject(style: Style(padding: 0.1, cornerRadius: 0.05, shadow: 0.5))
             let plan = CompositionPlan(project: project)
             let frame = try makeFrame(filledWith: amber, width: 64, height: 36)
@@ -232,7 +260,8 @@ extension GPUTests {
             try renderFrames(3)
             let warm = device.currentAllocatedSize
             try renderFrames(60)
-            #expect(device.currentAllocatedSize == warm)
+            // Growth is what matters; memory freed late by an earlier test is not a failure.
+            #expect(device.currentAllocatedSize <= warm)
         }
 
         @Test func refusesTimesOutsideTheEditedVideo() throws {
@@ -241,11 +270,14 @@ extension GPUTests {
             let frame = try makeFrame(filledWith: amber)
             let target = try compositor.makeTarget(width: 32, height: 18)
             let commands = try #require(renderDevice.queue.makeCommandBuffer())
-            #expect(throws: RenderError.self) {
-                try compositor.encode(plan, frame: frame, at: second, into: target, on: commands)
-            }
-            #expect(throws: RenderError.self) {
-                try compositor.encode(plan, frame: frame, at: MediaTime(nanoseconds: -1), into: target, on: commands)
+            for time in [second, MediaTime(nanoseconds: -1)] {
+                let error = #expect(throws: RenderError.self) {
+                    try compositor.encode(plan, frame: frame, at: time, into: target, on: commands)
+                }
+                guard case .timeOutsideTimeline? = error else {
+                    Issue.record("expected timeOutsideTimeline, got \(String(describing: error))")
+                    continue
+                }
             }
         }
 
@@ -255,14 +287,22 @@ extension GPUTests {
             let frame = try makeFrame(filledWith: amber)
             let plan = CompositionPlan(project: makeProject())
             let commands = try #require(renderDevice.queue.makeCommandBuffer())
-            #expect(throws: RenderError.self) {
+            let error = #expect(throws: RenderError.self) {
                 try compositor.encode(plan, frame: frame, at: .zero, into: target, on: commands)
+            }
+            guard case .invalidTarget? = error else {
+                Issue.record("expected invalidTarget, got \(String(describing: error))")
+                return
             }
         }
 
         @Test func refusesPixelFormatsItCannotDraw() {
-            #expect(throws: RenderError.self) {
+            let error = #expect(throws: RenderError.self) {
                 _ = try Compositor(device: renderDevice, pixelFormat: .r8Unorm)
+            }
+            guard case .unsupportedPixelFormat? = error else {
+                Issue.record("expected unsupportedPixelFormat, got \(String(describing: error))")
+                return
             }
         }
 
@@ -295,8 +335,12 @@ extension GPUTests {
             let target = try compositor.makeTarget(width: 32, height: 18)
             let plan = CompositionPlan(project: makeProject())
             let commands = try #require(renderDevice.queue.makeCommandBuffer())
-            #expect(throws: RenderError.self) {
+            let error = #expect(throws: RenderError.self) {
                 try compositor.encode(plan, frame: frame, at: .zero, into: target, on: commands)
+            }
+            guard case .invalidFrame? = error else {
+                Issue.record("expected invalidFrame, got \(String(describing: error))")
+                return
             }
         }
     }
