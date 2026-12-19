@@ -31,24 +31,26 @@ struct PointerEventGate: Sendable {
     private(set) var leftOut = 0
     private var lastTime = MediaTime.zero
 
+    /// Limits above an events file's own are lowered to them.
     init(maxEvents: Int = InputEventLog.maxEvents, maxSize: Int = InputEventLog.maxSize) {
-        self.maxEvents = maxEvents
-        self.maxSize = maxSize
+        self.maxEvents = min(maxEvents, InputEventLog.maxEvents)
+        self.maxSize = min(maxSize, InputEventLog.maxSize)
     }
 
     /// Returns the event as it may be delivered, or `nil` if it is left out.
     mutating func admit(_ event: InputEvent) -> InputEvent? {
-        guard let fitted = fit(event) else {
+        guard let (fitted, lineSize) = fit(event) else {
             leftOut += 1
             return nil
         }
         admitted += 1
-        size += Self.lineSize(of: fitted)
+        size += lineSize
         lastTime = fitted.time
         return fitted
     }
 
-    private func fit(_ event: InputEvent) -> InputEvent? {
+    /// The event as it may be delivered, with the size counted for its line.
+    private func fit(_ event: InputEvent) -> (InputEvent, lineSize: Int)? {
         var event = event
         guard event.time >= .zero, event.time <= ProjectLimits.maxDuration else { return nil }
         event.time = max(event.time, lastTime)
@@ -64,10 +66,10 @@ struct PointerEventGate: Sendable {
         case .press, .release, .cursorShape:
             break
         }
-        guard event.isValid, Double(admitted) < Double(maxEvents) * share,
-            Double(size + Self.lineSize(of: event)) < Double(maxSize) * share
-        else { return nil }
-        return event
+        guard event.isValid, Double(admitted) < Double(maxEvents) * share else { return nil }
+        let lineSize = Self.lineSize(of: event)
+        guard Double(size + lineSize) < Double(maxSize) * share else { return nil }
+        return (event, lineSize)
     }
 
     /// An upper limit on the bytes the event's line takes in an events file: the longest
