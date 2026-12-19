@@ -1,0 +1,280 @@
+import AVFoundation
+import ClipCutCore
+import CoreVideo
+import Foundation
+import Testing
+
+@testable import ClipCutCapture
+
+@Suite struct RecorderTests {
+    /// Waits for the encoder, so every frame of a source that does not wait is written.
+    let patient = Recorder.Settings(dropsFramesWhenBusy: false)
+    let videoPath = "media/screen.mov"
+
+    func source(
+        frames: Int? = 45, pacing: SyntheticCaptureSource.Pacing = .immediate,
+        failure: SyntheticCaptureSource.Failure? = nil
+    ) throws -> SyntheticCaptureSource {
+        try SyntheticCaptureSource(
+            .init(width: 320, height: 180, framesPerSecond: 30, frameCount: frames, pacing: pacing, failure: failure))
+    }
+
+    func frameTime(_ index: Int) -> MediaTime { MediaTime(nanoseconds: Int64(index) * 1_000_000_000 / 30) }
+
+    /// Runs `body` with an empty folder that is removed afterwards.
+    func withFolder(_ body: (URL) async throws -> Void) async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("clipcut-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        try await body(folder)
+    }
+
+    struct DecodedFrame: Sendable {
+        var seconds: Double
+        /// The number drawn in the frame's band.
+        var number: Int?
+    }
+
+    /// Decodes every frame of a movie, in the order a player shows them.
+    ///
+    /// Decoding blocks, so it runs on a thread of its own, away from the threads the tests share.
+    func decode(_ movie: URL) async throws -> [DecodedFrame] {
+        let asset = AVURLAsset(url: movie)
+        // A track is not Sendable. This one is handed to the decoding thread and not used here again.
+        nonisolated(unsafe) let track = try #require(try await asset.loadTracks(withMediaType: .video).first)
+        return try await withCheckedThrowingContinuation { done in
+            DispatchQueue.global().async {
+                done.resume(with: Result { try Self.readFrames(of: track, in: asset) })
+            }
+        }
+    }
+
+    static func readFrames(of track: AVAssetTrack, in asset: AVURLAsset) throws -> [DecodedFrame] {
+        let reader = try AVAssetReader(asset: asset)
+        let output = AVAssetReaderTrackOutput(
+            track: track, outputSettings: [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA])
+        reader.add(output)
+        guard reader.startReading() else { throw reader.error ?? CocoaError(.fileReadUnknown) }
+        var frames: [DecodedFrame] = []
+        while let sample = output.copyNextSampleBuffer() {
+            guard let picture = CMSampleBufferGetImageBuffer(sample) else { continue }
+            frames.append(
+                DecodedFrame(
+                    seconds: CMSampleBufferGetPresentationTimeStamp(sample).seconds,
+                    number: SyntheticPattern.frameNumber(in: picture)))
+        }
+        guard reader.status == .completed else { throw reader.error ?? CocoaError(.fileReadUnknown) }
+        return frames
+    }
+
+    @Test func writesAMovieAndAProjectIntoANewPackage() async throws {
+        try await withFolder { folder in
+            let package = folder.appendingPathComponent("demo.clipcut")
+            let outcome = try await Recorder.record(try source(), to: package, settings: patient)
+
+            #expect(outcome.writtenFrames == 45)
+            #expect(outcome.droppedFrames == 0)
+            #expect(outcome.captureError == nil)
+            let project = try ProjectFile.load(package: package)
+            #expect(project == outcome.project)
+            #expect(project.recording == Recording(video: videoPath, pixelWidth: 320, pixelHeight: 180))
+            // The last frame lasts one frame interval.
+            let end = frameTime(44) + (frameTime(44) - frameTime(43))
+            #expect(project.timeline.sourceDuration == end)
+            // Only the user who made the recording can open the package or the files in it.
+            for (path, expected) in [("", 0o700), ("media", 0o700), (videoPath, 0o600), ("project.json", 0o600)] {
+                let item = package.appendingPathComponent(path).path
+                let mode = try FileManager.default.attributesOfItem(atPath: item)[.posixPermissions] as? Int
+                #expect(mode == expected, "\(path)")
+            }
+
+            let asset = AVURLAsset(url: package.appendingPathComponent(videoPath))
+            let track = try #require(try await asset.loadTracks(withMediaType: .video).first)
+            let format = try #require(try await track.load(.formatDescriptions).first)
+            #expect(CMFormatDescriptionGetMediaSubType(format) == kCMVideoCodecType_HEVC)
+            #expect(try await track.load(.naturalSize) == CGSize(width: 320, height: 180))
+            let duration = try await asset.load(.duration).seconds
+            #expect(abs(duration - end.seconds) < 0.001)
+        }
+    }
+
+    @Test func everyFrameReadsBackInOrderAtItsTime() async throws {
+        try await withFolder { folder in
+            let package = folder.appendingPathComponent("demo.clipcut")
+            _ = try await Recorder.record(try source(), to: package, settings: patient)
+            let frames = try await decode(package.appendingPathComponent(videoPath))
+            #expect(frames.count == 45)
+            #expect(frames.compactMap(\.number) == Array(0..<45))
+            for (index, frame) in frames.enumerated() {
+                #expect(abs(frame.seconds - frameTime(index).seconds) < 0.0001, "frame \(index)")
+            }
+        }
+    }
+
+    @Test func aMovieStillBeingWrittenPlaysUpToItsLastFragment() async throws {
+        try await withFolder { folder in
+            let package = folder.appendingPathComponent("live.clipcut")
+            let source = try source(frames: nil, pacing: .realTime)
+            var settings = Recorder.Settings()
+            settings.fragmentInterval = .milliseconds(250)
+            let recording = Task { [settings] in try await Recorder.record(source, to: package, settings: settings) }
+
+            // A copy of the file as it is on disk now is what a killed process would leave.
+            let copy = folder.appendingPathComponent("interrupted.mov")
+            var playable = 0.0
+            var attempts = 0
+            while playable < 0.5, attempts < 80 {
+                attempts += 1
+                try await Task.sleep(for: .milliseconds(250))
+                try? FileManager.default.removeItem(at: copy)
+                guard
+                    (try? FileManager.default.copyItem(at: package.appendingPathComponent(videoPath), to: copy)) != nil
+                else { continue }
+                playable = (try? await AVURLAsset(url: copy).load(.duration).seconds) ?? 0
+            }
+            await source.stop()
+            let outcome = try await recording.value
+
+            #expect(playable >= 0.5)
+            let numbers = try await decode(copy).map(\.number)
+            #expect(numbers.count >= 2)
+            #expect(numbers.first == 0)
+            // A live recording may drop frames, so the numbers rise but need not be consecutive.
+            #expect(zip(numbers, numbers.dropFirst()).allSatisfy { ($0 ?? .max) < ($1 ?? .min) })
+            #expect(outcome.project.timeline.sourceDuration.seconds >= playable)
+        }
+    }
+
+    @Test func refusesADestinationThatIsAlreadyThere() async throws {
+        try await withFolder { folder in
+            let file = folder.appendingPathComponent("taken.clipcut")
+            try Data("keep".utf8).write(to: file)
+            let link = folder.appendingPathComponent("link.clipcut")
+            let elsewhere = folder.appendingPathComponent("elsewhere")
+            try FileManager.default.createSymbolicLink(at: link, withDestinationURL: elsewhere)
+            let source = try source()
+
+            for package in [file, link] {
+                await #expect(throws: RecordingError.destinationExists) {
+                    try await Recorder.record(source, to: package)
+                }
+            }
+            #expect(try Data(contentsOf: file) == Data("keep".utf8))
+            #expect(!FileManager.default.fileExists(atPath: elsewhere.path))
+            await #expect(throws: RecordingError.self) {
+                try await Recorder.record(source, to: folder.appendingPathComponent("demo.mov"))
+            }
+            // None of the refusals started the source.
+            _ = try await source.start()
+        }
+    }
+
+    @Test func keepsWhatWasRecordedWhenCaptureFails() async throws {
+        try await withFolder { folder in
+            let package = folder.appendingPathComponent("demo.clipcut")
+            let failure = SyntheticCaptureSource.Failure(afterFrames: 20, error: .interrupted("test"))
+            let outcome = try await Recorder.record(try source(failure: failure), to: package, settings: patient)
+
+            #expect(outcome.captureError == .interrupted("test"))
+            #expect(outcome.writtenFrames == 20)
+            #expect(try ProjectFile.load(package: package) == outcome.project)
+            #expect(outcome.project.timeline.sourceDuration == frameTime(19) + (frameTime(19) - frameTime(18)))
+            #expect(try await decode(package.appendingPathComponent(videoPath)).count == 20)
+        }
+    }
+
+    @Test func aRecordingWithoutFramesLeavesNothingBehind() async throws {
+        try await withFolder { folder in
+            let package = folder.appendingPathComponent("demo.clipcut")
+            let failure = SyntheticCaptureSource.Failure(afterFrames: 0, error: .interrupted("test"))
+            await #expect(throws: RecordingError.capture(.interrupted("test"))) {
+                try await Recorder.record(try source(failure: failure), to: package)
+            }
+            #expect(!FileManager.default.fileExists(atPath: package.path))
+
+            // A source that is already recording is refused and left running.
+            let running = try source()
+            var first = try await running.start().makeAsyncIterator()
+            await #expect(throws: RecordingError.capture(.alreadyRunning)) {
+                try await Recorder.record(running, to: package)
+            }
+            #expect(!FileManager.default.fileExists(atPath: package.path))
+            #expect(try await first.next() != nil)
+        }
+    }
+
+    @Test func endsAtTheLongestRecordingAProjectAllows() async throws {
+        try await withFolder { folder in
+            let package = folder.appendingPathComponent("demo.clipcut")
+            let source = try source(frames: 90)
+            var settings = patient
+            settings.maxDuration = .milliseconds(500)
+            let outcome = try await Recorder.record(source, to: package, settings: settings)
+
+            // Frame 15 is at 0.5 s, the first time that is not inside the limit.
+            #expect(outcome.writtenFrames == 15)
+            #expect(outcome.project.timeline.sourceDuration <= .milliseconds(500))
+            #expect(try ProjectFile.load(package: package) == outcome.project)
+            // The source was stopped, so it can start again.
+            _ = try await source.start()
+        }
+    }
+
+    @Test func leavesOutFramesThatBreakTheSourceRules() async throws {
+        try await withFolder { folder in
+            var frames: [CaptureFrame] = []
+            for try await sample in try await source(frames: 6).start() {
+                if case .frame(let frame) = sample { frames.append(frame) }
+            }
+            let larger = try SyntheticCaptureSource(.init(width: 640, height: 360, framesPerSecond: 30, frameCount: 1))
+            for try await sample in try await larger.start() {
+                if case .frame(let frame) = sample { frames.insert(frame, at: 4) }
+            }
+            // Frame 2 repeats a time, frame 3 goes back in time, and the next is another size.
+            frames[2].time = frames[1].time
+            frames[3].time = MediaTime(nanoseconds: frames[1].time.nanoseconds / 2)
+            frames[4].time = frameTime(4)
+            frames[5].time = frameTime(5)
+            frames[6].time = frameTime(12)
+
+            let package = folder.appendingPathComponent("demo.clipcut")
+            let outcome = try await Recorder.record(ScriptedSource(frames: frames), to: package, settings: patient)
+            #expect(outcome.writtenFrames == 4)
+            #expect(outcome.droppedFrames == 3)
+            let decoded = try await decode(package.appendingPathComponent(videoPath))
+            #expect(decoded.compactMap(\.number) == [0, 1, 4, 5])
+            // The gaps the missing frames left do not make the last frame last longer.
+            #expect(outcome.project.timeline.sourceDuration == frameTime(12) + frameTime(1))
+        }
+    }
+}
+
+/// Delivers frames exactly as given, so a test can break the rules a real source keeps.
+/// Runs `hook` in `start()`, or just before the frame at `hookBeforeFrame` if that is set.
+struct ScriptedSource: CaptureSource {
+    var frames: [CaptureFrame]
+    var hookBeforeFrame: Int?
+    var hook: @Sendable () throws(CaptureError) -> Void = {}
+
+    func start() async throws(CaptureError) -> Samples {
+        if hookBeforeFrame == nil { try hook() }
+        return Samples(source: self)
+    }
+    func stop() async {}
+
+    struct Samples: AsyncSequence, AsyncIteratorProtocol, Sendable {
+        typealias Element = CaptureSample
+        typealias Failure = CaptureError
+        var source: ScriptedSource
+        var index = 0
+
+        func makeAsyncIterator() -> Samples { self }
+
+        mutating func next() async throws(CaptureError) -> CaptureSample? {
+            guard index < source.frames.count else { return nil }
+            if index == source.hookBeforeFrame { try source.hook() }
+            index += 1
+            return .frame(source.frames[index - 1])
+        }
+    }
+}
