@@ -22,17 +22,25 @@ extension SCStream: CaptureStream {}
 /// the picture changes; while it is still, the newest picture is delivered again a few
 /// times a second, and once more at the moment of `stop()`.
 ///
-/// This source delivers no pointer events.
+/// With `recordsPointer` on, pointer moves, clicks and scrolls are delivered as pointer
+/// events, positioned on the recorded display in pixels and timed on the frames' clock. They come through a
+/// listen-only event tap that never asks for key events. If the system refuses the tap,
+/// the recording goes on without pointer events.
 public final class DisplayCaptureSource: CaptureSource {
     public struct Configuration: Sendable {
         /// The display to record, or `nil` for the main display.
         public var displayID: CGDirectDisplayID?
-        /// The most frames to capture in a second.
+        /// The most frames to capture in a second. Pointer moves and scrolls are delivered
+        /// at most this often too.
         public var framesPerSecond: Int
+        /// Whether to deliver pointer events. Off unless the user turns on the cursor
+        /// features, as PRIVACY.md promises.
+        public var recordsPointer: Bool
 
-        public init(displayID: CGDirectDisplayID? = nil, framesPerSecond: Int = 60) {
+        public init(displayID: CGDirectDisplayID? = nil, framesPerSecond: Int = 60, recordsPointer: Bool = false) {
             self.displayID = displayID
             self.framesPerSecond = framesPerSecond
+            self.recordsPointer = recordsPointer
         }
     }
 
@@ -90,8 +98,12 @@ public final class DisplayCaptureSource: CaptureSource {
         guard let recording else { throw .alreadyRunning }
         // The channel holds this source until the samples end, so a recording outlives a
         // caller that only keeps the samples.
-        let channel = SampleChannel { [self] in end(recording) }
-        let output = StreamOutput(channel: channel)
+        let pointer = PointerSlot()
+        let channel = SampleChannel { [self] in
+            pointer.end()
+            end(recording)
+        }
+        let output = StreamOutput(channel: channel, pointer: pointer)
         do throws(CaptureError) {
             let stream = try await makeStream(configuration, output)
             let session = Session(recording: recording, stream: stream, output: output)
@@ -121,6 +133,7 @@ public final class DisplayCaptureSource: CaptureSource {
             }
             if ended { try? await stream.stopCapture() }
         } catch {
+            pointer.end()
             state.withLock { state in
                 state.isStarting = false
                 if state.session?.recording == recording { state.session = nil }
@@ -191,6 +204,14 @@ public final class DisplayCaptureSource: CaptureSource {
         } catch {
             throw captureError(for: error)
         }
+        if configuration.recordsPointer {
+            let bounds = CGDisplayBounds(display.displayID)
+            output.recordPointer(
+                PointerTracker.Mapping(
+                    originX: Double(bounds.origin.x), originY: Double(bounds.origin.y), scale: scale),
+                display: display.displayID,
+                interval: MediaTime(nanoseconds: 1_000_000_000 / Int64(configuration.framesPerSecond)))
+        }
         return stream
     }
 
@@ -210,11 +231,22 @@ public final class DisplayCaptureSource: CaptureSource {
     /// Receives a stream's frames, on a queue of its own, and puts them in the channel.
     final class StreamOutput: NSObject, SCStreamOutput, SCStreamDelegate, Sendable {
         let channel: SampleChannel
+        let pointer: PointerSlot
         let clock = RecordingClock()
         let queue = DispatchQueue(label: "io.github.clipcut-app.display-capture", qos: .userInteractive)
 
-        init(channel: SampleChannel) {
+        init(channel: SampleChannel, pointer: PointerSlot = PointerSlot()) {
             self.channel = channel
+            self.pointer = pointer
+        }
+
+        /// Starts offering pointer events to the channel, on this output's clock.
+        func recordPointer(_ mapping: PointerTracker.Mapping, display: CGDirectDisplayID, interval: MediaTime) {
+            pointer.start { [channel, clock] in
+                PointerTap.start(mapping: mapping, display: display, interval: interval, clock: clock) {
+                    channel.offer($0)
+                }
+            }
         }
 
         /// How far ahead of the present a frame's time may be. Frames are timed by when they

@@ -1,0 +1,183 @@
+import ClipCutCore
+
+/// Turns what the pointer does, as the system reports it, into the events of one recording.
+///
+/// Positions come in display points on the system's global grid and leave in recording
+/// pixels from the top left of the recorded area, to a quarter of a pixel. Scroll amounts
+/// stay in points, as the events file has them. Times are
+/// recording times read from the clock the frames use when the input arrives, never from
+/// the system event, which the app that posted it can set to anything.
+///
+/// Moves and scrolls are coalesced: at most one move and one scroll go out per `interval`,
+/// the newest position and the summed scroll, so a fast mouse does not fill the events
+/// file or the samples backlog. A move to where the pointer already is goes nowhere.
+/// Presses and releases always go out, after any move or scroll held back before them.
+///
+/// Input before the first frame is not delivered, but where the pointer was is kept: the
+/// first event after the first frame is a move at time zero, so the recording knows where
+/// the pointer is from its first frame.
+struct PointerTracker: Sendable {
+    enum Input: Equatable, Sendable {
+        case move(x: Double, y: Double)
+        case press(InputEvent.MouseButton, x: Double, y: Double)
+        case release(InputEvent.MouseButton, x: Double, y: Double)
+        /// A scroll, and where the pointer was when it came.
+        case scroll(dx: Double, dy: Double, x: Double, y: Double)
+    }
+
+    /// Places a global point on the recorded area.
+    struct Mapping: Equatable, Sendable {
+        /// The top left of the recorded area, in global points.
+        var originX: Double
+        var originY: Double
+        /// Pixels in a point.
+        var scale: Double
+
+        func pixel(_ x: Double, _ y: Double) -> (x: Double, y: Double) {
+            (Self.quarter((x - originX) * scale), Self.quarter((y - originY) * scale))
+        }
+
+        /// A quarter of a pixel is finer than anything a cursor is drawn at, and keeps
+        /// numbers in the file short.
+        static func quarter(_ value: Double) -> Double { (value * 4).rounded() / 4 }
+    }
+
+    /// Changed while recording if the recorded display moves on the global grid.
+    var mapping: Mapping
+    /// The shortest time between two moves or scrolls delivered.
+    let interval: MediaTime
+
+    /// Where the pointer was last seen before the first frame, in recording pixels.
+    private var positionBeforeStart: (x: Double, y: Double)?
+    private var hasBegun = false
+    /// The last position delivered.
+    private var position: (x: Double, y: Double)?
+    /// When the last move and the last scroll were delivered.
+    private var lastMove: MediaTime?
+    private var lastScroll: MediaTime?
+    /// A move and a scroll held back until `interval` has passed since the last of each.
+    private var heldMove: InputEvent?
+    private var heldScroll: InputEvent?
+
+    init(mapping: Mapping, interval: MediaTime) {
+        self.mapping = mapping
+        self.interval = max(interval, .zero)
+    }
+
+    /// Whether the pointer's position is still wanted, because nothing has been delivered.
+    var needsPointer: Bool { !hasBegun }
+
+    /// The events to deliver for `input`, which arrived at recording time `time`. A time
+    /// that is `nil` or below zero is before the first frame.
+    mutating func take(_ input: Input, at time: MediaTime?) -> [InputEvent] {
+        let point = point(of: input)
+        guard let time, time >= .zero else {
+            positionBeforeStart = point
+            return []
+        }
+        var out = begin(at: point)
+        switch input {
+        case .move:
+            if heldMove == nil, isAt(point) { break }
+            let event = InputEvent(time: time, kind: .move(x: point.x, y: point.y))
+            if heldMove == nil, isDue(since: lastMove, at: time) {
+                deliver(event, into: &out)
+            } else {
+                heldMove = event
+            }
+        case .scroll(var dx, var dy, _, _):
+            if case .scroll(let heldX, let heldY) = heldScroll?.kind {
+                dx += heldX
+                dy += heldY
+            }
+            if dx == 0, dy == 0 {
+                // A scroll that undoes the held one leaves nothing to send.
+                heldScroll = nil
+                break
+            }
+            let event = InputEvent(time: time, kind: .scroll(dx: dx, dy: dy))
+            if heldScroll == nil, isDue(since: lastScroll, at: time) {
+                deliver(event, into: &out)
+            } else {
+                heldScroll = event
+            }
+        case .press(let button, _, _):
+            flush(move: true, scroll: true, into: &out)
+            deliver(InputEvent(time: time, kind: .press(button, x: point.x, y: point.y)), into: &out)
+        case .release(let button, _, _):
+            flush(move: true, scroll: true, into: &out)
+            deliver(InputEvent(time: time, kind: .release(button, x: point.x, y: point.y)), into: &out)
+        }
+        return out
+    }
+
+    /// Delivers a held move or scroll once `interval` has passed since the last of its
+    /// kind, and where the pointer is if nothing has been delivered yet. Called a few times
+    /// an interval with the time now and, if known, the pointer's global position.
+    mutating func tick(at time: MediaTime?, pointer: (x: Double, y: Double)?) -> [InputEvent] {
+        guard let time, time >= .zero else { return [] }
+        var out = begin(at: pointer.map { mapping.pixel($0.x, $0.y) })
+        flush(
+            move: heldMove != nil && isDue(since: lastMove, at: time),
+            scroll: heldScroll != nil && isDue(since: lastScroll, at: time), into: &out)
+        return out
+    }
+
+    /// Before anything has been delivered, a move at time zero to where the pointer was
+    /// before the first frame, or else to `point`.
+    private mutating func begin(at point: (x: Double, y: Double)?) -> [InputEvent] {
+        guard !hasBegun, let start = positionBeforeStart ?? point else { return [] }
+        var out: [InputEvent] = []
+        deliver(InputEvent(time: .zero, kind: .move(x: start.x, y: start.y)), into: &out)
+        return out
+    }
+
+    /// Delivers the held move, the held scroll or both, the earlier first.
+    private mutating func flush(move: Bool, scroll: Bool, into out: inout [InputEvent]) {
+        var held: [InputEvent] = []
+        if move, let heldMove {
+            self.heldMove = nil
+            if case .move(let x, let y) = heldMove.kind, !isAt((x, y)) { held.append(heldMove) }
+        }
+        if scroll, let heldScroll {
+            self.heldScroll = nil
+            held.append(heldScroll)
+        }
+        for event in held.sorted(by: { $0.time < $1.time }) { deliver(event, into: &out) }
+    }
+
+    private mutating func deliver(_ event: InputEvent, into out: inout [InputEvent]) {
+        switch event.kind {
+        case .move(let x, let y):
+            lastMove = event.time
+            position = (x, y)
+        case .press(_, let x, let y), .release(_, let x, let y):
+            position = (x, y)
+        case .scroll:
+            lastScroll = event.time
+        case .cursorShape:
+            break
+        }
+        hasBegun = true
+        out.append(event)
+    }
+
+    private func isAt(_ point: (x: Double, y: Double)) -> Bool {
+        position.map { $0.x == point.x && $0.y == point.y } ?? false
+    }
+
+    /// Times are compared without adding to them, so no time can overflow.
+    private func isDue(since last: MediaTime?, at time: MediaTime) -> Bool {
+        guard let last else { return true }
+        let (gap, overflowed) = time.nanoseconds.subtractingReportingOverflow(last.nanoseconds)
+        return overflowed ? time > last : gap >= interval.nanoseconds
+    }
+
+    /// Where the input happened, in recording pixels.
+    private func point(of input: Input) -> (x: Double, y: Double) {
+        switch input {
+        case .move(let x, let y), .press(_, let x, let y), .release(_, let x, let y), .scroll(_, _, let x, let y):
+            mapping.pixel(x, y)
+        }
+    }
+}
