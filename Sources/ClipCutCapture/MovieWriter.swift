@@ -20,11 +20,13 @@ actor MovieWriter {
 
     nonisolated let width: Int
     nonisolated let height: Int
-    private let url: URL
+    private let folder: PackageFolder
     private let fragmentInterval: MediaTime
     private let waitsForEncoder: Bool
     private let queue = DispatchSerialQueue(label: "io.github.clipcut-app.movie-writer", qos: .userInitiated)
     private var session: Session?
+    /// Whether this writer may have put a movie file in the folder.
+    private var madeFile = false
 
     /// The file and encoder of a movie that has been started.
     private struct Session {
@@ -39,15 +41,15 @@ actor MovieWriter {
 
     nonisolated var unownedExecutor: UnownedSerialExecutor { queue.asUnownedSerialExecutor() }
 
-    /// A writer for a movie at `url`, which must not exist yet. The file is created with the first frame.
+    /// A writer for the movie of a new package. The file is created with the first frame.
     init(
-        url: URL, width: Int, height: Int, fragmentInterval: MediaTime, waitsForEncoder: Bool
+        folder: PackageFolder, width: Int, height: Int, fragmentInterval: MediaTime, waitsForEncoder: Bool
     ) throws(RecordingError) {
         let sizes = 1...ProjectLimits.maxPixelDimension
         guard sizes.contains(width), sizes.contains(height) else {
             throw .writeFailed("frames are \(width)x\(height) pixels, and a project allows up to \(sizes.upperBound)")
         }
-        self.url = url
+        self.folder = folder
         self.width = width
         self.height = height
         self.fragmentInterval = fragmentInterval
@@ -66,9 +68,12 @@ actor MovieWriter {
                 AVVideoMaxKeyFrameIntervalDurationKey: Self.keyFrameInterval,
             ] as [String: Any],
         ]
+        // The writer opens the movie by path, so the path must still lead to the package's
+        // own folders now, and the movie must be an ordinary file there once it is open.
+        guard folder.isAtItsPath else { throw .packageMoved }
         let writer: AVAssetWriter
         do {
-            writer = try AVAssetWriter(outputURL: url, fileType: .mov)
+            writer = try AVAssetWriter(outputURL: folder.movieURL, fileType: .mov)
         } catch {
             throw .writeFailed(Recorder.brief(error))
         }
@@ -84,7 +89,13 @@ actor MovieWriter {
         guard writer.canAdd(input) else { throw .writeFailed("the movie cannot hold HEVC video") }
         writer.add(input)
         let session = Session(writer: writer, input: input, adaptor: adaptor)
+        madeFile = true
         guard writer.startWriting() else { throw session.failure }
+        guard folder.isAtItsPath, folder.movie != .somethingElse else {
+            writer.cancelWriting()
+            throw .packageMoved
+        }
+        folder.makeMoviePrivate()
         writer.startSession(atSourceTime: .zero)
         self.session = session
         return session
@@ -121,9 +132,10 @@ actor MovieWriter {
         guard session.writer.status == .completed else { throw session.failure }
     }
 
-    /// Stops writing and removes the file.
-    func cancel() {
+    /// Stops writing and removes the movie, if this writer made one.
+    func discard() {
         if let session, session.writer.status == .writing { session.writer.cancelWriting() }
+        if madeFile { folder.removeMovie() }
     }
 
     private static func time(_ time: MediaTime) -> CMTime {

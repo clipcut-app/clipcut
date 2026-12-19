@@ -81,10 +81,11 @@ import Testing
             // The last frame lasts one frame interval.
             let end = frameTime(44) + (frameTime(44) - frameTime(43))
             #expect(project.timeline.sourceDuration == end)
-            // Only the user who made the recording can open the package.
-            for folder in [package, package.appendingPathComponent("media")] {
-                let mode = try FileManager.default.attributesOfItem(atPath: folder.path)[.posixPermissions] as? Int
-                #expect(mode == 0o700)
+            // Only the user who made the recording can open the package or the files in it.
+            for (path, expected) in [("", 0o700), ("media", 0o700), (videoPath, 0o600), ("project.json", 0o600)] {
+                let item = package.appendingPathComponent(path).path
+                let mode = try FileManager.default.attributesOfItem(atPath: item)[.posixPermissions] as? Int
+                #expect(mode == expected, "\(path)")
             }
 
             let asset = AVURLAsset(url: package.appendingPathComponent(videoPath))
@@ -249,24 +250,31 @@ import Testing
 }
 
 /// Delivers frames exactly as given, so a test can break the rules a real source keeps.
+/// Runs `hook` in `start()`, or just before the frame at `hookBeforeFrame` if that is set.
 struct ScriptedSource: CaptureSource {
     var frames: [CaptureFrame]
+    var hookBeforeFrame: Int?
+    var hook: @Sendable () throws(CaptureError) -> Void = {}
 
-    func start() async throws(CaptureError) -> Samples { Samples(frames: frames) }
+    func start() async throws(CaptureError) -> Samples {
+        if hookBeforeFrame == nil { try hook() }
+        return Samples(source: self)
+    }
     func stop() async {}
 
     struct Samples: AsyncSequence, AsyncIteratorProtocol, Sendable {
         typealias Element = CaptureSample
         typealias Failure = CaptureError
-        var frames: [CaptureFrame]
+        var source: ScriptedSource
         var index = 0
 
         func makeAsyncIterator() -> Samples { self }
 
         mutating func next() async throws(CaptureError) -> CaptureSample? {
-            guard index < frames.count else { return nil }
+            guard index < source.frames.count else { return nil }
+            if index == source.hookBeforeFrame { try source.hook() }
             index += 1
-            return .frame(frames[index - 1])
+            return .frame(source.frames[index - 1])
         }
     }
 }

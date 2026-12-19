@@ -12,6 +12,9 @@ public enum RecordingError: Error, Equatable, Sendable, CustomStringConvertible 
     case noFrames
     /// The movie or the project could not be written, for example because the disk is full.
     case writeFailed(String)
+    /// The package's path stopped leading to the folder the recording made before the movie
+    /// was started, or the movie was replaced by something that is not a file.
+    case packageMoved
 
     public var description: String {
         switch self {
@@ -20,6 +23,7 @@ public enum RecordingError: Error, Equatable, Sendable, CustomStringConvertible 
         case .capture(let error): error.description
         case .noFrames: "the recording ended before its first frame"
         case .writeFailed(let detail): "could not write the recording: \(detail)"
+        case .packageMoved: "the project was moved or replaced while it was being recorded"
         }
     }
 }
@@ -31,9 +35,12 @@ public enum RecordingError: Error, Equatable, Sendable, CustomStringConvertible 
 /// short, by a crash or a full disk, leaves a movie that plays up to its last fragment in
 /// a package without a `project.json`.
 ///
+/// The package's folders are held open while recording. Renaming the package after its
+/// movie has started is harmless: the recording finishes inside the renamed package.
+///
 /// Pointer events are not written yet.
 public enum Recorder {
-    public static let videoPath = "media/screen.mov"
+    public static let videoPath = "\(PackageFolder.mediaName)/\(PackageFolder.movieName)"
 
     public struct Settings: Sendable {
         /// `true` for a live recording: a frame that arrives while the encoder is busy is
@@ -69,16 +76,16 @@ public enum Recorder {
     public static func record<Source: CaptureSource>(
         _ source: Source, to package: URL, settings: Settings = Settings()
     ) async throws(RecordingError) -> Outcome {
-        try createPackage(at: package)
+        let folder = try PackageFolder(creatingAt: package)
         let samples: Source.Samples
         do throws(CaptureError) {
             samples = try await source.start()
         } catch {
             // Not stopped here: if the source was already running, that recording is someone else's.
-            removeEmptyPackage(package)
+            folder.removeFolders()
             throw .capture(error)
         }
-        var take = Take(movieURL: package.appendingPathComponent(videoPath), settings: settings)
+        var take = Take(folder: folder, settings: settings)
         do throws(RecordingError) {
             let captureError = try await take.write(samples)
             if !take.sourceEnded {
@@ -93,22 +100,31 @@ public enum Recorder {
             let project = Project(
                 recording: Recording(video: videoPath, pixelWidth: movie.width, pixelHeight: movie.height),
                 duration: end)
-            do { try ProjectFile.save(project, package: package) } catch { throw .writeFailed(brief(error)) }
+            try save(project, in: folder)
             return Outcome(
                 project: project, writtenFrames: take.written, droppedFrames: take.dropped, captureError: captureError)
         } catch {
             if !take.sourceEnded { await source.stop() }
             if take.written == 0 {
-                await take.movie?.cancel()
-                removeEmptyPackage(package)
+                await take.movie?.discard()
+                folder.removeFolders()
             }
             throw error
         }
     }
 
+    /// Saves the project next to the movie it names, through the held folder and not the path.
+    private static func save(_ project: Project, in folder: PackageFolder) throws(RecordingError) {
+        guard folder.movie == .file else { throw .packageMoved }
+        guard project.validate().isEmpty, let data = try? ProjectFile.encode(project) else {
+            throw .writeFailed("the recording does not make a valid project")
+        }
+        try folder.writeProject(data)
+    }
+
     /// One recording's progress.
     private struct Take {
-        let movieURL: URL
+        let folder: PackageFolder
         let settings: Settings
         var movie: MovieWriter?
         var lastTime: MediaTime?
@@ -162,7 +178,7 @@ public enum Recorder {
             let height = CVPixelBufferGetHeight(frame.pixelBuffer)
             if movie == nil {
                 movie = try MovieWriter(
-                    url: movieURL, width: width, height: height, fragmentInterval: settings.fragmentInterval,
+                    folder: folder, width: width, height: height, fragmentInterval: settings.fragmentInterval,
                     waitsForEncoder: !settings.dropsFramesWhenBusy)
             }
             guard let movie, movie.width == width, movie.height == height, frame.time >= .zero,
@@ -170,36 +186,6 @@ public enum Recorder {
             else { return false }
             return try await movie.append(frame)
         }
-    }
-
-    /// Creates the package folder and its media folder.
-    ///
-    /// `mkdir` fails if anything is at the path, a symbolic link included, so a recording
-    /// never follows a link or writes into a folder that was already there. A recording can
-    /// show anything that was on screen, so only the user who made it can open the package.
-    private static func createPackage(at package: URL) throws(RecordingError) {
-        guard package.isFileURL, package.pathExtension == ProjectFile.packageExtension else {
-            throw .cannotCreatePackage("the destination must be a folder ending in .\(ProjectFile.packageExtension)")
-        }
-        guard mkdir(package.path, 0o700) == 0 else {
-            let code = errno
-            throw code == EEXIST ? .destinationExists : .cannotCreatePackage(String(cString: strerror(code)))
-        }
-        let media = package.appendingPathComponent(videoPath).deletingLastPathComponent()
-        guard mkdir(media.path, 0o700) == 0 else {
-            let code = errno
-            rmdir(package.path)
-            throw .cannotCreatePackage(String(cString: strerror(code)))
-        }
-    }
-
-    /// Removes a package that holds no frames: the movie file if one was started, then the
-    /// two folders `createPackage` made. Never removes anything else.
-    private static func removeEmptyPackage(_ package: URL) {
-        let movie = package.appendingPathComponent(videoPath)
-        unlink(movie.path)
-        rmdir(movie.deletingLastPathComponent().path)
-        rmdir(package.path)
     }
 
     /// An error's domain and code. Its description can hold a file path, which must not reach logs.
