@@ -90,7 +90,11 @@ struct PointerTracker: Sendable {
                 dx += heldX
                 dy += heldY
             }
-            if dx == 0, dy == 0 { break }
+            if dx == 0, dy == 0 {
+                // A scroll that undoes the held one leaves nothing to send.
+                heldScroll = nil
+                break
+            }
             let event = InputEvent(time: time, kind: .scroll(dx: dx, dy: dy))
             if heldScroll == nil, isDue(since: lastScroll, at: time) {
                 deliver(event, into: &out)

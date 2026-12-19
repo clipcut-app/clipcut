@@ -99,6 +99,15 @@ import Testing
         // A scroll of nothing is nothing.
         #expect(tracker.take(.scroll(dx: 0, dy: 0, x: 5, y: 5), at: ms(60)).isEmpty)
         #expect(tracker.tick(at: ms(90), pointer: nil).isEmpty)
+        // Scrolls held in one frame that cancel out send nothing, and the next one is its own amount.
+        #expect(tracker.take(.scroll(dx: 0, dy: -3, x: 5, y: 5), at: ms(100)).count == 1)
+        #expect(tracker.take(.scroll(dx: 0, dy: -2, x: 5, y: 5), at: ms(102)).isEmpty)
+        #expect(tracker.take(.scroll(dx: 0, dy: 2, x: 5, y: 5), at: ms(104)).isEmpty)
+        #expect(tracker.tick(at: ms(120), pointer: nil).isEmpty)
+        #expect(
+            tracker.take(.scroll(dx: 0, dy: 1, x: 5, y: 5), at: ms(121)) == [
+                InputEvent(time: ms(121), kind: .scroll(dx: 0, dy: 1))
+            ])
     }
 
     @Test func movingWhileScrollingSendsOneOfEachAFrame() {
