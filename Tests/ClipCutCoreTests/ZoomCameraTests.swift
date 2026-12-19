@@ -66,11 +66,84 @@ import Testing
         #expect(view == CameraView(scale: 2, center: NormalizedPoint(x: 0.25, y: 0.75)))
     }
 
-    @Test func followsAStillPointerAndCentresBeforeAnyEvent() {
+    @Test func followsAStillPointerAndStartsWhereItFirstAppears() {
         let camera = ZoomCamera(project: project([region(5, 9, scale: 2)]), events: [move(6, 600, 200)])
-        #expect(camera.view(at: .seconds(5.9)).center == middle)
-        let settled = camera.view(at: .seconds(8.5)).center
-        #expect(abs(settled.x - 0.6) < 1e-3 && abs(settled.y - 0.4) < 1e-3)
+        for seconds in [5.6, 5.9, 8.5] {
+            let center = camera.view(at: .seconds(seconds)).center
+            #expect(abs(center.x - 0.6) < 1e-9 && abs(center.y - 0.4) < 1e-9)
+        }
+    }
+
+    @Test func aFirstClickWithNoEarlierMovementIsClosedInOn() {
+        let press = InputEvent(time: .seconds(2), kind: .press(.left, x: 600, y: 150))
+        let camera = ZoomCamera(project: project([region(2, 4, scale: 4)]), events: [press])
+        for milliseconds in stride(from: 2001, through: 4500, by: 100) {
+            let view = camera.view(at: .milliseconds(Int64(milliseconds)))
+            let margin = 0.5 / view.scale
+            #expect(abs(view.center.x - min(max(0.6, margin), 1 - margin)) < 1e-9)
+            #expect(abs(view.center.y - min(max(0.3, margin), 1 - margin)) < 1e-9)
+        }
+    }
+
+    @Test func withNoPointerEventsTheViewCentres() {
+        let camera = ZoomCamera(project: project([region(1, 3, scale: 2)]), events: [])
+        #expect(camera.view(at: .seconds(2)) == CameraView(scale: 2, center: middle))
+    }
+
+    @Test func aZoomRunningToTheEndOfTheRecordingEndsZoomedIn() {
+        let camera = ZoomCamera(project: project([region(58, 60)]), events: [])
+        #expect(abs(camera.view(at: .seconds(60)).scale - 1.6) < 1e-12)
+    }
+
+    /// A region that starts before the one before it has pulled back is left out, so
+    /// a frame reads one region however many overlap.
+    @Test func oneZoomMovesTheViewAtATime() {
+        let camera = ZoomCamera(
+            project: project([region(1, 10), region(3, 4, scale: 3), region(10.5, 12, scale: 2)]), events: [])
+        #expect(camera.regionCount == 2)
+        #expect(abs(camera.view(at: .seconds(3.8)).scale - 1.6) < 1e-12)
+        #expect(camera.view(at: .seconds(10.5)) == .whole)
+        #expect(camera.view(at: .seconds(11.5)).scale == 2)
+
+        let pile = (0..<ProjectLimits.maxZoomRegions).map { index in
+            ZoomRegion(
+                id: "zoom-\(index)", range: TimeRange(start: .milliseconds(Int64(index)), end: .seconds(59)),
+                scale: 2)
+        }
+        #expect(ZoomCamera(project: project(pile), events: []).regionCount == 1)
+    }
+
+    /// Planned zooms can be exactly `zoomOut` apart: clicks 2 s apart, held 1.5 s.
+    /// Seconds as Double round 0.006 + 1.5 + 0.5 above 2.006, so the check is in nanoseconds.
+    @Test func plannedZoomsExactlyAPullBackApartAreBothKept() {
+        var planned = project([])
+        let clicks = [6, 2006].map { milliseconds in
+            InputEvent(time: .milliseconds(Int64(milliseconds)), kind: .press(.left, x: 500, y: 250))
+        }
+        planned.zoom.regions = ZoomPlanner.regions(for: clicks, in: planned)
+        #expect(planned.zoom.regions.count == 2)
+        let camera = ZoomCamera(project: planned, events: clicks)
+        #expect(camera.regionCount == 2)
+        #expect(abs(camera.view(at: .milliseconds(2606)).scale - 1.6) < 1e-12)
+    }
+
+    @Test func aPointerTrackIsReusedOnlyForTheSameRecordingSize() {
+        let events = [move(0, 200, 100), move(1.5, 800, 400)]
+        let edited = project([region(1, 3, scale: 2)])
+        let track = PointerTrack(events: events, recording: edited.recording)
+        let reused = ZoomCamera(project: edited, pointer: track)
+        let fresh = ZoomCamera(project: edited, events: events)
+        for milliseconds in stride(from: 1000, through: 3500, by: 50) {
+            #expect(
+                reused.view(at: .milliseconds(Int64(milliseconds)))
+                    == fresh.view(at: .milliseconds(Int64(milliseconds))))
+        }
+
+        var other = edited
+        other.recording.pixelWidth = 2000
+        let mismatched = ZoomCamera(project: other, pointer: track)
+        #expect(mismatched.pointerSampleCount == 0)
+        #expect(mismatched.view(at: .seconds(2)).center == middle)
     }
 
     @Test func followingNeverOvershootsThePointer() {
