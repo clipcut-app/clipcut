@@ -154,11 +154,19 @@ jobs:
         shell: bash
         run: |
           bin="$(swift build --show-bin-path --sanitize=thread)"
-          tests="$(find "$bin" -path '*.xctest/Contents/MacOS/*' -type f -print -quit)"
-          if [ -z "$tests" ] || ! grep -q 'libclang_rt.tsan' <<< "$(otool -L "$tests")"; then
-            echo "::error::The test binary is not linked against the ThreadSanitizer runtime."
+          # SwiftPM names the test binary after the package, inside an .xctest bundle or not.
+          binaries="$(find "$bin" -name ClipCutPackageTests -type f -perm -u+x)"
+          if [ -z "$binaries" ]; then
+            echo "::error::No ClipCutPackageTests binary under $bin."
             exit 1
           fi
+          while IFS= read -r binary; do
+            if ! grep -q 'libclang_rt.tsan' <<< "$(otool -L "$binary")"; then
+              echo "::error::$binary is not linked against the ThreadSanitizer runtime."
+              exit 1
+            fi
+            echo "$binary links the ThreadSanitizer runtime."
+          done <<< "$binaries"
       - name: Capture tests
         run: swift test --skip-build --sanitize=thread --filter ClipCutCaptureTests
 
