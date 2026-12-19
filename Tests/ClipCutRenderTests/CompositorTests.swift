@@ -216,10 +216,10 @@ extension GPUTests {
             #expect(worst <= 8, "largest difference \(worst)")
         }
 
-        /// A black and white checkerboard of single texels, shrunk 2:1, averages to half
-        /// the light: linear 0.5, stored as 188. The same in every frame format.
-        @Test(arguments: [MTLPixelFormat.rgba8Unorm, .rgba8Unorm_srgb, .bgr10a2Unorm])
-        func shrinkingAveragesInLinearLight(format: MTLPixelFormat) throws {
+        /// A black and white checkerboard of single texels, shrunk 2:1 or 4:1, averages to
+        /// half the light: linear 0.5, stored as 188. The same in every frame format.
+        @Test(arguments: [MTLPixelFormat.rgba8Unorm, .rgba8Unorm_srgb, .bgr10a2Unorm], [2, 4])
+        func shrinkingAveragesInLinearLight(format: MTLPixelFormat, ratio: Int) throws {
             let size = 64
             var pixels: [UInt8] = []
             for y in 0..<size {
@@ -235,9 +235,11 @@ extension GPUTests {
             let frame = try makeFrame(width: size, height: size, pixels: pixels, format: format)
             let style = Style(padding: 0, cornerRadius: 0, shadow: 0)
             let project = makeProject(recordingWidth: size, recordingHeight: size, style: style)
-            let image = try render(project, frame: frame, width: size / 2, height: size / 2)
-            for (x, y) in [(8, 8), (16, 16), (23, 9)] {
-                #expect(isClose(image[x, y], [188, 188, 188, 255]), "\(format.rawValue) at \(x), \(y): \(image[x, y])")
+            let image = try render(project, frame: frame, width: size / ratio, height: size / ratio)
+            for (x, y) in [(3, 3), (8, 8), (11, 5)] {
+                #expect(
+                    isClose(image[x, y], [188, 188, 188, 255]),
+                    "\(format.rawValue) at \(ratio):1, \(x), \(y): \(image[x, y])")
             }
         }
 

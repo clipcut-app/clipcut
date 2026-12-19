@@ -56,8 +56,9 @@ public struct CompositionPlan: Sendable {
             y: Int(((frameHeight - rectHeight) / 2).rounded()),
             width: Int(rectWidth),
             height: Int(rectHeight))
-        // Grows evenly from none at 0. The default, 0.5, is a 24 px blur dropped 24 px
-        // at 45% opacity in a frame 450 px high, the shadow the app's designs show.
+        // Grows evenly from none at 0. The default, 0.5, is a Gaussian with a 24 px
+        // standard deviation (a CSS blur of 48 px), dropped 24 px at 45% opacity in a
+        // frame 450 px high: the shadow the app's designs show.
         let strength = style.shadow
         let blur = shorterSide * strength * 48 / 450
         return CompositionLayout(
@@ -118,7 +119,7 @@ public struct CompositionLayout: Hashable, Sendable {
     public var recordingRect: PixelRect
     /// In output pixels.
     public var cornerRadius: Double
-    /// Standard deviation of the shadow's blur, in output pixels.
+    /// Standard deviation of the shadow's Gaussian blur, in output pixels.
     public var shadowBlur: Double
     public var shadowOpacity: Double
     /// How far the shadow drops below the recording, in output pixels.

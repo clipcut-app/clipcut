@@ -92,17 +92,31 @@ extension Compositor {
             return total * step / (sigma * 2.5066282746);
         }
 
-        // One filtered tap, in linear light with straight alpha.
-        static float4 tap(texture2d<float> source, sampler source_sampler, float2 uv, bool decode) {
-            float4 s = source.sample(source_sampler, uv);
-            if (decode) {
-                s.rgb = srgb_decode(s.rgb);
-            }
-            return s;
+        static float4 read_decoded(texture2d<float> source, int2 texel) {
+            float4 s = source.read(uint2(texel));
+            return float4(srgb_decode(s.rgb), s.a);
         }
 
-        // Every tap is decoded before taps are averaged, so plain and `_srgb` frames
-        // of the same picture shrink to the same pixels.
+        // One bilinear tap, in linear light with straight alpha. `_srgb` and float frames
+        // are decoded by the hardware before it filters. Plain unorm frames store encoded
+        // values, so the four texels are read, decoded and blended here instead.
+        static float4 tap(texture2d<float> source, sampler source_sampler, float2 uv, bool decode) {
+            if (!decode) {
+                return source.sample(source_sampler, uv);
+            }
+            int2 last = int2(source.get_width(), source.get_height()) - 1;
+            float2 position = uv * float2(last + 1) - 0.5;
+            float2 base = floor(position);
+            float2 f = position - base;
+            int2 low = clamp(int2(base), int2(0), last);
+            int2 high = clamp(int2(base) + 1, int2(0), last);
+            float4 top = mix(read_decoded(source, low), read_decoded(source, int2(high.x, low.y)), f.x);
+            float4 bottom = mix(read_decoded(source, int2(low.x, high.y)), read_decoded(source, high), f.x);
+            return mix(top, bottom, f.y);
+        }
+
+        // Every texel is blended in linear light, so plain and `_srgb` frames of the
+        // same picture scale to the same pixels at any ratio.
         static float4 read_source(texture2d<float> source, sampler source_sampler, float2 uv, float2 pixel_uv,
                                   float2 texels_per_pixel, bool decode) {
             if (max(texels_per_pixel.x, texels_per_pixel.y) <= 1.0) {
@@ -135,7 +149,9 @@ extension Compositor {
 
             float sigma = u.shape.y;
             float opacity = u.shape.z;
-            if (opacity > 0.0 && sigma > 0.0 && coverage < 1.0) {
+            // Below these the shadow cannot change a stored value, and a tiny sigma would
+            // underflow in the Gaussian.
+            if (opacity > 1.0e-4 && sigma > 1.0e-3 && coverage < 1.0) {
                 float2 below = centered - float2(0.0, u.shape.w);
                 // Past 3 sigma from the shape the shadow is under 0.0014, so skip it.
                 if (rounded_rect_distance(below, half_size, radius) < 3.0 * sigma) {
