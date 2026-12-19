@@ -329,7 +329,9 @@ struct RealDisplayCaptureTests {
         #expect(length > asked - 1.5)
         #expect(length < asked + 0.5)
         let frames = try await RecorderTests().decode(movie)
-        #expect(frames.count == outcome.writtenFrames)
+        #expect(
+            frames.count == outcome.writtenFrames,
+            "decoded at \(frames.map { ($0.seconds * 1e6).rounded() / 1e6 })")
         #expect(try ProjectFile.load(package: package) == outcome.project)
 
         let bytes = (try FileManager.default.attributesOfItem(atPath: movie.path)[.size] as? Int) ?? 0
