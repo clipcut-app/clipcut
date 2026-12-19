@@ -1,6 +1,7 @@
 import AppKit
 import ClipCutDesign
 import Observation
+import QuartzCore
 import SwiftUI
 
 /// Window state the header lays itself out around.
@@ -33,10 +34,11 @@ final class EditorWindowController: NSObject, NSWindowDelegate {
 
     init(model: EditorModel) {
         self.model = model
-        window = NSWindow(
+        let window = EditorWindow(
             contentRect: CGRect(origin: .zero, size: Self.defaultSize),
             styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
             backing: .buffered, defer: true)
+        self.window = window
         windowedInset = Self.leadingInset(of: window)
         chrome = EditorChrome(leadingInset: windowedInset)
         super.init()
@@ -50,6 +52,7 @@ final class EditorWindowController: NSObject, NSWindowDelegate {
         window.isReleasedWhenClosed = false
         window.tabbingMode = .disallowed
         window.delegate = self
+        window.onUnhandledKey = { [weak self] event in self?.previewKey(event) ?? false }
 
         let package = model.package
         let view = EditorView(
@@ -57,6 +60,15 @@ final class EditorWindowController: NSObject, NSWindowDelegate {
             onShowInFinder: { NSWorkspace.shared.activateFileViewerSelecting([package.currentURL]) })
         window.contentView = NSHostingView(rootView: view)
         window.center()
+    }
+
+    /// Space, the arrows, Home and End for the preview, once nothing focused has taken them.
+    private func previewKey(_ event: NSEvent) -> Bool {
+        let modifiers = event.modifierFlags.intersection([.command, .option, .control, .shift])
+        guard modifiers.isSubset(of: .shift), let key = PreviewKey(keyCode: event.keyCode),
+            let playback = model.playback
+        else { return false }
+        return playback.press(key, shift: modifiers.contains(.shift), clock: CACurrentMediaTime())
     }
 
     func show() {
@@ -96,5 +108,15 @@ final class EditorWindowController: NSObject, NSWindowDelegate {
     private static func leadingInset(of window: NSWindow) -> Double {
         let buttonsEnd = window.standardWindowButton(.zoomButton)?.frame.maxX ?? 68
         return buttonsEnd + Spacing.s4
+    }
+}
+
+/// The editor's window. A key that nothing in the window took goes to `onUnhandledKey`
+/// before the usual beep.
+final class EditorWindow: NSWindow {
+    var onUnhandledKey: ((NSEvent) -> Bool)?
+
+    override func keyDown(with event: NSEvent) {
+        if onUnhandledKey?(event) != true { super.keyDown(with: event) }
     }
 }

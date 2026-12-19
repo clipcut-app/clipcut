@@ -1,4 +1,5 @@
 import ClipCutDesign
+import QuartzCore
 import SwiftUI
 
 /// The editor window's layout: header across the top, preview in the middle, inspector on
@@ -185,6 +186,7 @@ private struct PreviewFrame: View {
     let playback: PreviewPlayback
     let bottomMargin: Double
     @Environment(\.displayScale) private var displayScale
+    @FocusState private var isFocused: Bool
 
     var body: some View {
         GeometryReader { stage in
@@ -200,11 +202,29 @@ private struct PreviewFrame: View {
                     Rectangle().strokeBorder(Color(Palette.bench500), lineWidth: Strokes.hair)
                         .padding(-Strokes.hair)
                 }
+                .overlay {
+                    if isFocused {
+                        Rectangle()
+                            .strokeBorder(Color(Palette.focus), lineWidth: Strokes.focus)
+                            .padding(-(Strokes.focus + Strokes.focusOffset))
+                    }
+                }
+                .contentShape(Rectangle())
+                .onTapGesture(perform: togglePlay)
+                // In the Tab order after Save MP4. Its keys are the window's: Space, the
+                // arrows, Home and End reach the preview once nothing else takes them.
+                .focusable(interactions: .activate)
+                .focused($isFocused)
                 .position(x: frame.midX, y: frame.midY)
                 .accessibilityElement()
                 .accessibilityLabel("Preview")
                 .accessibilityValue(playback.accessibilityValue)
+                .accessibilityAction(.default, togglePlay)
         }
+    }
+
+    private func togglePlay() {
+        playback.togglePlay(clock: CACurrentMediaTime())
     }
 }
 

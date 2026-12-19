@@ -298,4 +298,50 @@ import Testing
         let pausesAfterWaking = redraw.refreshed(isNew: false, isBusy: false)
         #expect(!pausesAfterWaking)
     }
+
+    @Test func keysMoveThePlayheadAsTheSpecLists() throws {
+        let playback = try makePlayback()
+        #expect(playback.press(.right, shift: false, clock: 0))
+        #expect(playback.frameIndex == 1)
+        #expect(playback.press(.right, shift: true, clock: 0))
+        #expect(playback.frameIndex == 31)
+        #expect(playback.press(.left, shift: false, clock: 0))
+        #expect(playback.frameIndex == 30)
+        #expect(playback.press(.left, shift: true, clock: 0))
+        #expect(playback.frameIndex == 0)
+        #expect(playback.press(.end, shift: false, clock: 0))
+        #expect(playback.playhead == playback.lastFrameTime)
+        #expect(playback.press(.home, shift: false, clock: 0))
+        #expect(playback.playhead == .zero)
+    }
+
+    @Test func spacePlaysAndPausesAndAKeyPausesPlayback() throws {
+        let playback = try makePlayback()
+        #expect(playback.press(.space, shift: false, clock: 10))
+        #expect(playback.isPlaying)
+        #expect(playback.press(.space, shift: false, clock: 11))
+        #expect(!playback.isPlaying)
+        #expect(playback.press(.space, shift: false, clock: 12))
+        #expect(playback.press(.right, shift: false, clock: 12))
+        #expect(!playback.isPlaying)
+    }
+
+    @Test func shiftWithSpaceHomeOrEndIsLeftAlone() throws {
+        let playback = try makePlayback()
+        playback.seek(to: .milliseconds(1_000))
+        for key in [PreviewKey.space, .home, .end] {
+            #expect(!playback.press(key, shift: true, clock: 0))
+        }
+        #expect(playback.playhead == .milliseconds(1_000))
+        #expect(!playback.isPlaying)
+    }
+
+    @Test func readsMacKeyCodes() {
+        #expect(PreviewKey(keyCode: 49) == .space)
+        #expect(PreviewKey(keyCode: 123) == .left)
+        #expect(PreviewKey(keyCode: 124) == .right)
+        #expect(PreviewKey(keyCode: 115) == .home)
+        #expect(PreviewKey(keyCode: 119) == .end)
+        #expect(PreviewKey(keyCode: 0) == nil)
+    }
 }
