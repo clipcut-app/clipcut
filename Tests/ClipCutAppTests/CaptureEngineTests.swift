@@ -140,7 +140,7 @@ import Testing
             taken.append(url)
         }
         let inner = try SyntheticCaptureSource(.init(width: 320, height: 200, framesPerSecond: 30, pacing: .realTime))
-        let engine = CaptureEngine(folder: folder, now: { date }) { _ in SlowStart(inner: inner) }
+        let engine = CaptureEngine(folder: folder, makeSource: { _ in SlowStart(inner: inner) }, now: { date })
         let started = Task { await engine.start(mode: .display, display: 1, area: nil) }
         while !engine.isRecording { await Task.yield() }
         await engine.discard()

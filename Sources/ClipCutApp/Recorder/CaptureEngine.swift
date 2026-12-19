@@ -31,10 +31,10 @@ final class CaptureEngine: RecordingEngine {
 
     init(
         folder: URL = CaptureEngine.moviesFolder,
-        now: @escaping @MainActor () -> Date = { .now },
         makeSource: @escaping SourceMaker = { display throws(CaptureError) in
             try DisplayCaptureSource(.init(displayID: display))
-        }
+        },
+        now: @escaping @MainActor () -> Date = { .now }
     ) {
         self.folder = folder
         self.now = now
