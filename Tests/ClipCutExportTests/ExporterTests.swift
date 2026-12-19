@@ -279,17 +279,17 @@ import Testing
         try await withTemporaryFolder { folder in
             let recording = try await TestRecording.make(in: folder, frames: 300, rate: 30)
             let movies = try destination(in: folder)
-            let started = Mutex<CheckedContinuation<Void, Never>?>(nil)
+            let (reports, report) = AsyncStream<Void>.makeStream()
 
             let export = Task {
-                try await Exporter.export(
+                // An export that ends before its first report must not leave the test waiting.
+                defer { report.finish() }
+                return try await Exporter.export(
                     recording.project, in: recording.package, toFolder: movies, name: "stopped"
-                ) { _ in
-                    started.withLock { $0.take() }?.resume()
-                }
+                ) { _ in report.yield() }
             }
             // Cancelled once the first frames are written, while most are still to come.
-            await withCheckedContinuation { waiting in started.withLock { $0 = waiting } }
+            for await _ in reports { break }
             export.cancel()
 
             await #expect(throws: ExportError.cancelled) { try await export.value }
@@ -356,7 +356,8 @@ import Testing
                     }
                 #expect(expected, "\(error)")
             }
-            #expect(removed.load(ordering: .relaxed))
+            let wasRemoved = removed.load(ordering: .relaxed)
+            #expect(wasRemoved)
             #expect(try names(in: movies).isEmpty)
         }
     }
