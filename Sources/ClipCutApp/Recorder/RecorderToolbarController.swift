@@ -246,11 +246,8 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
             // display messages; until then VoiceOver hears it.
             announce(RecordingFlow.startFailedSentence)
         case .openEditor:
-            panel.orderOut(nil)
             wantsVisible = false
-            model.showsStrip = false
-            model.lampLit = false
-            setBarWidth(ToolbarPlacement.barSize.width)
+            fadeOutStrip()
             onOpenEditor()
         case .announce(let text):
             announce(text)
@@ -295,7 +292,8 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
         model.phase = phase
         if model.showsStrip, wasConfirming != (phase == .confirmingDiscard) {
             // The confirm row is wider or narrower than the strip; it cross-fades in place.
-            setBarWidth(stripWidth(), duration: Motion.clamp, timing: CAMediaTimingFunction(name: .linear))
+            let animate = !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+            setBarWidth(stripWidth(), duration: animate ? Motion.clamp : 0, timing: .clamp)
         }
     }
 
@@ -347,6 +345,26 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
             context.duration = animate ? Motion.fold : 0
             context.timingFunction = .clamp
             panel.animator().setFrame(target, display: true)
+        }
+    }
+
+    /// After a save the strip fades out as the toolbar does when hidden, then goes back to
+    /// being the toolbar, ready for the next show.
+    private func fadeOutStrip() {
+        let animate = !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = animate ? Motion.hide : 0
+            context.timingFunction = CAMediaTimingFunction(name: .linear)
+            panel.animator().alphaValue = 0
+        } completionHandler: { [weak self] in
+            MainActor.assumeIsolated {
+                // A recording started again from the editor keeps its strip.
+                guard let self, flow.phase == .idle, !wantsVisible else { return }
+                panel.orderOut(nil)
+                model.showsStrip = false
+                model.lampLit = false
+                setBarWidth(ToolbarPlacement.barSize.width)
+            }
         }
     }
 
