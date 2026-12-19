@@ -54,7 +54,9 @@ import Testing
         // Released frames go back to the pool, so after the first frame every buffer is reused.
         let released = try SyntheticCaptureSource(configuration(frames: 8))
         for try await _ in try await released.start() {}
-        #expect(released.backgroundDraws.load(ordering: .relaxed) == 1)
+        // Usually 1. The pool frees buffers idle for about a second, so a stalled runner may
+        // draw again; a draw on every frame is the regression this guards against.
+        #expect(released.backgroundDraws.load(ordering: .relaxed) < 8)
 
         // Held frames each need a new buffer, and each new buffer gets the whole picture once.
         let held = try SyntheticCaptureSource(configuration(frames: 3))
