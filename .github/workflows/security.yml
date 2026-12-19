@@ -100,9 +100,11 @@ jobs:
     name: CodeQL (Swift)
     # A skipped job counts as passing for a required check, so docs and test changes are not blocked.
     needs: changes
-    # Runs unless the filter succeeded and found only docs and tests, so a failed filter job
-    # cannot skip it.
-    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
+    # Runs once per pull request, on its merge queue entry, which is the exact commit that lands,
+    # and again on main and weekly. Pushes to the pull request skip it: a full traced build takes
+    # about ten minutes of a macOS runner. Otherwise it runs unless the filter succeeded and found
+    # only docs and tests, so a failed filter job cannot skip it.
+    if: ${{ !cancelled() && github.event_name != 'pull_request' && needs.changes.outputs.code != 'false' }}
     runs-on: macos-26
     timeout-minutes: 45
     permissions:

@@ -86,16 +86,17 @@ Apache-2.0, ISC, zlib, LGPL or GPL-3.0; never GPL-2.0-only) and recorded in
 
 ## Reviews and checks
 
-Every pull request runs:
+Every pull request and merge queue entry runs these. CI also runs nightly on main.
 
 | Check | What it does |
 | --- | --- |
 | Core (Linux) | Formatting, build with warnings as errors, tests |
-| macOS build and tests | Full package build and tests, including a Metal render check |
+| macOS build and tests | Full package build and tests, including a Metal render check, and the app's signature and launch. Skipped when a pull request only changes docs, change notes or top-level Markdown |
+| Capture tests under ThreadSanitizer | The capture tests built with ThreadSanitizer. Runs when capture code, Core, the package or `ci.yml` changes |
 | Dependency licenses, Dependency review | License allowlist and known vulnerabilities |
 | Repository hygiene | Title format, change note, size warning, files that must not be committed |
 | Secret scan, Workflow lint | Security checks |
-| CodeQL (Swift) | Static analysis. Skipped when a pull request only changes docs or tests; always runs on main and weekly |
+| CodeQL (Swift) | Static analysis. Runs in the merge queue, on main and weekly, not on each push to a pull request. Skipped when only docs or tests change |
 | gates | Every `requires:` label has a matching `passed:` label |
 
 Labels are added by path. `requires:review` is on every pull request. Changes to

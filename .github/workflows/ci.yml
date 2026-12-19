@@ -2,9 +2,11 @@ name: CI
 
 on:
   pull_request:
-  push:
-    branches: [main]
   merge_group:
+  # Commits reach main only through the merge queue, which already tested the exact tree,
+  # so there is no run on push. A nightly run on main catches runner image changes.
+  schedule:
+    - cron: "41 3 * * *"
 
 permissions: {}
 
@@ -37,6 +39,10 @@ jobs:
 
   macos:
     name: macOS build and tests
+    # A skipped job counts as passing for a required check. A failed or cancelled filter job
+    # leaves the output empty, which is not 'false', so the build and tests still run.
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
     runs-on: macos-26
     timeout-minutes: 30
     permissions:
@@ -63,20 +69,21 @@ jobs:
       - name: Check the app's signature, entitlements and launch
         run: scripts/check-app.sh .build/app/ClipCut.app
 
-  capture-changes:
-    name: Capture code changed
+  changes:
+    name: Changed paths
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
       contents: read
     outputs:
-      run: ${{ steps.diff.outputs.run }}
+      code: ${{ steps.diff.outputs.code }}
+      capture: ${{ steps.diff.outputs.capture }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           fetch-depth: 0
-      - name: Capture, Core, the package or this workflow changed
+      - name: Anything besides docs, and capture code
         id: diff
         shell: bash
         env:
@@ -84,35 +91,44 @@ jobs:
           PR_BASE: ${{ github.event.pull_request.base.sha }}
           QUEUE_BASE: ${{ github.event.merge_group.base_sha }}
         run: |
+          run_all() { printf 'code=true\ncapture=true\n' >> "$GITHUB_OUTPUT"; exit 0; }
           case "$EVENT" in
             pull_request) base="$PR_BASE" ;;
             merge_group) base="$QUEUE_BASE" ;;
-            *) echo "run=true" >> "$GITHUB_OUTPUT"; exit 0 ;;
+            *) run_all ;;
           esac
-          if [ -z "$base" ]; then echo "run=true" >> "$GITHUB_OUTPUT"; exit 0; fi
-          # Fails closed: only a diff that succeeds and touches none of these paths skips the job.
-          # --no-renames lists both paths of a move, so moving a file out of Sources/ClipCutCapture counts.
+          # Fails closed: only a diff that succeeds lets a job skip. An empty base runs everything.
+          # --no-renames lists both paths of a move, so moving a file out of a source folder counts.
+          if [ -z "$base" ]; then run_all; fi
           if ! files=$(git diff --no-renames --name-only "$base"...HEAD); then
-            echo "::warning::Could not diff against $base, so the ThreadSanitizer job runs."
-            echo "run=true" >> "$GITHUB_OUTPUT"
-            exit 0
+            echo "::warning::Could not diff against $base, so every macOS job runs."
+            run_all
           fi
           # Git quotes a path with unusual characters, as in "Sources/ClipCutCapture/\303\251.swift".
-          pattern='^"?(Sources/(ClipCutCapture|ClipCutCore)/|Tests/ClipCutCaptureTests/|Package\.(swift|resolved)"?$|\.github/workflows/ci\.yml"?$)'
-          # A here-string, not a pipe: under pipefail, grep -q closing the pipe early could fail the test.
-          if grep -Eq "$pattern" <<< "$files"; then
-            echo "run=true" >> "$GITHUB_OUTPUT"
+          # Here-strings, not pipes: under pipefail, grep -q closing a pipe early could fail the test.
+          # Only docs/, change notes and top-level Markdown. Markdown elsewhere can be read by a
+          # check, as App/Fonts/README.md is by check-app.sh.
+          docs='^"?(docs/|\.changes/|[^/]+\.md"?$)'
+          if grep -Evq "$docs" <<< "$files"; then
+            echo "code=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "Only docs and change notes changed, so the macOS build and tests are skipped."
+            echo "code=false" >> "$GITHUB_OUTPUT"
+          fi
+          capture='^"?(Sources/(ClipCutCapture|ClipCutCore)/|Tests/ClipCutCaptureTests/|Package\.(swift|resolved)"?$|\.github/workflows/ci\.yml"?$)'
+          if grep -Eq "$capture" <<< "$files"; then
+            echo "capture=true" >> "$GITHUB_OUTPUT"
           else
             echo "No capture code changed, so the ThreadSanitizer job is skipped."
-            echo "run=false" >> "$GITHUB_OUTPUT"
+            echo "capture=false" >> "$GITHUB_OUTPUT"
           fi
 
   capture-tsan:
     name: Capture tests under ThreadSanitizer
     # A skipped job counts as passing for a required check. A failed or cancelled filter job
     # leaves the output empty, which is not 'false', so the tests still run.
-    needs: capture-changes
-    if: ${{ !cancelled() && needs.capture-changes.outputs.run != 'false' }}
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.capture != 'false' }}
     runs-on: macos-26
     timeout-minutes: 30
     permissions:
