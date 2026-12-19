@@ -78,16 +78,31 @@ public enum Exporter {
             project: project, package: package, movie: movie, plan: plan, file: file, progress: progress)
     }
 
-    /// The recording's pointer events, which a zoom follows when it has no fixed point.
+    /// The recording's pointer events, as export reads them. The editor's preview reads
+    /// them through this too, so the saved video and the preview follow the same pointer.
     ///
-    /// Read only when such a zoom will be drawn. A project with no events file, or with
-    /// one that cannot be read, is still exported: its zooms stay on the middle of the
-    /// picture, as `CompositionPlan` draws them without events.
-    static func pointerEvents(of project: Project, in package: URL) -> [InputEvent] {
-        guard project.zoom.isEnabled, project.zoom.regions.contains(where: { $0.focus == nil }),
-            let path = project.recording.events, let url = try? ProjectFile.resolve(path, in: package)
-        else { return [] }
+    /// The events file is named by the project, a file anyone could have written, so its
+    /// path may not leave the package, also through a link. A project that names no events
+    /// file, or one whose file is outside the package, missing or unreadable, has no
+    /// events: nothing is thrown, and a zoom that follows the pointer then stays on the
+    /// middle of the picture, as `CompositionPlan` draws it without events.
+    ///
+    /// This reads and checks a file of up to `InputEventLog.maxSize` bytes. Call it once
+    /// for a recording and keep the result, and never call it on the main actor.
+    ///
+    /// - Parameter package: Where the project's package is now.
+    public static func loadPointerEvents(of project: Project, in package: URL) -> [InputEvent] {
+        guard let path = project.recording.events, let url = try? ProjectFile.resolve(path, in: package) else {
+            return []
+        }
         return (try? InputEventLog.load(url)) ?? []
+    }
+
+    /// The pointer events one export needs: the recording's, if a zoom that follows the
+    /// pointer will be drawn, and otherwise none, without reading the file.
+    static func pointerEvents(of project: Project, in package: URL) -> [InputEvent] {
+        guard project.zoom.isEnabled, project.zoom.regions.contains(where: { $0.focus == nil }) else { return [] }
+        return loadPointerEvents(of: project, in: package)
     }
 }
 
