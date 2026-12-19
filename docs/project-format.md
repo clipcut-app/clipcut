@@ -31,7 +31,9 @@ resolves outside the package, including through a symbolic link, is refused.
 - **IDs** are 1 to 64 characters from `A`–`Z`, `a`–`z`, `0`–`9`, `.`, `_` and `-`.
 - **Colours** are sRGB hex strings, `#RRGGBB` or `#RRGGBBAA`.
 - **Fractions** such as padding are relative sizes, so a project looks the same
-  at any export resolution.
+  at any export resolution. Where ClipCut shows a size in pixels, it means
+  pixels on a frame whose shorter side is 450 px, the size the editor's design is
+  drawn at.
 - ClipCut writes keys sorted and indented so that projects diff cleanly. Readers
   must not depend on key order.
 - Unknown keys are ignored when reading and dropped when ClipCut saves.
@@ -40,7 +42,7 @@ resolves outside the package, including through a symbolic link, is refused.
 
 ```json
 {
-  "formatVersion": 1,
+  "formatVersion": 2,
   "id": "6F1C2D3E-4A5B-4C6D-8E7F-112233445566",
   "createdAt": "2026-12-18T12:00:00Z",
   "recording": {
@@ -59,7 +61,7 @@ resolves outside the package, including through a symbolic link, is refused.
   "style": {
     "background": { "kind": "linearGradient", "from": "#0E3B43", "to": "#F2C14E", "angle": 135 },
     "padding": 0.1,
-    "cornerRadius": 0.03,
+    "cornerRadius": 0.02,
     "shadow": 0.6
   },
   "cursor": { "scale": 1.5, "smoothing": 0.7, "hideWhenIdle": true },
@@ -81,7 +83,7 @@ resolves outside the package, including through a symbolic link, is refused.
 
 | Key | Type | Notes |
 | --- | --- | --- |
-| `formatVersion` | integer | `1`. Files with a higher number are refused with a message to update ClipCut. |
+| `formatVersion` | integer | `2`. Older versions are migrated when opened. Files with a higher number are refused with a message to update ClipCut. |
 | `id` | UUID string | Stable identity of the project. |
 | `createdAt` | ISO 8601 string | When the project was created. |
 
@@ -111,8 +113,8 @@ cuts remove everything is invalid.
 | Key | Type | Range | Notes |
 | --- | --- | --- | --- |
 | `background` | object | | `{ "kind": "solid", "color": "#…" }` or `{ "kind": "linearGradient", "from": "#…", "to": "#…", "angle": degrees }`. Angle 0 runs left to right, 90 runs top to bottom. |
-| `padding` | number | 0 to 0.4 | Space around the recording, as a fraction of the frame's shorter side. |
-| `cornerRadius` | number | 0 to 0.25 | As a fraction of the recording's shorter side. |
+| `padding` | number | 0 to 128/450 (about 0.284) | Space around the recording, as a fraction of the frame's shorter side. |
+| `cornerRadius` | number | 0 to 32/450 (about 0.071) | Corner radius of the recording, as a fraction of the frame's shorter side. |
 | `shadow` | number | 0 to 1 | Shadow strength. |
 
 ### `cursor`
@@ -179,3 +181,8 @@ When the format changes, `formatVersion` goes up by one, and ClipCut gains a
 migration from the previous version. Old projects are migrated in memory when
 opened and written in the new version when saved. Every released version has a
 fixture in `Tests/ClipCutCoreTests/Fixtures` that must keep opening.
+
+| Version | Change |
+| --- | --- |
+| 1 | First version. |
+| 2 | `style.cornerRadius` is a fraction of the frame's shorter side, at most 32/450; version 1 measured it against the recording's shorter side, up to 0.25. `style.padding` is at most 128/450; version 1 allowed 0.4. Migration multiplies the radius by `1 - 2 × padding`, then caps both. |

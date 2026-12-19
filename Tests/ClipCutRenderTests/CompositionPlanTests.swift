@@ -22,7 +22,8 @@ func makeProject(
         let layout = plan.layout(width: 1920, height: 1080)
         // Padding is 10% of 1080 = 108 on every side, leaving 1704x864; height limits the fit.
         #expect(layout.recordingRect == PixelRect(x: 192, y: 108, width: 1536, height: 864))
-        #expect(abs(layout.cornerRadius - 0.03 * 864) < 1e-9)
+        // Corner radius is a fraction of the frame's shorter side, like padding.
+        #expect(abs(layout.cornerRadius - 0.03 * 1080) < 1e-9)
     }
 
     @Test func layoutScalesWithTheOutputSize() {
