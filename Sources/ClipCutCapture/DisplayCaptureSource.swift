@@ -22,10 +22,10 @@ extension SCStream: CaptureStream {}
 /// the picture changes; while it is still, the newest picture is delivered again a few
 /// times a second, and once more at the moment of `stop()`.
 ///
-/// With `recordsPointer` on, pointer moves, clicks and scrolls are delivered as pointer
-/// events, positioned on the recorded display in pixels and timed on the frames' clock. They come through a
-/// listen-only event tap that never asks for key events. If the system refuses the tap,
-/// the recording goes on without pointer events.
+/// Pointer moves, clicks and scrolls are delivered as pointer events, positioned on the
+/// recorded display in pixels and timed on the frames' clock, so every recording can have
+/// a cursor drawn again later. They come through a listen-only event tap that never asks
+/// for key events. If the system refuses the tap, the recording goes on without them.
 public final class DisplayCaptureSource: CaptureSource {
     public struct Configuration: Sendable {
         /// The display to record, or `nil` for the main display.
@@ -33,14 +33,10 @@ public final class DisplayCaptureSource: CaptureSource {
         /// The most frames to capture in a second. Pointer moves and scrolls are delivered
         /// at most this often too.
         public var framesPerSecond: Int
-        /// Whether to deliver pointer events. Off unless the user turns on the cursor
-        /// features, as PRIVACY.md promises.
-        public var recordsPointer: Bool
 
-        public init(displayID: CGDirectDisplayID? = nil, framesPerSecond: Int = 60, recordsPointer: Bool = false) {
+        public init(displayID: CGDirectDisplayID? = nil, framesPerSecond: Int = 60) {
             self.displayID = displayID
             self.framesPerSecond = framesPerSecond
-            self.recordsPointer = recordsPointer
         }
     }
 
@@ -204,14 +200,11 @@ public final class DisplayCaptureSource: CaptureSource {
         } catch {
             throw captureError(for: error)
         }
-        if configuration.recordsPointer {
-            let bounds = CGDisplayBounds(display.displayID)
-            output.recordPointer(
-                PointerTracker.Mapping(
-                    originX: Double(bounds.origin.x), originY: Double(bounds.origin.y), scale: scale),
-                display: display.displayID,
-                interval: MediaTime(nanoseconds: 1_000_000_000 / Int64(configuration.framesPerSecond)))
-        }
+        let bounds = CGDisplayBounds(display.displayID)
+        output.recordPointer(
+            PointerTracker.Mapping(originX: Double(bounds.origin.x), originY: Double(bounds.origin.y), scale: scale),
+            display: display.displayID,
+            interval: MediaTime(nanoseconds: 1_000_000_000 / Int64(configuration.framesPerSecond)))
         return stream
     }
 
