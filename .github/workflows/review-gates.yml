@@ -35,6 +35,40 @@ jobs:
       - uses: actions/labeler@bf12e9b00b37c5c0ca2b87b79b2daf7891dbda13 # v7.0.0
         with:
           sync-labels: false
+      - name: A renamed or moved file needs a security review
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          # The labeler matches only the new path of a renamed file, so moving a file out of a
+          # path that needs a security review would drop the review. Any rename asks for one.
+          # Fails closed: a failed lookup, or more files than the API lists (3,000), asks too.
+          needs=false
+          page=1
+          while :; do
+            if ! statuses=$(gh api "repos/$REPO/pulls/$NUMBER/files?per_page=100&page=$page" --jq '.[].status'); then
+              echo "::warning::Could not list the changed files, so a security review is required."
+              needs=true
+              break
+            fi
+            if grep -qx renamed <<< "$statuses"; then
+              echo "A file was renamed or moved."
+              needs=true
+              break
+            fi
+            if [ "$(grep -c . <<< "$statuses")" -lt 100 ]; then break; fi
+            if [ "$page" -ge 30 ]; then
+              echo "::warning::More than 3,000 changed files, so a security review is required."
+              needs=true
+              break
+            fi
+            page=$((page + 1))
+          done
+          if [ "$needs" = true ]; then
+            gh api "repos/$REPO/issues/$NUMBER/labels" -f "labels[]=requires:security" > /dev/null
+          fi
 
   gates:
     name: gates
