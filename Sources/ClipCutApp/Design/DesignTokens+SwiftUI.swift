@@ -13,6 +13,23 @@ extension Color {
     }
 }
 
+extension NSColor {
+    convenience init(_ color: DesignColor, alpha: CGFloat = 1) {
+        self.init(
+            srgbRed: CGFloat(color.red) / 255, green: CGFloat(color.green) / 255, blue: CGFloat(color.blue) / 255,
+            alpha: alpha)
+    }
+}
+
+extension CAMediaTimingFunction {
+    /// The design's clamp curve, for AppKit animations.
+    @MainActor static let clamp: CAMediaTimingFunction = {
+        let curve = Motion.clampCurve
+        return CAMediaTimingFunction(
+            controlPoints: Float(curve.x1), Float(curve.y1), Float(curve.x2), Float(curve.y2))
+    }()
+}
+
 extension Font {
     /// The design system's face for a style, from the fonts bundled with the app.
     init(_ style: TypeStyle) {

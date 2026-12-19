@@ -246,6 +246,19 @@ import Testing
         #expect(selection.snapLines == [SnapLine(axis: .vertical, position: 1000)])
     }
 
+    @Test func windowListFramesBecomeDisplayPoints() {
+        // A window 100 pt below the top of a 982 pt main display, 600 pt tall.
+        let onMain = AreaSelection.localFrame(
+            windowBounds: CGRect(x: 200, y: 100, width: 800, height: 600),
+            display: CGRect(x: 0, y: 0, width: 1512, height: 982), mainDisplayHeight: 982)
+        #expect(onMain == CGRect(x: 200, y: 282, width: 800, height: 600))
+        // A 1080 pt display to the right, its top 98 pt above the main one's.
+        let right = CGRect(x: 1512, y: 0, width: 1920, height: 1080)
+        let onRight = AreaSelection.localFrame(
+            windowBounds: CGRect(x: 1612, y: -48, width: 400, height: 300), display: right, mainDisplayHeight: 982)
+        #expect(onRight == CGRect(x: 100, y: 730, width: 400, height: 300))
+    }
+
     // MARK: Memory
 
     @Test func opensWithAValidSavedAreaOnly() {
