@@ -21,7 +21,8 @@ import Testing
     @Test func bothFacesComeFromTheBundledFiles() throws {
         for face in DesignFonts.all {
             let font = try #require(DesignFonts.font(face, in: Self.fonts, size: 12, weight: 400))
-            #expect(CTFontCopyPostScriptName(font) as String == face.postScriptName)
+            // CoreText may add the instance to the name, as in "MartianMono-SemiExpandedRegular_Regular".
+            #expect((CTFontCopyPostScriptName(font) as String).hasPrefix(face.postScriptName))
             // Built from the file itself, never a copy installed on the machine.
             let url = try #require(CTFontCopyAttribute(font, kCTFontURLAttribute) as? URL)
             let expected = Self.fonts.appending(path: face.file)
@@ -37,15 +38,16 @@ import Testing
         #expect(Self.variation(font)[DesignFonts.widthAxis] == 100)
     }
 
-    @Test func martianMonoIsNarrowerThanItsDefaultInstance() throws {
+    @Test func martianMonoIsNarrowerThanSemiExpanded() throws {
         let normal = try #require(DesignFonts.font(DesignFonts.mono, in: Self.fonts, size: 100, weight: 400))
-        let url = Self.fonts.appending(path: DesignFonts.mono.file)
-        let descriptors = try #require(CTFontManagerCreateFontDescriptorsFromURL(url as CFURL) as? [CTFontDescriptor])
-        let defaultInstance = try #require(descriptors.first)
-        let semiExpanded = CTFontCreateWithFontDescriptor(defaultInstance, 100, nil)
+        var wide = DesignFonts.mono
+        wide.axes = [DesignFonts.widthAxis: 112.5]
+        let semiExpanded = try #require(DesignFonts.font(wide, in: Self.fonts, size: 100, weight: 400))
         func width(_ font: CTFont) -> Double {
             (String(repeating: "0", count: 10) as NSString).size(withAttributes: [.font: font as NSFont]).width
         }
+        // Ten zeros at 100 points: 700 points wide at width 100, 750 at 112.5.
+        #expect(abs(width(normal) - 700) < 1)
         #expect(width(normal) < width(semiExpanded))
     }
 
