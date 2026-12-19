@@ -11,6 +11,7 @@ final class CaptureEngine: RecordingEngine {
     /// Where recordings go. Fixed until the save folder setting lands.
     let folder: URL
     private let makeSource: SourceMaker
+    private let now: @MainActor () -> Date
     private var source: (any CaptureSource)?
     private var take: Task<Result<Recorder.Outcome, RecordingError>, Never>?
     /// Set from the moment a stop or discard begins until the take has ended, so a start
@@ -25,14 +26,18 @@ final class CaptureEngine: RecordingEngine {
     private(set) var package: URL?
     /// Why the last recording failed, if it did.
     private(set) var lastError: RecordingError?
+    /// The last discard could not delete what was filmed, so it is still on disk.
+    private(set) var discardFailed = false
 
     init(
         folder: URL = CaptureEngine.moviesFolder,
+        now: @escaping @MainActor () -> Date = { .now },
         makeSource: @escaping SourceMaker = { display throws(CaptureError) in
             try DisplayCaptureSource(.init(displayID: display))
         }
     ) {
         self.folder = folder
+        self.now = now
         self.makeSource = makeSource
     }
 
@@ -68,7 +73,7 @@ final class CaptureEngine: RecordingEngine {
         } catch {
             return false
         }
-        let package = Self.unusedPackage(in: folder, at: .now)
+        let package = Self.unusedPackage(in: folder, at: now())
         let (started, report) = AsyncStream.makeStream(of: Bool.self)
         self.source = source
         self.package = package
@@ -158,14 +163,33 @@ final class CaptureEngine: RecordingEngine {
     func discard() async {
         guard let take, let source else { return }
         ending = true
+        discardFailed = false
         // Cancelling ends a recording whose source has not started yet, which a stop alone
         // would miss.
         take.cancel()
         await source.stop()
-        _ = await take.value
+        let result = await take.value
         end(take)
-        if let package { try? FileManager.default.removeItem(at: package) }
-        package = nil
+        defer { package = nil }
+        // Only a package this take made: one already at the name is someone else's.
+        guard let package, Self.madePackage(result) else { return }
+        do {
+            try FileManager.default.removeItem(at: package)
+        } catch CocoaError.fileNoSuchFile {
+            // Recorder already removed a package with nothing in it.
+        } catch {
+            discardFailed = true
+        }
+    }
+
+    /// Whether `Recorder` made the package: it fails before making one only when the name is
+    /// taken or the folder cannot be created.
+    static func madePackage(_ result: Result<Recorder.Outcome, RecordingError>) -> Bool {
+        switch result {
+        case .success: true
+        case .failure(.destinationExists), .failure(.cannotCreatePackage): false
+        case .failure: true
+        }
     }
 
     private func end(_ ended: Task<Result<Recorder.Outcome, RecordingError>, Never>) {

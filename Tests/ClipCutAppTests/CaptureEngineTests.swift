@@ -127,6 +127,37 @@ import Testing
                 == "ClipCut 2026-12-19 at 17.21.04 3.clipcut")
     }
 
+    @Test func aDiscardNeverDeletesARecordingAlreadyAtTheName() async throws {
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let date = Date(timeIntervalSince1970: 1_797_700_864)
+        // Every name for that second is taken, so the take's package clashes.
+        var taken: [URL] = []
+        while true {
+            let url = CaptureEngine.unusedPackage(in: folder, at: date)
+            if taken.last == url { break }
+            try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+            try Data("earlier".utf8).write(to: url.appending(path: "project.json"))
+            taken.append(url)
+        }
+        let inner = try SyntheticCaptureSource(.init(width: 320, height: 200, framesPerSecond: 30, pacing: .realTime))
+        let engine = CaptureEngine(folder: folder, now: { date }) { _ in SlowStart(inner: inner) }
+        let started = Task { await engine.start(mode: .display, display: 1, area: nil) }
+        while !engine.isRecording { await Task.yield() }
+        await engine.discard()
+        #expect(await started.value == false)
+        #expect(!engine.discardFailed)
+        for url in taken {
+            #expect(FileManager.default.fileExists(atPath: url.appending(path: "project.json").path))
+        }
+    }
+
+    @Test func onlyAPackageTheTakeMadeIsItsToDelete() {
+        #expect(!CaptureEngine.madePackage(.failure(.destinationExists)))
+        #expect(!CaptureEngine.madePackage(.failure(.cannotCreatePackage("read-only"))))
+        #expect(CaptureEngine.madePackage(.failure(.noFrames)))
+        #expect(CaptureEngine.madePackage(.failure(.writeFailed("disk full"))))
+    }
+
     @Test func windowAndAreaWaitForTheirSources() async {
         let engine = engine()
         #expect(await engine.start(mode: .window, display: 1, area: nil) == false)
