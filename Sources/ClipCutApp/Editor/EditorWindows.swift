@@ -4,6 +4,13 @@ import AppKit
 /// already open brings its window forward.
 @MainActor
 final class EditorWindows {
+    /// Tests keep windows off screen: ordering one in waits on the window server.
+    private let showsWindows: Bool
+
+    init(showsWindows: Bool = true) {
+        self.showsWindows = showsWindows
+    }
+
     private var windows: [EditorPackage.Identity: EditorWindowController] = [:]
     /// Saves still running for windows that have closed.
     private var closing: [EditorPackage.Identity: Task<Void, Never>] = [:]
@@ -13,7 +20,7 @@ final class EditorWindows {
     /// and no window.
     func open(_ url: URL) async {
         if let controller = controller(for: url) {
-            controller.show()
+            bringForward(controller)
             return
         }
         let path = url.standardizedFileURL.path
@@ -35,14 +42,14 @@ final class EditorWindows {
             // Reached by another path while it was being read: two windows on one package
             // would overwrite each other's edits.
             if let controller = windows[identity] {
-                controller.show()
+                bringForward(controller)
                 return
             }
             let model = EditorModel(opened)
             let controller = EditorWindowController(model: model)
             controller.onClose = { [weak self] in self?.closed(identity, model) }
             windows[identity] = controller
-            controller.show()
+            bringForward(controller)
         case .failure(let failure):
             Self.alert(failure, package: url)
         }
@@ -52,6 +59,10 @@ final class EditorWindows {
     /// finds it: a link, another letter case, or its new name after a rename.
     func controller(for url: URL) -> EditorWindowController? {
         EditorPackage.Identity(of: url).flatMap { windows[$0] }
+    }
+
+    private func bringForward(_ controller: EditorWindowController) {
+        if showsWindows { controller.show() }
     }
 
     /// Writes every window's unsaved edits, and waits for saves started by windows that

@@ -37,7 +37,7 @@ import Testing
     }
 
     @Test func openingARecordingTwiceGivesOneWindow() async throws {
-        let windows = EditorWindows()
+        let windows = EditorWindows(showsWindows: false)
         await windows.open(package)
         let first = try #require(windows.controller(for: package))
         defer { first.window.close() }
@@ -49,14 +49,14 @@ import Testing
     }
 
     @Test func closingTheWindowLetsTheRecordingOpenAgain() async throws {
-        let windows = EditorWindows()
+        let windows = EditorWindows(showsWindows: false)
         await windows.open(package)
         try #require(windows.controller(for: package)).window.close()
         #expect(windows.controller(for: package) == nil)
     }
 
     @Test func aRenamedRecordingIsStillTheOpenOne() async throws {
-        let windows = EditorWindows()
+        let windows = EditorWindows(showsWindows: false)
         await windows.open(package)
         let first = try #require(windows.controller(for: package))
         defer { first.window.close() }
@@ -68,7 +68,7 @@ import Testing
     }
 
     @Test func quittingWaitsForTheSaveOfAWindowThatJustClosed() async throws {
-        let windows = EditorWindows()
+        let windows = EditorWindows(showsWindows: false)
         await windows.open(package)
         let controller = try #require(windows.controller(for: package))
         try controller.model.apply(.setPadding(0))
