@@ -80,6 +80,7 @@ jobs:
             merge_group) base="$QUEUE_BASE" ;;
             *) echo "code=true" >> "$GITHUB_OUTPUT"; exit 0 ;;
           esac
+          if [ -z "$base" ]; then echo "code=true" >> "$GITHUB_OUTPUT"; exit 0; fi
           # Fails closed: only a diff that succeeds and lists nothing but docs and tests skips CodeQL.
           # --no-renames lists both paths of a move, so moving code out of Sources/ counts as code.
           if ! files=$(git diff --no-renames --name-only "$base"...HEAD); then

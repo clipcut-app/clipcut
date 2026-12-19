@@ -43,7 +43,7 @@ jobs:
       contents: read
     env:
       DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
-      # Runs the real-screen capture tests. Only this job sets it.
+      # Runs the real-screen capture tests. Only this job and the ThreadSanitizer job set it.
       CLIPCUT_REAL_CAPTURE: "1"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -89,6 +89,7 @@ jobs:
             merge_group) base="$QUEUE_BASE" ;;
             *) echo "run=true" >> "$GITHUB_OUTPUT"; exit 0 ;;
           esac
+          if [ -z "$base" ]; then echo "run=true" >> "$GITHUB_OUTPUT"; exit 0; fi
           # Fails closed: only a diff that succeeds and touches none of these paths skips the job.
           # --no-renames lists both paths of a move, so moving a file out of Sources/ClipCutCapture counts.
           if ! files=$(git diff --no-renames --name-only "$base"...HEAD); then
@@ -96,7 +97,8 @@ jobs:
             echo "run=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          pattern='^(Sources/(ClipCutCapture|ClipCutCore)/|Tests/ClipCutCaptureTests/|Package\.(swift|resolved)$|\.github/workflows/ci\.yml$)'
+          # Git quotes a path with unusual characters, as in "Sources/ClipCutCapture/\303\251.swift".
+          pattern='^"?(Sources/(ClipCutCapture|ClipCutCore)/|Tests/ClipCutCaptureTests/|Package\.(swift|resolved)"?$|\.github/workflows/ci\.yml"?$)'
           # A here-string, not a pipe: under pipefail, grep -q closing the pipe early could fail the test.
           if grep -Eq "$pattern" <<< "$files"; then
             echo "run=true" >> "$GITHUB_OUTPUT"
@@ -119,12 +121,39 @@ jobs:
       DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
       # Any report fails the run, and the first one stops it.
       TSAN_OPTIONS: halt_on_error=1
+      # The real-screen tests are the only ones that drive ScreenCaptureKit's own queues.
+      CLIPCUT_REAL_CAPTURE: "1"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: ThreadSanitizer stops a racy program
+        shell: bash
+        run: |
+          canary="$RUNNER_TEMP/race"
+          cat > "$canary.swift" <<'SWIFT'
+          import Dispatch
+          nonisolated(unsafe) var counter = 0
+          DispatchQueue.concurrentPerform(iterations: 8) { _ in for _ in 0..<10_000 { counter += 1 } }
+          print(counter)
+          SWIFT
+          xcrun swiftc -sanitize=thread "$canary.swift" -o "$canary"
+          if "$canary" 2> "$canary.log"; then
+            echo "::error::A program with a data race ran to the end under ThreadSanitizer."
+            exit 1
+          fi
+          grep -q "ThreadSanitizer: data race" "$canary.log"
       - name: Build with ThreadSanitizer
         run: swift build --build-tests --sanitize=thread
+      - name: The test binary is instrumented
+        shell: bash
+        run: |
+          bin="$(swift build --show-bin-path --sanitize=thread)"
+          tests="$(find "$bin" -path '*.xctest/Contents/MacOS/*' -type f -print -quit)"
+          if [ -z "$tests" ] || ! grep -q 'libclang_rt.tsan' <<< "$(otool -L "$tests")"; then
+            echo "::error::The test binary is not linked against the ThreadSanitizer runtime."
+            exit 1
+          fi
       - name: Capture tests
         run: swift test --skip-build --sanitize=thread --filter ClipCutCaptureTests
 
