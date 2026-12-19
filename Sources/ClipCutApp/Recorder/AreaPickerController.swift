@@ -24,10 +24,15 @@ final class AreaPickerController {
 
     /// The last confirmed area on a display, if it still fits there, as the toolbar shows it.
     func savedArea(on screen: NSScreen, displayID: String) -> AreaSize? {
-        let selection = AreaSelection(
-            displaySize: screen.frame.size, area: memory.area(forDisplay: displayID), windows: [])
-        guard let area = selection.area else { return nil }
-        return AreaSelection.shownSize(area.size, scale: screen.backingScaleFactor)
+        savedFrame(on: screen, displayID: displayID).map {
+            AreaSelection.shownSize($0.size, scale: screen.backingScaleFactor)
+        }
+    }
+
+    /// The last confirmed area on a display, if it still fits there, in points from the
+    /// display's bottom-left corner, as AppKit draws.
+    func savedFrame(on screen: NSScreen, displayID: String) -> CGRect? {
+        AreaSelection(displaySize: screen.frame.size, area: memory.area(forDisplay: displayID), windows: []).area
     }
 
     /// Covers the display with the picker, showing its last confirmed area. The picker takes

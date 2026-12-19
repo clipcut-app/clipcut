@@ -55,13 +55,38 @@ final class RecorderToolbarPanel: NSPanel {
     override func cancelOperation(_ sender: Any?) { onEscape?() }
 }
 
+/// What records: the toolbar's controller asks it to start, stop and discard, and waits for
+/// each to finish.
+@MainActor
+protocol RecordingEngine: AnyObject, Sendable {
+    /// Starts capture of the chosen source on a display. In Area mode `area` is the confirmed
+    /// area, in points from the display's bottom-left corner. False when it could not start.
+    func start(mode: RecordingMode, display: CGDirectDisplayID, area: CGRect?) async -> Bool
+    /// Stops and writes the recording. True when it was saved and the editor can open it.
+    func stop() async -> Bool
+    /// Stops and removes the recording.
+    func discard() async
+}
+
 /// Shows, hides and places the recording toolbar, and keeps its spot on each display.
 @MainActor
 final class RecorderToolbarController: NSObject, NSWindowDelegate {
     let model: RecorderToolbarModel
+    /// Nil until capture is wired in; Record does nothing without one.
+    var engine: RecordingEngine?
+    /// Opens the editor on the recording just saved.
+    var onOpenEditor: () -> Void = {}
+    /// Called as the countdown starts and ends, to hold Esc as a hot key while it runs.
+    var onCountdown: (Bool) -> Void = { _ in }
     private let positions: ToolbarPositions
     private let panel = RecorderToolbarPanel()
     private let picker: AreaPickerController
+    private let countdown = CountdownPanel()
+    private var flow = RecordingFlow()
+    /// The display the recording is on, from Record until the toolbar comes back.
+    private var recordingScreen: NSScreen?
+    /// Ends the splice flash on its display's frames.
+    private var frameWaiter: FrameWaiter?
     private var wantsVisible = false
 
     init(model: RecorderToolbarModel, defaults: UserDefaults = .standard) {
@@ -78,15 +103,30 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
         // The readout and Record follow the area as it is drawn.
         picker.onAreaChange = { [weak model] area in model?.area = area }
         picker.onClose = { [weak self] confirmed in self?.pickerClosed(confirmed: confirmed) }
-        let view = RecordingToolbarView(
+        var view = RecordingToolbarView(
             model: model, onClose: { [weak self] in self?.hide() }, onRecord: { [weak self] in self?.onRecord() },
             onMoved: { [weak self] in self?.saveSpot() })
-        panel.contentView = FirstClickHostingView(rootView: view)
+        view.stripActions = StripActions(
+            stop: { [weak self] in self?.apply { $0.stop() } },
+            discard: { [weak self] in self?.apply { $0.askToDiscard() } },
+            keep: { [weak self] in self?.apply { $0.keep() } },
+            confirmDiscard: { [weak self] in self?.apply { $0.confirmDiscard() } })
+        let host = FirstClickHostingView(rootView: view)
+        // The controller sets the panel's size: the toolbar's, or the strip's as it folds.
+        host.sizingOptions = []
+        panel.contentView = host
         panel.delegate = self
-        // Esc steps back one: from the picker to the bar, from the bar to hidden.
+        // Esc steps back one: from the picker to the bar, from the bar to hidden. While
+        // recording it only closes the confirm row; the strip never hides.
         panel.onEscape = { [weak self] in
             guard let self else { return }
-            if picker.isOpen { picker.cancel() } else { hide() }
+            if flow.phase != .idle {
+                apply { $0.escape() }
+            } else if picker.isOpen {
+                picker.cancel()
+            } else {
+                hide()
+            }
         }
         panel.onKey = { [weak self] event in self?.handleKey(event) ?? false }
         // A click hides the focus box, as on any Mac control.
@@ -98,6 +138,11 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
     /// Gives the bar keyboard focus where it is, for when it is already showing. Focus
     /// starts on the chosen mode, so Space or Return straight after never hides the bar.
     func focus() {
+        // From Record on, the bar or strip stays where it is; it only takes focus.
+        guard flow.phase == .idle else {
+            panel.makeKeyAndOrderFront(nil)
+            return
+        }
         // The picker belongs to the bar's display; bringing the bar back ends it.
         picker.cancel()
         model.keyFocus = .modes
@@ -114,16 +159,235 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
         case .press(.close): hide()
         case .press(.record): onRecord()
         case .press(.modes): break
-        // The strip's parts show only while recording, which is wired in a later change.
-        case .press(.stop), .press(.discard), .press(.keep), .press(.confirmDiscard): break
+        case .press(.stop): apply { $0.stop() }
+        case .press(.discard): apply { $0.askToDiscard() }
+        case .press(.keep): apply { $0.keep() }
+        case .press(.confirmDiscard): apply { $0.confirmDiscard() }
         }
         return true
     }
 
-    /// While the picker is open, Record confirms the area. Starting the countdown and
-    /// capture is wired in a later change.
+    /// While the picker is open, Record confirms the area, and recording starts once it
+    /// closes. Otherwise Record starts the countdown.
     private func onRecord() {
-        if picker.isOpen, model.mode == .area { picker.confirm() }
+        if picker.isOpen {
+            if model.mode == .area { picker.confirm() }
+            return
+        }
+        startRecording()
+    }
+
+    private func startRecording() {
+        guard engine != nil, model.canRecord, flow.phase == .idle, let screen = panel.screen else { return }
+        recordingScreen = screen
+        let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        let refresh = Duration.seconds(screen.minimumRefreshInterval)
+        apply { $0.record(countdown: model.countdownSeconds, reduceMotion: reduceMotion, refresh: refresh) }
+    }
+
+    // MARK: Recording
+
+    /// Changes the flow and carries out what the change asks for.
+    private func apply(_ change: (inout RecordingFlow) -> [RecordingFlow.Effect]) {
+        let wasConfirming = flow.phase == .confirmingDiscard
+        let effects = change(&flow)
+        sync(wasConfirming: wasConfirming)
+        for effect in effects { run(effect) }
+    }
+
+    private func run(_ effect: RecordingFlow.Effect) {
+        switch effect {
+        case .wait(_, .flashEnded, let step):
+            // The flash lasts one refresh of its display: it ends on that display's next
+            // frame, not on a timer.
+            guard let screen = recordingScreen else {
+                apply { $0.handle(.flashEnded, step: step) }
+                return
+            }
+            frameWaiter = FrameWaiter(screen: screen, frames: 1) { [weak self] in
+                self?.frameWaiter = nil
+                self?.apply { $0.handle(.flashEnded, step: step) }
+            }
+        case .wait(let delay, let event, let step):
+            Task { [weak self] in
+                try? await Task.sleep(for: delay)
+                self?.apply { $0.handle(event, step: step) }
+            }
+        case .startCapture(let id):
+            guard let engine, let screen = recordingScreen, let display = screen.displayNumber else {
+                apply { $0.captureEnded(id, saved: false) }
+                return
+            }
+            let mode = model.mode
+            let area =
+                mode == .area ? screen.displayIdentifier.flatMap { picker.savedFrame(on: screen, displayID: $0) } : nil
+            Task { [weak self] in
+                let started = await engine.start(mode: mode, display: display, area: area)
+                self?.apply { started ? $0.captureStarted(id) : $0.captureEnded(id, saved: false) }
+            }
+        case .stopCapture(let id):
+            guard let engine else { return }
+            Task { [weak self] in
+                let saved = await engine.stop()
+                self?.apply { $0.captureEnded(id, saved: saved) }
+            }
+        case .discardCapture(let id):
+            guard let engine else { return }
+            Task { [weak self] in
+                await engine.discard()
+                self?.apply { $0.captureEnded(id, saved: false) }
+            }
+        case .fold:
+            fold()
+        case .unfold:
+            unfold()
+        case .startFailed:
+            // The sentence under the toolbar comes with the status line for permission and
+            // display messages; until then VoiceOver hears it.
+            announce(RecordingFlow.startFailedSentence)
+        case .openEditor:
+            wantsVisible = false
+            fadeOutStrip()
+            onOpenEditor()
+        case .announce(let text):
+            announce(text)
+        }
+    }
+
+    private func announce(_ text: String) {
+        NSAccessibility.post(
+            element: NSApplication.shared, notification: .announcementRequested,
+            userInfo: [.announcement: text, .priority: NSAccessibilityPriorityLevel.high.rawValue])
+    }
+
+    /// Brings the model, the countdown and the strip in step with the flow.
+    private func sync(wasConfirming: Bool) {
+        let phase = flow.phase
+        let counting = Self.isCounting(phase)
+        if counting != Self.isCounting(model.phase) { onCountdown(counting) }
+        switch phase {
+        case .countdown(let shown):
+            if let screen = recordingScreen { countdown.show(shown, on: screen) }
+        case .flash:
+            if let screen = recordingScreen { countdown.show(nil, on: screen) }
+        default:
+            countdown.orderOut(nil)
+        }
+        switch phase {
+        case .recording, .confirmingDiscard:
+            if model.recordingStartedAt == nil { model.recordingStartedAt = .now }
+        case .stopping where model.recordingStoppedAt == nil:
+            // The lamp goes out and the time stops at once; the strip stays until saving ends.
+            model.recordingStoppedAt = .now
+            model.lampLit = false
+        case .idle:
+            model.recordingStartedAt = nil
+            model.recordingStoppedAt = nil
+            recordingScreen = nil
+            frameWaiter?.cancel()
+            frameWaiter = nil
+        default:
+            break
+        }
+        model.phase = phase
+        if model.showsStrip, wasConfirming != (phase == .confirmingDiscard) {
+            // The confirm row is wider or narrower than the strip; it cross-fades in place.
+            let animate = !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+            setBarWidth(stripWidth(), duration: animate ? Motion.clamp : 0, timing: .clamp)
+        }
+    }
+
+    private static func isCounting(_ phase: RecordingFlow.Phase) -> Bool {
+        switch phase {
+        case .countdown, .flash: true
+        default: false
+        }
+    }
+
+    /// Esc, held as a hot key during the countdown: cancels it.
+    func escapeCountdown() {
+        apply { $0.escape() }
+    }
+
+    /// Once capture runs, the toolbar folds into the strip from the right, then the lamp
+    /// lights. With Reduce Motion it is a cut.
+    private func fold() {
+        model.lampLit = false
+        model.showsStrip = true
+        let width = stripWidth()
+        guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else {
+            setBarWidth(width)
+            model.lampLit = true
+            return
+        }
+        setBarWidth(width, duration: Motion.fold, timing: .clamp) { [weak self] in
+            // A strip that unfolded again during the fold stays dark.
+            guard let self, model.showsStrip, flow.isRecording else { return }
+            model.lampLit = true
+        }
+    }
+
+    /// After a discard, or a recording that saved nothing: the strip opens back out into the
+    /// toolbar, with the same mode and area, kept inside the display.
+    private func unfold() {
+        model.lampLit = false
+        model.showsStrip = false
+        var target = panel.frame
+        target.size = ToolbarPlacement.barSize
+        // A strip dragged near the right edge unfolds only as far as the display allows.
+        if let screen = panel.screen {
+            target = ToolbarPlacement.frame(
+                display: screen.frame, visible: screen.visibleFrame,
+                savedOffset: ToolbarPlacement.offset(of: target, on: screen.frame))
+        }
+        let animate = !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = animate ? Motion.fold : 0
+            context.timingFunction = .clamp
+            panel.animator().setFrame(target, display: true)
+        }
+    }
+
+    /// After a save the strip fades out as the toolbar does when hidden, then goes back to
+    /// being the toolbar, ready for the next show.
+    private func fadeOutStrip() {
+        let animate = !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = animate ? Motion.hide : 0
+            context.timingFunction = CAMediaTimingFunction(name: .linear)
+            panel.animator().alphaValue = 0
+        } completionHandler: { [weak self] in
+            MainActor.assumeIsolated {
+                // A recording started again from the editor keeps its strip.
+                guard let self, self.flow.phase == .idle, !self.wantsVisible else { return }
+                self.panel.orderOut(nil)
+                self.model.showsStrip = false
+                self.model.lampLit = false
+                self.setBarWidth(ToolbarPlacement.barSize.width)
+            }
+        }
+    }
+
+    /// The width the strip, or its confirm row, needs now.
+    private func stripWidth() -> CGFloat {
+        let measure = NSHostingView(rootView: RecordingStripView(model: model, actions: StripActions(), onMoved: {}))
+        return ceil(measure.fittingSize.width)
+    }
+
+    /// Changes only the bar's width, keeping its left edge where it is.
+    private func setBarWidth(
+        _ width: CGFloat, duration: TimeInterval = 0, timing: CAMediaTimingFunction? = nil,
+        completion: (@MainActor () -> Void)? = nil
+    ) {
+        var frame = panel.frame
+        frame.size.width = width
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = duration
+            context.timingFunction = timing
+            panel.animator().setFrame(frame, display: true)
+        } completionHandler: {
+            MainActor.assumeIsolated { completion?() }
+        }
     }
 
     /// Area mode hands the display the bar is on to the picker. The bar stays where it is,
@@ -144,6 +408,7 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
         panel.level = .floating
         if wantsVisible { panel.alphaValue = 1 }
         updateArea()
+        if confirmed { startRecording() }
     }
 
     /// Area mode reads the last area confirmed on the bar's display, so Record is ready
@@ -165,6 +430,8 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
     /// Shows the bar on the display under the pointer, at its saved spot there. It takes
     /// keyboard focus only when asked, so opening it never pulls focus from the app in front.
     func show(takingFocus: Bool) {
+        // During a recording the bar is the strip, already showing.
+        guard flow.phase == .idle else { return }
         let pointer = NSEvent.mouseLocation
         // NSMouseInRect counts a display's top and right edges, where the pointer can rest.
         let screens = NSScreen.screens
@@ -197,6 +464,8 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
 
     /// Fades the bar out. Nothing is recorded while it is hidden.
     func hide() {
+        // The strip stays up while recording; Stop or Discard ends it.
+        guard flow.phase == .idle else { return }
         wantsVisible = false
         picker.cancel()
         let animate = !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
@@ -230,17 +499,51 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
 }
 
 extension NSScreen {
+    /// The display's number for Core Graphics and ScreenCaptureKit.
+    var displayNumber: CGDirectDisplayID? {
+        (deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value
+    }
+
     /// The display's UUID, which stays the same across restarts and rearrangement. A display
     /// without one, such as some virtual displays, is keyed by its display number, which
     /// macOS may later give another display; saved spots and areas are checked against the
     /// display before use, so a stale one is dropped.
     var displayIdentifier: String? {
-        let key = NSDeviceDescriptionKey("NSScreenNumber")
-        guard let number = deviceDescription[key] as? NSNumber else { return nil }
-        guard let uuid = CGDisplayCreateUUIDFromDisplayID(number.uint32Value)?.takeRetainedValue(),
+        guard let number = displayNumber else { return nil }
+        guard let uuid = CGDisplayCreateUUIDFromDisplayID(number)?.takeRetainedValue(),
             let string = CFUUIDCreateString(nil, uuid)
-        else { return "display-\(number.uint32Value)" }
+        else { return "display-\(number)" }
         return string as String
+    }
+}
+
+/// Calls back after a display has started `frames` new frames, then stops.
+@MainActor
+private final class FrameWaiter: NSObject {
+    private var link: CADisplayLink?
+    private var framesLeft: Int
+    private let done: () -> Void
+
+    init(screen: NSScreen, frames: Int, done: @escaping () -> Void) {
+        framesLeft = frames
+        self.done = done
+        super.init()
+        let link = screen.displayLink(target: self, selector: #selector(frame))
+        link.add(to: .main, forMode: .common)
+        self.link = link
+    }
+
+    @objc private func frame(_ link: CADisplayLink) {
+        framesLeft -= 1
+        guard framesLeft <= 0 else { return }
+        cancel()
+        done()
+    }
+
+    /// The display link holds the waiter until it is invalidated here.
+    func cancel() {
+        link?.invalidate()
+        link = nil
     }
 }
 

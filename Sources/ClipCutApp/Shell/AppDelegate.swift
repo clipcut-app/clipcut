@@ -26,8 +26,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             case .toggleToolbar: self?.toggleToolbar()
             }
         }
+        hotKeys.onEscape = { [weak self] in self?.toolbar?.escapeCountdown() }
         hotKeys.register()
         self.hotKeys = hotKeys
+        toolbar.onCountdown = { [weak hotKeys] counting in hotKeys?.holdEscape(counting) }
     }
 
     /// A `.clipcut` package opened from Finder opens in an editor window.
