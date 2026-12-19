@@ -1,11 +1,14 @@
 #!/usr/bin/env bash
 # Checks a built ClipCut.app: valid signature, Hardened Runtime, the signed
-# entitlements are exactly App/ClipCut.entitlements, and the app launches to a window.
+# entitlements are exactly App/ClipCut.entitlements, the icon is compiled, and the
+# app launches to a window.
 #
 # Usage: scripts/check-app.sh [path/to/ClipCut.app]
 set -euo pipefail
-cd "$(dirname "$0")/.."
-app="$(cd "${1:-.build/app/ClipCut.app}" && pwd)"
+repo="$(cd "$(dirname "$0")/.." && pwd)"
+# Resolve the argument before changing directory, so a relative path means the caller's.
+app="$(cd "${1:-$repo/.build/app/ClipCut.app}" && pwd)"
+cd "$repo"
 scratch="$(mktemp -d)"
 pid=""
 cleanup() {
@@ -34,6 +37,22 @@ if signed != expected:
     sys.exit(1)
 print("Signed entitlements match App/ClipCut.entitlements.")
 PY
+
+for icon in Assets.car AppIcon.icns; do
+    if [ ! -s "$app/Contents/Resources/$icon" ]; then
+        echo "::error::ClipCut.app has no Contents/Resources/$icon."
+        exit 1
+    fi
+done
+xcrun assetutil --info "$app/Contents/Resources/Assets.car" > "$scratch/assets.json"
+python3 - "$scratch/assets.json" <<'PY'
+import json, sys
+entries = json.load(open(sys.argv[1]))
+if not any(isinstance(e, dict) and e.get("Name") == "AppIcon" for e in entries):
+    print("::error::Assets.car has no AppIcon.")
+    sys.exit(1)
+PY
+echo "App icon is compiled for macOS 26 and macOS 15."
 
 "$app/Contents/MacOS/ClipCut" &
 pid=$!

@@ -20,9 +20,18 @@ bin_dir="$(swift build --configuration "$configuration" --show-bin-path)"
 
 app=".build/app/ClipCut.app"
 rm -rf "$app"
-mkdir -p "$app/Contents/MacOS"
+mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp App/Info.plist "$app/Contents/Info.plist"
 cp "$bin_dir/ClipCutApp" "$app/Contents/MacOS/ClipCut"
+
+# Compiles the Icon Composer file into Assets.car for macOS 26 and AppIcon.icns for
+# macOS 15. Needs Xcode 26 or later.
+icon_plist="$(mktemp)"
+trap 'rm -f "$icon_plist"' EXIT
+xcrun actool App/AppIcon.icon --compile "$app/Contents/Resources" \
+    --platform macosx --minimum-deployment-target 15.0 --app-icon AppIcon \
+    --output-partial-info-plist "$icon_plist" --output-format human-readable-text \
+    --errors --warnings
 
 timestamp=--timestamp
 if [ "$identity" = "-" ]; then timestamp=--timestamp=none; fi
