@@ -161,15 +161,21 @@ import Testing
         let compositor = renderer.compositor
 
         let preview = try compositor.makeTarget(width: 160, height: 90)
-        try await renderer.draw(frame, plan: plan, at: .milliseconds(250), into: preview).completed()
+        Self.waitForGPU(try renderer.draw(frame, plan: plan, at: .milliseconds(250), into: preview))
         let direct = try compositor.makeTarget(width: 160, height: 90)
         let texture = try #require(renderer.texture(for: frame))
         let commands = try #require(compositor.renderDevice.queue.makeCommandBuffer())
         try compositor.encode(plan, frame: texture.texture, at: .milliseconds(250), into: direct, on: commands)
         commands.commit()
-        await commands.completed()
+        Self.waitForGPU(commands)
 
         #expect(try read(preview, on: compositor.renderDevice) == read(direct, on: compositor.renderDevice))
+    }
+
+    /// Blocks until the GPU finishes. A plain function, since the wait is not allowed
+    /// straight from an async test.
+    static func waitForGPU(_ commands: any MTLCommandBuffer) {
+        commands.waitUntilCompleted()
     }
 
     func read(_ texture: any MTLTexture, on renderDevice: RenderDevice) throws -> [UInt8] {
