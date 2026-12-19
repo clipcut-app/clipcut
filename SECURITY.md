@@ -46,7 +46,7 @@ version 1 is designed to ask for.
 | Permission or entitlement | Why | When |
 | --- | --- | --- |
 | Screen Recording | To record the screen | When you first record |
-| Input Monitoring | To record pointer position and clicks for the cursor and zoom features | Only if you turn those on |
+| Input Monitoring | To record pointer position, clicks and scrolls, so the cursor can be drawn again. Keys are never read | When you first record, if macOS asks for it |
 | User-selected files, read and write | To open projects and save exports where you choose | Always |
 | Outgoing network | To check for updates | Only if you allow update checks |
 
