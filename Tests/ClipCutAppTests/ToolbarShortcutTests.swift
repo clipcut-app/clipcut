@@ -8,6 +8,11 @@ import Testing
         #expect(ToolbarShortcut.toggleToolbar.label == "⇧⌘1")
     }
 
+    @Test func recordStopIsShiftCommandTwoAsTheStripShows() {
+        #expect(ToolbarShortcut.toggleRecording.label == "⇧⌘2")
+        #expect(ToolbarShortcut.toggleRecording.label == RecordingShortcut.label)
+    }
+
     @Test func leavesTheScreenshotKeysAlone() {
         for shortcut in ToolbarShortcut.allCases {
             #expect(!ToolbarShortcut.reservedNumbers.contains(shortcut.number), "\(shortcut)")

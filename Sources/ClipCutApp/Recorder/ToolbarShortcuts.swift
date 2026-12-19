@@ -5,11 +5,14 @@ import Foundation
 enum ToolbarShortcut: UInt32, CaseIterable, Sendable {
     /// Shows or hides the recording toolbar.
     case toggleToolbar = 1
+    /// Starts recording, or stops it.
+    case toggleRecording = 2
 
     /// The number key, together with Shift and Command.
     var number: Character {
         switch self {
         case .toggleToolbar: "1"
+        case .toggleRecording: "2"
         }
     }
 
@@ -17,4 +20,9 @@ enum ToolbarShortcut: UInt32, CaseIterable, Sendable {
 
     /// macOS uses these for screenshots and screen recording.
     static let reservedNumbers: Set<Character> = ["3", "4", "5"]
+}
+
+/// ⇧⌘2, which starts and stops recording from anywhere, as the strip shows it.
+enum RecordingShortcut {
+    static let label = ToolbarShortcut.toggleRecording.label
 }

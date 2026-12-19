@@ -6,6 +6,8 @@ import SwiftUI
 /// taking focus from the app in front.
 final class RecorderToolbarPanel: NSPanel {
     var onEscape: (() -> Void)?
+    /// ⌘., which reaches the panel as cancelOperation. Esc is caught in keyDown first.
+    var onCommandPeriod: (() -> Void)?
     /// Returns true when the toolbar handled the key.
     var onKey: ((NSEvent) -> Bool)?
     var onMouseDown: (() -> Void)?
@@ -52,7 +54,9 @@ final class RecorderToolbarPanel: NSPanel {
         super.sendEvent(event)
     }
 
-    override func cancelOperation(_ sender: Any?) { onEscape?() }
+    override func cancelOperation(_ sender: Any?) {
+        if let onCommandPeriod { onCommandPeriod() } else { onEscape?() }
+    }
 }
 
 /// What records: the toolbar's controller asks it to start, stop and discard, and waits for
@@ -128,6 +132,15 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
                 hide()
             }
         }
+        // While recording ⌘. is Discard, which asks first; otherwise it steps back as Esc does.
+        panel.onCommandPeriod = { [weak self] in
+            guard let self else { return }
+            if flow.phase == .recording {
+                apply { $0.askToDiscard() }
+            } else {
+                panel.onEscape?()
+            }
+        }
         panel.onKey = { [weak self] event in self?.handleKey(event) ?? false }
         // A click hides the focus box, as on any Mac control.
         panel.onMouseDown = { [weak model] in model?.keyFocus = nil }
@@ -183,6 +196,17 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
         let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         let refresh = Duration.seconds(screen.minimumRefreshInterval)
         apply { $0.record(countdown: model.countdownSeconds, reduceMotion: reduceMotion, refresh: refresh) }
+    }
+
+    /// ⇧⌘2: starts on the bar's display when nothing runs, and stops while recording. A
+    /// hidden bar comes back on the display under the pointer first.
+    func toggleRecording() {
+        if flow.isRecording {
+            apply { $0.stop() }
+        } else if flow.phase == .idle, !picker.isOpen {
+            if !wantsVisible { show(takingFocus: false) }
+            startRecording()
+        }
     }
 
     // MARK: Recording

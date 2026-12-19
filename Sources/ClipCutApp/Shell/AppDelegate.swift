@@ -9,6 +9,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var toolbar: RecorderToolbarController?
     private var hotKeys: GlobalHotKeys?
     let editors = EditorWindows()
+    private let engine = CaptureEngine()
 
     func applicationWillFinishLaunching(_ notification: Notification) {
         // ClipCut is dark in both system appearances, title bars and menus included.
@@ -18,12 +19,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         // The recording toolbar is the first thing ClipCut shows.
         let toolbar = RecorderToolbarController(model: toolbarModel)
+        toolbar.engine = engine
+        toolbarModel.recordableModes = CaptureEngine.recordableModes
+        // Stop opens the recording just saved.
+        toolbar.onOpenEditor = { [weak self] in
+            guard let self, let package = engine.package else { return }
+            Task { await self.editors.open(package) }
+        }
         toolbar.show(takingFocus: false)
         self.toolbar = toolbar
 
         let hotKeys = GlobalHotKeys { [weak self] shortcut in
             switch shortcut {
             case .toggleToolbar: self?.toggleToolbar()
+            case .toggleRecording: self?.toolbar?.toggleRecording()
             }
         }
         hotKeys.onEscape = { [weak self] in self?.toolbar?.escapeCountdown() }

@@ -124,11 +124,6 @@ struct StripActions {
     var confirmDiscard: () -> Void = {}
 }
 
-/// ⇧⌘2, which starts and stops recording from anywhere.
-enum RecordingShortcut {
-    static let label = "⇧⌘2"
-}
-
 /// A steady splice square with a splice-ink diamond. Until the fold ends it is not lit.
 private struct Lamp: View {
     let lit: Bool

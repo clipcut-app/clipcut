@@ -196,8 +196,20 @@ final class RecorderToolbarModel {
         }
     }
 
-    /// Exactly what Record will film.
+    /// The modes the app can record yet. Window and Area wait for their capture sources.
+    var recordableModes = Set(RecordingMode.allCases)
+
+    /// Exactly what Record will film. A mode the app cannot record yet says so instead;
+    /// these lines go once Window and Area have their capture sources.
     var sourceReadout: String {
+        switch mode {
+        case .window where !recordableModes.contains(.window):
+            return "Window filming isn't built yet"
+        case .area where !recordableModes.contains(.area):
+            return "Area filming isn't built yet"
+        default:
+            break
+        }
         switch mode {
         case .display:
             return displayName
@@ -212,7 +224,8 @@ final class RecorderToolbarModel {
 
     /// Record is off until there is something to film.
     var canRecord: Bool {
-        switch mode {
+        guard recordableModes.contains(mode) else { return false }
+        return switch mode {
         case .display: !displayName.isEmpty
         case .window: window != nil
         case .area: area != nil

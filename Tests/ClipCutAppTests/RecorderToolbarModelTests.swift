@@ -100,6 +100,22 @@ import Testing
         #expect(model.sourceReadout == "936 × 536")
     }
 
+    @Test func modesTheAppCannotRecordYetKeepRecordOff() {
+        let model = RecorderToolbarModel(defaults: defaults)
+        model.recordableModes = [.display]
+        model.mode = .area
+        model.area = AreaSize(width: 936, height: 536)
+        #expect(!model.canRecord)
+        #expect(model.sourceReadout == "Area filming isn't built yet")
+        model.mode = .window
+        model.window = WindowChoice(app: "Safari", title: "Release notes")
+        #expect(!model.canRecord)
+        #expect(model.sourceReadout == "Window filming isn't built yet")
+        model.mode = .display
+        model.displayName = "Built-in display"
+        #expect(model.canRecord)
+    }
+
     @Test func recordWaitsUntilThereIsSomethingToFilm() {
         let model = RecorderToolbarModel(defaults: defaults)
         model.displayName = "Built-in display"
