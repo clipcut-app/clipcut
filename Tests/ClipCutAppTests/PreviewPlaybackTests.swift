@@ -245,4 +245,29 @@ import Testing
         model.undo()
         #expect(playback.plan.duration == .milliseconds(8_000))
     }
+
+    @Test func keptSpansKeepTheirPlannedTimesWhereTheMovieHasNoFrames() {
+        func range(_ start: Int64, _ end: Int64) -> TimeRange {
+            TimeRange(start: .milliseconds(start), end: .milliseconds(end))
+        }
+        // The movie's frames start 200 ms in: the first span's first 200 ms stay empty.
+        let placed = PreviewMovieRules.place([range(0, 1_000), range(2_000, 3_000)], track: range(200, 2_500))
+        #expect(
+            placed == [
+                PlacedSpan(source: range(200, 1_000), at: .milliseconds(200)),
+                PlacedSpan(source: range(2_000, 2_500), at: .milliseconds(1_000)),
+            ])
+        // A span with no frames at all still takes its time.
+        let later = PreviewMovieRules.place([range(0, 100), range(500, 900)], track: range(200, 2_500))
+        #expect(later == [PlacedSpan(source: range(500, 900), at: .milliseconds(100))])
+    }
+
+    @Test func refusesMovieFramesOfNoSizeOrOverTheLimit() {
+        #expect(PreviewMovieRules.isReadable(size: CGSize(width: 1920, height: 1080)))
+        #expect(PreviewMovieRules.isReadable(size: CGSize(width: 16_384, height: 1)))
+        #expect(!PreviewMovieRules.isReadable(size: .zero))
+        #expect(!PreviewMovieRules.isReadable(size: CGSize(width: 0.5, height: 100)))
+        #expect(!PreviewMovieRules.isReadable(size: CGSize(width: 16_385, height: 100)))
+        #expect(!PreviewMovieRules.isReadable(size: CGSize(width: 100, height: CGFloat.nan)))
+    }
 }

@@ -1,0 +1,262 @@
+import AppKit
+import ClipCutCore
+import ClipCutRender
+import CoreVideo
+import Metal
+import OSLog
+import QuartzCore
+import SwiftUI
+
+/// Draws recording frames through the shared compositor, the same one Save MP4 uses.
+@MainActor
+final class PreviewRenderer {
+    let compositor: Compositor
+    private let textures: CVMetalTextureCache
+    /// Textures over frames still being read by the GPU. A frame is drawn at most three
+    /// refreshes before it shows, as many as the layer has drawables, so older ones are done.
+    private var inFlight: [CVMetalTexture] = []
+
+    init() throws {
+        let device = try RenderDevice()
+        compositor = try Compositor(device: device, pixelFormat: .bgra8Unorm)
+        var cache: CVMetalTextureCache?
+        guard CVMetalTextureCacheCreate(nil, nil, device.device, nil, &cache) == kCVReturnSuccess, let cache else {
+            throw RenderError.resourceAllocation("a texture cache")
+        }
+        textures = cache
+    }
+
+    /// A texture over a decoded BGRA frame, without copying it. The texture is only valid
+    /// while `owner` is alive.
+    func texture(for buffer: CVPixelBuffer) -> (texture: any MTLTexture, owner: CVMetalTexture)? {
+        var owner: CVMetalTexture?
+        let status = CVMetalTextureCacheCreateTextureFromImage(
+            nil, textures, buffer, nil, .bgra8Unorm, CVPixelBufferGetWidth(buffer), CVPixelBufferGetHeight(buffer), 0,
+            &owner)
+        guard status == kCVReturnSuccess, let owner, let texture = CVMetalTextureGetTexture(owner) else { return nil }
+        return (texture, owner)
+    }
+
+    /// Composes `buffer` as the finished frame at `time` into `target`, and commits.
+    /// `present` shows a drawable once the frame is drawn.
+    func draw(
+        _ buffer: CVPixelBuffer, plan: CompositionPlan, at time: MediaTime, into target: any MTLTexture,
+        present drawable: (any MTLDrawable)? = nil
+    ) throws -> any MTLCommandBuffer {
+        guard let frame = texture(for: buffer) else { throw RenderError.invalidFrame("a frame the GPU can't read") }
+        guard let commands = compositor.renderDevice.queue.makeCommandBuffer() else {
+            throw RenderError.resourceAllocation("a command buffer")
+        }
+        try compositor.encode(plan, frame: frame.texture, at: time, into: target, on: commands)
+        if let drawable { commands.present(drawable) }
+        inFlight.append(frame.owner)
+        if inFlight.count > 3 { inFlight.removeFirst(inFlight.count - 3) }
+        commands.commit()
+        return commands
+    }
+}
+
+/// The preview picture: a Metal layer the size of the frame, redrawn at display refresh.
+struct PreviewSurface: NSViewRepresentable {
+    let model: EditorModel
+    let playback: PreviewPlayback
+
+    func makeNSView(context: Context) -> PreviewLayerView {
+        PreviewLayerView(model: model, playback: playback)
+    }
+
+    func updateNSView(_ view: PreviewLayerView, context: Context) {
+        // Reading these here makes SwiftUI call again whenever one changes.
+        _ = (model.project, playback.playhead, playback.isPlaying, playback.plan)
+        view.changed()
+    }
+
+    static func dismantleNSView(_ view: PreviewLayerView, coordinator: ()) {
+        view.stop()
+    }
+}
+
+/// Keeps the movie player in step with the playhead and draws each refresh.
+@MainActor
+final class PreviewLayerView: NSView {
+    private static let log = Logger(subsystem: "io.github.clipcut-app.ClipCut", category: "preview")
+
+    private let model: EditorModel
+    private let playback: PreviewPlayback
+    private let metalLayer = CAMetalLayer()
+    private let renderer: PreviewRenderer?
+    private var movie: PreviewMovie?
+    private var link: CADisplayLink?
+    private var plan: CompositionPlan
+    private var planned: Project
+    /// The playhead the paused movie was last asked to show.
+    private var shown: MediaTime?
+    /// A seek, or a start of play, the movie hasn't finished yet.
+    private var waiting = false
+    /// The movie was asked to play, and has started.
+    private var asked = false
+    private var started = false
+    /// Refreshes in a row with nothing new to draw. The link stops after a few.
+    private var idle = 0
+
+    init(model: EditorModel, playback: PreviewPlayback) {
+        self.model = model
+        self.playback = playback
+        renderer = try? PreviewRenderer()
+        planned = model.project
+        plan = CompositionPlan(project: model.project)
+        super.init(frame: .zero)
+        wantsLayer = true
+        metalLayer.pixelFormat = .bgra8Unorm
+        metalLayer.colorspace = CGColorSpace(name: CGColorSpace.sRGB)
+        metalLayer.framebufferOnly = true
+        metalLayer.device = renderer?.compositor.renderDevice.device
+        layer = metalLayer
+        setAccessibilityElement(false)
+        Task { await openMovie() }
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("not used") }
+
+    private func openMovie() async {
+        let movie: PreviewMovie
+        do {
+            // Refuses a movie path that leads out of the package, links included.
+            let url = try ProjectFile.resolve(model.project.recording.video, in: model.package.currentURL)
+            // Only a plain file: not a folder, a device or a pipe that could block the read.
+            var info = stat()
+            guard stat(url.path, &info) == 0, info.st_mode & mode_t(S_IFMT) == mode_t(S_IFREG) else {
+                throw CocoaError(.fileReadNoSuchFile)
+            }
+            movie = try await PreviewMovie(url: url)
+        } catch {
+            Self.log.error("Could not open the recording for the preview: \(String(describing: error))")
+            return
+        }
+        self.movie = movie
+        model.setRecordingFramesPerSecond(movie.framesPerSecond)
+        join()
+    }
+
+    /// Joins the kept spans again, if they changed, and waits for the frame at the playhead.
+    private func join() {
+        guard let movie else { return }
+        do {
+            let joined = try movie.show(planned.timeline, at: playback.playhead) { [weak self] in
+                self?.waiting = false
+                self?.changed()
+            }
+            if joined {
+                shown = playback.playhead
+                waiting = true
+                asked = false
+                started = false
+            }
+        } catch {
+            Self.log.error("Could not join the kept spans for the preview: \(String(describing: error))")
+        }
+        changed()
+    }
+
+    /// Something the picture depends on changed: start drawing again.
+    func changed() {
+        if model.project != planned {
+            planned = model.project
+            plan = CompositionPlan(project: planned)
+            join()
+            return
+        }
+        idle = 0
+        if link == nil, window != nil {
+            let link = displayLink(target: self, selector: #selector(refresh(_:)))
+            link.add(to: .main, forMode: .common)
+            self.link = link
+        }
+        link?.isPaused = false
+    }
+
+    func stop() {
+        link?.invalidate()
+        link = nil
+        movie?.pause()
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if window == nil { stop() } else { changed() }
+    }
+
+    override func layout() {
+        super.layout()
+        let scale = window?.backingScaleFactor ?? 2
+        metalLayer.contentsScale = scale
+        metalLayer.drawableSize = CGSize(width: bounds.width * scale, height: bounds.height * scale)
+        changed()
+    }
+
+    @objc private func refresh(_ link: CADisplayLink) {
+        let hostTime = link.targetTimestamp
+        if let movie { keepInStep(movie, at: hostTime) }
+        var isNew = false
+        if let movie, let frame = movie.frame(forHostTime: hostTime) {
+            isNew = frame.time != drawnAt || frame.buffer !== drawn
+            if isNew || idle == 0 { draw(frame) }
+        }
+        // A paused preview with its frame on screen, or with no movie, has nothing more to
+        // do until something changes.
+        idle = isNew || playback.isPlaying || waiting ? 0 : idle + 1
+        if idle > 30 { link.isPaused = true }
+    }
+
+    /// Plays, pauses or seeks the movie to match the playhead.
+    private func keepInStep(_ movie: PreviewMovie, at hostTime: CFTimeInterval) {
+        if playback.isPlaying {
+            if !asked {
+                asked = true
+                started = false
+                waiting = true
+                movie.play(from: playback.playhead) { [weak self] in
+                    self?.started = true
+                    self?.waiting = false
+                }
+            } else if started {
+                // The movie stops at its end, which can be a little before the last frame.
+                playback.follow(movie.isPlaying ? movie.time(forHostTime: hostTime) : playback.lastFrameTime)
+            }
+            shown = nil
+        } else {
+            if asked {
+                asked = false
+                started = false
+                movie.pause()
+            }
+            if shown != playback.playhead {
+                shown = playback.playhead
+                waiting = true
+                movie.seek(to: playback.playhead) { [weak self] in
+                    self?.waiting = false
+                    self?.changed()
+                }
+            }
+        }
+    }
+
+    private var drawn: CVPixelBuffer?
+    private var drawnAt: MediaTime?
+
+    private func draw(_ frame: (buffer: CVPixelBuffer, time: MediaTime)) {
+        guard let renderer, metalLayer.drawableSize.width >= 1, metalLayer.drawableSize.height >= 1,
+            let drawable = metalLayer.nextDrawable()
+        else { return }
+        // Composed at the frame's own time, so a zoom always matches the picture under it.
+        let time = min(frame.time, playback.lastFrameTime)
+        do {
+            _ = try renderer.draw(frame.buffer, plan: plan, at: time, into: drawable.texture, present: drawable)
+            drawn = frame.buffer
+            drawnAt = frame.time
+        } catch {
+            Self.log.error("Could not draw the preview: \(String(describing: error))")
+        }
+    }
+}

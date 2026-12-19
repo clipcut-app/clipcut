@@ -25,7 +25,7 @@ final class PreviewMovie {
         kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
         kCVPixelBufferMetalCompatibilityKey as String: true,
     ])
-    private var segments: [TimeRange]?
+    private var segments: [PlacedSpan]?
     /// How long the joined video is: the finished video's length, or a little less.
     private(set) var duration: MediaTime = .zero
     /// The frame last handed over, and its time in the finished video. Kept for refreshes
@@ -40,11 +40,13 @@ final class PreviewMovie {
         guard let track = try await asset.loadTracks(withMediaType: .video).first else {
             throw CocoaError(.fileReadCorruptFile)
         }
-        let (shortest, range, isSelfContained) = try await track.load(
-            .minFrameDuration, .timeRange, .isSelfContained)
+        let (shortest, range, isSelfContained, size) = try await track.load(
+            .minFrameDuration, .timeRange, .isSelfContained, .naturalSize)
         // A reference movie lists frames kept in another file, and playback follows that list
         // to local files even with references forbidden. Only a movie with its own frames opens.
-        guard isSelfContained else { throw CocoaError(.fileReadCorruptFile) }
+        guard isSelfContained, PreviewMovieRules.isReadable(size: size) else {
+            throw CocoaError(.fileReadCorruptFile)
+        }
         self.asset = asset
         self.track = track
         trackRange = TimeRange(start: Self.mediaTime(range.start), end: Self.mediaTime(range.end))
@@ -69,28 +71,26 @@ final class PreviewMovie {
     /// spans are unchanged, so style edits cost nothing here.
     @discardableResult
     func show(_ timeline: Timeline, at time: MediaTime, then done: @escaping @MainActor () -> Void) throws -> Bool {
-        let kept = timeline.keptSegments.compactMap { span -> TimeRange? in
-            let clipped = TimeRange(start: max(span.start, trackRange.start), end: min(span.end, trackRange.end))
-            return clipped.start < clipped.end ? clipped : nil
-        }
-        guard kept != segments else { return false }
+        let placed = PreviewMovieRules.place(timeline.keptSegments, track: trackRange)
+        guard placed != segments else { return false }
         let composition = AVMutableComposition()
         guard
             let joined = composition.addMutableTrack(
                 withMediaType: .video, preferredTrackID: kCMPersistentTrackID_Invalid)
         else { throw CocoaError(.fileReadUnknown) }
-        var cursor = CMTime.zero
-        for span in kept {
-            let range = CMTimeRange(start: Self.cmTime(span.start), duration: Self.cmTime(span.duration))
-            try joined.insertTimeRange(range, of: track, at: cursor)
-            cursor = cursor + range.duration
+        for span in placed {
+            let at = Self.cmTime(span.at)
+            let end = joined.timeRange.end
+            if end.isValid, at > end { joined.insertEmptyTimeRange(CMTimeRange(start: end, end: at)) }
+            let range = CMTimeRange(start: Self.cmTime(span.source.start), duration: Self.cmTime(span.source.duration))
+            try joined.insertTimeRange(range, of: track, at: at)
         }
         let item = AVPlayerItem(asset: composition)
         // One output can only belong to one item at a time.
         player.currentItem?.remove(output)
         item.add(output)
         player.replaceCurrentItem(with: item)
-        segments = kept
+        segments = placed
         duration = Self.mediaTime(composition.duration)
         frame = nil
         seek(to: time, then: done)
