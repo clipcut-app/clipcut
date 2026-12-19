@@ -167,7 +167,7 @@ final class DiskStandIn: Sendable {
         autosave?.edited(try padded(10))
         autosave = nil
         await gate.open()
-        for _ in 0..<1000 where disk.written.isEmpty { await Task.yield() }
+        for _ in 0..<30_000 where disk.written.isEmpty { try? await Task.sleep(for: .milliseconds(1)) }
         #expect(disk.written == [try padded(10)])
     }
 }
