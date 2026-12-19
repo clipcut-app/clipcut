@@ -3,7 +3,12 @@ name: Merge queue gates
 # Review gates runs on pull_request_target, which never fires for merge queue
 # branches, so the required `gates` check needs this workflow in the queue.
 # It checks out nothing and only reads the queued pull request's labels, so a
-# changes: label added after queueing still blocks the merge.
+# changes: label added after the pull request is queued, but before its queue
+# run, blocks the merge. To stop an entry whose run has passed, remove it from
+# the queue.
+# Every pull request in a group is checked only while the queue's grouping
+# strategy is ALLGREEN: with HEADGREEN, earlier entries merge on the last
+# entry's run alone.
 # Keep the label rule in step with the gates job in review-gates.yml.
 on:
   merge_group:
