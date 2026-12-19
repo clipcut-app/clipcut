@@ -180,10 +180,8 @@ public final class DisplayCaptureSource: CaptureSource {
         guard let display = content.displays.first(where: { $0.displayID == wanted }) else {
             throw .sourceUnavailable("the display is not connected")
         }
-        let ownProcess = ProcessInfo.processInfo.processIdentifier
         let filter = SCContentFilter(
-            display: display, excludingApplications: content.applications.filter { $0.processID == ownProcess },
-            exceptingWindows: [])
+            display: display, excludingApplications: [try await ownApplication(in: content)], exceptingWindows: [])
         let scale = Double(filter.pointPixelScale)
         let width = evenPixels(Double(filter.contentRect.width) * scale)
         let height = evenPixels(Double(filter.contentRect.height) * scale)
@@ -214,6 +212,18 @@ public final class DisplayCaptureSource: CaptureSource {
             display: display.displayID,
             interval: MediaTime(nanoseconds: 1_000_000_000 / Int64(configuration.framesPerSecond)))
         return stream
+    }
+
+    /// This process, as the application the filter leaves out, so its windows are never
+    /// recorded, including ones it opens later. The system lists only apps that have a
+    /// window, so for a process with none yet it is asked for this process alone. If it
+    /// still cannot be found the recording does not start.
+    static func ownApplication(in content: SCShareableContent) async throws(CaptureError) -> SCRunningApplication {
+        let own = ProcessInfo.processInfo.processIdentifier
+        if let app = content.applications.first(where: { $0.processID == own }) { return app }
+        let alone = try? await SCShareableContent.currentProcess
+        guard let app = alone?.applications.first(where: { $0.processID == own }) else { throw .ownWindowsNotHidden }
+        return app
     }
 
     /// Video with halved colour resolution needs an even number of pixels each way.

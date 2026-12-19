@@ -18,6 +18,11 @@ struct OwnWindowCaptureTests {
         let display = CGMainDisplayID()
         let listed = try await Self.isOwnProcessListed()
         print("QA own windows: process listed with no window: \(listed ? "yes" : "no")")
+        let alone = try await SCShareableContent.currentProcess
+        let own = ProcessInfo.processInfo.processIdentifier
+        print(
+            "QA own windows: asked for this process alone: \(alone.applications.count) apps, "
+                + "own listed: \(alone.applications.contains { $0.processID == own } ? "yes" : "no")")
 
         let source = try DisplayCaptureSource(.init(displayID: display, framesPerSecond: 30))
         let samples = try await source.start()
