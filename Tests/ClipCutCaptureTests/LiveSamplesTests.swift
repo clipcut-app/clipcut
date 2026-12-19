@@ -71,16 +71,27 @@ import Testing
         return channel.hasWaitingReader
     }
 
-    @Test func aSlowReaderGetsTheNewestFrameAndEveryEvent() async throws {
+    @Test func aSlowReaderGetsTheFirstFrameTheNewestFrameAndEveryEvent() async throws {
         let fixture = Fixture()
-        let pictures = try await pictures(3)
+        let pictures = try await pictures(4)
         var iterator = LiveSamples(fixture.channel).makeAsyncIterator()
         for (index, picture) in pictures.enumerated() {
             fixture.channel.offer(frame(Int64(index) * 10, picture))
             fixture.channel.offer(move(Int64(index) * 10 + 5))
         }
-        #expect(await read(&iterator, 3) == [.event(move(5)), .event(move(15)), .frame(.milliseconds(20))])
-        #expect(await read(&iterator, 1) == [.event(move(25))])
+        // Time starts at the first frame, so it is kept for the reader whatever comes after it.
+        let first = try await iterator.next()
+        guard case .frame(let first) = first else {
+            Issue.record("expected the first frame")
+            return
+        }
+        #expect(first.time == .zero)
+        #expect(first.pixelBuffer === pictures[0])
+        #expect(
+            await read(&iterator, 4) == [
+                .event(move(5)), .event(move(15)), .event(move(25)), .frame(.milliseconds(30)),
+            ])
+        #expect(await read(&iterator, 1) == [.event(move(35))])
         #expect(fixture.channel.framesLeftOut == 2)
         #expect(fixture.endCount == 0)
     }
@@ -127,6 +138,7 @@ import Testing
         }
         await source.value
         #expect(events == (0..<count).map { move($0) })
+        #expect(frameTimes.first == .zero)
         #expect(zip(frameTimes, frameTimes.dropFirst()).allSatisfy { $0 < $1 })
         #expect(frameTimes.count + channel.framesLeftOut >= Int(count) - 1)
         #expect(fixture.endCount == 0)
@@ -141,9 +153,13 @@ import Testing
         fixture.channel.offer(move(2))
         #expect(await read(&first, 1) == [.event(move(1))])
         #expect(await read(&second, 1) == [.end])
+        // Nor do other samples over the same channel.
+        var third = LiveSamples(fixture.channel).makeAsyncIterator()
+        #expect(await read(&third, 1) == [.end])
         #expect(await read(&first, 1) == [.event(move(2))])
-        // The iterator that ended did not end the recording.
+        // The iterators that ended did not end the recording.
         #expect(fixture.endCount == 0)
+        withExtendedLifetime(third) {}
     }
 
     @Test func stopDropsUnreadSamplesAndRepeatsThePictureAtTheMomentOfStop() async throws {
@@ -151,6 +167,7 @@ import Testing
         let pictures = try await pictures(2)
         var iterator = LiveSamples(fixture.channel).makeAsyncIterator()
         fixture.channel.offer(frame(0, pictures[0]))
+        #expect(await read(&iterator, 1) == [.frame(.zero)])
         fixture.channel.offer(frame(30, pictures[1]))
         fixture.channel.offer(move(31))
         fixture.channel.stop(at: .milliseconds(5000))
@@ -174,10 +191,25 @@ import Testing
         for stopTime in [nil, MediaTime.milliseconds(40), .milliseconds(10), ProjectLimits.maxDuration] {
             let fixture = Fixture()
             var iterator = LiveSamples(fixture.channel).makeAsyncIterator()
-            if stopTime != .milliseconds(10) { fixture.channel.offer(frame(40, picture)) }
+            if stopTime != .milliseconds(10) {
+                fixture.channel.offer(frame(40, picture))
+                #expect(await read(&iterator, 1) == [.frame(.milliseconds(40))])
+            }
             fixture.channel.stop(at: stopTime)
             #expect(await read(&iterator, 2) == [.end])
         }
+    }
+
+    @Test func aStopBeforeTheFirstFrameIsReadDeliversNoFrame() async throws {
+        let fixture = Fixture()
+        let pictures = try await pictures(2)
+        var iterator = LiveSamples(fixture.channel).makeAsyncIterator()
+        fixture.channel.offer(frame(0, pictures[0]))
+        fixture.channel.offer(frame(30, pictures[1]))
+        // A picture at the moment of stop alone would be a recording that starts after its own beginning.
+        fixture.channel.stop(at: .milliseconds(5000))
+        #expect(await read(&iterator, 2) == [.end])
+        #expect(fixture.endCount == 1)
     }
 
     @Test func aFullEventBacklogEndsWithFellBehind() async throws {
@@ -325,7 +357,7 @@ import Testing
         #expect(await read(&iterator, 1) == [.frame(.milliseconds(20))])
         #expect(fixture.endCount == 0)
         fixture.channel.offer(frame(30, wider))
-        #expect(await read(&iterator, 1) == [.failure(.interrupted("the picture changed size"))])
+        #expect(await read(&iterator, 1) == [.failure(.interrupted("the picture changed size or format"))])
         #expect(fixture.endCount == 1)
     }
 

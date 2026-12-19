@@ -6,7 +6,10 @@ import Synchronization
 /// task that reads them, and keeps the rules written on `CaptureSource` for the source.
 ///
 /// At most one frame waits to be read. A newer frame takes its place, so a slow reader gets
-/// the newest picture and the frames left out show as gaps in the frame times. Pointer
+/// the newest picture and the frames left out show as gaps in the frame times. The first
+/// frame is the exception: time starts at it, so it waits until it is read and nothing
+/// takes its place. A recording that began later than its own time zero would open with a
+/// stretch that has no picture. Pointer
 /// events pass through a `PointerEventGate` and wait in a backlog of fixed size; when it is
 /// full the samples end with `CaptureError.fellBehind`.
 final class SampleChannel: Sendable {
@@ -19,6 +22,9 @@ final class SampleChannel: Sendable {
 
     private let state: Mutex<State>
     private let onEnd: @Sendable () -> Void
+    /// Set by the first iterator to ask for a sample. It is here and not on the samples, so
+    /// two sets of samples over one channel still have one reader between them.
+    fileprivate let isClaimed = Atomic(false)
 
     private enum End {
         case stopped
@@ -29,7 +35,7 @@ final class SampleChannel: Sendable {
         case taken(CheckedContinuation<Void, Never>?)
         case leftOut
         case tooLong
-        case resized
+        case reshaped
     }
 
     private enum Step {
@@ -41,6 +47,8 @@ final class SampleChannel: Sendable {
     private struct State {
         let eventBacklog: Int
         var gate: PointerEventGate
+        /// The recording's first frame, until it is read.
+        var firstFrame: CaptureFrame?
         var waitingFrame: CaptureFrame?
         /// The newest frame offered, kept so its picture can be delivered again.
         var newestFrame: CaptureFrame?
@@ -65,12 +73,16 @@ final class SampleChannel: Sendable {
             guard end == nil, frame.time >= .zero else { return .leftOut }
             if let newestFrame {
                 guard isRepeat || frame.time > newestSourceTime else { return .leftOut }
-                guard SampleChannel.size(of: frame) == SampleChannel.size(of: newestFrame) else { return .resized }
+                guard SampleChannel.haveOneShape(frame, newestFrame) else { return .reshaped }
                 if frame.time <= newestFrame.time { frame.time = newestFrame.time + MediaTime(nanoseconds: 1) }
             }
             guard frame.time < ProjectLimits.maxDuration else { return .tooLong }
-            if waitingFrame != nil { framesLeftOut += 1 }
-            waitingFrame = frame
+            if newestFrame == nil {
+                firstFrame = frame
+            } else {
+                if waitingFrame != nil { framesLeftOut += 1 }
+                waitingFrame = frame
+            }
             newestFrame = frame
             if !isRepeat { newestSourceTime = offered.time }
             return .taken(takeReader())
@@ -82,7 +94,8 @@ final class SampleChannel: Sendable {
                 defer { waitingFrame = nil }
                 return waitingFrame.map { .sample(.frame($0)) } ?? .ended(end)
             }
-            if firstEvent < events.count, waitingFrame.map({ events[firstEvent].time <= $0.time }) ?? true {
+            let frame = firstFrame ?? waitingFrame
+            if firstEvent < events.count, frame.map({ events[firstEvent].time <= $0.time }) ?? true {
                 let event = events[firstEvent]
                 firstEvent += 1
                 // Read events are cleared in batches, so the list never holds more than
@@ -93,13 +106,15 @@ final class SampleChannel: Sendable {
                 }
                 return .sample(.input(event))
             }
-            guard let frame = waitingFrame else { return .wait }
-            waitingFrame = nil
+            guard let frame else { return .wait }
+            if firstFrame != nil { firstFrame = nil } else { waitingFrame = nil }
             return .sample(.frame(frame))
         }
     }
 
-    /// `onEnd` is called once, when the samples end for any reason, so the source can stop capturing.
+    /// `onEnd` is called once, when the samples end for any reason, so the source can stop
+    /// capturing. It can run on the thread that is offering a frame or an event, so it must
+    /// not wait for that thread, or for a lock held while offering.
     init(
         eventBacklog: Int = SampleChannel.eventBacklog, gate: PointerEventGate = PointerEventGate(),
         onEnd: @escaping @Sendable () -> Void
@@ -117,7 +132,7 @@ final class SampleChannel: Sendable {
     var eventsHeld: Int { state.withLock { $0.events.count } }
 
     /// Takes a frame from the source. A frame that is not later than the one before it is
-    /// left out. A frame of another size than the first ends the samples with an error, and
+    /// left out. A frame of another size or pixel format than the first ends the samples with an error, and
     /// a frame at `ProjectLimits.maxDuration` ends them without one.
     func offer(_ frame: CaptureFrame) {
         settle(state.withLock { $0.take(frame) })
@@ -129,7 +144,8 @@ final class SampleChannel: Sendable {
     /// busy gets the same picture again this way, so it is never out of date for long.
     func repeatNewestFrame(at time: MediaTime) {
         let outcome = state.withLock { state -> FrameOutcome in
-            guard state.waitingFrame == nil, let newest = state.newestFrame, time > newest.time,
+            guard state.firstFrame == nil, state.waitingFrame == nil, let newest = state.newestFrame,
+                time > newest.time,
                 time - newest.time >= Self.repeatInterval
             else { return .leftOut }
             return state.take(CaptureFrame(time: time, pixelBuffer: newest.pixelBuffer), isRepeat: true)
@@ -142,7 +158,7 @@ final class SampleChannel: Sendable {
         case .taken(let reader): reader?.resume()
         case .leftOut: break
         case .tooLong: stop()
-        case .resized: fail(.interrupted("the picture changed size"))
+        case .reshaped: fail(.interrupted("the picture changed size or format"))
         }
     }
 
@@ -162,7 +178,8 @@ final class SampleChannel: Sendable {
     ///
     /// With a `time` later than the newest frame, that picture is delivered once more at
     /// `time` before the samples end, so a recording of a screen that had stopped changing
-    /// still runs to the moment it was stopped.
+    /// still runs to the moment it was stopped. Not if the first frame was never read: the
+    /// recording then has no frame at all.
     func stop(at time: MediaTime? = nil) {
         end(.stopped, lastFrameAt: time)
     }
@@ -179,7 +196,11 @@ final class SampleChannel: Sendable {
             state.events = []
             state.firstEvent = 0
             state.waitingFrame = nil
-            if let time, let newest = state.newestFrame, time > newest.time, time < ProjectLimits.maxDuration {
+            let hasBegun = state.firstFrame == nil
+            state.firstFrame = nil
+            if hasBegun, let time, let newest = state.newestFrame, time > newest.time,
+                time < ProjectLimits.maxDuration
+            {
                 state.waitingFrame = CaptureFrame(time: time, pixelBuffer: newest.pixelBuffer)
             }
             state.newestFrame = nil
@@ -207,7 +228,9 @@ final class SampleChannel: Sendable {
         await withTaskCancellationHandler {
             await withCheckedContinuation { (reader: CheckedContinuation<Void, Never>) in
                 let isReady = state.withLock { state -> Bool in
-                    if state.end != nil || state.waitingFrame != nil || state.firstEvent < state.events.count {
+                    if state.end != nil || state.firstFrame != nil || state.waitingFrame != nil
+                        || state.firstEvent < state.events.count
+                    {
                         return true
                     }
                     state.reader = reader
@@ -220,8 +243,10 @@ final class SampleChannel: Sendable {
         }
     }
 
-    private static func size(of frame: CaptureFrame) -> [Int] {
-        [CVPixelBufferGetWidth(frame.pixelBuffer), CVPixelBufferGetHeight(frame.pixelBuffer)]
+    private static func haveOneShape(_ one: CaptureFrame, _ other: CaptureFrame) -> Bool {
+        CVPixelBufferGetWidth(one.pixelBuffer) == CVPixelBufferGetWidth(other.pixelBuffer)
+            && CVPixelBufferGetHeight(one.pixelBuffer) == CVPixelBufferGetHeight(other.pixelBuffer)
+            && CVPixelBufferGetPixelFormatType(one.pixelBuffer) == CVPixelBufferGetPixelFormatType(other.pixelBuffer)
     }
 }
 
@@ -242,7 +267,6 @@ public struct LiveSamples: AsyncSequence, Sendable {
 
     fileprivate final class Lease: Sendable {
         let channel: SampleChannel
-        let isClaimed = Atomic(false)
 
         init(channel: SampleChannel) {
             self.channel = channel
@@ -266,7 +290,7 @@ public struct LiveSamples: AsyncSequence, Sendable {
         public mutating func next() async throws(CaptureError) -> CaptureSample? {
             if !hasAsked {
                 hasAsked = true
-                ownsSamples = !lease.isClaimed.exchange(true, ordering: .relaxed)
+                ownsSamples = !lease.channel.isClaimed.exchange(true, ordering: .relaxed)
             }
             guard ownsSamples else { return nil }
             return try await lease.channel.next()
