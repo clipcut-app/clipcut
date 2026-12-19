@@ -26,10 +26,18 @@ import CoreVideo
 /// it returns `nil`.
 ///
 /// A source never buffers samples without bound. When the consumer falls behind, a source
-/// may drop frames, but it never drops pointer events. Frame times show which frames were
-/// dropped. If the consumer stops reading while the pointer keeps moving, pointer events
-/// wait in a bounded backlog; when it is full, the samples end with `CaptureError.fellBehind`
-/// rather than lose an event.
+/// may drop frames, but it never drops pointer events for that reason. Frame times show
+/// which frames were dropped. If the consumer stops reading while the pointer keeps moving,
+/// pointer events wait in a bounded backlog; when it is full, the samples end with
+/// `CaptureError.fellBehind` rather than lose an event.
+///
+/// Every pointer event a source delivers can be stored in an events file: it passes
+/// `InputEvent.isValid`. A source that takes events from the system clamps scroll amounts to
+/// `±InputEvent.maxMagnitude` and leaves out an event whose position, cursor name or time
+/// cannot be stored. An events file holds `InputEventLog.maxEvents` events in
+/// `InputEventLog.maxSize` bytes. A recording that gets near either limit goes on without
+/// moves and scrolls, keeping presses, releases and cursor changes, and one that reaches
+/// it goes on without pointer events.
 public protocol CaptureSource: Sendable {
     associatedtype Samples: AsyncSequence<CaptureSample, CaptureError> & Sendable
 

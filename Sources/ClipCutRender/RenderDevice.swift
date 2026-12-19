@@ -1,3 +1,4 @@
+import ClipCutCore
 import Metal
 
 public enum RenderError: Error, CustomStringConvertible {
@@ -5,6 +6,10 @@ public enum RenderError: Error, CustomStringConvertible {
     case resourceAllocation(String)
     case shaderCompilation(String)
     case commandFailed(String)
+    case unsupportedPixelFormat(UInt)
+    case invalidTarget(String)
+    case invalidFrame(String)
+    case timeOutsideTimeline(MediaTime)
 
     public var description: String {
         switch self {
@@ -12,6 +17,10 @@ public enum RenderError: Error, CustomStringConvertible {
         case .resourceAllocation(let what): "could not allocate \(what)"
         case .shaderCompilation(let detail): "shader compilation failed: \(detail)"
         case .commandFailed(let detail): "GPU command failed: \(detail)"
+        case .unsupportedPixelFormat(let raw): "the compositor cannot draw into pixel format \(raw)"
+        case .invalidTarget(let detail): "invalid render target: \(detail)"
+        case .invalidFrame(let detail): "invalid frame: \(detail)"
+        case .timeOutsideTimeline(let time): "\(time) is outside the edited video"
         }
     }
 }
