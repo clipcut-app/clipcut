@@ -33,7 +33,7 @@ public struct ExportPlan: Hashable, Sendable {
     public let frameCount: Int
     /// The timeline's output duration.
     public let duration: MediaTime
-    /// Bits per second the encoder aims for at most. A still screen takes far less.
+    /// Bits per second the encoder aims for on average. A still screen takes far less.
     public let bitRate: Int
 
     private let map: TimelineMap
@@ -93,8 +93,10 @@ public struct ExportPlan: Hashable, Sendable {
     }
 
     /// About how many bytes the file takes if every frame needs its full share of the bit
-    /// rate, with 1% added for the file's own tables. Real files are usually smaller, so
-    /// this is the number to check free space against.
+    /// rate, with 1% added for the file's own tables. Most files are smaller, because a
+    /// still screen takes little. The bit rate is an average the encoder aims for, not a
+    /// limit, so a busy recording can come out somewhat larger: leave a margin when checking
+    /// free space against this.
     public var estimatedFileSize: Int {
         let video = Self.divide(Int64(bitRate), times: duration.nanoseconds, by: 8_000_000_000).quotient
         return Int(video + video / 100)

@@ -42,7 +42,7 @@ All modules live in one Swift package (`Package.swift`).
 | `ClipCutCommandLine`, `clipcut` | in place | The command-line tool | Yes |
 | `ClipCutRender` | started | Metal device setup and a render probe; the compositor comes next | No |
 | `ClipCutCapture` | planned | ScreenCaptureKit display, window and area capture, event tap, crash-safe writer | No |
-| `ClipCutExport` | started | The export plan: size, frame rate and frame times. The MP4 encoder comes next | No |
+| `ClipCutExport` | in place | MP4 export: plans size and frame times, reads the recording's frames, draws each one through the compositor and encodes H.264. GIF comes later | No |
 | `ClipCutDesign` | started | Design tokens as plain values: colours, type, spacing, shapes, motion | No |
 | `ClipCutApp` | started | The app: floating toolbar, editor window, timeline, settings, updates. Bundled by `scripts/build-app.sh` | No |
 
