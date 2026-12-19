@@ -7,8 +7,8 @@ import Testing
 
 @Suite struct FontFaceTests {
     @Test func usesTheDesignFacesWhenTheyAreThere() {
-        #expect(FontFace.resolve(.sans, isAvailable: { _ in true }) == .named("Schibsted Grotesk"))
-        #expect(FontFace.resolve(.mono, isAvailable: { _ in true }) == .named("Martian Mono"))
+        #expect(FontFace.resolve(.sans, isAvailable: { _ in true }) == .design(DesignFonts.sans))
+        #expect(FontFace.resolve(.mono, isAvailable: { _ in true }) == .design(DesignFonts.mono))
     }
 
     @Test func fallsBackToAFixedPitchFaceForNumbers() {

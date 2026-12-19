@@ -75,3 +75,6 @@ See [CONTRIBUTING.md](CONTRIBUTING.md). To report a security problem, follow
 ClipCut is free software under the [GNU General Public License v3.0](LICENSE).
 You can use, study, change and share it. If you distribute a changed version,
 it must stay under the same license.
+
+The app bundles two typefaces under the SIL Open Font License 1.1: Schibsted Grotesk
+and Martian Mono. Their license texts and sources are in [App/Fonts](App/Fonts).

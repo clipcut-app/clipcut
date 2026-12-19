@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Checks a built ClipCut.app: valid signature, Hardened Runtime, the signed
-# entitlements are exactly App/ClipCut.entitlements, the icon is compiled, and the
-# app launches to a window.
+# entitlements are exactly App/ClipCut.entitlements, the icon is compiled, the design
+# fonts are bundled, and the app launches to a window.
 #
 # Usage: scripts/check-app.sh [path/to/ClipCut.app]
 set -euo pipefail
@@ -53,6 +53,15 @@ if not any(isinstance(e, dict) and e.get("Name") == "AppIcon" for e in entries):
     sys.exit(1)
 PY
 echo "App icon is compiled for macOS 26 and macOS 15."
+
+for file in SchibstedGrotesk-Variable.ttf MartianMono-Variable.ttf OFL-SchibstedGrotesk.txt OFL-MartianMono.txt; do
+    bundled="$app/Contents/Resources/Fonts/$file"
+    if [ -L "$bundled" ] || [ ! -f "$bundled" ] || ! cmp -s "$bundled" "App/Fonts/$file"; then
+        echo "::error::ClipCut.app has no Contents/Resources/Fonts/$file matching App/Fonts/$file."
+        exit 1
+    fi
+done
+echo "Design fonts and their licenses are bundled."
 
 "$app/Contents/MacOS/ClipCut" &
 pid=$!
