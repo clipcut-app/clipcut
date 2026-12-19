@@ -33,8 +33,18 @@ final class EventsFile {
     private var bufferStart: MediaTime?
 
     /// Takes over `descriptor`, a new empty file open for writing, and starts it with the header.
-    init(descriptor: Int32, maxEvents: Int = InputEventLog.maxEvents, maxSize: Int = InputEventLog.maxSize) {
+    /// Writes all of the data to the descriptor, or returns the error number. Tests stand
+    /// in a disk that fills part-way through a write.
+    typealias Writer = (Data, Int32) -> Int32?
+
+    private let writeAll: Writer
+
+    init(
+        descriptor: Int32, maxEvents: Int = InputEventLog.maxEvents, maxSize: Int = InputEventLog.maxSize,
+        writeAll: @escaping Writer = { PackageFolder.writeAll($0, to: $1) }
+    ) {
         self.descriptor = descriptor
+        self.writeAll = writeAll
         self.maxEvents = min(maxEvents, InputEventLog.maxEvents)
         self.maxSize = min(maxSize, InputEventLog.maxSize)
         encoder.outputFormatting = [.sortedKeys]
@@ -84,7 +94,7 @@ final class EventsFile {
 
     private func flush() {
         guard !hasFailed, descriptor >= 0, !buffer.isEmpty else { return }
-        if PackageFolder.writeAll(buffer, to: descriptor) == nil {
+        if writeAll(buffer, descriptor) == nil {
             written += buffer.count
             writtenCount = count
         } else {

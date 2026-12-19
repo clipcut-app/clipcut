@@ -76,6 +76,39 @@ import Testing
         }
     }
 
+    @Test func aDiskThatFillsMidWriteLeavesOnlyWholeLines() throws {
+        // The disk takes everything up to a point partway through the second buffer.
+        for room in [1, 100, EventsFile.bufferSize - 1, EventsFile.bufferSize + 7, EventsFile.bufferSize * 2 - 3] {
+            try withFile { descriptor, url in
+                var taken = 0
+                let file = EventsFile(descriptor: descriptor) { data, descriptor in
+                    let fits = max(0, min(data.count, room - taken))
+                    let part = data.prefix(fits)
+                    if !part.isEmpty, PackageFolder.writeAll(Data(part), to: descriptor) != nil { return EIO }
+                    taken += fits
+                    return fits == data.count ? nil : ENOSPC
+                }
+                var sent: [InputEvent] = []
+                for step in Int64(0)..<4000 {
+                    let event = move(step, Double(step))
+                    file.append(event)
+                    sent.append(event)
+                }
+                let named = file.finish()
+                #expect(file.hasFailed)
+                let data = try Data(contentsOf: url)
+                #expect(data.count == file.size, "room \(room)")
+                if named {
+                    let loaded = try InputEventLog.decode(data)
+                    #expect(loaded == Array(sent.prefix(file.count)), "room \(room)")
+                    #expect(file.count > 0)
+                } else {
+                    #expect(data.isEmpty, "room \(room)")
+                }
+            }
+        }
+    }
+
     @Test func aFileThatCannotBeWrittenNamesNoEvents() throws {
         try withFile { descriptor, url in
             close(descriptor)
