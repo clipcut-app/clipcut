@@ -23,7 +23,10 @@ import CoreVideo
 ///
 /// `stop()` ends the samples: frames and pointer events not yet delivered are dropped, not
 /// drained. A call to `next()` already under way may still return one sample; the call after
-/// it returns `nil`.
+/// it returns `nil`. A source that only gets a frame when the picture changes, such as a
+/// screen, delivers one more frame before that `nil`: the picture as it was at the moment of
+/// `stop()`, timed at that moment, so the recording runs to the stop and not just to the
+/// last change.
 ///
 /// A source never buffers samples without bound. When the consumer falls behind, a source
 /// may drop frames, but it never drops pointer events for that reason. Frame times show
@@ -37,7 +40,8 @@ import CoreVideo
 /// cannot be stored. An events file holds `InputEventLog.maxEvents` events in
 /// `InputEventLog.maxSize` bytes. A recording that gets near either limit goes on without
 /// moves and scrolls, keeping presses, releases and cursor changes, and one that reaches
-/// it goes on without pointer events.
+/// it goes on without pointer events. Such a source ends its samples without an error when
+/// a frame reaches `ProjectLimits.maxDuration`.
 public protocol CaptureSource: Sendable {
     associatedtype Samples: AsyncSequence<CaptureSample, CaptureError> & Sendable
 

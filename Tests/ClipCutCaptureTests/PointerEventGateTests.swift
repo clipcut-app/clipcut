@@ -112,6 +112,27 @@ import Testing
         #expect(header + 1 <= PointerEventGate.fileOverhead)
     }
 
+    /// The same check over many numbers, since each system prints numbers its own way.
+    @Test func noLineOfRandomNumbersIsLongerThanTheGateCountsForIt() throws {
+        let header = try InputEventLog.encode([]).count
+        var generator = SystemRandomNumberGenerator()
+        var events: [InputEvent] = []
+        for index in 0..<2000 {
+            let x = Double.random(in: -most...most, using: &generator)
+            // Small, short and long numbers.
+            let y = [x / 1e9, (x * 4).rounded() / 4, Double(Int(x)), x][index % 4]
+            let time = MediaTime(nanoseconds: Int64.random(in: 0...ProjectLimits.maxDuration.nanoseconds))
+            let kinds: [InputEvent.Kind] = [
+                .move(x: x, y: y), .press(.right, x: y, y: x), .release(.other, x: x, y: y), .scroll(dx: y, dy: x),
+            ]
+            events.append(InputEvent(time: time, kind: kinds[index % 4]))
+        }
+        let tooShort = try events.filter { event in
+            try InputEventLog.encode([event]).count - header > PointerEventGate.lineSize(of: event)
+        }
+        #expect(tooShort.isEmpty)
+    }
+
     @Test func whatComesThroughCanBeWrittenToAnEventsFile() throws {
         var gate = PointerEventGate()
         let values: [Double] = [0, -0.0, 12.5, most, -most, most.nextUp, 1e300, -1e300, .infinity, -.infinity, .nan]
@@ -136,9 +157,12 @@ import Testing
         #expect(file.count <= gate.size)
     }
 
-    @Test func theLimitsAreThoseOfAnEventsFile() {
+    @Test func theLimitsAreNeverAboveThoseOfAnEventsFile() {
         let gate = PointerEventGate()
         #expect(gate.maxEvents == InputEventLog.maxEvents)
         #expect(gate.maxSize == InputEventLog.maxSize)
+        let wide = PointerEventGate(maxEvents: .max, maxSize: .max)
+        #expect(wide.maxEvents == InputEventLog.maxEvents)
+        #expect(wide.maxSize == InputEventLog.maxSize)
     }
 }
