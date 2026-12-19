@@ -4,14 +4,16 @@
 Usage: show-crash-reports.py MARKER OUT_DIR
 
 Looks for reports from ClipCutPackageTests or swiftpm-testing-helper that are newer than the
-MARKER file, copies them to OUT_DIR and prints the crashing thread of each. Always exits 0: it
-runs after a failed test step and must not change the job's result.
+MARKER file, waiting up to a minute for them, copies them to OUT_DIR and prints the crashing
+thread of each. Always exits 0: it runs after a failed test step and must not change the
+job's result.
 """
 
 import json
 import pathlib
 import shutil
 import sys
+import time
 
 PROCESSES = ("ClipCutPackageTests", "swiftpm-testing-helper")
 REPORT_DIRS = (
@@ -19,6 +21,8 @@ REPORT_DIRS = (
     pathlib.Path("/Library/Logs/DiagnosticReports"),
 )
 MAX_FRAMES = 60
+# ReportCrash writes the report a few seconds after the process dies.
+WAIT_SECONDS = 60
 
 
 def find_reports(dirs, since):
@@ -80,9 +84,18 @@ def main(argv):
         return 0
     marker, out_dir = pathlib.Path(argv[1]), pathlib.Path(argv[2])
     since = marker.stat().st_mtime if marker.exists() else 0
+    deadline = time.monotonic() + WAIT_SECONDS
     reports = find_reports(REPORT_DIRS, since)
+    while not reports and time.monotonic() < deadline:
+        time.sleep(2)
+        reports = find_reports(REPORT_DIRS, since)
     if not reports:
-        print("No crash reports from the test process.")
+        print("No crash reports from the test process. Newest reports:")
+        for directory in REPORT_DIRS:
+            if directory.is_dir():
+                newest = sorted(directory.iterdir(), key=lambda p: p.stat().st_mtime)[-5:]
+                for path in newest:
+                    print(f"  {path}")
         return 0
     out_dir.mkdir(parents=True, exist_ok=True)
     for path in reports:
