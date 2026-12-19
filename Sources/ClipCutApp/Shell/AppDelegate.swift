@@ -1,4 +1,5 @@
 import AppKit
+import ClipCutCore
 
 /// App-wide setup that has to happen before the first window opens.
 @MainActor
@@ -7,6 +8,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     let toolbarModel = RecorderToolbarModel()
     private var toolbar: RecorderToolbarController?
     private var hotKeys: GlobalHotKeys?
+    let editors = EditorWindows()
 
     func applicationWillFinishLaunching(_ notification: Notification) {
         // ClipCut is dark in both system appearances, title bars and menus included.
@@ -26,6 +28,38 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         hotKeys.register()
         self.hotKeys = hotKeys
+    }
+
+    /// A `.clipcut` package opened from Finder opens in an editor window.
+    func application(_ application: NSApplication, open urls: [URL]) {
+        for url in urls where url.isFileURL && url.pathExtension.lowercased() == ProjectFile.packageExtension {
+            Task { await editors.open(url) }
+        }
+    }
+
+    /// Edits are written half a second after they are made; quitting writes any still waiting.
+    /// A volume that stops answering mid-write cannot hold up quitting, logout or shutdown:
+    /// ClipCut quits after `quitWaitLimit` whatever the writes are doing.
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        quitAnswered = false
+        Task {
+            await editors.saveAll()
+            answerQuit(sender)
+        }
+        Task {
+            try? await Task.sleep(for: Self.quitWaitLimit)
+            answerQuit(sender)
+        }
+        return .terminateLater
+    }
+
+    static let quitWaitLimit = Duration.seconds(5)
+    private var quitAnswered = false
+
+    private func answerQuit(_ sender: NSApplication) {
+        guard !quitAnswered else { return }
+        quitAnswered = true
+        sender.reply(toApplicationShouldTerminate: true)
     }
 
     func applicationWillTerminate(_ notification: Notification) {
