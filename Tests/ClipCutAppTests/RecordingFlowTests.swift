@@ -4,6 +4,10 @@ import Testing
 @testable import ClipCutApp
 
 @Suite struct RecordingFlowTests {
+    /// One refresh at 60 Hz and at 120 Hz.
+    let sixty = Duration.nanoseconds(16_666_667)
+    let oneTwenty = Duration.nanoseconds(8_333_333)
+
     /// Runs the first wait among `effects`, as the controller would once its delay passes.
     func fireWait(_ flow: inout RecordingFlow, from effects: [RecordingFlow.Effect]) -> [RecordingFlow.Effect] {
         for case .wait(_, let event, let step) in effects {
@@ -15,10 +19,10 @@ import Testing
 
     @Test func countsDownThreeTwoOneThenFlashesAndStarts() {
         var flow = RecordingFlow()
-        var effects = flow.record(countdown: 3, reduceMotion: false)
+        var effects = flow.record(countdown: 3, reduceMotion: false, refresh: sixty)
         #expect(flow.phase == .countdown(3))
-        #expect(effects.contains(.showToolbar(false)))
-        #expect(effects.contains(.announce("3")))
+        // The toolbar stays where it is through the countdown.
+        #expect(effects == [.announce("3"), .wait(.seconds(1), .countdownTick, step: flow.step)])
         #expect(effects.contains(.wait(.seconds(1), .countdownTick, step: flow.step)))
         effects = fireWait(&flow, from: effects)
         #expect(flow.phase == .countdown(2))
@@ -27,35 +31,44 @@ import Testing
         #expect(flow.phase == .countdown(1))
         effects = fireWait(&flow, from: effects)
         #expect(flow.phase == .flash)
-        #expect(effects == [.wait(RecordingFlow.flashLength, .flashEnded, step: flow.step)])
+        #expect(effects == [.wait(sixty, .flashEnded, step: flow.step)])
         effects = fireWait(&flow, from: effects)
         #expect(flow.phase == .starting)
-        #expect(effects == [.startCapture])
-        #expect(flow.captureStarted() == [.announce("Recording")])
+        #expect(effects == [.startCapture(1)])
+        // The toolbar folds into the strip once capture runs.
+        #expect(flow.captureStarted(1) == [.fold, .announce("Recording")])
         #expect(flow.phase == .recording)
+    }
+
+    @Test func theFlashLastsOneRefreshOfTheCountdownsDisplay() {
+        var flow = RecordingFlow()
+        var effects = flow.record(countdown: 1, reduceMotion: false, refresh: oneTwenty)
+        effects = fireWait(&flow, from: effects)
+        #expect(flow.phase == .flash)
+        #expect(effects == [.wait(oneTwenty, .flashEnded, step: flow.step)])
     }
 
     @Test func reduceMotionCutsStraightFromOneToCapture() {
         var flow = RecordingFlow()
-        var effects = flow.record(countdown: 3, reduceMotion: true)
+        var effects = flow.record(countdown: 3, reduceMotion: true, refresh: sixty)
         for _ in 0..<3 { effects = fireWait(&flow, from: effects) }
         #expect(flow.phase == .starting)
-        #expect(effects == [.startCapture])
+        #expect(effects == [.startCapture(1)])
     }
 
     @Test func countdownOffStartsOnThePress() {
         var flow = RecordingFlow()
-        #expect(flow.record(countdown: nil, reduceMotion: false) == [.showToolbar(false), .startCapture])
+        #expect(flow.record(countdown: nil, reduceMotion: false, refresh: sixty) == [.startCapture(1)])
         #expect(flow.phase == .starting)
     }
 
     @Test func escDuringTheCountdownGoesBackAndItsTicksAreIgnored() {
         var flow = RecordingFlow()
-        let first = flow.record(countdown: 3, reduceMotion: false)
-        #expect(flow.escape() == [.showToolbar(true)])
+        let first = flow.record(countdown: 3, reduceMotion: false, refresh: sixty)
+        #expect(flow.escape().isEmpty)
         #expect(flow.phase == .idle)
         // A new countdown, then the old one's tick arrives late.
-        _ = flow.record(countdown: 3, reduceMotion: false)
+        _ = flow.record(countdown: 3, reduceMotion: false, refresh: sixty)
         #expect(fireWait(&flow, from: first).isEmpty)
         #expect(flow.phase == .countdown(3))
     }
@@ -85,42 +98,63 @@ import Testing
     @Test func discardThrowsTheRecordingAwayAndBringsTheToolbarBack() {
         var flow = recording()
         _ = flow.askToDiscard()
-        #expect(flow.confirmDiscard() == [.discardCapture])
+        #expect(flow.confirmDiscard() == [.discardCapture(1)])
         #expect(flow.phase == .discarding)
-        #expect(flow.captureEnded(openEditor: false) == [.showToolbar(true)])
+        #expect(flow.captureEnded(1, saved: false) == [.unfold])
         #expect(flow.phase == .idle)
     }
 
     @Test func stopShowsSavingOnlyAfter400Milliseconds() {
         var flow = recording()
         let effects = flow.stop()
-        #expect(effects == [.stopCapture, .wait(.milliseconds(400), .savingSlow, step: flow.step)])
+        #expect(effects == [.stopCapture(1), .wait(.milliseconds(400), .savingSlow, step: flow.step)])
         #expect(flow.phase == .stopping(showsSaving: false))
-        _ = fireWait(&flow, from: effects)
+        #expect(fireWait(&flow, from: effects) == [.announce("Saving…")])
         #expect(flow.phase == .stopping(showsSaving: true))
-        #expect(flow.captureEnded(openEditor: true) == [.openEditor])
+        #expect(flow.captureEnded(1, saved: true) == [.openEditor])
         #expect(flow.phase == .idle)
+    }
+
+    @Test func aStopThatSavedNothingGoesBackToTheToolbar() {
+        var flow = recording()
+        _ = flow.stop()
+        #expect(flow.captureEnded(1, saved: false) == [.unfold])
+    }
+
+    @Test func captureThatEndsByItselfOpensTheEditor() {
+        var flow = recording()
+        #expect(flow.captureEnded(1, saved: true) == [.openEditor])
+        var asking = recording()
+        _ = asking.askToDiscard()
+        #expect(asking.captureEnded(1, saved: true) == [.openEditor])
     }
 
     @Test func aQuickSaveNeverShowsSaving() {
         var flow = recording()
         let effects = flow.stop()
-        _ = flow.captureEnded(openEditor: true)
+        _ = flow.captureEnded(1, saved: true)
         #expect(fireWait(&flow, from: effects).isEmpty)
         #expect(flow.phase == .idle)
     }
 
     @Test func shiftCommandTwoStartsAndStops() {
         var flow = RecordingFlow()
-        #expect(flow.toggle(countdown: nil, reduceMotion: false) == [.showToolbar(false), .startCapture])
+        #expect(flow.toggle(countdown: nil, reduceMotion: false, refresh: sixty) == [.startCapture(1)])
         // Pressed again before capture runs: nothing to stop yet.
-        #expect(flow.toggle(countdown: nil, reduceMotion: false).isEmpty)
-        _ = flow.captureStarted()
-        #expect(flow.toggle(countdown: nil, reduceMotion: false).first == .stopCapture)
+        #expect(flow.toggle(countdown: nil, reduceMotion: false, refresh: sixty).isEmpty)
+        _ = flow.captureStarted(1)
+        #expect(flow.toggle(countdown: nil, reduceMotion: false, refresh: sixty).first == .stopCapture(1))
         // Stop also works from the confirm row.
         var asking = recording()
         _ = asking.askToDiscard()
-        #expect(asking.toggle(countdown: 3, reduceMotion: false).first == .stopCapture)
+        #expect(asking.toggle(countdown: 3, reduceMotion: false, refresh: sixty).first == .stopCapture(1))
+        // During the countdown and the flash it does nothing.
+        var counting = RecordingFlow()
+        let effects = counting.record(countdown: 1, reduceMotion: false, refresh: sixty)
+        #expect(counting.toggle(countdown: 1, reduceMotion: false, refresh: sixty).isEmpty)
+        _ = fireWait(&counting, from: effects)
+        #expect(counting.phase == .flash)
+        #expect(counting.toggle(countdown: 1, reduceMotion: false, refresh: sixty).isEmpty)
     }
 
     @Test func pressesOutOfTurnDoNothing() {
@@ -129,24 +163,58 @@ import Testing
         #expect(flow.askToDiscard().isEmpty)
         #expect(flow.confirmDiscard().isEmpty)
         #expect(flow.escape().isEmpty)
-        #expect(flow.captureStarted().isEmpty)
-        #expect(flow.captureEnded(openEditor: true).isEmpty)
+        #expect(flow.captureStarted(1).isEmpty)
+        #expect(flow.captureEnded(1, saved: true).isEmpty)
         var running = recording()
-        #expect(running.record(countdown: 3, reduceMotion: false).isEmpty)
+        #expect(running.record(countdown: 3, reduceMotion: false, refresh: sixty).isEmpty)
         #expect(running.escape().isEmpty)
     }
 
     @Test func captureThatFailsToStartBringsTheToolbarBack() {
         var flow = RecordingFlow()
-        _ = flow.record(countdown: nil, reduceMotion: false)
-        #expect(flow.captureEnded(openEditor: false) == [.showToolbar(true)])
+        _ = flow.record(countdown: nil, reduceMotion: false, refresh: sixty)
+        #expect(flow.captureEnded(1, saved: false) == [.startFailed])
         #expect(flow.phase == .idle)
+        #expect(
+            RecordingFlow.startFailedSentence
+                == "Could not start filming. Try again, or restart ClipCut if it keeps happening.")
+    }
+
+    @Test func escWhileCaptureStartsThrowsItAway() {
+        var flow = RecordingFlow()
+        _ = flow.record(countdown: nil, reduceMotion: false, refresh: sixty)
+        #expect(flow.escape() == [.discardCapture(1)])
+        #expect(flow.phase == .discarding)
+        // A start that returns after Esc is ignored; the strip never showed.
+        #expect(flow.captureStarted(1).isEmpty)
+        #expect(flow.captureEnded(1, saved: false).isEmpty)
+        #expect(flow.phase == .idle)
+    }
+
+    @Test func aLateEndFromTheLastRecordingLeavesTheNextOneAlone() {
+        // The stream fails while Stop is in flight, so recording 1 reports its end twice.
+        var flow = recording()
+        _ = flow.stop()
+        #expect(flow.captureEnded(1, saved: true) == [.openEditor])
+        // ⇧⌘2 from the editor starts a countdown, then the late end arrives.
+        let ticks = flow.record(countdown: 3, reduceMotion: false, refresh: sixty)
+        #expect(flow.captureEnded(1, saved: false).isEmpty)
+        #expect(flow.phase == .countdown(3))
+        // And while recording 2 runs.
+        var effects = ticks
+        for _ in 0..<4 { effects = fireWait(&flow, from: effects) }
+        #expect(effects == [.startCapture(2)])
+        #expect(flow.captureStarted(1).isEmpty)
+        _ = flow.captureStarted(2)
+        #expect(flow.captureEnded(1, saved: false).isEmpty)
+        #expect(flow.phase == .recording)
+        #expect(flow.stop().first == .stopCapture(2))
     }
 
     func recording() -> RecordingFlow {
         var flow = RecordingFlow()
-        _ = flow.record(countdown: nil, reduceMotion: false)
-        _ = flow.captureStarted()
+        _ = flow.record(countdown: nil, reduceMotion: false, refresh: sixty)
+        _ = flow.captureStarted(1)
         return flow
     }
 
@@ -170,5 +238,9 @@ import Testing
         #expect(Timecode.spoken(.seconds(252)) == "Recording, 4 minutes 12 seconds")
         #expect(Timecode.spoken(.seconds(1)) == "Recording, 1 second")
         #expect(Timecode.spoken(.seconds(3661)) == "Recording, 1 hour 1 minute 1 second")
+        #expect(Timecode.spoken(.seconds(240)) == "Recording, 4 minutes")
+        #expect(Timecode.spoken(.seconds(3605)) == "Recording, 1 hour 5 seconds")
+        #expect(Timecode.spoken(.seconds(7200)) == "Recording, 2 hours")
+        #expect(Timecode.spoken(.zero) == "Recording, 0 seconds")
     }
 }
