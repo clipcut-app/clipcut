@@ -2,6 +2,8 @@ name: Security
 
 on:
   pull_request:
+    # ready_for_review: CodeQL on a pull request runs only once it leaves draft.
+    types: [opened, synchronize, reopened, ready_for_review]
   push:
     branches: [main]
   merge_group:
@@ -100,9 +102,16 @@ jobs:
     name: CodeQL (Swift)
     # A skipped job counts as passing for a required check, so docs and test changes are not blocked.
     needs: changes
-    # Runs unless the filter succeeded and found only docs and tests, so a failed filter job
-    # cannot skip it.
-    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
+    # A full traced build takes about ten minutes of a macOS runner, so on a pull request it runs
+    # only once the pull request is out of draft and carries requires:security, which the labeler
+    # adds when it opens. The merge queue entry (the exact commit that lands), main and the weekly
+    # run always scan. It runs unless the filter succeeded and found only docs and tests, so a
+    # failed filter job cannot skip it.
+    if: >-
+      ${{ !cancelled() && needs.changes.outputs.code != 'false' &&
+          (github.event_name != 'pull_request' ||
+           (!github.event.pull_request.draft &&
+            contains(github.event.pull_request.labels.*.name, 'requires:security'))) }}
     runs-on: macos-26
     timeout-minutes: 45
     permissions:
