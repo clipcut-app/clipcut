@@ -247,6 +247,29 @@ import Testing
             #expect(outcome.project.timeline.sourceDuration == frameTime(12) + frameTime(1))
         }
     }
+
+    /// A stop can land microseconds after the newest frame, and the channel can put a frame
+    /// 1 ns after a repeat. Frames that close would share a tick of the movie's clock.
+    @Test func framesTooCloseTogetherAreLeftOut() async throws {
+        try await withFolder { folder in
+            var frames: [CaptureFrame] = []
+            for try await sample in try await source(frames: 6).start() {
+                if case .frame(let frame) = sample { frames.append(frame) }
+            }
+            frames[2].time = frames[1].time + MediaTime(nanoseconds: 1)
+            frames[3].time = frameTime(3)
+            frames[4].time = frameTime(4)
+            frames[5].time = frameTime(4) + MediaTime(nanoseconds: 2000)
+
+            let package = folder.appendingPathComponent("close.clipcut")
+            let outcome = try await Recorder.record(ScriptedSource(frames: frames), to: package, settings: patient)
+            #expect(outcome.writtenFrames == 4)
+            #expect(outcome.droppedFrames == 2)
+            let decoded = try await decode(package.appendingPathComponent(videoPath))
+            #expect(decoded.compactMap(\.number) == [0, 1, 3, 4])
+            #expect(outcome.project.timeline.sourceDuration == frameTime(4) + frameTime(1))
+        }
+    }
 }
 
 /// Delivers frames exactly as given, so a test can break the rules a real source keeps.

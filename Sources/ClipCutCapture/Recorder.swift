@@ -42,6 +42,9 @@ public enum RecordingError: Error, Equatable, Sendable, CustomStringConvertible 
 public enum Recorder {
     public static let videoPath = "\(PackageFolder.mediaName)/\(PackageFolder.movieName)"
     public static let eventsPath = PackageFolder.eventsName
+    /// The least time between two frames written. Well under a frame at 240 a second, and
+    /// many ticks of the movie's clock.
+    static let shortestFrameGap = MediaTime.milliseconds(1)
 
     public struct Settings: Sendable {
         /// `true` for a live recording: a frame that arrives while the encoder is busy is
@@ -203,6 +206,8 @@ public enum Recorder {
 
         /// The movie takes its size from the first frame. A frame of another size, or one
         /// that is not later than the frame before it, would stop the encoder, so it is left out.
+        /// So is one less than `shortestFrameGap` after it: the two would share a tick of the
+        /// movie's clock, and the last frame would get a length too short to keep it.
         private mutating func append(_ frame: CaptureFrame) async throws(RecordingError) -> Bool {
             let width = CVPixelBufferGetWidth(frame.pixelBuffer)
             let height = CVPixelBufferGetHeight(frame.pixelBuffer)
@@ -210,7 +215,7 @@ public enum Recorder {
                 movie = try MovieWriter(folder: folder, width: width, height: height, settings: settings)
             }
             guard let movie, movie.width == width, movie.height == height, frame.time >= .zero,
-                lastTime.map({ frame.time > $0 }) ?? true
+                lastTime.map({ frame.time >= $0 && frame.time - $0 >= Recorder.shortestFrameGap }) ?? true
             else { return false }
             return try await movie.append(frame)
         }
