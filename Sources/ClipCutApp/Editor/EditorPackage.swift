@@ -63,7 +63,8 @@ final class EditorPackage: Sendable {
         #if canImport(Darwin)
             var path = [CChar](repeating: 0, count: Int(MAXPATHLEN))
             if fcntl(root, F_GETPATH, &path) == 0 {
-                return URL(fileURLWithPath: String(cString: path), isDirectory: true)
+                let bytes = path.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }
+                return URL(fileURLWithPath: String(decoding: bytes, as: UTF8.self), isDirectory: true)
             }
         #endif
         return url
