@@ -38,7 +38,7 @@ public struct CompositionPlan: Sendable {
 
     /// Where the recording and its shadow sit in an output frame of the given size.
     ///
-    /// Padding, corner radius and shadow are fractions of the frame or the recording,
+    /// Padding, corner radius and shadow are fractions of the frame's shorter side,
     /// so the same project looks the same at every output size.
     public func layout(width: Int, height: Int) -> CompositionLayout {
         let frameWidth = Double(max(1, width))
@@ -58,12 +58,12 @@ public struct CompositionPlan: Sendable {
             height: Int(rectHeight))
         // Grows evenly from none at 0. The default, 0.5, is a Gaussian with a 24 px
         // standard deviation (a CSS blur of 48 px), dropped 24 px at 45% opacity in a
-        // frame 450 px high: the shadow the app's designs show.
+        // frame of the reference size: the shadow the app's designs show.
         let strength = style.shadow
-        let blur = shorterSide * strength * 48 / 450
+        let blur = shorterSide * strength * 48 / Style.referenceSize
         return CompositionLayout(
             recordingRect: rect,
-            cornerRadius: style.cornerRadius * Double(min(rect.width, rect.height)),
+            cornerRadius: style.cornerRadius * shorterSide,
             shadowBlur: blur,
             shadowOpacity: 0.9 * strength,
             shadowOffset: blur)
