@@ -146,18 +146,21 @@ import Testing
         settings.pacing = .realTime
         let source = try SyntheticCaptureSource(settings)
         let clock = ContinuousClock()
+        let (firstFrame, received) = AsyncStream.makeStream(of: Void.self)
         let consumer = Task {
             var count = 0
             for try await sample in try await source.start() {
-                if case .frame = sample { count += 1 }
+                guard case .frame = sample else { continue }
+                count += 1
+                if count == 1 { received.yield() }
             }
             return (count, clock.now)
         }
-        try await Task.sleep(for: .milliseconds(100))
+        // Stop as soon as frame 0 is in, while the consumer waits a second for frame 1.
+        for await _ in firstFrame { break }
         let stoppedAt = clock.now
         await source.stop()
         let (count, endedAt) = try await consumer.value
-        // Frame 0 is due at once and frame 1 only after a second, so the stop lands in the wait.
         #expect(count == 1)
         #expect(endedAt - stoppedAt < .milliseconds(500))
     }
