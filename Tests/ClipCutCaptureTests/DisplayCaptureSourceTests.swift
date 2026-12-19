@@ -302,7 +302,8 @@ struct RealDisplayCaptureTests {
     static func record(_ source: DisplayCaptureSource, for seconds: Double, to package: URL) async throws -> Take {
         let clock = ContinuousClock()
         let begun = clock.now
-        let recording = Task { try await Recorder.record(source, to: package) }
+        let noting = NotingSource(source)
+        let recording = Task { try await Recorder.record(noting, to: package) }
         // The movie is there once the first frame is written. The first recording after a
         // restart can take seconds to get that far, so the length asked for counts from then.
         let movie = package.appendingPathComponent(Recorder.videoPath)
@@ -322,7 +323,10 @@ struct RealDisplayCaptureTests {
         // Every frame the recorder counted is in the movie once, and nothing else is.
         #expect(
             decoded.count == outcome.writtenFrames,
-            "decoded at \(decoded.map { ($0.seconds * 1e6).rounded() / 1e6 })")
+            """
+            decoded at \(decoded.map { ($0.seconds * 1e6).rounded() / 1e6 }), \
+            given to the recorder at \(noting.frameTimes.withLock { $0 }.map { Double($0.nanoseconds / 1000) / 1e6 })
+            """)
         #expect(try ProjectFile.load(package: package) == outcome.project)
         // The recording runs from its first frame to the stop, however still the screen was.
         let length = outcome.project.timeline.sourceDuration.seconds
@@ -378,9 +382,10 @@ struct RealDisplayCaptureTests {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: folder) }
         let source = try DisplayCaptureSource()
-        for round in 0..<5 {
+        // The last two are long enough for the movie to be written in more than one part.
+        for (round, seconds) in [0, 0.3, 0.6, 2.2, 2.6].enumerated() {
             let take = try await Self.record(
-                source, for: 0.3 * Double(round), to: folder.appendingPathComponent("\(round).clipcut"))
+                source, for: seconds, to: folder.appendingPathComponent("\(round).clipcut"))
             #expect(take.outcome.writtenFrames >= 1)
         }
     }
@@ -426,6 +431,50 @@ struct RealDisplayCaptureTests {
         }
         await #expect(throws: CaptureError.sourceUnavailable("the display is not connected")) {
             _ = try await DisplayCaptureSource(.init(displayID: 0xFFFF_FFF0)).start()
+        }
+    }
+}
+
+/// Passes a source's samples on and keeps the time of each frame, to compare with what was written.
+final class NotingSource<Base: CaptureSource>: CaptureSource {
+    let base: Base
+    let frameTimes = Mutex<[MediaTime]>([])
+
+    init(_ base: Base) {
+        self.base = base
+    }
+
+    func start() async throws(CaptureError) -> Noted {
+        Noted(base: try await base.start(), source: self)
+    }
+
+    func stop() async {
+        await base.stop()
+    }
+
+    struct Noted: AsyncSequence, Sendable {
+        typealias Element = CaptureSample
+        typealias Failure = CaptureError
+
+        let base: Base.Samples
+        let source: NotingSource
+
+        func makeAsyncIterator() -> Iterator {
+            Iterator(base: base.makeAsyncIterator(), source: source)
+        }
+
+        struct Iterator: AsyncIteratorProtocol {
+            typealias Element = CaptureSample
+            typealias Failure = CaptureError
+
+            var base: Base.Samples.AsyncIterator
+            let source: NotingSource
+
+            mutating func next() async throws(CaptureError) -> CaptureSample? {
+                let sample = try await base.next(isolation: #isolation)
+                if case .frame(let frame) = sample { source.frameTimes.withLock { $0.append(frame.time) } }
+                return sample
+            }
         }
     }
 }
