@@ -116,7 +116,7 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
         // Leaving Area mode closes the picker, so Record never confirms an area for another mode.
         model.onModeChanged = { [weak self] in
             guard let self else { return }
-            model.status.clearStartFailed()
+            model.status.clearAfterPress()
             updateSlip()
             if model.mode != .area { picker.cancel() }
         }
@@ -200,7 +200,7 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
     /// While the picker is open, Record confirms the area, and recording starts once it
     /// closes. Otherwise Record starts the countdown.
     private func onRecord() {
-        model.status.clearStartFailed()
+        model.status.clearAfterPress()
         model.status.clearDisplayGone()
         updateSlip()
         if picker.isOpen {
@@ -528,7 +528,7 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
         guard flow.phase == .idle else { return }
         wantsVisible = false
         picker.cancel()
-        model.status.clearStartFailed()
+        model.status.clearAfterPress()
         updateSlip()
         let animate = !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         NSAnimationContext.runAnimationGroup { context in
@@ -618,6 +618,8 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
         let animate = !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         guard let message else {
             if model.showsStrip || !animate {
+                // Not left as a child: the bar would bring it back, empty, when it shows.
+                panel.removeChildWindow(slip)
                 slip.orderOut(nil)
                 return
             }
@@ -628,6 +630,7 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
             } completionHandler: { [weak self] in
                 MainActor.assumeIsolated {
                     guard let self, self.slipShown == nil else { return }
+                    self.panel.removeChildWindow(self.slip)
                     self.slip.orderOut(nil)
                 }
             }

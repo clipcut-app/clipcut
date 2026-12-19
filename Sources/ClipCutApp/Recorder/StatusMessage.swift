@@ -61,7 +61,7 @@ struct StatusMessages: Equatable, Sendable {
     }
 
     /// Record pressed, the mode changed, or the bar hid: a failed start or discard is old news.
-    mutating func clearStartFailed() {
+    mutating func clearAfterPress() {
         clear {
             switch $0 {
             case .startFailed, .discardFailed: true

@@ -175,6 +175,47 @@ import Testing
         #expect(CaptureEngine.madePackage(.failure(.writeFailed("disk full"))))
     }
 
+    @Test func finishingDuringAStopWaitsForTheSave() async throws {
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let engine = engine()
+        #expect(await engine.start(mode: .display, display: 1, area: nil))
+        let package = try #require(engine.package)
+        try await Task.sleep(for: .milliseconds(200))
+        // Stop is under way when the app quits.
+        let stopping = Task { await engine.stop() }
+        let finishing = Task { await engine.finish() }
+        await finishing.value
+        #expect(FileManager.default.fileExists(atPath: package.appending(path: "project.json").path))
+        #expect(!engine.isRecording)
+        _ = await stopping.value
+    }
+
+    @Test func finishingDuringADiscardWaitsForTheDelete() async throws {
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let engine = engine()
+        #expect(await engine.start(mode: .display, display: 1, area: nil))
+        let package = try #require(engine.package)
+        try await Task.sleep(for: .milliseconds(200))
+        let discarding = Task { await engine.discard() }
+        let finishing = Task { await engine.finish() }
+        await finishing.value
+        #expect(!FileManager.default.fileExists(atPath: package.path))
+        #expect(!engine.isRecording)
+        _ = await discarding.value
+    }
+
+    @Test func finishingWhileRecordingStopsAndSaves() async throws {
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let engine = engine()
+        #expect(await engine.start(mode: .display, display: 1, area: nil))
+        let package = try #require(engine.package)
+        try await Task.sleep(for: .milliseconds(200))
+        await engine.finish()
+        #expect(FileManager.default.fileExists(atPath: package.appending(path: "project.json").path))
+        #expect(!engine.isRecording)
+        await engine.finish()  // Nothing left to finish.
+    }
+
     @Test func windowAndAreaWaitForTheirSources() async {
         let engine = engine()
         #expect(await engine.start(mode: .window, display: 1, area: nil) == false)

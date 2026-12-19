@@ -145,6 +145,7 @@ final class CaptureEngine: RecordingEngine {
     func stop() async -> Bool {
         guard let take, let source, !ending else { return false }
         ending = true
+        defer { endingDone() }
         await source.stop()
         let result = await take.value
         end(take)
@@ -162,6 +163,7 @@ final class CaptureEngine: RecordingEngine {
     @discardableResult func discard() async -> URL? {
         guard let take, let source else { return nil }
         ending = true
+        defer { endingDone() }
         // Cancelling ends a recording whose source has not started yet, which a stop alone
         // would miss.
         take.cancel()
@@ -190,6 +192,26 @@ final class CaptureEngine: RecordingEngine {
         case .failure(.destinationExists), .failure(.cannotCreatePackage), .failure(.packageMoved): false
         case .failure: true
         }
+    }
+
+    /// Waits until no recording is left running, for quitting: stops one that is running, or
+    /// waits for the stop or discard already under way, including its save or delete.
+    func finish() async {
+        guard take != nil else { return }
+        guard ending else {
+            _ = await stop()
+            return
+        }
+        await withCheckedContinuation { waitingForEnd.append($0) }
+    }
+
+    private var waitingForEnd: [CheckedContinuation<Void, Never>] = []
+
+    /// A stop or discard has done all it does.
+    private func endingDone() {
+        let waiting = waitingForEnd
+        waitingForEnd = []
+        for continuation in waiting { continuation.resume() }
     }
 
     private func end(_ ended: Task<Result<Recorder.Outcome, RecordingError>, Never>) {

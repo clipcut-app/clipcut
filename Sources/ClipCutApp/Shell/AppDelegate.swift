@@ -54,8 +54,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         quitAnswered = false
         Task {
-            // A recording keeps what was filmed, as Stop would.
-            if engine.isRecording { _ = await engine.stop() }
+            // A recording keeps what was filmed, as Stop would; a save or discard under way
+            // finishes first.
+            await engine.finish()
             await editors.saveAll()
             answerQuit(sender)
         }

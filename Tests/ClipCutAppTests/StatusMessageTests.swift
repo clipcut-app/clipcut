@@ -14,7 +14,7 @@ import Testing
         #expect(messages.shown == .permissionNeeded)
         messages.clear { $0 == .permissionNeeded }
         #expect(messages.shown == .startFailed)
-        messages.clearStartFailed()
+        messages.clearAfterPress()
         #expect(messages.shown == .displayGone(switchedTo: "Built-in Display"))
         messages.clearDisplayGone()
         #expect(messages.shown == nil)
@@ -28,7 +28,7 @@ import Testing
         #expect(messages.shown == .discardFailed(package))
         messages.set(.permissionNeeded)
         #expect(messages.shown == .permissionNeeded)
-        messages.clearStartFailed()
+        messages.clearAfterPress()
         #expect(messages.all == [.permissionNeeded])
     }
 
