@@ -200,6 +200,66 @@ import Testing
         #expect(loaded == project)
     }
 
+    @Test func saveRefusesAProjectOverTheLimitAndKeepsTheOldFile() throws {
+        let package = FileManager.default.temporaryDirectory.appendingPathComponent(
+            "clipcut-\(UUID().uuidString).clipcut")
+        defer { try? FileManager.default.removeItem(at: package) }
+        let project = Project(
+            recording: Recording(video: "media/screen.mov", pixelWidth: 1920, pixelHeight: 1080), duration: .seconds(12)
+        )
+        try ProjectFile.save(project, package: package)
+
+        var edited = project
+        edited.style.padding = 0.1
+        let size = try ProjectFile.encode(edited).count
+        #expect(throws: ProjectFileError.tooLarge(bytes: size)) {
+            try ProjectFile.save(edited, package: package, maxSize: size - 1)
+        }
+        #expect(try ProjectFile.load(package: package) == project)
+    }
+
+    /// Every ID and path at its longest, times with the most digits and numbers that
+    /// print as long as they can. Each cut and zoom region then takes the same number
+    /// of bytes, so two small projects give the size with every list at its limit,
+    /// without building it.
+    @Test func theLargestValidProjectFitsTheLimit() throws {
+        #expect(ProjectLimits.maxCuts == ProjectLimits.maxZoomRegions)
+        func largest(count: Int) throws -> Int {
+            func id(_ prefix: String, _ index: Int) -> String {
+                let suffix = String(index)
+                let fill = ProjectLimits.maxIDLength - prefix.count - suffix.count
+                return prefix + String(repeating: "x", count: fill) + suffix
+            }
+            func range(_ index: Int) -> TimeRange {
+                let start = ProjectLimits.maxDuration.nanoseconds - Int64(index + 1) * 2_000_000_000
+                return TimeRange(
+                    start: MediaTime(nanoseconds: start), end: MediaTime(nanoseconds: start + 1_000_000_000))
+            }
+            let long = 1.2345678901234567e-05
+            let path = "media/" + String(repeating: "m", count: ProjectLimits.maxPathLength - 6)
+            var project = Project(
+                recording: Recording(video: path, events: path, pixelWidth: 16_384, pixelHeight: 16_384),
+                duration: ProjectLimits.maxDuration,
+                style: Style(
+                    background: .linearGradient(
+                        from: RGBAColor(red: 1, green: 2, blue: 3, alpha: 4), to: RGBAColor(red: 5, green: 6, blue: 7),
+                        angle: -1.2345678901234567e-300),
+                    padding: long, cornerRadius: long, shadow: long),
+                cursor: CursorSettings(scale: 1.0000000000000002, smoothing: long, hideWhenIdle: true))
+            project.timeline.cuts = (0..<count).map { Timeline.Cut(id: id("cut-", 10_000 + $0), range: range($0)) }
+            project.zoom.regions = (0..<count).map {
+                ZoomRegion(
+                    id: id("zoom-", 10_000 + $0), range: range($0), scale: 1.0000000000000002,
+                    focus: NormalizedPoint(x: long, y: 0.12345678901234568))
+            }
+            #expect(project.validate().isEmpty)
+            return try ProjectFile.encode(project).count
+        }
+        let one = try largest(count: 1)
+        let perPair = try largest(count: 2) - one
+        #expect(one + (ProjectLimits.maxCuts - 1) * perPair <= ProjectFile.maxSize)
+    }
+
     @Test func colours() {
         #expect(RGBAColor(hex: "#0E3B43") == RGBAColor(red: 0x0E, green: 0x3B, blue: 0x43))
         #expect(RGBAColor(hex: "#0E3B4380")?.alpha == 0x80)
