@@ -44,10 +44,11 @@ func zoomRegion(
     @Test func zoomsInCutOrTrimmedFootageAreNeverSeen() {
         // One zoom before the trimmed start, two inside the cut and one after the trimmed
         // end. The first and third end 100 ms before kept footage starts again, so on its
-        // own the camera would still be pulling back from them when it does.
-        let regions = [zoomRegion(100, 900), zoomRegion(2200, 3000), zoomRegion(3200, 3900), zoomRegion(9200, 9400)]
+        // own the camera would still be pulling back from them when it does. The zooms are
+        // at least 500 ms apart, so each has time to pull back before the next.
+        let regions = [zoomRegion(100, 900), zoomRegion(2100, 2800), zoomRegion(3300, 3900), zoomRegion(9200, 9400)]
         var project = makeZoomProject(regions)
-        #expect(CompositionPlan(project: project).view(atOutput: .milliseconds(2900)).scale == 2)
+        #expect(CompositionPlan(project: project).view(atOutput: .milliseconds(2700)).scale == 2)
         #expect(ZoomCamera(project: project, events: []).view(at: .milliseconds(4000)).scale > 1.5)
 
         project.timeline.trim = TimeRange(start: .milliseconds(1000), end: .milliseconds(9000))
