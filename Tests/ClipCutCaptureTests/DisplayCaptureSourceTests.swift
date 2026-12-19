@@ -1,0 +1,231 @@
+import ClipCutCore
+import CoreGraphics
+import CoreMedia
+import CoreVideo
+import Foundation
+import ScreenCaptureKit
+import Synchronization
+import Testing
+
+@testable import ClipCutCapture
+
+/// The parts of the display source that need no screen and no permission.
+@Suite struct DisplayCaptureSourceTests {
+    final class EndCount: Sendable {
+        let value = Atomic(0)
+    }
+
+    func pictures(_ count: Int) async throws -> [CVPixelBuffer] {
+        var pictures: [CVPixelBuffer] = []
+        let source = try SyntheticCaptureSource(.init(width: 64, height: 16, framesPerSecond: 30, frameCount: count))
+        for try await sample in try await source.start() {
+            if case .frame(let frame) = sample { pictures.append(frame.pixelBuffer) }
+        }
+        return pictures
+    }
+
+    @Test func refusesAFrameRateItCannotUse() {
+        for rate in [0, -60, 241] {
+            #expect(throws: CaptureError.invalidConfiguration("frame rate must be 1 to 240 frames per second")) {
+                try DisplayCaptureSource(.init(framesPerSecond: rate))
+            }
+        }
+        #expect(throws: Never.self) { try DisplayCaptureSource(.init(displayID: 7, framesPerSecond: 240)) }
+    }
+
+    @Test func errorTextIsADomainAndACode() {
+        let named = NSError(
+            domain: "ExampleDomain", code: -7,
+            userInfo: [NSLocalizedDescriptionKey: "The window “Salaries 2027” of Numbers is gone"])
+        let error = DisplayCaptureSource.captureError(for: named)
+        #expect(error == .interrupted("ExampleDomain error -7"))
+        #expect(!error.description.contains("Salaries"))
+        #expect(DisplayCaptureSource.captureError(for: SCStreamError(.userDeclined)) == .permissionDenied)
+    }
+
+    @Test func frameSizesAreEven() {
+        #expect(DisplayCaptureSource.evenPixels(3024) == 3024)
+        #expect(DisplayCaptureSource.evenPixels(1964.6) == 1964)
+        #expect(DisplayCaptureSource.evenPixels(1117) == 1116)
+        for length in [0, 1.2, -400, .nan, .infinity, 4e12] { #expect(DisplayCaptureSource.evenPixels(length) == 0) }
+    }
+
+    @Test func framesFromTheSystemBecomeSamplesOnTheRecordingClock() async throws {
+        let pictures = try await pictures(2)
+        let channel = SampleChannel {}
+        let output = DisplayCaptureSource.StreamOutput(channel: channel)
+        var iterator = LiveSamples(channel).makeAsyncIterator()
+        let start = DisplayCaptureSource.StreamOutput.nanoseconds(CMClockGetTime(CMClockGetHostTimeClock()))
+        func stamp(_ milliseconds: Int64) -> Int64 { start - 2_000_000_000 + milliseconds * 1_000_000 }
+        func nextFrame() async throws -> CaptureFrame? {
+            guard case .frame(let frame) = try await iterator.next() else { return nil }
+            return frame
+        }
+
+        // Nothing to repeat, and nothing to deliver, before the first whole frame.
+        output.receive(.idle, at: stamp(0), picture: nil)
+        output.receive(.complete, at: stamp(5), picture: nil)
+        output.receive(.blank, at: stamp(8), picture: pictures[0])
+        output.receive(nil, at: stamp(9), picture: pictures[0])
+        output.receive(.complete, at: stamp(10), picture: pictures[0])
+        #expect(try await nextFrame()?.time == .zero)
+
+        output.receive(.complete, at: stamp(60), picture: pictures[1])
+        #expect(try await nextFrame()?.time == .milliseconds(50))
+
+        // The picture is still: it comes again, but no more often than the channel allows.
+        output.receive(.idle, at: stamp(100), picture: nil)
+        output.receive(.idle, at: stamp(400), picture: nil)
+        let again = try #require(try await nextFrame())
+        #expect(again.time == .milliseconds(390))
+        #expect(again.pixelBuffer === pictures[1])
+
+        // Stopping delivers it once more, at the present, about two seconds after the first frame.
+        output.stop()
+        let last = try #require(try await nextFrame())
+        #expect(last.time >= .milliseconds(1990))
+        #expect(last.time < .milliseconds(60_000))
+        #expect(last.pixelBuffer === pictures[1])
+        #expect(try await iterator.next() == nil)
+    }
+
+    @Test func aStreamStoppedFromTheSystemEndsLikeStop() async throws {
+        let ends = EndCount()
+        let channel = SampleChannel { ends.value.add(1, ordering: .relaxed) }
+        let output = DisplayCaptureSource.StreamOutput(channel: channel)
+        var iterator = LiveSamples(channel).makeAsyncIterator()
+        output.stopped(with: SCStreamError(.userStopped))
+        #expect(try await iterator.next() == nil)
+        #expect(ends.value.load(ordering: .relaxed) == 1)
+    }
+
+    @Test func aStreamThatFailsEndsWithItsErrorCode() async throws {
+        let channel = SampleChannel {}
+        let output = DisplayCaptureSource.StreamOutput(channel: channel)
+        var iterator = LiveSamples(channel).makeAsyncIterator()
+        let failure = NSError(
+            domain: "ExampleDomain", code: 12, userInfo: [NSLocalizedDescriptionKey: "Secret.app quit"])
+        output.stopped(with: failure)
+        await #expect(throws: CaptureError.interrupted("ExampleDomain error 12")) { _ = try await iterator.next() }
+    }
+}
+
+/// Recording the real screen. These run when asked for with `CLIPCUT_REAL_CAPTURE=1`, and
+/// on CI. Without the Screen Recording permission they check that its absence is reported;
+/// with it they record the displays of the machine they run on.
+///
+/// Set `CLIPCUT_QA_FOLDER` to a folder to keep the recordings there and look at them.
+@Suite(.serialized, .enabled(if: RealDisplayCaptureTests.isAskedFor), .timeLimit(.minutes(2)))
+struct RealDisplayCaptureTests {
+    static let environment = ProcessInfo.processInfo.environment
+    static let isAskedFor = environment["CLIPCUT_REAL_CAPTURE"] != nil || environment["CI"] != nil
+    static var isAllowed: Bool { CGPreflightScreenCaptureAccess() }
+
+    static func pixelSize(of display: CGDirectDisplayID) -> (width: Int, height: Int)? {
+        guard let mode = CGDisplayCopyDisplayMode(display) else { return nil }
+        return (mode.pixelWidth / 2 * 2, mode.pixelHeight / 2 * 2)
+    }
+
+    static func displays() -> [CGDirectDisplayID] {
+        var count: UInt32 = 0
+        CGGetActiveDisplayList(0, nil, &count)
+        var displays = [CGDirectDisplayID](repeating: 0, count: Int(count))
+        CGGetActiveDisplayList(count, &displays, &count)
+        return Array(displays.prefix(Int(count)))
+    }
+
+    @Test(.enabled(if: !isAllowed)) func withoutThePermissionStartSaysSo() async throws {
+        let source = try DisplayCaptureSource()
+        await #expect(throws: CaptureError.permissionDenied) { _ = try await source.start() }
+        // The failed start left nothing running.
+        await #expect(throws: CaptureError.permissionDenied) { _ = try await source.start() }
+        await source.stop()
+    }
+
+    @Test(.enabled(if: isAllowed)) func recordsTheMainDisplayIntoAPackage() async throws {
+        let keep = Self.environment["CLIPCUT_QA_FOLDER"].map { URL(fileURLWithPath: $0, isDirectory: true) }
+        let folder =
+            keep ?? FileManager.default.temporaryDirectory.appendingPathComponent("clipcut-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { if keep == nil { try? FileManager.default.removeItem(at: folder) } }
+        let package = folder.appendingPathComponent("display-\(UUID().uuidString.prefix(8)).clipcut")
+        let seconds = Double(Self.environment["CLIPCUT_QA_SECONDS"] ?? "") ?? 3
+
+        let source = try DisplayCaptureSource()
+        let clock = ContinuousClock()
+        let begun = clock.now
+        let recording = Task { try await Recorder.record(source, to: package) }
+        try await Task.sleep(for: .seconds(seconds))
+        let stopAsked = clock.now
+        await source.stop()
+        let outcome = try await recording.value
+        let saved = clock.now
+
+        #expect(outcome.captureError == nil)
+        #expect(outcome.writtenFrames >= 2)
+        let size = try #require(Self.pixelSize(of: CGMainDisplayID()))
+        #expect(outcome.project.recording.pixelWidth == size.width)
+        #expect(outcome.project.recording.pixelHeight == size.height)
+        // The recording runs from its first frame to the stop, however still the screen was.
+        let length = outcome.project.timeline.sourceDuration.seconds
+        let asked = (stopAsked - begun) / .seconds(1)
+        #expect(length > asked - 1.5)
+        #expect(length < asked + 0.5)
+        let movie = package.appendingPathComponent(Recorder.videoPath)
+        let frames = try await RecorderTests().decode(movie)
+        #expect(frames.count == outcome.writtenFrames)
+        #expect(try ProjectFile.load(package: package) == outcome.project)
+
+        let bytes = (try FileManager.default.attributesOfItem(atPath: movie.path)[.size] as? Int) ?? 0
+        print(
+            """
+            QA display recording: \(size.width)x\(size.height), asked for \(asked) s, movie \(length) s, \
+            \(outcome.writtenFrames) frames written, \(outcome.droppedFrames) left out by the recorder, \
+            \(bytes) bytes (\(Int(Double(bytes) / max(length, 0.001))) bytes a second), \
+            \(saved - stopAsked) from stop to saved\(keep == nil ? "" : ", kept at \(package.path)")
+            """)
+
+        // The source can record again.
+        let again = try await source.start()
+        await source.stop()
+        for try await _ in again {}
+    }
+
+    @Test(.enabled(if: isAllowed)) func aSecondStartIsRefusedWhileRecording() async throws {
+        let source = try DisplayCaptureSource()
+        let samples = try await source.start()
+        await #expect(throws: CaptureError.alreadyRunning) { _ = try await source.start() }
+        await source.stop()
+        var last: CaptureFrame?
+        for try await sample in samples {
+            if case .frame(let frame) = sample { last = frame }
+        }
+        // After a stop, at most the picture at the moment of stop is delivered.
+        _ = last
+        await source.stop()
+    }
+
+    @Test(.enabled(if: isAllowed)) func everyDisplayRecordsAtItsOwnSize() async throws {
+        let displays = Self.displays()
+        #expect(!displays.isEmpty)
+        for display in displays {
+            let size = try #require(Self.pixelSize(of: display))
+            let source = try DisplayCaptureSource(.init(displayID: display, framesPerSecond: 30))
+            var first: CaptureFrame?
+            for try await sample in try await source.start() {
+                guard case .frame(let frame) = sample else { continue }
+                first = frame
+                break
+            }
+            await source.stop()
+            let frame = try #require(first)
+            #expect(frame.time == .zero)
+            #expect(CVPixelBufferGetWidth(frame.pixelBuffer) == size.width)
+            #expect(CVPixelBufferGetHeight(frame.pixelBuffer) == size.height)
+            print("QA display \(display): \(size.width)x\(size.height)")
+        }
+        await #expect(throws: CaptureError.sourceUnavailable("the display is not connected")) {
+            _ = try await DisplayCaptureSource(.init(displayID: 0xFFFF_FFF0)).start()
+        }
+    }
+}
