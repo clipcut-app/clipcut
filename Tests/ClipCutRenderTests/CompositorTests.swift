@@ -243,27 +243,50 @@ extension GPUTests {
             }
         }
 
-        @Test func gpuMemoryDoesNotGrowAcrossFrames() throws {
+        @Test func encodingFramesAllocatesNothing() throws {
             let project = makeProject(style: Style(padding: 0.1, cornerRadius: 0.05, shadow: 0.5))
             let plan = CompositionPlan(project: project)
             let frame = try makeFrame(filledWith: amber, width: 64, height: 36)
             let target = try compositor.makeTarget(width: 128, height: 72)
             let device = renderDevice.device
 
-            func renderFrames(_ count: Int) throws {
-                for index in 0..<count {
-                    let commands = try #require(renderDevice.queue.makeCommandBuffer())
-                    let time = MediaTime(nanoseconds: Int64(index) * 16_666_667)
+            // Counts only what `encode` asks the device for, so other suites allocating on
+            // the same GPU at the same time cannot affect it. Unlike a check of the device's
+            // total, it also catches a resource made and released within one frame.
+            var made = 0
+            for index in 0..<60 {
+                let commands = try #require(renderDevice.queue.makeCommandBuffer())
+                let time = MediaTime(nanoseconds: Int64(index) * 16_666_667)
+                made += try DeviceAllocationCounter.counting(on: device) {
                     try compositor.encode(plan, frame: frame, at: time, into: target, on: commands)
-                    commands.commit()
-                    commands.waitUntilCompleted()
                 }
+                commands.commit()
+                commands.waitUntilCompleted()
+                #expect(commands.error == nil)
             }
-            try renderFrames(3)
-            let warm = device.currentAllocatedSize
-            try renderFrames(60)
-            // Growth is what matters; memory freed late by an earlier test is not a failure.
-            #expect(device.currentAllocatedSize <= warm)
+            #expect(made == 0, "encoding 60 frames made \(made) GPU resources")
+        }
+
+        @Test func allocationCounterSeesEveryKindOfResource() throws {
+            let device = renderDevice.device
+            let pipelines = try DeviceAllocationCounter.counting(on: device) {
+                _ = try Compositor(device: renderDevice, pixelFormat: .bgra8Unorm)
+            }
+            // A library, a pipeline and a sampler.
+            #expect(pipelines >= 3)
+            let textures = try DeviceAllocationCounter.counting(on: device) {
+                _ = try compositor.makeTarget(width: 8, height: 8)
+            }
+            #expect(textures >= 1)
+            let buffers = DeviceAllocationCounter.counting(on: device) {
+                _ = device.makeBuffer(length: 256, options: .storageModeShared)
+                _ = device.makeBuffer(bytes: [UInt8](repeating: 0, count: 16), length: 16, options: [])
+            }
+            #expect(buffers >= 2)
+            // Calls outside a counting scope, like those from other tests, are not counted.
+            let before = DeviceAllocationCounter.total
+            _ = device.makeBuffer(length: 256, options: .storageModeShared)
+            #expect(DeviceAllocationCounter.total == before)
         }
 
         @Test func refusesTimesOutsideTheEditedVideo() throws {
