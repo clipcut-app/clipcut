@@ -73,6 +73,36 @@ import Testing
         }
     }
 
+    /// Numbers a parser may refuse, round to zero, or read as out of range. A version 1 file is
+    /// rewritten during migration, so whatever the platform's parser makes of them, the file
+    /// must be refused or open with values in range.
+    @Test(arguments: ["1e999", "-1e999", "-123123e100000", "123e-10000000", "1234567890123456789012345678901234567890"])
+    func version1FilesWithExtremeNumbersAreRefusedOrInRange(_ number: String) throws {
+        let text = try #require(String(data: fixture("project-v1"), encoding: .utf8))
+        for place in ["padding", "unknown"] {
+            let edited =
+                place == "padding"
+                ? text.replacingOccurrences(of: #""padding" : 0.1"#, with: #""padding" : "# + number)
+                : text.replacingOccurrences(of: #""shadow" : 0.6"#, with: #""shadow" : 0.6, "unknown" : "# + number)
+            #expect(edited != text)
+            do {
+                let style = try ProjectFile.decode(Data(edited.utf8)).style
+                #expect(Style.paddingRange.contains(style.padding), "\(place) \(number)")
+                #expect(Style.cornerRadiusRange.contains(style.cornerRadius), "\(place) \(number)")
+            } catch {
+                // Refused: also fine.
+            }
+        }
+    }
+
+    @Test func version1MigrationLeavesStylesItCannotWriteUnchanged() throws {
+        let style: [String: Any] = ["padding": 0.1, "cornerRadius": 0.03, "extra": Double.infinity]
+        let migrated = try ProjectMigration.version1To2(["style": style])
+        let result = try #require(migrated["style"] as? [String: Any])
+        #expect(result["cornerRadius"] as? Double == 0.03)
+        #expect(result["padding"] as? Double == 0.1)
+    }
+
     @Test func encodingRoundTrips() throws {
         let project = try ProjectFile.decode(fixture("project-v2"))
         let encoded = try ProjectFile.encode(project)
