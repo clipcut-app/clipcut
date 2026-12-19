@@ -23,6 +23,7 @@ enum ProjectMigration {
             var cornerRadius: Double
         }
         guard var style = object["style"] as? [String: Any],
+            JSONSerialization.isValidJSONObject(style),
             let styleData = try? JSONSerialization.data(withJSONObject: style),
             let old = try? JSONDecoder().decode(Version1Style.self, from: styleData),
             version1PaddingRange.contains(old.padding), version1CornerRadiusRange.contains(old.cornerRadius)
