@@ -39,6 +39,17 @@ import Testing
         #expect(model.mode == .display)
     }
 
+    @Test func arrowKeysStepThroughModesAndWrap() {
+        let model = RecorderToolbarModel(defaults: defaults)
+        model.stepMode(by: 1)
+        #expect(model.mode == .window)
+        model.stepMode(by: 1)
+        model.stepMode(by: 1)
+        #expect(model.mode == .display)
+        model.stepMode(by: -1)
+        #expect(model.mode == .area)
+    }
+
     @Test func readoutNamesWhatWillBeRecorded() {
         let model = RecorderToolbarModel(defaults: defaults)
         model.displayName = "Built-in display"

@@ -74,6 +74,14 @@ final class RecorderToolbarModel {
         return true
     }
 
+    /// Moves the choice to the next or previous mode, wrapping at the ends, as arrow keys do
+    /// in a radio group.
+    func stepMode(by offset: Int) {
+        let all = RecordingMode.allCases
+        let index = all.firstIndex(of: mode) ?? 0
+        mode = all[((index + offset) % all.count + all.count) % all.count]
+    }
+
     /// Exactly what Record will film.
     var sourceReadout: String {
         switch mode {

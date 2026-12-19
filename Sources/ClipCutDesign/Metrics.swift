@@ -11,6 +11,17 @@ public struct TypeStyle: Hashable, Sendable {
     public var tracking: Double = 0
     /// Edge labels are always set in capitals.
     public var uppercase = false
+
+    public init(
+        family: Family, size: Double, lineHeight: Double, weight: Int, tracking: Double = 0, uppercase: Bool = false
+    ) {
+        self.family = family
+        self.size = size
+        self.lineHeight = lineHeight
+        self.weight = weight
+        self.tracking = tracking
+        self.uppercase = uppercase
+    }
 }
 
 /// Schibsted Grotesk for words, Martian Mono for numbers and edge labels.
