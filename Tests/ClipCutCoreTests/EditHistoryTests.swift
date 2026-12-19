@@ -114,6 +114,19 @@ import Testing
         #expect(!history.canUndo)
     }
 
+    @Test func anUndoOrRedoWithNothingToDoLeavesTheGestureOpen() throws {
+        var history = EditHistory(project: project)
+        try history.apply(.setPadding(project.style.padding))
+        #expect(history.undo() == nil)
+        #expect(history.redo() == nil)
+        try history.apply(.setPadding(0.1), mergingWithLast: true)
+        try history.apply(.setPadding(0.2), mergingWithLast: true)
+
+        #expect(history.undo() == .setPadding(0.2))
+        #expect(history.project == project)
+        #expect(!history.canUndo)
+    }
+
     @Test func historyKeepsOnlyTheLatestSteps() throws {
         var history = EditHistory(project: project, limit: 3)
         for index in 1...5 {
