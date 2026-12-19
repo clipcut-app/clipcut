@@ -86,7 +86,7 @@ Apache-2.0, ISC, zlib, LGPL or GPL-3.0; never GPL-2.0-only) and recorded in
 
 ## Reviews and checks
 
-Every pull request and merge queue entry runs these. CI also runs nightly on main.
+Every pull request and merge queue entry runs these. CI also runs nightly on main, and a failed nightly run opens an issue.
 
 | Check | What it does |
 | --- | --- |
@@ -96,7 +96,7 @@ Every pull request and merge queue entry runs these. CI also runs nightly on mai
 | Dependency licenses, Dependency review | License allowlist and known vulnerabilities |
 | Repository hygiene | Title format, change note, size warning, files that must not be committed |
 | Secret scan, Workflow lint | Security checks |
-| CodeQL (Swift) | Static analysis. Runs in the merge queue, on main and weekly, not on each push to a pull request. Skipped when only docs or tests change |
+| CodeQL (Swift) | Static analysis. Runs in the merge queue, on main and weekly, and on pull requests that need a security review once they leave draft. Skipped when only docs or tests change |
 | gates | Every `requires:` label has a matching `passed:` label |
 
 Labels are added by path. `requires:review` is on every pull request. Changes to
