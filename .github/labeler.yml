@@ -26,6 +26,11 @@
               - Sources/ClipCutApp/**/*Package*.swift
               - Sources/ClipCutApp/**/*SaveFolder*.swift
               - Sources/ClipCutApp/**/*Bookmark*.swift
+              # App code that opens a recording's movie or its pointer events, or
+              # otherwise handles a recording.
+              - Sources/ClipCutApp/**/*Movie*.swift
+              - Sources/ClipCutApp/**/*Events*.swift
+              - Sources/ClipCutApp/**/*Recording*.swift
               - "**/*.entitlements"
               - "**/Info.plist"
               - SECURITY.md
