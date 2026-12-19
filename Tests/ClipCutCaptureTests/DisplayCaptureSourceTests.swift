@@ -304,6 +304,14 @@ struct RealDisplayCaptureTests {
         let clock = ContinuousClock()
         let begun = clock.now
         let recording = Task { try await Recorder.record(source, to: package) }
+        // The movie is there once the first frame is written. The first recording after a
+        // restart can take seconds to get that far, so the length asked for counts from then.
+        let movie = package.appendingPathComponent(Recorder.videoPath)
+        while !FileManager.default.fileExists(atPath: movie.path), clock.now - begun < .seconds(60) {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        let firstFrame = clock.now
+        #expect(FileManager.default.fileExists(atPath: movie.path), "no frame was written in a minute")
         try await Task.sleep(for: .seconds(seconds))
         let stopAsked = clock.now
         await source.stop()
@@ -317,10 +325,9 @@ struct RealDisplayCaptureTests {
         #expect(outcome.project.recording.pixelHeight == size.height)
         // The recording runs from its first frame to the stop, however still the screen was.
         let length = outcome.project.timeline.sourceDuration.seconds
-        let asked = (stopAsked - begun) / .seconds(1)
+        let asked = (stopAsked - firstFrame) / .seconds(1)
         #expect(length > asked - 1.5)
         #expect(length < asked + 0.5)
-        let movie = package.appendingPathComponent(Recorder.videoPath)
         let frames = try await RecorderTests().decode(movie)
         #expect(frames.count == outcome.writtenFrames)
         #expect(try ProjectFile.load(package: package) == outcome.project)
@@ -328,7 +335,7 @@ struct RealDisplayCaptureTests {
         let bytes = (try FileManager.default.attributesOfItem(atPath: movie.path)[.size] as? Int) ?? 0
         print(
             """
-            QA display \(number) recording: \(size.width)x\(size.height), asked for \(asked) s, movie \(length) s, \
+            QA display \(number) recording: \(size.width)x\(size.height), first frame written after \(firstFrame - begun), asked for \(asked) s, movie \(length) s, \
             \(outcome.writtenFrames) frames written, \(outcome.droppedFrames) left out by the recorder, \
             \(bytes) bytes (\(Int(Double(bytes) / max(length, 0.001))) bytes a second), \
             \(saved - stopAsked) from stop to saved\(keep == nil ? "" : ", kept at \(package.path)")
@@ -360,8 +367,12 @@ struct RealDisplayCaptureTests {
         for display in displays {
             let size = try #require(Self.pixelSize(of: display))
             let source = try DisplayCaptureSource(.init(displayID: display, framesPerSecond: 30))
+            let clock = ContinuousClock()
+            let begun = clock.now
+            let samples = try await source.start()
+            let started = clock.now
             var first: CaptureFrame?
-            for try await sample in try await source.start() {
+            for try await sample in samples {
                 guard case .frame(let frame) = sample else { continue }
                 first = frame
                 break
@@ -371,7 +382,9 @@ struct RealDisplayCaptureTests {
             #expect(frame.time == .zero)
             #expect(CVPixelBufferGetWidth(frame.pixelBuffer) == size.width)
             #expect(CVPixelBufferGetHeight(frame.pixelBuffer) == size.height)
-            print("QA display \(display): \(size.width)x\(size.height)")
+            print(
+                "QA display \(display): \(size.width)x\(size.height), started in \(started - begun), "
+                    + "first frame \(clock.now - started) later")
         }
         await #expect(throws: CaptureError.sourceUnavailable("the display is not connected")) {
             _ = try await DisplayCaptureSource(.init(displayID: 0xFFFF_FFF0)).start()
