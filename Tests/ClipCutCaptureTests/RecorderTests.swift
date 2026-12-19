@@ -40,7 +40,8 @@ import Testing
     /// Decoding blocks, so it runs on a thread of its own, away from the threads the tests share.
     func decode(_ movie: URL) async throws -> [DecodedFrame] {
         let asset = AVURLAsset(url: movie)
-        let track = try #require(try await asset.loadTracks(withMediaType: .video).first)
+        // A track is not Sendable. This one is handed to the decoding thread and not used here again.
+        nonisolated(unsafe) let track = try #require(try await asset.loadTracks(withMediaType: .video).first)
         return try await withCheckedThrowingContinuation { done in
             DispatchQueue.global().async {
                 done.resume(with: Result { try Self.readFrames(of: track, in: asset) })
