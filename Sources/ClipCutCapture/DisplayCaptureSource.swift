@@ -6,6 +6,14 @@ import Foundation
 import ScreenCaptureKit
 import Synchronization
 
+/// What the source needs of a stream, so its starting and stopping can be tested without a screen.
+protocol CaptureStream: AnyObject {
+    func startCapture() async throws
+    func stopCapture() async throws
+}
+
+extension SCStream: CaptureStream {}
+
 /// Records one display with ScreenCaptureKit.
 ///
 /// The pointer is left out of the picture, so it can be drawn again later at any size, and
@@ -34,34 +42,47 @@ public final class DisplayCaptureSource: CaptureSource {
     /// more frames until one comes back, so this is also the limit on frames in flight.
     static let framesInFlight = 6
 
+    typealias StreamMaker = @Sendable (Configuration, StreamOutput) async throws(CaptureError) -> any CaptureStream
+
     public let configuration: Configuration
+    private let makeStream: StreamMaker
     private let state = Mutex(State())
 
     private struct State {
         var recording = 0
         var isStarting = false
+        /// `stop()` was called while the recording was starting and had no stream yet.
+        var stopWasAsked = false
         var session: Session?
     }
 
-    /// One running recording. The stream is not Sendable; it is started and stopped once
-    /// each, never from two places at a time.
+    /// One running recording. A stream is not Sendable; it is started once and stopped
+    /// after that, never from two places at a time.
     private struct Session: @unchecked Sendable {
         let recording: Int
-        let stream: SCStream
+        let stream: any CaptureStream
         let output: StreamOutput
     }
 
-    public init(_ configuration: Configuration = Configuration()) throws(CaptureError) {
+    public convenience init(_ configuration: Configuration = Configuration()) throws(CaptureError) {
+        try self.init(configuration) { configuration, output async throws(CaptureError) in
+            try await DisplayCaptureSource.makeScreenStream(configuration, output: output)
+        }
+    }
+
+    init(_ configuration: Configuration, makeStream: @escaping StreamMaker) throws(CaptureError) {
         guard Self.framesPerSecondRange.contains(configuration.framesPerSecond) else {
             throw .invalidConfiguration("frame rate must be 1 to 240 frames per second")
         }
         self.configuration = configuration
+        self.makeStream = makeStream
     }
 
     public func start() async throws(CaptureError) -> LiveSamples {
         let recording = state.withLock { state -> Int? in
             guard !state.isStarting, state.session == nil else { return nil }
             state.isStarting = true
+            state.stopWasAsked = false
             state.recording += 1
             return state.recording
         }
@@ -71,9 +92,21 @@ public final class DisplayCaptureSource: CaptureSource {
         let channel = SampleChannel { [self] in end(recording) }
         let output = StreamOutput(channel: channel)
         do throws(CaptureError) {
-            let stream = try await Self.makeStream(configuration, output: output)
+            let stream = try await makeStream(configuration, output)
             let session = Session(recording: recording, stream: stream, output: output)
-            state.withLock { $0.session = session }
+            let stopWasAsked = state.withLock { state -> Bool in
+                if state.stopWasAsked {
+                    state.isStarting = false
+                } else {
+                    state.session = session
+                }
+                return state.stopWasAsked
+            }
+            // Stopped before there was a stream: it is never started, and the samples are empty.
+            guard !stopWasAsked else {
+                channel.stop()
+                return LiveSamples(channel)
+            }
             do {
                 try await stream.startCapture()
             } catch {
@@ -97,8 +130,11 @@ public final class DisplayCaptureSource: CaptureSource {
     }
 
     public func stop() async {
-        guard let session = state.withLock({ $0.session }) else { return }
-        session.output.stop()
+        let session = state.withLock { state -> Session? in
+            if state.isStarting, state.session == nil { state.stopWasAsked = true }
+            return state.session
+        }
+        session?.output.stop()
     }
 
     /// Called once by a recording's channel when its samples end, for any reason.
@@ -112,12 +148,14 @@ public final class DisplayCaptureSource: CaptureSource {
         Task.detached { try? await session.stream.stopCapture() }
     }
 
-    private static func makeStream(
+    private static func makeScreenStream(
         _ configuration: Configuration, output: StreamOutput
     ) async throws(CaptureError) -> SCStream {
         let content: SCShareableContent
         do {
-            content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+            // Every app is asked for, on screen or not: this process may have no window
+            // showing yet, and its later windows must still be left out.
+            content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
         } catch {
             // Without the permission the system gives different errors in different versions.
             throw CGPreflightScreenCaptureAccess() ? captureError(for: error) : .permissionDenied

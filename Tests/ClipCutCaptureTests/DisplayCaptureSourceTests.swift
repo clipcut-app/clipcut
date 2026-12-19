@@ -110,16 +110,165 @@ import Testing
     }
 }
 
+/// A stream that records what was asked of it. `make` hands one to a source, after
+/// waiting at `gate` if there is one.
+final class FakeStream: CaptureStream, Sendable {
+    struct Calls: Equatable {
+        var starts = 0
+        var stops = 0
+    }
+
+    let calls = Mutex(Calls())
+    let output = Mutex<DisplayCaptureSource.StreamOutput?>(nil)
+    let startError: (any Error & Sendable)?
+
+    init(startError: (any Error & Sendable)? = nil) {
+        self.startError = startError
+    }
+
+    func startCapture() async throws {
+        calls.withLock { $0.starts += 1 }
+        if let startError { throw startError }
+    }
+
+    func stopCapture() async throws {
+        calls.withLock { $0.stops += 1 }
+    }
+
+    /// Waits until the source has asked the stream to stop `count` times: it does so from a task of its own.
+    func waitForStops(_ count: Int) async -> Bool {
+        for _ in 0..<30_000 where calls.withLock({ $0.stops }) < count { try? await Task.sleep(for: .milliseconds(1)) }
+        return calls.withLock { $0.stops } == count
+    }
+}
+
+/// Starting and stopping, with a stream that needs no screen.
+@Suite struct DisplayCaptureSourceLifecycleTests {
+    func makeSource(_ stream: FakeStream, makeError: CaptureError? = nil, gate: AsyncStream<Void>? = nil) throws
+        -> DisplayCaptureSource
+    {
+        try DisplayCaptureSource(.init()) { _, output async throws(CaptureError) in
+            if let gate { for await _ in gate { break } }
+            if let makeError { throw makeError }
+            stream.output.withLock { $0 = output }
+            return stream
+        }
+    }
+
+    func picture() async throws -> CVPixelBuffer {
+        let source = try SyntheticCaptureSource(.init(width: 64, height: 16, framesPerSecond: 30, frameCount: 1))
+        for try await sample in try await source.start() {
+            if case .frame(let frame) = sample { return frame.pixelBuffer }
+        }
+        throw CaptureError.resourceAllocation("a test picture")
+    }
+
+    @Test func aRecordingStartsItsStreamOnceAndStopsItOnce() async throws {
+        let stream = FakeStream()
+        let source = try makeSource(stream)
+        let samples = try await source.start()
+        #expect(stream.calls.withLock { $0 } == .init(starts: 1, stops: 0))
+        await #expect(throws: CaptureError.alreadyRunning) { _ = try await source.start() }
+
+        let output = try #require(stream.output.withLock { $0 })
+        let first = try await picture()
+        output.receive(.complete, at: 1_000_000_000, picture: first)
+        var iterator = samples.makeAsyncIterator()
+        guard case .frame(let frame) = try await iterator.next() else {
+            Issue.record("expected the frame the stream sent")
+            return
+        }
+        #expect(frame.time == .zero)
+
+        await source.stop()
+        await source.stop()
+        while try await iterator.next() != nil {}
+        #expect(await stream.waitForStops(1))
+
+        // Stopped, the source records again, with a new stream output.
+        let again = try await source.start()
+        #expect(stream.calls.withLock { $0.starts } == 2)
+        #expect(stream.output.withLock { $0 } !== output)
+        await source.stop()
+        for try await _ in again {}
+        #expect(await stream.waitForStops(2))
+    }
+
+    @Test func releasingTheSamplesStopsTheStream() async throws {
+        let stream = FakeStream()
+        let source = try makeSource(stream)
+        do { _ = try await source.start() }
+        #expect(await stream.waitForStops(1))
+        _ = try await source.start()
+        await source.stop()
+    }
+
+    @Test func aStopWhileStartingLeavesNothingRunning() async throws {
+        let stream = FakeStream()
+        let (gate, open) = AsyncStream.makeStream(of: Void.self)
+        let source = try makeSource(stream, gate: gate)
+        let starting = Task { try await source.start() }
+        // Wait until start() is under way: only then is a second start refused.
+        var isStarting = false
+        for _ in 0..<30_000 where !isStarting {
+            do throws(CaptureError) {
+                _ = try await source.start()
+                Issue.record("a second start was let through")
+                return
+            } catch {
+                isStarting = error == .alreadyRunning
+            }
+            if !isStarting { try? await Task.sleep(for: .milliseconds(1)) }
+        }
+        #expect(isStarting)
+        await source.stop()
+        open.yield()
+        let samples = try await starting.value
+        for try await _ in samples { Issue.record("a stopped recording delivered a sample") }
+        #expect(stream.calls.withLock { $0 } == .init(starts: 0, stops: 0))
+        // And the source is free again.
+        open.finish()
+        let again = try await source.start()
+        #expect(stream.calls.withLock { $0.starts } == 1)
+        await source.stop()
+        for try await _ in again {}
+    }
+
+    @Test func aStreamThatCannotBeMadeOrStartedLeavesTheSourceFree() async throws {
+        let refused = try makeSource(FakeStream(), makeError: .permissionDenied)
+        await #expect(throws: CaptureError.permissionDenied) { _ = try await refused.start() }
+        await #expect(throws: CaptureError.permissionDenied) { _ = try await refused.start() }
+
+        let failure = NSError(domain: "ExampleDomain", code: 3, userInfo: [NSLocalizedDescriptionKey: "Private.app"])
+        let stream = FakeStream(startError: failure)
+        let failing = try makeSource(stream)
+        await #expect(throws: CaptureError.interrupted("ExampleDomain error 3")) { _ = try await failing.start() }
+        await #expect(throws: CaptureError.interrupted("ExampleDomain error 3")) { _ = try await failing.start() }
+        #expect(stream.calls.withLock { $0.starts } == 2)
+    }
+
+    @Test func aStreamThatFailsWhileRecordingFreesTheSource() async throws {
+        let stream = FakeStream()
+        let source = try makeSource(stream)
+        let samples = try await source.start()
+        let output = try #require(stream.output.withLock { $0 })
+        output.stopped(with: NSError(domain: "ExampleDomain", code: 9))
+        await #expect(throws: CaptureError.interrupted("ExampleDomain error 9")) { for try await _ in samples {} }
+        #expect(await stream.waitForStops(1))
+        let again = try await source.start()
+        await source.stop()
+        for try await _ in again {}
+    }
+}
+
 /// Recording the real screen. These run when asked for with `CLIPCUT_REAL_CAPTURE=1`, and
 /// on CI. Without the Screen Recording permission they check that its absence is reported;
 /// with it they record the displays of the machine they run on.
 ///
 /// Set `CLIPCUT_QA_FOLDER` to a folder to keep the recordings there and look at them.
-@Suite(.serialized, .enabled(if: RealDisplayCaptureTests.isAskedFor), .timeLimit(.minutes(2)))
+@Suite(.serialized, .enabled(if: RealCapture.isAskedFor), .timeLimit(.minutes(2)))
 struct RealDisplayCaptureTests {
-    static let environment = ProcessInfo.processInfo.environment
-    static let isAskedFor = environment["CLIPCUT_REAL_CAPTURE"] != nil || environment["CI"] != nil
-    static var isAllowed: Bool { CGPreflightScreenCaptureAccess() }
+    static let environment = RealCapture.environment
 
     static func pixelSize(of display: CGDirectDisplayID) -> (width: Int, height: Int)? {
         guard let mode = CGDisplayCopyDisplayMode(display) else { return nil }
@@ -134,7 +283,7 @@ struct RealDisplayCaptureTests {
         return Array(displays.prefix(Int(count)))
     }
 
-    @Test(.enabled(if: !isAllowed)) func withoutThePermissionStartSaysSo() async throws {
+    @Test(.enabled(if: !RealCapture.isAllowed)) func withoutThePermissionStartSaysSo() async throws {
         let source = try DisplayCaptureSource()
         await #expect(throws: CaptureError.permissionDenied) { _ = try await source.start() }
         // The failed start left nothing running.
@@ -142,7 +291,7 @@ struct RealDisplayCaptureTests {
         await source.stop()
     }
 
-    @Test(.enabled(if: isAllowed)) func recordsTheMainDisplayIntoAPackage() async throws {
+    @Test(.enabled(if: RealCapture.isAllowed)) func recordsTheMainDisplayIntoAPackage() async throws {
         let keep = Self.environment["CLIPCUT_QA_FOLDER"].map { URL(fileURLWithPath: $0, isDirectory: true) }
         let folder =
             keep ?? FileManager.default.temporaryDirectory.appendingPathComponent("clipcut-\(UUID().uuidString)")
@@ -191,7 +340,7 @@ struct RealDisplayCaptureTests {
         for try await _ in again {}
     }
 
-    @Test(.enabled(if: isAllowed)) func aSecondStartIsRefusedWhileRecording() async throws {
+    @Test(.enabled(if: RealCapture.isAllowed)) func aSecondStartIsRefusedWhileRecording() async throws {
         let source = try DisplayCaptureSource()
         let samples = try await source.start()
         await #expect(throws: CaptureError.alreadyRunning) { _ = try await source.start() }
@@ -205,7 +354,7 @@ struct RealDisplayCaptureTests {
         await source.stop()
     }
 
-    @Test(.enabled(if: isAllowed)) func everyDisplayRecordsAtItsOwnSize() async throws {
+    @Test(.enabled(if: RealCapture.isAllowed)) func everyDisplayRecordsAtItsOwnSize() async throws {
         let displays = Self.displays()
         #expect(!displays.isEmpty)
         for display in displays {
@@ -228,4 +377,10 @@ struct RealDisplayCaptureTests {
             _ = try await DisplayCaptureSource(.init(displayID: 0xFFFF_FFF0)).start()
         }
     }
+}
+
+enum RealCapture {
+    static let environment = ProcessInfo.processInfo.environment
+    static let isAskedFor = environment["CLIPCUT_REAL_CAPTURE"] != nil || environment["CI"] != nil
+    static var isAllowed: Bool { CGPreflightScreenCaptureAccess() }
 }
