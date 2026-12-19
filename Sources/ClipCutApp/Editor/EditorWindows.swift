@@ -1,11 +1,4 @@
 import AppKit
-import Observation
-
-/// The editor the keyboard goes to, for menu commands such as Undo.
-@MainActor @Observable
-final class EditorFocus {
-    var model: EditorModel?
-}
 
 /// Opens recordings in editor windows: one window per recording, and opening one that is
 /// already open brings its window forward.

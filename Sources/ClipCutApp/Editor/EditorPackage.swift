@@ -159,7 +159,7 @@ final class EditorPackage: Sendable {
         let cutoff = now.timeIntervalSince1970 - age
         // Listed and deleted through the held folder, never its path, so a folder swapped
         // in at the old path is never touched and this package's own leftovers are found.
-        for name in entryNames() where Self.isLeftoverPart(name) {
+        for name in leftoverPartNames() {
             var info = stat()
             guard fstatat(root, name, &info, AT_SYMLINK_NOFOLLOW) == 0 else { continue }
             #if canImport(Darwin)
@@ -172,8 +172,9 @@ final class EditorPackage: Sendable {
         }
     }
 
-    /// The names in the package folder, read through the held descriptor.
-    private func entryNames() -> [String] {
+    /// The part-file names in the package folder, read through the held descriptor. Only
+    /// matching names are kept, so a folder with a great many entries costs no memory.
+    private func leftoverPartNames() -> [String] {
         // A new open of the folder, so the listing has its own position.
         let descriptor = openat(root, ".", O_RDONLY | O_DIRECTORY | O_NONBLOCK | O_CLOEXEC)
         guard descriptor >= 0 else { return [] }
@@ -189,7 +190,7 @@ final class EditorPackage: Sendable {
                     String(validatingCString: $0)
                 }
             }
-            if let name { names.append(name) }
+            if let name, Self.isLeftoverPart(name) { names.append(name) }
         }
         return names
     }
