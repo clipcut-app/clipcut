@@ -42,19 +42,24 @@ import Testing
     @Test func pressingWindowOpensTheWindowPicker() {
         let model = RecorderToolbarModel(defaults: defaults)
         var windowPicks = 0
+        var windowLists = 0
         var areaPicks = 0
         model.onPickWindow = { windowPicks += 1 }
+        model.onListWindows = { windowLists += 1 }
         model.onPickArea = { areaPicks += 1 }
         model.choose(.window)
         model.choose(.window)
         #expect(windowPicks == 2)
+        // The key 2 can't point, so it opens the window list instead.
         #expect(model.handleKey("2"))
-        #expect(windowPicks == 3)
+        #expect(windowPicks == 2)
+        #expect(windowLists == 1)
         // The arrows only change the choice.
         model.stepMode(by: 1)
         model.stepMode(by: -1)
         #expect(model.mode == .window)
-        #expect(windowPicks == 3)
+        #expect(windowPicks == 2)
+        #expect(windowLists == 1)
         #expect(areaPicks == 0)
     }
 

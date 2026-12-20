@@ -132,15 +132,18 @@ final class WindowPickerController {
     /// over a window does not pick the window below; the picker's own panels are left out.
     private func listWindows() {
         listedAt = .now
-        let own = Set(panels.map { UInt32($0.panel.windowNumber) })
+        windows = Self.screenWindows(excluding: Set(panels.map { UInt32($0.panel.windowNumber) }))
+    }
+
+    /// On-screen windows in this Space, front to back, as the window server lists them,
+    /// leaving out the window numbers given. The window list reads the same windows, so it
+    /// and the picker never disagree.
+    static func screenWindows(excluding own: Set<UInt32> = []) -> [ScreenWindow] {
         guard
             let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
                 as? [[String: Any]]
-        else {
-            windows = []
-            return
-        }
-        windows = list.compactMap { info in
+        else { return [] }
+        return list.compactMap { info in
             guard let id = info[kCGWindowNumber as String] as? UInt32, !own.contains(id),
                 let pid = info[kCGWindowOwnerPID as String] as? Int32,
                 let layer = info[kCGWindowLayer as String] as? Int,
