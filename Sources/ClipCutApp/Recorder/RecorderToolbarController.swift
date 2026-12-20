@@ -67,8 +67,9 @@ protocol RecordingEngine: AnyObject, Sendable {
     /// Starts capture of the chosen source on a display. In Area mode `area` is the confirmed
     /// area, in points from the display's bottom-left corner. False when it could not start.
     func start(mode: RecordingMode, display: CGDirectDisplayID, area: CGRect?) async -> Bool
-    /// Stops and writes the recording. True when it was saved and the editor can open it.
-    func stop() async -> Bool
+    /// Stops and writes the recording: saved when the editor can open it, unsaved when the
+    /// movie was filmed but could not be finished. Nil when there was nothing to stop.
+    func stop() async -> CaptureEnding?
     /// Stops and removes the recording. Returns it when it could not be deleted.
     @discardableResult func discard() async -> URL?
     /// Called when a recording that started ends without a stop or discard: its source
@@ -284,8 +285,17 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
         case .stopCapture(let id):
             guard let engine else { return }
             Task { [weak self] in
-                let saved = await engine.stop()
-                self?.apply { $0.captureEnded(id, saved: saved) }
+                let ending = await engine.stop()
+                guard let self else { return }
+                // Filmed but not finished: shown under the toolbar once it is back, with the
+                // package to find, or the folder when the package moved.
+                if case .unsaved(let reason)? = ending, self.flow.capture == id {
+                    self.model.status.set(.saveFailed(engine.package ?? engine.folder, diskFull: reason == .diskFull))
+                }
+                self.apply { flow in
+                    if let ending { flow.stopFinished(id, ending) } else { flow.captureEnded(id, saved: false) }
+                }
+                self.updateSlip()
             }
         case .discardCapture(let id):
             guard let engine else { return }
@@ -702,9 +712,10 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
     private func pressStatusButton() {
         switch model.status.shown {
         case .permissionNeeded: openScreenRecordingSettings()
-        case .discardFailed(let package):
+        case .discardFailed(let package), .saveFailed(let package, _):
             NSWorkspace.shared.activateFileViewerSelecting([package])
-            model.status.clear { $0 == .discardFailed(package) }
+            let shown = model.status.shown
+            model.status.clear { $0 == shown }
             updateSlip()
         case .startFailed, .displayGone, nil: break
         }
