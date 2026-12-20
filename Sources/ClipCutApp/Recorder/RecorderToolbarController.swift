@@ -637,7 +637,14 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
     private func pickerClosed(confirmed: Bool) {
         panel.level = .floating
         slip.level = .floating
-        if wantsVisible { panel.alphaValue = 1 }
+        // Through the animator, so a dim or brighten still running from the picker ends here
+        // instead of finishing after it and leaving the bar at 40%.
+        if wantsVisible {
+            NSAnimationContext.runAnimationGroup { context in
+                context.duration = 0
+                panel.animator().alphaValue = 1
+            }
+        }
         updateArea()
         updateSlip()
         if confirmed { startRecording() }
