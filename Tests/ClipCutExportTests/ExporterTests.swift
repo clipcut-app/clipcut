@@ -297,66 +297,102 @@ import Testing
         }
     }
 
-    @Test func aWriterThatNeverFinishesEndsTheExportAtTheLimit() async throws {
+    /// Keeps the function the export gave the writer to call, for the test to call later.
+    final class Unanswered: Sendable {
+        private let done = Mutex<(@Sendable () -> Void)?>(nil)
+
+        func keep(_ done: @escaping @Sendable () -> Void) { self.done.withLock { $0 = done } }
+        func answer() { done.withLock { $0 }?() }
+    }
+
+    @Test func anExportStuckInAStepIsEndedAndLeavesNoFile() async throws {
         try await withTemporaryFolder { folder in
             let recording = try await TestRecording.make(in: folder, frames: 6, rate: 30)
             let movies = try destination(in: folder)
-            let clock = ContinuousClock()
-            let started = clock.now
+            // A step that does not return, as a call to a decoder that has stopped answering does not.
+            let stuck = DispatchSemaphore(value: 0)
 
-            // The writer is never asked to finish, so it never says that it has.
-            await #expect(throws: ExportError.encodeFailed("the encoder did not finish the file")) {
+            await #expect(throws: ExportError.stalled) {
                 try await Exporter.export(
                     recording.project, in: recording.package, toFolder: movies, name: "stuck",
-                    finish: ExportFinish(limit: .milliseconds(300)) { _, _ in })
+                    limits: ExportPulse.Limits(quiet: .milliseconds(500)), progress: { _ in stuck.wait() })
             }
-            #expect(clock.now - started < .seconds(30))
+            #expect(try names(in: movies).isEmpty)
+
+            // The step returns after all. The export it belongs to saves nothing.
+            stuck.signal()
+            try await Task.sleep(for: .milliseconds(300))
             #expect(try names(in: movies).isEmpty)
         }
     }
 
-    @Test func cancellingWhileTheWriterFinishesLeavesNoFile() async throws {
+    @Test func aWriterThatNeverCompletesTheFileEndsTheExport() async throws {
         try await withTemporaryFolder { folder in
             let recording = try await TestRecording.make(in: folder, frames: 6, rate: 30)
             let movies = try destination(in: folder)
+            let writer = Unanswered()
+
+            await #expect(throws: ExportError.stalled) {
+                try await Exporter.export(
+                    recording.project, in: recording.package, toFolder: movies, name: "stuck",
+                    limits: ExportPulse.Limits(quiet: .milliseconds(500)), finish: { _, done in writer.keep(done) })
+            }
+            #expect(try names(in: movies).isEmpty)
+            writer.answer()
+        }
+    }
+
+    @Test func cancellingAnExportThatDoesNotStopEndsItSoon() async throws {
+        try await withTemporaryFolder { folder in
+            let recording = try await TestRecording.make(in: folder, frames: 6, rate: 30)
+            let movies = try destination(in: folder)
+            let writer = Unanswered()
             let (waits, wait) = AsyncStream<Void>.makeStream()
 
             let export = Task {
                 defer { wait.finish() }
                 return try await Exporter.export(
                     recording.project, in: recording.package, toFolder: movies, name: "stopped",
-                    finish: ExportFinish(limit: .seconds(60)) { _, _ in wait.yield() })
+                    limits: ExportPulse.Limits(quietOnceCancelled: .milliseconds(200)),
+                    finish: { _, done in
+                        writer.keep(done)
+                        wait.yield()
+                    })
             }
-            // Cancelled once every frame is written and the export waits for the writer.
+            // Cancelled once every frame is written and the export waits for a writer that
+            // does not answer.
             for await _ in waits { break }
             export.cancel()
 
             await #expect(throws: ExportError.cancelled) { try await export.value }
             #expect(try names(in: movies).isEmpty)
+            writer.answer()
         }
     }
 
-    @Test func aWriterThatFinishesAfterTheLimitLeavesNoFile() async throws {
+    @Test func aFileCompletedAfterTheExportWasEndedIsNotKept() async throws {
         try await withTemporaryFolder { folder in
             let recording = try await TestRecording.make(in: folder, frames: 6, rate: 30)
             let movies = try destination(in: folder)
             let (answers, answer) = AsyncStream<Void>.makeStream()
 
-            // The writer completes the file, but its answer comes after the limit.
-            let late = ExportFinish(limit: .milliseconds(100)) { writer, done in
-                writer.finishWriting {
-                    DispatchQueue.global().asyncAfter(deadline: .now() + 0.5) {
-                        done()
-                        answer.yield()
-                    }
-                }
-            }
-            await #expect(throws: ExportError.encodeFailed("the encoder did not finish the file")) {
+            await #expect(throws: ExportError.stalled) {
                 try await Exporter.export(
-                    recording.project, in: recording.package, toFolder: movies, name: "late", finish: late)
+                    recording.project, in: recording.package, toFolder: movies, name: "late",
+                    limits: ExportPulse.Limits(quiet: .milliseconds(500)),
+                    finish: { writer, done in
+                        // The writer completes the file, but says so long after the limit.
+                        writer.finishWriting {
+                            DispatchQueue.global().asyncAfter(deadline: .now() + 1.5) {
+                                done()
+                                answer.yield()
+                            }
+                        }
+                    })
             }
             #expect(try names(in: movies).isEmpty)
             for await _ in answers { break }
+            try await Task.sleep(for: .milliseconds(200))
             #expect(try names(in: movies).isEmpty)
         }
     }

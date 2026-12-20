@@ -58,8 +58,8 @@ public enum Exporter {
     /// Cancel the task to stop: the export then throws `ExportError.cancelled` and leaves
     /// no file. The project is a value, so edits made while the export runs do not reach it.
     ///
-    /// After the last frame the encoder has a minute to complete the file. If it does not,
-    /// the export throws `ExportError.encodeFailed` and leaves no file.
+    /// An export that completes no frame for a minute, because this Mac's decoder or
+    /// encoder has stopped answering, throws `ExportError.stalled` and leaves no file.
     ///
     /// - Parameters:
     ///   - package: Where the project's package is now. Its movie is read from here.
@@ -71,14 +71,18 @@ public enum Exporter {
         settings: ExportSettings = ExportSettings(), progress: (@Sendable (ExportProgress) -> Void)? = nil
     ) async throws(ExportError) -> ExportResult {
         try await export(
-            project, in: package, toFolder: folder, name: name, settings: settings, finish: ExportFinish(),
+            project, in: package, toFolder: folder, name: name, settings: settings, limits: ExportPulse.Limits(),
             progress: progress)
     }
 
-    /// The export, with the wait for the finished file as `finish` gives it.
+    /// The export, with its limits and the call that asks the writer to complete the file,
+    /// which tests replace.
     static func export(
         _ project: Project, in package: URL, toFolder folder: URL, name: String,
-        settings: ExportSettings = ExportSettings(), finish: ExportFinish,
+        settings: ExportSettings = ExportSettings(), limits: ExportPulse.Limits,
+        finish: @escaping @Sendable (AVAssetWriter, @escaping @Sendable () -> Void) -> Void = {
+            $0.finishWriting(completionHandler: $1)
+        },
         progress: (@Sendable (ExportProgress) -> Void)? = nil
     ) async throws(ExportError) -> ExportResult {
         let issues = project.validate()
@@ -88,9 +92,25 @@ public enum Exporter {
         let plan = try ExportPlan(
             project: project, recordingFramesPerSecond: movie.framesPerSecond, settings: settings)
         let file = try OutputFile(in: folder, name: name)
-        return try await ExportSession().run(
-            project: project, package: package, movie: movie, plan: plan, file: file, finish: finish,
-            progress: progress)
+        let session = ExportSession()
+        let ended = await ExportPulse.watch(limits) { pulse -> Result<ExportResult, ExportError> in
+            do throws(ExportError) {
+                return .success(
+                    try await session.run(
+                        project: project, package: package, movie: movie, plan: plan, file: file, pulse: pulse,
+                        finish: finish, progress: progress))
+            } catch {
+                return .failure(error)
+            }
+        }
+        guard let ended else {
+            // The session is stuck in a call that may never return, and is left there.
+            // If it goes on after all, the pulse tells it to stop and it removes the file again.
+            file.discard()
+            if Task.isCancelled { throw .cancelled }
+            throw .stalled
+        }
+        return try ended.get()
     }
 
     /// The recording's pointer events, as export reads them. The editor's preview reads
@@ -121,24 +141,11 @@ public enum Exporter {
     }
 }
 
-/// How an export waits for the encoder to complete the file after the last frame.
-struct ExportFinish: Sendable {
-    /// The longest wait. After the last frame the encoder has a few frames left to compress
-    /// and the file's index to write, which takes well under a second on a healthy disk.
-    /// A minute leaves room for a slow or busy disk, and is about as long as someone will
-    /// watch a full progress bar before taking the export for stuck.
-    var limit: Duration = .seconds(60)
-
-    /// Asks the writer to finish and to call the function when it has. Tests replace it.
-    var start: @Sendable (AVAssetWriter, @escaping @Sendable () -> Void) -> Void = {
-        $0.finishWriting(completionHandler: $1)
-    }
-}
-
 /// One export's drawing and encoding.
 ///
 /// Decoding, waiting for the GPU and handing frames to the encoder all block, so a session
 /// runs on a queue of its own and never holds up the threads shared by every other task.
+/// It notes each frame on `pulse`, and stops when the pulse says nobody is waiting any more.
 private actor ExportSession {
     private let queue = DispatchSerialQueue(label: "io.github.clipcut-app.export", qos: .userInitiated)
 
@@ -146,10 +153,10 @@ private actor ExportSession {
 
     func run(
         project: Project, package: URL, movie: RecordingMovie, plan: ExportPlan, file: OutputFile,
-        finish: ExportFinish, progress: (@Sendable (ExportProgress) -> Void)?
+        pulse: ExportPulse, finish: @Sendable (AVAssetWriter, @escaping @Sendable () -> Void) -> Void,
+        progress: (@Sendable (ExportProgress) -> Void)?
     ) async throws(ExportError) -> ExportResult {
         var encoder: Encoder?
-        var waitingForWriter = false
         do throws(ExportError) {
             let stage = try Stage(project: project, package: package, movie: movie, plan: plan)
             let started = try Encoder(plan: plan, file: file)
@@ -169,6 +176,7 @@ private actor ExportSession {
                     }
                 }
                 try await append(drawn.get(), frame: index, to: started)
+                guard pulse.beat() else { throw .stalled }
                 // One report for each whole percent, so a long export does not flood its listener.
                 let percent = (index + 1) * 100 / plan.frameCount
                 if percent > reported {
@@ -177,10 +185,12 @@ private actor ExportSession {
                 }
             }
             guard !Task.isCancelled else { throw .cancelled }
-            waitingForWriter = true
-            try await self.finish(started, as: finish)
-            waitingForWriter = false
-            // Flushing the file to disk can take a second or more after a long export.
+            try await self.finish(started, by: finish)
+            // The writer may have taken until after the export was stopped or given up.
+            guard !Task.isCancelled else { throw .cancelled }
+            guard pulse.keep() else { throw .stalled }
+            // Flushing the file to disk can take a second or more after a long export,
+            // and as long as the disk needs, so the pulse no longer counts.
             // It blocks this session's own queue, like the rest of the export.
             let saved = try file.moveIntoPlace()
             return ExportResult(
@@ -188,9 +198,7 @@ private actor ExportSession {
                 framesPerSecond: plan.framesPerSecond, frameCount: plan.frameCount, duration: plan.duration,
                 bytes: saved.bytes)
         } catch {
-            // Cancelling waits for the writer. One that did not finish the file in time may
-            // never answer, so it is cancelled without waiting, and the file is removed by name.
-            if waitingForWriter { encoder?.cancelWithoutWaiting() } else { encoder?.cancel() }
+            encoder?.cancel()
             file.discard()
             throw error
         }
@@ -208,16 +216,16 @@ private actor ExportSession {
         try encoder.append(buffer, frame: index)
     }
 
-    /// Ends the video after its last frame and waits until the file is complete, for
-    /// `finish.limit` at most. The wait also ends when the task is cancelled.
-    private func finish(_ encoder: Encoder, as finish: ExportFinish) async throws(ExportError) {
+    /// Ends the video after its last frame and waits until the file is complete.
+    private func finish(
+        _ encoder: Encoder, by finish: @Sendable (AVAssetWriter, @escaping @Sendable () -> Void) -> Void
+    ) async throws(ExportError) {
         try encoder.end()
         let writer = encoder.writer
-        switch await BoundedWait.wait(limit: finish.limit, start: { done in finish.start(writer, done) }) {
-        case .finished: guard writer.status == .completed else { throw .encoding(writer.error) }
-        case .timedOut: throw .encodeFailed("the encoder did not finish the file")
-        case .cancelled: throw .cancelled
+        await withCheckedContinuation { done in
+            finish(writer) { done.resume() }
         }
+        guard writer.status == .completed else { throw .encoding(writer.error) }
     }
 }
 
@@ -383,20 +391,5 @@ private struct Encoder {
     /// Stops writing. The writer removes the file it made, which has a name only this export uses.
     func cancel() {
         if writer.status == .writing { writer.cancelWriting() }
-    }
-
-    /// Stops writing on a thread the export does not need, for a writer that may never
-    /// answer: `cancelWriting` returns only when the writer has stopped. Nothing may use
-    /// the encoder after this.
-    func cancelWithoutWaiting() {
-        let handedOver = HandedOver(writer: writer)
-        DispatchQueue.global(qos: .utility).async {
-            if handedOver.writer.status == .writing { handedOver.writer.cancelWriting() }
-        }
-    }
-
-    /// A writer on its way to the one thread that will use it from now on.
-    private struct HandedOver: @unchecked Sendable {
-        let writer: AVAssetWriter
     }
 }

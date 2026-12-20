@@ -22,6 +22,9 @@ public enum ExportError: Error, Equatable, Sendable, CustomStringConvertible {
     case renderFailed(String)
     /// The video encoder could not start or stopped.
     case encodeFailed(String)
+    /// The export completed no frame for too long, because this Mac's video decoder or
+    /// encoder stopped answering. No file was saved.
+    case stalled
     /// The task running the export was cancelled. No file was saved.
     case cancelled
 
@@ -38,6 +41,7 @@ public enum ExportError: Error, Equatable, Sendable, CustomStringConvertible {
         case .unreadableRecording(let detail): "could not read the recording: \(detail)"
         case .renderFailed(let detail): "could not draw the video: \(detail)"
         case .encodeFailed(let detail): "could not encode the video: \(detail)"
+        case .stalled: "the export stopped making progress, so it was ended"
         case .cancelled: "the export was stopped"
         }
     }
