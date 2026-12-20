@@ -37,8 +37,19 @@ final class CaptureEngine: RecordingEngine {
     var hasScreenAccess: @MainActor () async -> Bool = {
         guard CGPreflightScreenCaptureAccess() else { return false }
         // The preflight can keep its answer from launch. Asking for content fails once access
-        // is off; it shows no prompt, since ClipCut had access a moment ago.
-        return (try? await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)) != nil
+        // is off; it shows no prompt, since ClipCut had access a moment ago. The strip waits
+        // on the answer, so after a second the preflight's answer stands.
+        let (answers, answer) = AsyncStream.makeStream(of: Bool.self)
+        Task.detached {
+            answer.yield(
+                (try? await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)) != nil)
+        }
+        Task.detached {
+            try? await Task.sleep(for: .seconds(1))
+            answer.yield(true)
+        }
+        for await first in answers { return first }
+        return true
     }
     /// How long to wait after an interruption before looking: the stream can stop before
     /// macOS has finished taking an unplugged display away.
@@ -206,6 +217,8 @@ final class CaptureEngine: RecordingEngine {
         switch error {
         case .noFrames, .capture, .destinationExists, .cannotCreatePackage: .nothingFilmed
         case .writeFailed: kept ? .unsaved(diskFull ? .diskFull : .writeFailed) : .nothingFilmed
+        // The take's path leads elsewhere now, so whether frames were kept cannot be told
+        // from it; Show in Finder then opens the folder.
         case .packageMoved: .unsaved(.writeFailed)
         }
     }
