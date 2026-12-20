@@ -11,6 +11,7 @@ import Testing
     @Test func wordsMatchTheSpec() {
         #expect(notice(.accessTurnedOff).sentence == "Recording stopped. Screen Recording access was turned off.")
         #expect(notice(.displayGone).sentence == "Display disconnected at 4:03. Recording stopped.")
+        #expect(notice(.windowClosed, .seconds(72)).sentence == "The window closed at 1:12. Recording stopped.")
         #expect(notice(.diskFull, .seconds(23 * 60 + 41)).sentence == "Disk full. Saved up to 23:41.")
         #expect(notice(.writeFailed, .seconds(58)).sentence == "Could not write to ~/Movies/ClipCut. Saved up to 0:58.")
         #expect(notice(.other).sentence == "Recording stopped. Saved up to 4:03.")
@@ -22,7 +23,7 @@ import Testing
 
     @Test func onlyAWriteFailureHasAButton() {
         #expect(notice(.writeFailed).buttonTitle == "Show in Finder")
-        for reason in [StopNotice.Reason.accessTurnedOff, .displayGone, .diskFull, .other] {
+        for reason in [StopNotice.Reason.accessTurnedOff, .displayGone, .windowClosed, .diskFull, .other] {
             #expect(notice(reason).buttonTitle == nil)
         }
     }

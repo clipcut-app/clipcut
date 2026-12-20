@@ -20,7 +20,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // The recording toolbar is the first thing ClipCut shows.
         let toolbar = RecorderToolbarController(model: toolbarModel)
         toolbar.engine = engine
-        toolbarModel.recordableModes = CaptureEngine.recordableModes
         // Stop opens the recording just saved.
         toolbar.onOpenEditor = { [weak self] in
             guard let self, let package = engine.package else { return }

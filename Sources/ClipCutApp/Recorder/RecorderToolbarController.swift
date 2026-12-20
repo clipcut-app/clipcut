@@ -64,9 +64,8 @@ final class RecorderToolbarPanel: NSPanel {
 /// each to finish.
 @MainActor
 protocol RecordingEngine: AnyObject, Sendable {
-    /// Starts capture of the chosen source on a display. In Area mode `area` is the confirmed
-    /// area, in points from the display's bottom-left corner. False when it could not start.
-    func start(mode: RecordingMode, display: CGDirectDisplayID, area: CGRect?) async -> Bool
+    /// Starts capture of what was chosen. False when it could not start.
+    func start(_ target: RecordingTarget) async -> Bool
     /// Stops and writes the recording: saved when the editor can open it, unsaved when the
     /// movie was filmed but could not be finished. Nil when there was nothing to stop.
     func stop() async -> CaptureEnding?
@@ -294,11 +293,20 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
                 apply { $0.captureEnded(id, saved: false) }
                 return
             }
-            let mode = model.mode
-            let area =
-                mode == .area ? screen.displayIdentifier.flatMap { picker.savedFrame(on: screen, displayID: $0) } : nil
+            let target: RecordingTarget? =
+                switch model.mode {
+                case .display: .display(display)
+                case .area:
+                    screen.displayIdentifier.flatMap { picker.savedFrame(on: screen, displayID: $0) }
+                        .map { .area($0, on: display) }
+                case .window: model.window.map { .window(.init(id: $0.id, processID: $0.processID)) }
+                }
+            guard let target else {
+                apply { $0.captureEnded(id, saved: false) }
+                return
+            }
             Task { [weak self] in
-                let started = await engine.start(mode: mode, display: display, area: area)
+                let started = await engine.start(target)
                 self?.apply { started ? $0.captureStarted(id) : $0.captureEnded(id, saved: false) }
             }
         case .stopCapture(let id):
@@ -614,9 +622,7 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
     }
 
     /// Window mode covers every display with the window picker. The bar stays above it,
-    /// dimmed to 40%, as for an area.
-    /// Opens and chooses before Window mode can film too, as the area picker did: Record
-    /// stays off and the readout says filming isn't built yet.
+    /// dimmed to 40%: choosing a window closes the picker.
     private func openWindowPicker() {
         windowPicker.open()
         raiseBarOverPicker()
@@ -625,7 +631,7 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
     /// A chosen window that has closed is no longer chosen: the readout says no window is
     /// chosen and Record is off.
     private func dropClosedWindow() {
-        if let window = model.window, !WindowPickerController.exists(window.id) { model.window = nil }
+        if let window = model.window, !WindowPickerController.exists(window) { model.window = nil }
     }
 
     private func pickerClosed(confirmed: Bool) {

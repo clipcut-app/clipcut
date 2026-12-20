@@ -11,7 +11,7 @@ final class WindowPickerController {
     /// Called when the picker closes without a choice: Esc, or the bar asked it to.
     var onCancel: () -> Void = {}
 
-    private var panels: [(panel: AreaPickerPanel, view: WindowPickerView, screen: CGRect)] = []
+    private var panels: [(panel: AreaPickerPanel, view: WindowPickerView, frame: CGRect)] = []
     private var windows: [ScreenWindow] = []
     private var listedAt = Date.distantPast
     private var hovered: ScreenWindow?
@@ -70,7 +70,11 @@ final class WindowPickerController {
     private func choose() {
         listWindows()
         hovered = windowUnderPointer()
-        guard let hovered else { return }
+        guard let hovered else {
+            // Nothing can be chosen here: the outline goes until the pointer finds a window.
+            outline(nil)
+            return
+        }
         close()
         onChoose(WindowPick.choice(for: hovered))
     }
@@ -91,6 +95,10 @@ final class WindowPickerController {
         let window = windowUnderPointer()
         guard window != hovered else { return }
         hovered = window
+        outline(window)
+    }
+
+    private func outline(_ window: ScreenWindow?) {
         for (_, view, frame) in panels {
             view.windowFrame = window.map {
                 AreaSelection.localFrame(windowBounds: $0.bounds, display: frame, mainDisplayHeight: mainDisplayHeight)
@@ -104,12 +112,18 @@ final class WindowPickerController {
         return WindowPick.window(at: point, in: windows, ownProcess: ProcessInfo.processInfo.processIdentifier)
     }
 
-    /// Whether a window still exists, so a choice whose window has closed is dropped. One
-    /// that is minimised or on another Space still counts.
-    static func exists(_ id: UInt32) -> Bool {
-        guard let list = CGWindowListCopyWindowInfo([.optionIncludingWindow], CGWindowID(id)) as? [[String: Any]]
+    /// Whether the chosen window still exists, so a choice whose window has closed is
+    /// dropped. One that is minimised or on another Space still counts; one whose number
+    /// another process's window has now does not.
+    static func exists(_ choice: WindowChoice) -> Bool {
+        guard
+            let list = CGWindowListCopyWindowInfo([.optionIncludingWindow], CGWindowID(choice.id))
+                as? [[String: Any]]
         else { return false }
-        return list.contains { ($0[kCGWindowNumber as String] as? UInt32) == id }
+        return list.contains {
+            ($0[kCGWindowNumber as String] as? UInt32) == choice.id
+                && ($0[kCGWindowOwnerPID as String] as? Int32) == choice.processID
+        }
     }
 
     private var mainDisplayHeight: CGFloat { NSScreen.screens.first?.frame.height ?? 0 }
@@ -179,7 +193,7 @@ final class WindowPickerView: NSView {
 
     override func mouseMoved(with event: NSEvent) { onMove() }
     override func mouseDown(with event: NSEvent) { onChoose() }
-    override func cursorUpdate(with event: NSEvent) { NSCursor.pointingHand.set() }
+    override func cursorUpdate(with event: NSEvent) { NSCursor.arrow.set() }
 
     override func keyDown(with event: NSEvent) {
         switch event.keyCode {
@@ -225,5 +239,7 @@ final class WindowPickerView: NSView {
 
     override func isAccessibilityElement() -> Bool { true }
     override func accessibilityRole() -> NSAccessibility.Role? { .group }
-    override func accessibilityLabel() -> String? { "Window picker. Click a window to film it, Esc to go back." }
+    override func accessibilityLabel() -> String? {
+        "Window picker. Point at a window, then click or press Return to choose it. Esc goes back."
+    }
 }

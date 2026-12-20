@@ -37,6 +37,6 @@ enum WindowPick {
 
     /// What the toolbar's readout names: the app, and the window's title when it has one.
     static func choice(for window: ScreenWindow) -> WindowChoice {
-        WindowChoice(id: window.id, app: window.app, title: window.title)
+        WindowChoice(id: window.id, processID: window.processID, app: window.app, title: window.title)
     }
 }

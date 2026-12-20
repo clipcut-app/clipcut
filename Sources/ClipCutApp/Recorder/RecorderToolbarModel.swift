@@ -26,6 +26,9 @@ enum RecordingMode: String, CaseIterable, Sendable {
 struct WindowChoice: Equatable, Sendable {
     /// The window server's number for the window, to film it and follow it.
     var id: UInt32
+    /// The process that owns it. A closed window's number can go to another app's window,
+    /// so the choice holds only while both match.
+    var processID: Int32
     var app: String
     var title: String
 }
@@ -221,20 +224,8 @@ final class RecorderToolbarModel {
     /// Whether macOS lets ClipCut record the screen. Record is off without it.
     var hasScreenAccess = true
 
-    /// The modes the app can record yet. Window and Area wait for their capture sources.
-    var recordableModes = Set(RecordingMode.allCases)
-
-    /// Exactly what Record will film. A mode the app cannot record yet says so instead;
-    /// these lines go once Window and Area have their capture sources.
+    /// Exactly what Record will film.
     var sourceReadout: String {
-        switch mode {
-        case .window where !recordableModes.contains(.window):
-            return "Window filming isn't built yet"
-        case .area where !recordableModes.contains(.area):
-            return "Area filming isn't built yet"
-        default:
-            break
-        }
         switch mode {
         case .display:
             return displayName
@@ -254,7 +245,7 @@ final class RecorderToolbarModel {
 
     /// Record is off until there is something to film.
     var canRecord: Bool {
-        guard hasScreenAccess, recordableModes.contains(mode) else { return false }
+        guard hasScreenAccess else { return false }
         return switch mode {
         case .display: !displayName.isEmpty
         case .window: window != nil

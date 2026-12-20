@@ -108,9 +108,9 @@ import Testing
 
         model.mode = .window
         #expect(model.sourceReadout == "No window chosen")
-        model.window = WindowChoice(id: 7, app: "Safari", title: "Release notes")
+        model.window = WindowChoice(id: 7, processID: 100, app: "Safari", title: "Release notes")
         #expect(model.sourceReadout == "Safari, Release notes")
-        model.window = WindowChoice(id: 7, app: "Finder", title: "")
+        model.window = WindowChoice(id: 7, processID: 100, app: "Finder", title: "")
         #expect(model.sourceReadout == "Finder")
 
         model.mode = .area
@@ -128,24 +128,8 @@ import Testing
         #expect(!model.dimsBarWhilePicking)
         // Choosing a window closes its picker, so the bar stays dimmed there.
         model.mode = .window
-        model.window = WindowChoice(id: 7, app: "Safari", title: "Release notes")
+        model.window = WindowChoice(id: 7, processID: 100, app: "Safari", title: "Release notes")
         #expect(model.dimsBarWhilePicking)
-    }
-
-    @Test func modesTheAppCannotRecordYetKeepRecordOff() {
-        let model = RecorderToolbarModel(defaults: defaults)
-        model.recordableModes = [.display]
-        model.mode = .area
-        model.area = AreaSize(width: 936, height: 536)
-        #expect(!model.canRecord)
-        #expect(model.sourceReadout == "Area filming isn't built yet")
-        model.mode = .window
-        model.window = WindowChoice(id: 7, app: "Safari", title: "Release notes")
-        #expect(!model.canRecord)
-        #expect(model.sourceReadout == "Window filming isn't built yet")
-        model.mode = .display
-        model.displayName = "Built-in display"
-        #expect(model.canRecord)
     }
 
     @Test func recordWaitsUntilThereIsSomethingToFilm() {
@@ -154,7 +138,7 @@ import Testing
         #expect(model.canRecord)
         model.mode = .window
         #expect(!model.canRecord)
-        model.window = WindowChoice(id: 7, app: "Safari", title: "Release notes")
+        model.window = WindowChoice(id: 7, processID: 100, app: "Safari", title: "Release notes")
         #expect(model.canRecord)
         model.mode = .area
         #expect(!model.canRecord)
