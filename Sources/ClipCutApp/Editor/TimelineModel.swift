@@ -1,0 +1,206 @@
+import ClipCutCore
+import Foundation
+import Observation
+
+/// What the timeline shows and does in one editor window: the film, what is selected on
+/// it, and the cuts and put backs. Every edit goes through the editor's model, so
+/// each is one step for Undo.
+@MainActor @Observable
+final class TimelineModel {
+    let editor: EditorModel
+
+    /// One thing is selected at a time.
+    enum Selection: Equatable {
+        case mark(TimelineMark)
+        case splice(String)
+    }
+
+    /// The selection and the project change it was made at. Any later change lets go of it.
+    private var chosen: (selection: Selection, change: Int)?
+    /// What the readout says for a few seconds after a cut.
+    private var notice: (readout: TimelineReadout, number: Int, change: Int)?
+    @ObservationIgnored private var notices = 0
+    @ObservationIgnored private var cache: (change: Int, film: TimelineFilm)?
+    @ObservationIgnored private let noticeTime: Duration
+
+    init(editor: EditorModel, noticeTime: Duration = .seconds(4)) {
+        self.editor = editor
+        self.noticeTime = noticeTime
+    }
+
+    // MARK: What shows
+
+    /// The project's timeline as a strip of film.
+    var film: TimelineFilm {
+        let change = editor.changeCount
+        if let cache, cache.change == change { return cache.film }
+        let film = TimelineFilm(editor.project.timeline)
+        cache = (change, film)
+        return film
+    }
+
+    var selection: Selection? {
+        guard let chosen, chosen.change == editor.changeCount else { return nil }
+        return chosen.selection
+    }
+
+    var mark: TimelineMark? {
+        if case .mark(let mark) = selection { mark } else { nil }
+    }
+
+    var selectedSplice: TimelineFilm.Splice? {
+        guard case .splice(let id) = selection else { return nil }
+        return film.splices.first { $0.id == id }
+    }
+
+    /// Where the playhead is on the film.
+    var playhead: MediaTime {
+        film.position(ofOutput: editor.playback?.playhead ?? .zero)
+    }
+
+    /// `00:12.40`, the playhead's time in the finished video.
+    var timecode: String { TimelineText.timecode(editor.playback?.playhead ?? .zero) }
+    /// `00:31.00`, the finished video's length.
+    var total: String { TimelineText.timecode(film.finished) }
+
+    /// The timeline takes marks and cuts: not while an MP4 saves, and not for a
+    /// recording too short to trim or cut.
+    var takesEdits: Bool { editor.takesEdits && !TimelineRules.isTooShort(film) }
+
+    var readout: TimelineReadout {
+        let film = film
+        if let mark {
+            return .marked(length: mark.length, from: mark.start - film.start, to: mark.end - film.start)
+        }
+        if let selectedSplice { return .splice(removed: selectedSplice.removed.duration) }
+        if let notice, notice.change == editor.changeCount { return notice.readout }
+        return TimelineRules.isTooShort(film) ? .tooShort : .hint
+    }
+
+    /// Cut is on: a span is marked and cutting it leaves enough film.
+    var canCut: Bool {
+        guard takesEdits, let mark else { return false }
+        return TimelineRules.cut(mark, on: film) != nil
+    }
+
+    /// Cut is off although a span is marked: cutting it would leave too little film. The
+    /// status line says so.
+    var cutLeavesTooLittle: Bool {
+        guard let mark else { return false }
+        return TimelineRules.leavesTooLittle(mark, on: film)
+    }
+
+    /// Put back is there: a splice is selected.
+    var canPutBack: Bool { editor.takesEdits && selectedSplice != nil }
+
+    // MARK: Playhead
+
+    /// Moves the playhead to a place on the film, as a click or drag in the ruler does.
+    func movePlayhead(to position: MediaTime) {
+        guard editor.canPlay else { return }
+        editor.playback?.seek(to: film.outputTime(at: position))
+    }
+
+    /// A click on the film: lets go of the selection and moves the playhead there.
+    func clickFilm(at position: MediaTime) {
+        clearSelection()
+        movePlayhead(to: position)
+    }
+
+    // MARK: Mark
+
+    /// A drag across the film marks the span between its two ends.
+    func markSpan(from one: MediaTime, to other: MediaTime) {
+        guard takesEdits else { return }
+        select(TimelineRules.mark(from: one, to: other, on: film).map(Selection.mark))
+    }
+
+    /// A drag on an edge of the mark moves that edge.
+    func moveMark(_ end: TimelineRules.End, to position: MediaTime) {
+        guard takesEdits, let mark else { return }
+        select(.mark(TimelineRules.mark(mark, moving: end, to: position, on: film)))
+    }
+
+    /// I and O: starts or ends the mark at the playhead.
+    func markAtPlayhead(_ end: TimelineRules.End) {
+        guard takesEdits else { return }
+        let place = playheadPlace(for: end)
+        if let mark = TimelineRules.mark(mark, setting: end, at: place, on: film) { select(.mark(mark)) }
+    }
+
+    /// The playhead's place for O. It rests on the last frame, a frame short of
+    /// the right handle; there it counts as the handle, so a mark ends at the
+    /// end of the video and not a frame short of it.
+    private func playheadPlace(for end: TimelineRules.End) -> MediaTime {
+        guard end == .end, let playback = editor.playback, playback.playhead >= playback.lastFrameTime else {
+            return playhead
+        }
+        return film.end
+    }
+
+    /// Esc: lets go of the mark or the splice. Nothing was changed.
+    func clearSelection() {
+        chosen = nil
+    }
+
+    private func select(_ selection: Selection?) {
+        chosen = selection.map { ($0, editor.changeCount) }
+    }
+
+    // MARK: Cut and put back
+
+    /// C, or the Cut button: removes the marked span. The film closes up, a splice marks
+    /// the join and the playhead lands on it.
+    func cut() {
+        guard takesEdits, let mark else { return }
+        let before = film
+        guard let range = TimelineRules.cut(mark, on: before), apply(.cut(range)) else { return }
+        editor.playback?.seek(to: mark.start - before.start)
+        let after = film
+        notices += 1
+        let number = notices
+        notice = (.cutDone(length: before.finished - after.finished, left: after.finished), number, editor.changeCount)
+        Task { [weak self, noticeTime] in
+            try? await Task.sleep(for: noticeTime)
+            self?.noticeEnded(number)
+        }
+    }
+
+    /// The line about a cut goes after a few seconds, unless a later cut replaced it.
+    func noticeEnded(_ number: Int) {
+        if notice?.number == number { notice = nil }
+    }
+
+    /// A click on a splice selects it and moves the playhead there. A second click lets go.
+    func selectSplice(_ id: String) {
+        guard editor.takesEdits, let splice = film.splices.first(where: { $0.id == id }) else { return }
+        guard selection != .splice(id) else { return clearSelection() }
+        select(.splice(id))
+        movePlayhead(to: splice.position)
+    }
+
+    /// The Put back button: the footage returns, the film opens up and the playhead sits
+    /// at the start of what came back. One step for Undo, however many cuts made the splice.
+    func putBack() {
+        guard editor.takesEdits, let splice = selectedSplice else { return }
+        var changed = false
+        for cut in splice.cuts {
+            if apply(.removeCut(id: cut), mergingWithLast: changed) { changed = true }
+        }
+        guard changed else { return }
+        let film = film
+        editor.playback?.seek(to: film.outputTime(at: film.position(ofSource: splice.removed.start)))
+    }
+
+    /// ⌫: cuts the marked span, or puts back the selected splice.
+    func delete() {
+        if mark != nil { cut() } else if selectedSplice != nil { putBack() }
+    }
+
+    /// Whether the edit changed the project. An edit the project refuses changes nothing.
+    private func apply(_ command: EditCommand, mergingWithLast: Bool = false) -> Bool {
+        let change = editor.changeCount
+        try? editor.apply(command, mergingWithLast: mergingWithLast)
+        return editor.changeCount != change
+    }
+}

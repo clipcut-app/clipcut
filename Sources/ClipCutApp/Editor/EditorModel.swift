@@ -53,6 +53,9 @@ final class EditorModel {
     /// unreadable. The preview says so, and nothing can be edited, as with a missing one.
     private(set) var isMovieUnreadable = false
     private(set) var status: EditorStatus?
+    /// Counts each change to the project, by an edit, Undo or Redo. A selection made on
+    /// the timeline holds only for the count it was made at.
+    private(set) var changeCount = 0
     /// Save MP4, and what the status line says about it.
     let saver: MP4Saver
     /// Counts each time the status line has news to read out, including the same
@@ -174,10 +177,18 @@ final class EditorModel {
 
     private func projectChanged() {
         guard history.project != project else { return }
+        // A trim or a cut moves every later moment of the finished video. The playhead
+        // stays on the moment of the recording it shows, also through Undo and Redo.
+        let shown = history.project.timeline != project.timeline ? playback?.sourceTime : nil
         project = history.project
+        changeCount += 1
         saver.clearStatus()
         autosave.edited(project)
         replan()
+        if let shown {
+            let film = TimelineFilm(project.timeline)
+            playback?.seek(nearest: film.outputTime(at: film.position(ofSource: shown)))
+        }
     }
 
     /// Records the movie's frame rate, read when the preview opens it.

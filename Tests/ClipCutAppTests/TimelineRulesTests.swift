@@ -96,17 +96,24 @@ import Testing
 
     @Test func iAndOMarkAtThePlayhead() {
         // I alone runs to the right handle, O alone from the left one.
-        #expect(TimelineRules.mark(nil, setting: .start, atPlayhead: seconds(12), on: film()) == mark(12, 34))
-        #expect(TimelineRules.mark(nil, setting: .end, atPlayhead: seconds(12), on: film()) == mark(2, 12))
+        #expect(TimelineRules.mark(nil, setting: .start, at: seconds(12), on: film()) == mark(12, 34))
+        #expect(TimelineRules.mark(nil, setting: .end, at: seconds(12), on: film()) == mark(2, 12))
         // Pressed again, each moves its own edge and keeps the other.
-        #expect(TimelineRules.mark(mark(12, 20), setting: .start, atPlayhead: seconds(15), on: film()) == mark(15, 20))
-        #expect(TimelineRules.mark(mark(12, 20), setting: .end, atPlayhead: seconds(15), on: film()) == mark(12, 15))
+        #expect(TimelineRules.mark(mark(12, 20), setting: .start, at: seconds(15), on: film()) == mark(15, 20))
+        #expect(TimelineRules.mark(mark(12, 20), setting: .end, at: seconds(15), on: film()) == mark(12, 15))
         // Past the other edge, the mark starts again from the playhead.
-        #expect(TimelineRules.mark(mark(12, 20), setting: .start, atPlayhead: seconds(25), on: film()) == mark(25, 34))
-        #expect(TimelineRules.mark(mark(12, 20), setting: .end, atPlayhead: seconds(5), on: film()) == mark(2, 5))
+        #expect(TimelineRules.mark(mark(12, 20), setting: .start, at: seconds(25), on: film()) == mark(25, 34))
+        #expect(TimelineRules.mark(mark(12, 20), setting: .end, at: seconds(5), on: film()) == mark(2, 5))
         // Nothing to mark right at a handle.
-        #expect(TimelineRules.mark(nil, setting: .start, atPlayhead: seconds(34), on: film()) == nil)
-        #expect(TimelineRules.mark(nil, setting: .end, atPlayhead: seconds(2), on: film()) == nil)
+        #expect(TimelineRules.mark(nil, setting: .start, at: seconds(34), on: film()) == nil)
+        #expect(TimelineRules.mark(nil, setting: .end, at: seconds(2), on: film()) == nil)
+        // A place far off the strip counts as the handle on that side.
+        let far = MediaTime(nanoseconds: .max)
+        let farBack = MediaTime(nanoseconds: .min)
+        #expect(TimelineRules.mark(nil, setting: .start, at: farBack, on: film()) == mark(2, 34))
+        #expect(TimelineRules.mark(mark(12, 20), setting: .end, at: far, on: film()) == mark(12, 34))
+        #expect(TimelineRules.mark(mark(12, 20), setting: .start, at: far, on: film()) == nil)
+        #expect(TimelineRules.mark(mark(12, 20), setting: .end, at: farBack, on: film()) == nil)
     }
 
     // MARK: Cut
