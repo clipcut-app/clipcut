@@ -51,6 +51,58 @@ import Testing
         #expect(try makeTimeline(pixels: (200, 4000)).frameAspect == 0.25)
     }
 
+    @Test func theTimelineZoomsScrollsAndFitsAgain() throws {
+        let timeline = try makeTimeline(length: 40)
+        // Until the strip is on screen there is no width to zoom in.
+        #expect(!timeline.canZoomIn)
+        timeline.zoomIn()
+        #expect(!timeline.canZoomOut)
+        timeline.stripResized(to: 1400)
+        #expect(timeline.scale == TimelineScale(pointsPerSecond: 35, origin: 0))
+        #expect(timeline.canZoomIn)
+        #expect(!timeline.canZoomOut)
+        // The menu zooms around the playhead.
+        timeline.movePlayhead(to: seconds(20))
+        timeline.zoomIn()
+        #expect(timeline.scale == TimelineScale(pointsPerSecond: 70, origin: -700))
+        #expect(timeline.canZoomOut)
+        // A pinch or a ⌘-scroll zooms around the pointer: 10 s of film is at the left edge.
+        #expect(timeline.scrolled(.zoom(by: 2), atX: 0))
+        #expect(timeline.scale == TimelineScale(pointsPerSecond: 140, origin: -1400))
+        // A scroll moves along the film until its end, and then is not taken.
+        #expect(timeline.scrolled(.move(by: 400), atX: 700))
+        #expect(timeline.scale.origin == -1000)
+        #expect(timeline.scrolled(.move(by: 5000), atX: 700))
+        #expect(timeline.scale.origin == 0)
+        #expect(!timeline.scrolled(.move(by: 5000), atX: 700))
+        // A pointer past the strip's end counts as on it.
+        #expect(timeline.place(atX: 2000) == seconds(10))
+        #expect(timeline.place(atX: -50) == .zero)
+        for _ in 0..<4 { timeline.zoomIn() }
+        #expect(timeline.scale.pointsPerSecond == 600)
+        #expect(!timeline.canZoomIn)
+        timeline.fitTimeline()
+        #expect(!timeline.canZoomOut)
+        #expect(!timeline.scrolled(.move(by: -100), atX: 700))
+        #expect(timeline.scale == TimelineScale(pointsPerSecond: 35, origin: 0))
+    }
+
+    @Test func theViewFollowsThePlayheadAndAFocusedHandleOutOfIt() throws {
+        let timeline = try makeTimeline(length: 40)
+        timeline.stripResized(to: 1400)
+        // 140 pt a second: the first 10 s show.
+        #expect(timeline.scrolled(.zoom(by: 4), atX: 0))
+        timeline.movePlayhead(to: seconds(35))
+        timeline.revealPlayhead()
+        #expect(timeline.scale.x(of: timeline.playhead) == 700)
+        // Inside the view nothing moves.
+        timeline.movePlayhead(to: seconds(33))
+        timeline.revealPlayhead()
+        #expect(timeline.scale.origin == -4200)
+        timeline.reveal(.zero)
+        #expect(timeline.scale.origin == 0)
+    }
+
     @Test func cuttingAMarkClosesTheFilmAndLandsThePlayheadOnTheSplice() throws {
         let timeline = try makeTimeline()
         timeline.markSpan(from: seconds(16.2), to: seconds(12))

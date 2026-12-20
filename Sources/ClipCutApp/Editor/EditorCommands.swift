@@ -35,5 +35,19 @@ struct EditorCommands: Commands {
             Button("Trim End to Playhead") { focus.trimToPlayhead(.end) }
                 .disabled(!focus.canTrim)
         }
+
+        // The View menu zooms the timeline of the editor in front.
+        CommandGroup(before: .toolbar) {
+            Button("Zoom In") { focus.zoomIn() }
+                .keyboardShortcut("=")
+                .disabled(!focus.canZoomIn)
+            Button("Zoom Out") { focus.zoomOut() }
+                .keyboardShortcut("-")
+                .disabled(!focus.canZoomOut)
+            Button("Fit Timeline") { focus.fitTimeline() }
+                .keyboardShortcut("0")
+                .disabled(!focus.canZoomOut)
+            Divider()
+        }
     }
 }

@@ -25,6 +25,10 @@ final class TimelineModel {
     private(set) var said: (speech: TimelineSpeech, number: Int)?
     /// What the readout says for a few seconds after a cut.
     private var notice: (readout: TimelineReadout, number: Int, change: Int)?
+    /// How far the film is zoomed in and where along it the strip is scrolled.
+    private(set) var viewport = TimelineViewport()
+    /// How wide the strip is on screen, in points. Zero until it is.
+    private(set) var stripWidth = 0.0
     @ObservationIgnored private var notices = 0
     @ObservationIgnored private var cache: (change: Int, film: TimelineFilm)?
     @ObservationIgnored private let noticeTime: Duration
@@ -128,6 +132,60 @@ final class TimelineModel {
 
     /// Put back is there: a splice is selected.
     var canPutBack: Bool { editor.takesEdits && selectedSplice != nil }
+
+    // MARK: Zoom
+
+    /// The scale the strip is drawn with: the whole film, or closer once it is zoomed.
+    var scale: TimelineScale { viewport.scale(for: film, in: stripWidth) }
+
+    /// Zoom In is on until the film is as close as it gets.
+    var canZoomIn: Bool { stripWidth > 0 && scale.pointsPerSecond < TimelineScale.mostPointsPerSecond }
+
+    /// Zoom Out and Fit Timeline are on while the film is closer than the fit.
+    var canZoomOut: Bool {
+        stripWidth > 0 && scale.pointsPerSecond > TimelineScale(fitting: film, in: stripWidth).pointsPerSecond
+    }
+
+    /// The strip was laid out `width` points wide.
+    func stripResized(to width: Double) {
+        stripWidth = width.isFinite ? max(width, 0) : 0
+    }
+
+    /// ⌘= and ⌘−: twice or half as close, around the playhead.
+    func zoomIn() { viewport.zoomIn(around: playhead, film: film, in: stripWidth) }
+    func zoomOut() { viewport.zoomOut(around: playhead, film: film, in: stripWidth) }
+
+    /// ⌘0: the whole film again.
+    func fitTimeline() { viewport.fit() }
+
+    /// A scroll or a pinch with the pointer `x` points across the strip. A pinch, or a
+    /// scroll with ⌘, zooms around the pointer; a plain scroll moves along a zoomed film.
+    /// False when the film had nowhere to go, so the event can carry on.
+    func scrolled(_ scroll: TimelineScroll, atX x: Double) -> Bool {
+        let before = viewport
+        switch scroll {
+        case .zoom(let factor): viewport.zoom(by: factor, around: x, film: film, in: stripWidth)
+        case .move(let points): viewport.scroll(by: points, film: film, in: stripWidth)
+        }
+        return viewport != before
+    }
+
+    /// Brings a place on the film into view, as when the keyboard goes to a handle.
+    func reveal(_ place: MediaTime) {
+        viewport.reveal(place, film: film, in: stripWidth, isPlaying: false)
+    }
+
+    /// The playhead moved: the view follows it, a page at a time while playing.
+    func revealPlayhead() {
+        viewport.reveal(playhead, film: film, in: stripWidth, isPlaying: editor.playback?.isPlaying ?? false)
+    }
+
+    /// The place on the film under a pointer `x` points across the strip. A pointer past
+    /// either end of the strip counts as on that end, so a drag never asks for film that
+    /// is out of view.
+    func place(atX x: Double) -> MediaTime {
+        scale.position(atX: min(max(x, 0), stripWidth))
+    }
 
     // MARK: Playhead
 

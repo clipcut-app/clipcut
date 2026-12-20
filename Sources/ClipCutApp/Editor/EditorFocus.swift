@@ -24,4 +24,11 @@ final class EditorFocus {
     func cut() { timeline?.cut() }
     func putBack() { timeline?.putBack() }
     func trimToPlayhead(_ end: TimelineRules.End) { timeline?.trimToPlayhead(end) }
+
+    var canZoomIn: Bool { timeline?.canZoomIn ?? false }
+    var canZoomOut: Bool { timeline?.canZoomOut ?? false }
+
+    func zoomIn() { timeline?.zoomIn() }
+    func zoomOut() { timeline?.zoomOut() }
+    func fitTimeline() { timeline?.fitTimeline() }
 }
