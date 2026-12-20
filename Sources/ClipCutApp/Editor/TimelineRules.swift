@@ -142,10 +142,13 @@ enum TimelineRules {
     // MARK: Moving about
 
     /// `position` moved onto the nearest of `places` closer than `distance`, or left alone.
+    /// A position no film can have is left alone: nothing is near it.
     static func snap(_ position: MediaTime, to places: [MediaTime], within distance: MediaTime) -> MediaTime {
+        guard position >= .zero, position <= ProjectLimits.maxDuration else { return position }
         var best = position
         var gap = distance
         for place in places {
+            guard place >= .zero, place <= ProjectLimits.maxDuration else { continue }
             let away = place > position ? place - position : position - place
             if away < gap {
                 gap = away
@@ -167,12 +170,14 @@ enum TimelineRules {
 
     /// The stop before the playhead, for ↑. Nil at the first one.
     static func stop(before playhead: MediaTime, on film: TimelineFilm) -> MediaTime? {
-        stops(on: film).last { $0 < playhead }
+        let playhead = min(max(playhead, .zero), film.finished)
+        return stops(on: film).last { $0 < playhead }
     }
 
     /// The stop after the playhead, for ↓. The playhead sits on a frame, which can start a
     /// little before the stop it was sent to, so the next stop is at least `frame` later.
     static func stop(after playhead: MediaTime, frame: MediaTime, on film: TimelineFilm) -> MediaTime? {
-        stops(on: film).first { $0 > playhead && $0 - playhead >= frame }
+        let playhead = min(max(playhead, .zero), film.finished)
+        return stops(on: film).first { $0 > playhead && $0 - playhead >= frame }
     }
 }

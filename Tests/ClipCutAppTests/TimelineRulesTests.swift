@@ -188,6 +188,20 @@ import Testing
         #expect(TimelineRules.stop(after: seconds(31.99), frame: frame, on: film()) == nil)
     }
 
+    @Test func placesFarOffTheStripDoNotOverflow() {
+        let far = MediaTime(nanoseconds: .max)
+        let farBack = MediaTime(nanoseconds: .min)
+        let places = [seconds(10), seconds(20), far, farBack]
+        #expect(TimelineRules.snap(far, to: places, within: seconds(1)) == far)
+        #expect(TimelineRules.snap(farBack, to: places, within: far) == farBack)
+        #expect(TimelineRules.snap(seconds(10.5), to: places, within: far) == seconds(10))
+        let frame = MediaTime(nanoseconds: 16_666_666)
+        #expect(TimelineRules.stop(after: farBack, frame: frame, on: film()) == seconds(8))
+        #expect(TimelineRules.stop(after: far, frame: frame, on: film()) == nil)
+        #expect(TimelineRules.stop(before: far, on: film()) == seconds(8))
+        #expect(TimelineRules.stop(before: farBack, on: film()) == nil)
+    }
+
     @Test func aSpliceOnAHandleIsNotAStopOfItsOwn() {
         let film = TimelineFilm(Timeline(sourceDuration: seconds(42), trim: range(2, 38), cuts: [cut(2, 4)]))
         #expect(film.splices.count == 1)
