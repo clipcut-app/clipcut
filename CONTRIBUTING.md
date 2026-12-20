@@ -77,6 +77,13 @@ Anything that changes what `project.json` or `events.jsonl` can contain needs:
 - a new fixture in `Tests/ClipCutCoreTests/Fixtures`, keeping the old ones,
 - an update to [docs/project-format.md](docs/project-format.md).
 
+### Changes to how frames look
+
+Render tests compare whole frames with the pictures in
+`Tests/ClipCutRenderTests/Goldens`. If a change alters a frame on purpose, record the
+new pictures as that folder's [README](Tests/ClipCutRenderTests/Goldens/README.md)
+says, and show the before and after in the pull request.
+
 ### Dependencies
 
 ClipCut has no third-party dependencies yet and aims to keep it that way. A new
