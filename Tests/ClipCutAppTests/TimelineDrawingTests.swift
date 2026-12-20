@@ -97,6 +97,25 @@ import Testing
         #expect(picture.count(Palette.marker) > 400)
     }
 
+    @Test func aFilmWithAsManyCutsAsAProjectHoldsDraws() throws {
+        // Ten thousand cuts, one every 4 s: seven splices to a point of the strip.
+        let cuts = (0..<ProjectLimits.maxCuts).map { cut("cut-\($0 + 1)", Double($0) * 4 + 1, Double($0) * 4 + 2) }
+        let film = TimelineFilm(Timeline(sourceDuration: seconds(40_000), cuts: cuts))
+        #expect(film.splices.count == ProjectLimits.maxCuts)
+        // Once to load fonts and the like, then timed as one step of a drag would be, next
+        // to a film with no cuts for what the off-screen drawing costs by itself.
+        _ = try draw(film)
+        let plain = TimelineFilm(Timeline(sourceDuration: seconds(40_000)))
+        let mark = TimelineMark(start: seconds(9000), end: seconds(12_000))
+        var picture: Picture?
+        let clock = ContinuousClock()
+        let time = try clock.measure { picture = try draw(film, mark: mark, chosen: "cut-5000") }
+        let plainTime = try clock.measure { _ = try draw(plain, mark: mark) }
+        print("TimelineDrawing: \(ProjectLimits.maxCuts) cuts drawn in \(time), none in \(plainTime)")
+        #expect(try #require(picture).count(Palette.splice) > 1000)
+        #expect(try #require(picture).count(Palette.marker) > 300)
+    }
+
     @Test func filmsWithNothingToShowDrawWithoutTrouble() throws {
         _ = try draw(TimelineFilm(Timeline(sourceDuration: .zero)))
         _ = try draw(TimelineFilm(Timeline(sourceDuration: seconds(0.2))))

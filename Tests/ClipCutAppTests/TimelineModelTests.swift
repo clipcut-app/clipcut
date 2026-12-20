@@ -12,10 +12,12 @@ import Testing
     func range(_ start: Double, _ end: Double) -> TimeRange { TimeRange(start: seconds(start), end: seconds(end)) }
 
     /// A timeline over a recording of `length` seconds, 42 unless told, saved at 60 FPS.
-    func makeTimeline(length: Double = 42, exporting: MP4Saver.Exporting? = nil) throws -> TimelineModel {
+    func makeTimeline(
+        length: Double = 42, pixels: (width: Int, height: Int) = (1920, 1080), exporting: MP4Saver.Exporting? = nil
+    ) throws -> TimelineModel {
         let package = folder.appendingPathComponent("Recording \(UUID().uuidString).clipcut")
         let project = Project(
-            recording: Recording(video: "media/screen.mov", pixelWidth: 1920, pixelHeight: 1080),
+            recording: Recording(video: "media/screen.mov", pixelWidth: pixels.width, pixelHeight: pixels.height),
             duration: seconds(length))
         try ProjectFile.save(project, package: package)
         let media = package.appendingPathComponent("media")
@@ -40,6 +42,13 @@ import Testing
         #expect(!timeline.canCut)
         #expect(!timeline.canPutBack)
         #expect(!timeline.cutLeavesTooLittle)
+    }
+
+    @Test func theFramesOnTheFilmHaveTheRecordingsShapeWithinReason() throws {
+        #expect(try makeTimeline().frameAspect == 1920.0 / 1080)
+        // A recording of a thin strip of screen still gets frames that can be seen.
+        #expect(try makeTimeline(pixels: (4000, 200)).frameAspect == 4)
+        #expect(try makeTimeline(pixels: (200, 4000)).frameAspect == 0.25)
     }
 
     @Test func cuttingAMarkClosesTheFilmAndLandsThePlayheadOnTheSplice() throws {

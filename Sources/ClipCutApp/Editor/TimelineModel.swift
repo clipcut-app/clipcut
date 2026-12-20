@@ -27,9 +27,18 @@ final class TimelineModel {
     @ObservationIgnored private var cache: (change: Int, film: TimelineFilm)?
     @ObservationIgnored private let noticeTime: Duration
 
+    /// Width over height of the recording, for the frames' places on the film. It is read
+    /// once, since a recording keeps its size, so the strip that draws with it is not drawn
+    /// again for every edit to the look.
+    let frameAspect: Double
+
     init(editor: EditorModel, noticeTime: Duration = .seconds(4)) {
         self.editor = editor
         self.noticeTime = noticeTime
+        let recording = editor.project.recording
+        let hasSize = recording.pixelWidth > 0 && recording.pixelHeight > 0
+        frameAspect =
+            hasSize ? min(max(Double(recording.pixelWidth) / Double(recording.pixelHeight), 0.25), 4) : 16.0 / 9
     }
 
     // MARK: What shows

@@ -14,7 +14,7 @@ struct EditorTimeline: View {
         VStack(spacing: 0) {
             TimelineBar(model: model, timeline: timeline)
                 .frame(height: Self.barHeight)
-            TimelineStrip(model: model, timeline: timeline)
+            TimelineStrip(timeline: timeline)
         }
         .background(Color(Palette.bench200))
         .accessibilityElement(children: .contain)
