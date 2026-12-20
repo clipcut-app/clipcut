@@ -38,4 +38,33 @@ import Testing
         let choice = WindowPick.choice(for: window(9, CGRect(x: 0, y: 0, width: 100, height: 100)))
         #expect(choice == WindowChoice(id: 9, processID: 100, app: "App 9", title: "Title 9"))
     }
+
+    @Test func theListGroupsWindowsByAppFrontToBack() {
+        let size = CGRect(x: 0, y: 0, width: 400, height: 300)
+        func titled(_ id: UInt32, pid: Int32, app: String, layer: Int = 0, bounds: CGRect = size) -> ScreenWindow {
+            ScreenWindow(id: id, processID: pid, layer: layer, bounds: bounds, app: app, title: "Title \(id)")
+        }
+        let windows = [
+            titled(1, pid: 10, app: "Safari"),
+            titled(2, pid: 1, app: "ClipCut"),
+            titled(3, pid: 20, app: "Finder"),
+            titled(4, pid: 10, app: "Safari"),
+            titled(5, pid: 30, app: "Dock", layer: 20),
+            titled(6, pid: 20, app: "Finder", bounds: CGRect(x: 0, y: 0, width: 40, height: 40)),
+        ]
+        let sections = WindowList.sections(windows, ownProcess: 1)
+        #expect(sections.map(\.app) == ["Safari", "Finder"])
+        #expect(sections.map { $0.windows.map(\.id) } == [[1, 4], [3]])
+    }
+
+    @Test func itemsNameTheWindowAndCutLongTitles() {
+        var item = window(1, CGRect(x: 0, y: 0, width: 400, height: 300))
+        #expect(WindowList.itemTitle(for: item) == "Title 1")
+        item.title = "  "
+        #expect(WindowList.itemTitle(for: item) == "Untitled window")
+        item.title = String(repeating: "a", count: 60)
+        #expect(WindowList.itemTitle(for: item) == item.title)
+        item.title = String(repeating: "a", count: 61)
+        #expect(WindowList.itemTitle(for: item) == String(repeating: "a", count: 59) + "…")
+    }
 }

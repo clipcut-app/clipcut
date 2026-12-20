@@ -43,7 +43,8 @@ struct AreaSize: Equatable, Sendable {
 /// as a radio group is: the arrows and 1, 2, 3 change the choice. While recording the bar
 /// is the strip, with Stop and Discard, or its confirm row, with Keep and Discard.
 enum ToolbarPart: CaseIterable, Sendable {
-    case close, modes, record
+    /// `source` is the SOURCE readout, a stop only while it opens the window list.
+    case close, modes, source, record
     case stop, discard
     case keep, confirmDiscard
     /// The StatusSlip's button, after Record.
@@ -83,6 +84,7 @@ final class RecorderToolbarModel {
         didSet {
             defaults.set(mode.rawValue, forKey: Self.modeKey)
             if mode != oldValue { onModeChanged() }
+            dropFocusOffTheBar()
         }
     }
     /// The name of the display the toolbar records in Display mode.
@@ -122,6 +124,8 @@ final class RecorderToolbarModel {
     @ObservationIgnored var onPickArea: () -> Void = {}
     /// Opens the window picker. Set by the toolbar's controller.
     @ObservationIgnored var onPickWindow: () -> Void = {}
+    /// Opens the window list under the SOURCE readout. Set by the toolbar's controller.
+    @ObservationIgnored var onListWindows: () -> Void = {}
     /// Runs after the mode changes, by any route. Set by the toolbar's controller.
     @ObservationIgnored var onModeChanged: () -> Void = {}
     @ObservationIgnored private let defaults: UserDefaults
@@ -136,17 +140,25 @@ final class RecorderToolbarModel {
     func handleKey(_ characters: String) -> Bool {
         guard characters.count == 1, let mode = RecordingMode.allCases.first(where: { $0.key == characters.first })
         else { return false }
-        choose(mode)
+        choose(mode, byKeyboard: true)
         return true
     }
 
     /// A press on a mode, by click, key or Space. Pressing Area opens the area picker, also
-    /// when Area is already chosen. The arrows only change the choice.
-    func choose(_ mode: RecordingMode) {
+    /// when Area is already chosen. Window opens the window picker from a click, and the
+    /// window list from a key, since the keyboard can't point. The arrows only change the
+    /// choice.
+    func choose(_ mode: RecordingMode, byKeyboard: Bool = false) {
         self.mode = mode
         if mode == .area { onPickArea() }
-        if mode == .window { onPickWindow() }
+        if mode == .window {
+            if byKeyboard && sourceIsMenu { onListWindows() } else { onPickWindow() }
+        }
     }
+
+    /// In Window mode the SOURCE readout opens the window list. Not without Screen Recording
+    /// access: the slip says why, and the list would have no titles.
+    var sourceIsMenu: Bool { mode == .window && hasScreenAccess }
 
     /// Moves the choice to the next or previous mode, wrapping at the ends, as arrow keys do
     /// in a radio group.
@@ -168,7 +180,8 @@ final class RecorderToolbarModel {
         case .stopNotice: stopNotice?.buttonTitle != nil ? [.noticeButton] : []
         case .starting, .stopping, .discarding, .countdown, .flash: []
         case .idle:
-            [.close, .modes] + (canRecord ? [.record] : []) + (status.shown?.buttonTitle != nil ? [.statusButton] : [])
+            [.close, .modes] + (sourceIsMenu ? [.source] : []) + (canRecord ? [.record] : [])
+                + (status.shown?.buttonTitle != nil ? [.statusButton] : [])
         }
     }
 
@@ -207,7 +220,7 @@ final class RecorderToolbarModel {
             // Holding the key down presses once; Record must not start and stop on repeat.
             if isRepeat { return .handled }
             if keyFocus == .modes {
-                choose(mode)
+                choose(mode, byKeyboard: true)
                 return .handled
             }
             return .press(keyFocus)
@@ -222,7 +235,14 @@ final class RecorderToolbarModel {
         didSet { if !tabParts.contains(where: { $0 == keyFocus }) { keyFocus = nil } }
     }
     /// Whether macOS lets ClipCut record the screen. Record is off without it.
-    var hasScreenAccess = true
+    var hasScreenAccess = true {
+        didSet { dropFocusOffTheBar() }
+    }
+
+    /// A part that leaves the bar takes the focus box with it.
+    private func dropFocusOffTheBar() {
+        if let keyFocus, !tabParts.contains(keyFocus) { self.keyFocus = nil }
+    }
 
     /// Exactly what Record will film.
     var sourceReadout: String {

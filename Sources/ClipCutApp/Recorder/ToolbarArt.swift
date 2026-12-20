@@ -4,7 +4,7 @@ import SwiftUI
 /// The toolbar's icons and ornaments, drawn from the design system's 24 pt grid with
 /// square caps and mitre joins.
 struct ToolbarIcon: View {
-    enum Glyph { case display, window, area, close, recordDiamond, grip, stop }
+    enum Glyph { case display, window, area, close, recordDiamond, grip, stop, chevron }
 
     let glyph: Glyph
     var size: CGFloat = 24
@@ -46,6 +46,8 @@ struct ToolbarIcon: View {
             stroke([[p(10, 14), p(14, 10)]], color: Palette.marker)
         case .close:
             stroke([[p(6, 6), p(18, 18)], [p(18, 6), p(6, 18)]])
+        case .chevron:
+            stroke([[p(7, 10), p(12, 15), p(17, 10)]], color: Palette.acetate600)
         case .recordDiamond:
             // An 8 pt square turned 45° in the design's 14 pt box, scaled to the grid.
             let s = 24.0 / 14

@@ -56,7 +56,7 @@ import Testing
 
     @Test @MainActor func tabSkipsRecordWhileItIsOff() {
         let model = model()
-        model.mode = .window
+        model.mode = .area
         model.keyFocus = .modes
         _ = press(model, ToolbarKeyCode.tab)
         #expect(model.keyFocus == .close)
@@ -141,6 +141,57 @@ import Testing
         #expect(press(model, 20, "3") == .handled)
         #expect(model.mode == .area)
         #expect(press(model, 0, "a") == .ignored)
+    }
+
+    @Test @MainActor func inWindowModeTheReadoutIsATabStopThatOpensTheList() {
+        let model = model()
+        var listed = 0
+        var picked = 0
+        model.onListWindows = { listed += 1 }
+        model.onPickWindow = { picked += 1 }
+        model.mode = .window
+        model.window = WindowChoice(id: 7, processID: 100, app: "Safari", title: "Release notes")
+        #expect(model.tabParts == [.close, .modes, .source, .record])
+        model.keyFocus = .source
+        #expect(press(model, ToolbarKeyCode.space) == .press(.source))
+        // Leaving Window mode takes the readout's stop away, and its focus box with it.
+        model.mode = .display
+        #expect(model.tabParts == [.close, .modes, .record])
+        #expect(model.keyFocus == nil)
+        #expect(listed == 0 && picked == 0)
+    }
+
+    @Test @MainActor func choosingWindowFromTheKeyboardOpensTheListAndAClickThePicker() {
+        let model = model()
+        var listed = 0
+        var picked = 0
+        model.onListWindows = { listed += 1 }
+        model.onPickWindow = { picked += 1 }
+        model.keyFocus = .modes
+        model.stepMode(by: 1)
+        #expect(model.mode == .window)
+        _ = press(model, ToolbarKeyCode.returnKey)
+        #expect((listed, picked) == (1, 0))
+        _ = press(model, 19, "2")
+        #expect((listed, picked) == (2, 0))
+        model.choose(.window)
+        #expect((listed, picked) == (2, 1))
+    }
+
+    @Test @MainActor func withoutScreenRecordingAccessTheReadoutIsNoList() {
+        let model = model()
+        var listed = 0
+        var picked = 0
+        model.onListWindows = { listed += 1 }
+        model.onPickWindow = { picked += 1 }
+        model.mode = .window
+        model.keyFocus = .source
+        model.hasScreenAccess = false
+        #expect(!model.sourceIsMenu)
+        #expect(model.keyFocus == nil)
+        #expect(!model.tabParts.contains(.source))
+        _ = press(model, 19, "2")
+        #expect((listed, picked) == (0, 1))
     }
 
     @Test @MainActor func theStatusButtonIsATabStopAfterRecord() {

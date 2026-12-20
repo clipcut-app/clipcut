@@ -118,6 +118,8 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
     /// Checks free space while recording.
     private var diskWatch: Task<Void, Never>?
     private var wantsVisible = false
+    /// The SOURCE readout's frame in the bar, top-left origin, where the window list opens.
+    private var sourceFrame = CGRect.zero
 
     init(model: RecorderToolbarModel, defaults: UserDefaults = .standard) {
         self.model = model
@@ -126,6 +128,7 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
         super.init()
         model.onPickArea = { [weak self] in self?.openPicker() }
         model.onPickWindow = { [weak self] in self?.openWindowPicker() }
+        model.onListWindows = { [weak self] in self?.showWindowList() }
         // Leaving Area mode closes the picker, so Record never confirms an area for another mode.
         model.onModeChanged = { [weak self] in
             guard let self else { return }
@@ -154,6 +157,7 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
             keep: { [weak self] in self?.apply { $0.keep() } },
             confirmDiscard: { [weak self] in self?.apply { $0.confirmDiscard() } },
             showInFinder: { [weak self] in self?.showRecordingInFinder() })
+        view.onSourceFrame = { [weak self] frame in self?.sourceFrame = frame }
         let host = FirstClickHostingView(rootView: view)
         // The controller sets the panel's size: the toolbar's, or the strip's as it folds.
         host.sizingOptions = []
@@ -213,6 +217,7 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
         case .press(.close): hide()
         case .press(.record): onRecord()
         case .press(.modes): break
+        case .press(.source): showWindowList()
         case .press(.stop): apply { $0.stop() }
         case .press(.discard): apply { $0.askToDiscard() }
         case .press(.keep): apply { $0.keep() }
@@ -632,6 +637,55 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
     /// chosen and Record is off.
     private func dropClosedWindow() {
         if let window = model.window, !WindowPickerController.exists(window) { model.window = nil }
+    }
+
+    /// Window mode's list, under the SOURCE readout: the windows the picker could film,
+    /// grouped by app, read again each time it opens.
+    private func showWindowList() {
+        guard model.sourceIsMenu, flow.phase == .idle, let host = panel.contentView else { return }
+        let menu = NSMenu()
+        menu.autoenablesItems = false
+        let sections = WindowList.sections(
+            WindowPickerController.screenWindows(), ownProcess: ProcessInfo.processInfo.processIdentifier)
+        if sections.isEmpty {
+            let empty = NSMenuItem(title: WindowList.empty, action: nil, keyEquivalent: "")
+            empty.isEnabled = false
+            menu.addItem(empty)
+        } else {
+            for section in sections {
+                menu.addItem(.sectionHeader(title: section.app))
+                for window in section.windows {
+                    let choice = WindowPick.choice(for: window)
+                    let item = NSMenuItem(
+                        title: WindowList.itemTitle(for: window), action: #selector(chooseListedWindow(_:)),
+                        keyEquivalent: "")
+                    item.target = self
+                    item.representedObject = choice
+                    item.state =
+                        model.window?.id == choice.id && model.window?.processID == choice.processID ? .on : .off
+                    menu.addItem(item)
+                }
+            }
+            menu.addItem(.separator())
+            let point = NSMenuItem(title: WindowList.pointAt, action: #selector(pointAtWindow), keyEquivalent: "")
+            point.target = self
+            menu.addItem(point)
+        }
+        // Under the readout with the left edges aligned; macOS moves it if it would not fit.
+        let below = CGPoint(x: sourceFrame.minX, y: sourceFrame.maxY)
+        let location = host.isFlipped ? below : CGPoint(x: below.x, y: host.bounds.height - below.y)
+        menu.popUp(positioning: nil, at: location, in: host)
+    }
+
+    @objc private func chooseListedWindow(_ item: NSMenuItem) {
+        guard let choice = item.representedObject as? WindowChoice else { return }
+        model.window = choice
+        // A choice from the list ends the window picker, if it was open.
+        windowPicker.cancel()
+    }
+
+    @objc private func pointAtWindow() {
+        openWindowPicker()
     }
 
     private func pickerClosed(confirmed: Bool) {

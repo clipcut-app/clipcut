@@ -11,6 +11,9 @@ struct RecordingToolbarView: View {
     let onMoved: () -> Void
     /// Stop, Discard and the confirm row's buttons, while the bar is the recording strip.
     var stripActions = StripActions()
+    /// Where the SOURCE readout sits in the bar, top-left origin, so the window list opens
+    /// under it.
+    var onSourceFrame: (CGRect) -> Void = { _ in }
 
     var body: some View {
         Group {
@@ -56,17 +59,14 @@ struct RecordingToolbarView: View {
             ModeSwitch(model: model)
             rule(margin: 18)
 
-            VStack(alignment: .leading, spacing: 5) {
-                Text("Source").textStyle(Typography.edge).foregroundStyle(Color(Palette.textMuted))
-                Text(model.sourceReadout)
-                    .textStyle(Self.readout)
-                    .foregroundStyle(Color(Palette.text))
-                    .lineLimit(1)
-                    .truncationMode(.tail)  // A long window title gives way; the app name stays.
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .help(model.sourceReadout)
-            .accessibilityElement(children: .combine)
+            // Read in every mode: choosing Window from the keyboard opens the list at once.
+            source
+                .onGeometryChange(for: CGRect.self) {
+                    $0.frame(in: .global)
+                } action: {
+                    onSourceFrame($0)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
 
             Button(action: onRecord) { RecordLabel() }
                 .toolbarButton(focused: model.keyFocus == .record)
@@ -76,6 +76,43 @@ struct RecordingToolbarView: View {
         }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("ClipCut recording toolbar")
+    }
+
+    /// The SOURCE readout. In Window mode the whole readout is a button with a chevron that
+    /// opens the window list.
+    @ViewBuilder private var source: some View {
+        if model.sourceIsMenu {
+            Button {
+                model.keyFocus = nil
+                model.onListWindows()
+            } label: {
+                readout(chevron: true).contentShape(Rectangle())
+            }
+            .toolbarButton(focused: model.keyFocus == .source)
+            .help(model.sourceReadout)
+            .accessibilityLabel("Source")
+            .accessibilityValue(model.sourceReadout)
+            .accessibilityHint("Opens the list of windows")
+            .accessibilityAddTraits(.isButton)
+        } else {
+            readout(chevron: false)
+                .help(model.sourceReadout)
+                .accessibilityElement(children: .combine)
+        }
+    }
+
+    private func readout(chevron: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Text("Source").textStyle(Typography.edge).foregroundStyle(Color(Palette.textMuted))
+            HStack(spacing: 4) {
+                Text(model.sourceReadout)
+                    .textStyle(Self.readout)
+                    .foregroundStyle(Color(Palette.text))
+                    .lineLimit(1)
+                    .truncationMode(.tail)  // A long window title gives way; the app name stays.
+                if chevron { ToolbarIcon(glyph: .chevron, size: 16) }
+            }
+        }
     }
 
     private func rule(margin: CGFloat) -> some View {
