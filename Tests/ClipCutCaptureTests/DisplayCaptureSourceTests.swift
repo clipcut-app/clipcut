@@ -485,6 +485,38 @@ struct RealDisplayCaptureTests {
             _ = try await DisplayCaptureSource(.init(displayID: 0xFFFF_FFF0)).start()
         }
     }
+
+    @Test(.enabled(if: RealCapture.isAllowed)) func anAreaRecordsAtItsOwnSize() async throws {
+        let display = CGMainDisplayID()
+        let points = CGDisplayBounds(display)
+        let size = try #require(Self.pixelSize(of: display))
+        let scale = Double(size.width) / Double(points.width)
+        // 400 by 300 points, 100 from the left and 120 from the bottom.
+        let area = CGRect(x: 100, y: 120, width: 400, height: 300)
+        let source = try DisplayCaptureSource(.init(displayID: display, area: area, framesPerSecond: 30))
+        let samples = try await source.start()
+        var first: CaptureFrame?
+        for try await sample in samples {
+            guard case .frame(let frame) = sample else { continue }
+            first = frame
+            break
+        }
+        await source.stop()
+        let frame = try #require(first)
+        #expect(CVPixelBufferGetWidth(frame.pixelBuffer) == Int(400 * scale / 2) * 2)
+        #expect(CVPixelBufferGetHeight(frame.pixelBuffer) == Int(300 * scale / 2) * 2)
+        print(
+            "QA area: \(CVPixelBufferGetWidth(frame.pixelBuffer))x\(CVPixelBufferGetHeight(frame.pixelBuffer)) at @\(scale)x"
+        )
+
+        // An area off the display is refused before anything starts.
+        let off = CGRect(x: points.width - 50, y: 0, width: 200, height: 200)
+        await #expect(
+            throws: CaptureError.invalidConfiguration("the area must be on the display and at least 64 by 64 points")
+        ) {
+            _ = try await DisplayCaptureSource(.init(displayID: display, area: off)).start()
+        }
+    }
 }
 
 /// Passes a source's samples on and keeps the time of each frame, to compare with what was written.
