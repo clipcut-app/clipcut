@@ -161,24 +161,34 @@ import Testing
         let compositor = renderer.compositor
 
         let preview = try compositor.makeTarget(width: 160, height: 90)
-        Self.waitForGPU(try renderer.draw(frame, plan: plan, at: .milliseconds(250), into: preview))
+        try await Self.finish(try renderer.draw(frame, plan: plan, at: .milliseconds(250), into: preview))
         let direct = try compositor.makeTarget(width: 160, height: 90)
         let texture = try #require(renderer.texture(for: frame))
         let commands = try #require(compositor.renderDevice.queue.makeCommandBuffer())
         try compositor.encode(plan, frame: texture.texture, at: .milliseconds(250), into: direct, on: commands)
         commands.commit()
-        Self.waitForGPU(commands)
+        try await Self.finish(commands)
 
-        #expect(try read(preview, on: compositor.renderDevice) == read(direct, on: compositor.renderDevice))
+        let previewBytes = try await read(preview, on: compositor.renderDevice)
+        let directBytes = try await read(direct, on: compositor.renderDevice)
+        #expect(previewBytes == directBytes)
     }
 
-    /// Blocks until the GPU finishes. A plain function, since the wait is not allowed
-    /// straight from an async test.
-    static func waitForGPU(_ commands: any MTLCommandBuffer) {
-        commands.waitUntilCompleted()
+    /// Waits for the GPU without blocking the main actor, which the other tests on it
+    /// (and AVFoundation's callbacks) need. Fails after 5 s.
+    static func finish(_ commands: any MTLCommandBuffer) async throws {
+        for _ in 0..<5_000 {
+            switch commands.status {
+            case .completed: return
+            case .error: throw commands.error ?? CocoaError(.featureUnsupported)
+            default: try await Task.sleep(for: .milliseconds(1))
+            }
+        }
+        Issue.record("the GPU did not finish in 5 s")
+        throw CancellationError()
     }
 
-    func read(_ texture: any MTLTexture, on renderDevice: RenderDevice) throws -> [UInt8] {
+    func read(_ texture: any MTLTexture, on renderDevice: RenderDevice) async throws -> [UInt8] {
         let row = texture.width * 4
         let buffer = try #require(
             renderDevice.device.makeBuffer(length: row * texture.height, options: .storageModeShared))
@@ -190,7 +200,7 @@ import Testing
             destinationOffset: 0, destinationBytesPerRow: row, destinationBytesPerImage: row * texture.height)
         blit.endEncoding()
         commands.commit()
-        commands.waitUntilCompleted()
+        try await Self.finish(commands)
         let bytes = buffer.contents().bindMemory(to: UInt8.self, capacity: row * texture.height)
         return Array(UnsafeBufferPointer(start: bytes, count: row * texture.height))
     }
