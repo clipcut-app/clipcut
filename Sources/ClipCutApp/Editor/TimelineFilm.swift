@@ -57,8 +57,11 @@ struct TimelineFilm: Equatable, Sendable {
         var gaps: [(range: TimeRange, cuts: [Timeline.Cut])] = []
         let cuts = timeline.cuts
             .compactMap { cut in cut.range.clamped(to: whole).map { Timeline.Cut(id: cut.id, range: $0) } }
-            // By id too, so a splice keeps its id when two of its cuts start together.
-            .sorted { ($0.range.start, $0.id) < ($1.range.start, $1.id) }
+            // By id too, so a splice keeps its id when two of its cuts start together. The
+            // shorter id goes first: `cut-9` is older than `cut-10`.
+            .sorted {
+                ($0.range.start, $0.id.utf8.count, $0.id) < ($1.range.start, $1.id.utf8.count, $1.id)
+            }
         for cut in cuts {
             if let last = gaps.last, cut.range.start <= last.range.end {
                 gaps[gaps.count - 1].range.end = max(last.range.end, cut.range.end)

@@ -88,12 +88,18 @@ enum TimelineRules {
     static func mark(
         _ mark: TimelineMark, moving end: End, to position: MediaTime, on film: TimelineFilm
     ) -> TimelineMark {
-        var mark = mark
+        var mark = fitted(mark, on: film)
         switch end {
-        case .start: mark.start = min(max(position, film.start), mark.end - leastMark)
-        case .end: mark.end = max(min(position, film.end), mark.start + leastMark)
+        case .start: mark.start = max(min(position, mark.end - leastMark), film.start)
+        case .end: mark.end = min(max(position, mark.start + leastMark), film.end)
         }
         return mark
+    }
+
+    /// The part of a mark between the handles. A mark made before a trim can reach past one.
+    private static func fitted(_ mark: TimelineMark, on film: TimelineFilm) -> TimelineMark {
+        let start = min(max(mark.start, film.start), film.end)
+        return TimelineMark(start: start, end: min(max(mark.end, start), film.end))
     }
 
     /// The mark after I or O at the playhead. I starts it there and keeps the end it had,
@@ -116,14 +122,15 @@ enum TimelineRules {
 
     /// Whether cutting `mark` would leave less than `leastFilm`.
     static func leavesTooLittle(_ mark: TimelineMark, on film: TimelineFilm) -> Bool {
-        film.finished - mark.length < leastFilm
+        film.finished - fitted(mark, on: film).length < leastFilm
     }
 
     /// The span of the recording that cutting `mark` removes, or nil if the cut is refused.
     /// A mark that starts or ends on a splice takes in the footage already cut there, so
     /// the two become one splice.
     static func cut(_ mark: TimelineMark, on film: TimelineFilm) -> TimeRange? {
-        guard !isTooShort(film), !leavesTooLittle(mark, on: film) else { return nil }
+        let mark = fitted(mark, on: film)
+        guard !isTooShort(film), mark.length > .zero, !leavesTooLittle(mark, on: film) else { return nil }
         let range = TimeRange(
             start: film.sourceTime(at: mark.start, side: .earliest), end: film.sourceTime(at: mark.end, side: .latest))
         return range.clamped(to: film.window)

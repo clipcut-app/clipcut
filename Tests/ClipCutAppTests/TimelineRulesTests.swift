@@ -139,6 +139,19 @@ import Testing
 
     // MARK: Moving about
 
+    @Test func aMarkReachingPastAHandleCountsOnlyBetweenTheHandles() {
+        // Made before a trim, say. Only 20 s to 34 s of it is film that would go.
+        #expect(!TimelineRules.leavesTooLittle(mark(20, 50), on: film()))
+        #expect(TimelineRules.cut(mark(20, 50), on: film()) == range(24, 38))
+        #expect(TimelineRules.leavesTooLittle(mark(-5, 33.8), on: film()))
+        #expect(TimelineRules.cut(mark(-5, 33.8), on: film()) == nil)
+        // Wholly in a trimmed end: nothing to cut.
+        #expect(TimelineRules.cut(mark(35, 37), on: film()) == nil)
+        // A dragged edge stays between the handles too.
+        #expect(TimelineRules.mark(mark(0, 2.05), moving: .start, to: seconds(1), on: film()) == mark(2, 2.05))
+        #expect(TimelineRules.mark(mark(33.95, 40), moving: .end, to: seconds(39), on: film()) == mark(33.95, 34))
+    }
+
     @Test func snappingTakesTheNearestPlaceInsideTheDistance() {
         let places = [seconds(10), seconds(10.3), seconds(20)]
         #expect(TimelineRules.snap(seconds(10.1), to: places, within: seconds(0.2)) == seconds(10))

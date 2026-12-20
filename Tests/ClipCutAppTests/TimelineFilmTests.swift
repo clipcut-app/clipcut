@@ -92,6 +92,16 @@ import Testing
         }
     }
 
+    @Test func aSpliceKeepsItsIDWhenALaterCutStartsWhereItDoes() {
+        // `cut-10` sorts before `cut-9` as text, and is the newer of the two.
+        let cuts = [cut("cut-9", 10, 14), cut("cut-10", 10, 16)]
+        for order in [cuts, cuts.reversed()] {
+            let film = TimelineFilm(Timeline(sourceDuration: seconds(42), cuts: order))
+            #expect(film.splices.map(\.id) == ["cut-9"])
+            #expect(film.splices[0].cuts == ["cut-9", "cut-10"])
+        }
+    }
+
     @Test func aSpliceShowsOnlyWhatItTakesOutBetweenTheHandles() {
         // One cut is wholly in the trimmed start, one straddles the right handle.
         let timeline = Timeline(
