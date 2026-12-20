@@ -33,11 +33,4 @@ enum PreviewMovieRules {
         let sides = 1.0...Double(ProjectLimits.maxPixelDimension)
         return sides.contains(Double(size.width)) && sides.contains(Double(size.height))
     }
-
-    /// Whether the plan needs the recording's pointer events: zoom is on and a zoom
-    /// follows the pointer, as Save MP4 decides. Without them a plan builds no pointer
-    /// track, so an edit stays cheap however long the recording.
-    static func followsPointer(_ project: Project) -> Bool {
-        project.zoom.isEnabled && project.zoom.regions.contains { $0.focus == nil }
-    }
 }
