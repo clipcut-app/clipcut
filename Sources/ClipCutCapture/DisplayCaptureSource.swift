@@ -51,6 +51,9 @@ public final class DisplayCaptureSource: CaptureSource {
         /// The most frames to capture in a second. Pointer moves and scrolls are delivered
         /// at most this often too.
         public var framesPerSecond: Int
+        /// ClipCut never records its own windows. Only tests that film a window of their own
+        /// turn this on.
+        var allowsOwnWindow = false
 
         public init(
             displayID: CGDirectDisplayID? = nil, area: CGRect? = nil, window: Window? = nil,
@@ -244,6 +247,9 @@ public final class DisplayCaptureSource: CaptureSource {
         _ chosen: Window, in content: SCShareableContent, _ configuration: Configuration,
         output: StreamOutput
     ) throws(CaptureError) -> SCStream {
+        guard chosen.processID != ProcessInfo.processInfo.processIdentifier || configuration.allowsOwnWindow else {
+            throw .invalidConfiguration("ClipCut's own windows are not recorded")
+        }
         // A window with the chosen number that another process owns now is not the one
         // chosen, and is never filmed.
         guard
@@ -270,14 +276,11 @@ public final class DisplayCaptureSource: CaptureSource {
         }
         // Pointer positions count from the window's picture, wherever it is now and at
         // whatever size.
+        // Over a window that is minimised, on another Space or closed, the pointer is
+        // outside. Over a part another window covers, it counts as inside.
         let (width, height) = (region.width, region.height)
-        let start = CaptureRegion.placement(of: window.frame, width: width, height: height)
-        output.recordPointer(
-            {
-                windowBounds(chosen).flatMap { CaptureRegion.placement(of: $0, width: width, height: height) }
-                    ?? start
-            },
-            width: width, height: height, configuration)
+        let reader = WindowPlacement(window: chosen, width: width, height: height)
+        output.recordPointer({ reader.current() }, width: width, height: height, configuration)
         return stream
     }
 
@@ -285,13 +288,20 @@ public final class DisplayCaptureSource: CaptureSource {
     /// it has closed or its number belongs to another process's window. Reads only the
     /// bounds and the owner.
     public static func windowBounds(_ window: Window) -> CGRect? {
+        windowState(window)?.bounds
+    }
+
+    /// A window's bounds, and whether it is on screen now: not minimised, hidden or on
+    /// another Space. `nil` as for `windowBounds`.
+    static func windowState(_ window: Window) -> (bounds: CGRect, isOnScreen: Bool)? {
         guard
             let list = CGWindowListCopyWindowInfo([.optionIncludingWindow], window.id) as? [[String: Any]],
             let info = list.first(where: { ($0[kCGWindowNumber as String] as? CGWindowID) == window.id }),
             (info[kCGWindowOwnerPID as String] as? pid_t) == window.processID,
-            let bounds = info[kCGWindowBounds as String] as? NSDictionary
+            let dictionary = info[kCGWindowBounds as String] as? NSDictionary,
+            let bounds = CGRect(dictionaryRepresentation: dictionary as CFDictionary)
         else { return nil }
-        return CGRect(dictionaryRepresentation: bounds as CFDictionary)
+        return (bounds, (info[kCGWindowIsOnscreen as String] as? Bool) ?? false)
     }
 
     /// The stream settings every recording shares.
@@ -490,5 +500,34 @@ final class WindowWatch: Sendable {
             state.timer?.cancel()
             state.timer = nil
         }
+    }
+}
+
+/// Where a recorded window's picture is, for pointer positions. The pointer thread asks
+/// every few milliseconds; the window server is asked at most ten times a second, so a
+/// window being dragged is followed a little behind.
+final class WindowPlacement: Sendable {
+    private let window: DisplayCaptureSource.Window
+    private let width: Int
+    private let height: Int
+    private let last = Mutex<(at: UInt64, placement: PointerPlacement)?>(nil)
+    static let readEvery: UInt64 = 100_000_000
+
+    init(window: DisplayCaptureSource.Window, width: Int, height: Int) {
+        self.window = window
+        self.width = width
+        self.height = height
+    }
+
+    func current(now: UInt64 = DispatchTime.now().uptimeNanoseconds) -> PointerPlacement {
+        if let last = last.withLock({ $0 }), now &- last.at < Self.readEvery { return last.placement }
+        let placement = read()
+        last.withLock { $0 = (now, placement) }
+        return placement
+    }
+
+    private func read() -> PointerPlacement {
+        guard let state = DisplayCaptureSource.windowState(window), state.isOnScreen else { return .nothingShown }
+        return CaptureRegion.placement(of: state.bounds, width: width, height: height) ?? .nothingShown
     }
 }

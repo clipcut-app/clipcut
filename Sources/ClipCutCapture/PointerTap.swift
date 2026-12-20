@@ -117,6 +117,9 @@ final class PointerTap: Sendable {
                     tracker.mapping.originX = place.originX
                     tracker.mapping.originY = place.originY
                     tracker.mapping.scale = place.scale
+                    tracker.mapping.visible = place.visibleWidth.flatMap { width in
+                        place.visibleHeight.map { (width, $0) }
+                    }
                 }
                 return tracker.tick(at: time, pointer: pointer)
             })

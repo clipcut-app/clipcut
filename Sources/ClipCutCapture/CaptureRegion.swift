@@ -66,7 +66,10 @@ struct CaptureRegion: Equatable, Sendable {
             size.width > 0, size.height > 0, width > 0, height > 0
         else { return nil }
         let scale = min(Double(width) / size.width, Double(height) / size.height)
-        return PointerPlacement(originX: Double(window.minX), originY: Double(window.minY), scale: scale)
+        return PointerPlacement(
+            originX: Double(window.minX), originY: Double(window.minY), scale: scale,
+            visibleWidth: min(Double(width), size.width * scale),
+            visibleHeight: min(Double(height), size.height * scale))
     }
 
     /// The nearest even number of pixels.
@@ -88,4 +91,12 @@ struct PointerPlacement: Equatable, Sendable {
     var originX: Double
     var originY: Double
     var scale: Double
+    /// How much of the frame from its top left shows the recorded picture, in pixels, when
+    /// that is less than all of it.
+    var visibleWidth: Double?
+    var visibleHeight: Double?
+
+    /// Nothing recorded shows: a window minimised, on another Space or closed. The pointer
+    /// counts as outside wherever it is.
+    static let nothingShown = PointerPlacement(originX: 0, originY: 0, scale: 1, visibleWidth: 0, visibleHeight: 0)
 }

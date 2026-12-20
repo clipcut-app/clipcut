@@ -85,7 +85,7 @@ struct OwnWindowCaptureTests {
             try await Task.sleep(for: .milliseconds(50))
         }
         try await Task.sleep(for: .milliseconds(300))
-        let source = try DisplayCaptureSource(.init(window: window, framesPerSecond: 30))
+        let source = try DisplayCaptureSource(Self.ownWindow(window))
         let samples = try await source.start()
         let clock = ContinuousClock()
         let watching = Task { () -> (frames: Int, marked: Int, size: (Int, Int)?, ended: CaptureError?) in
@@ -131,7 +131,7 @@ struct OwnWindowCaptureTests {
         // The same number, said to belong to another process, as a reused number would.
         let other = DisplayCaptureSource.Window(id: id, processID: getpid() + 1)
         #expect(DisplayCaptureSource.windowBounds(other) == nil)
-        let source = try DisplayCaptureSource(.init(window: other, framesPerSecond: 30))
+        let source = try DisplayCaptureSource(Self.ownWindow(other))
         await #expect(throws: CaptureError.sourceUnavailable("the window is not open")) {
             _ = try await source.start()
         }
@@ -148,7 +148,7 @@ struct OwnWindowCaptureTests {
             try await Task.sleep(for: .milliseconds(50))
         }
         try await Task.sleep(for: .milliseconds(300))
-        let source = try DisplayCaptureSource(.init(window: window, framesPerSecond: 30))
+        let source = try DisplayCaptureSource(Self.ownWindow(window))
         let samples = try await source.start()
         let watching = Task { () -> (size: (Int, Int)?, marker: CGRect?) in
             var last: CaptureFrame?
@@ -209,6 +209,44 @@ struct OwnWindowCaptureTests {
         guard right >= left, bottom >= top else { return nil }
         // Each chroma sample covers two pixels each way.
         return CGRect(x: left * 2, y: top * 2, width: (right - left + 1) * 2, height: (bottom - top + 1) * 2)
+    }
+
+    /// A test films a window of its own, which ClipCut never does.
+    static func ownWindow(_ window: DisplayCaptureSource.Window) -> DisplayCaptureSource.Configuration {
+        var configuration = DisplayCaptureSource.Configuration(window: window, framesPerSecond: 30)
+        configuration.allowsOwnWindow = true
+        return configuration
+    }
+
+    @Test(.enabled(if: RealCapture.isAllowed)) func clipCutsOwnWindowsAreRefused() async throws {
+        let marker = await MarkerWindow(on: CGMainDisplayID())
+        let window = DisplayCaptureSource.Window(id: CGWindowID(await marker.window.windowNumber), processID: getpid())
+        let source = try DisplayCaptureSource(.init(window: window, framesPerSecond: 30))
+        await #expect(throws: CaptureError.invalidConfiguration("ClipCut's own windows are not recorded")) {
+            _ = try await source.start()
+        }
+        await marker.close()
+    }
+
+    @Test(.enabled(if: RealCapture.isAllowed)) func readingWhereAWindowIsIsCheapAndThrottled() async throws {
+        let marker = await MarkerWindow(on: CGMainDisplayID())
+        let window = DisplayCaptureSource.Window(id: CGWindowID(await marker.window.windowNumber), processID: getpid())
+        for _ in 0..<40 where DisplayCaptureSource.windowBounds(window) == nil {
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        let clock = ContinuousClock()
+        let calls = 200
+        let took = clock.measure {
+            for _ in 0..<calls { _ = DisplayCaptureSource.windowState(window) }
+        }
+        print("QA window state: \(took / calls) per window server read")
+        // The pointer thread asks every few milliseconds, but reads at most ten times a second.
+        let placement = WindowPlacement(window: window, width: 512, height: 512)
+        let first = placement.current(now: 1_000_000_000)
+        await marker.close()
+        #expect(placement.current(now: 1_050_000_000) == first, "read again within 100 ms")
+        #expect(placement.current(now: 1_200_000_000) == .nothingShown, "read again after 100 ms: closed")
+        #expect(took / calls < .milliseconds(2))
     }
 
     /// Chroma samples of marker green that make a patch of it, well under the window's own.
