@@ -58,8 +58,9 @@ final class MP4Saver {
     @ObservationIgnored private let exporting: Exporting
     @ObservationIgnored private let calendar: Calendar
     @ObservationIgnored private var task: Task<Void, Never>?
-    /// Counts saves, so a progress report from an earlier one is ignored.
-    @ObservationIgnored private var saveNumber = 0
+    /// Counts saves, so a progress report from an earlier one is ignored, and the timeline
+    /// can tell what was marked before the last one started.
+    @ObservationIgnored private(set) var saveNumber = 0
 
     init(exporting: Exporting, calendar: Calendar = .current) {
         self.exporting = exporting

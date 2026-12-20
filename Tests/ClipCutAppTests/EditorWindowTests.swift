@@ -30,6 +30,16 @@ import Testing
         #expect(window.styleMask.contains(.fullSizeContentView))
     }
 
+    @Test func theWindowHasATimelineForItsOwnEditor() throws {
+        let controller = EditorWindowController(model: EditorModel(try EditorPackage.open(package)))
+        #expect(controller.timeline.editor === controller.model)
+        // A marked span that is too long to cut says why under the preview.
+        #expect(!controller.timeline.cutLeavesTooLittle)
+        controller.timeline.markSpan(from: .zero, to: .milliseconds(41_800))
+        #expect(controller.timeline.cutLeavesTooLittle)
+        #expect(EditorStatus.tooLittleLeft.text == "At least 0.5 s has to stay.")
+    }
+
     @Test func theHeaderStartsAtItsMarginInFullScreen() throws {
         let controller = EditorWindowController(model: EditorModel(try EditorPackage.open(package)))
         let windowed = controller.chrome.leadingInset

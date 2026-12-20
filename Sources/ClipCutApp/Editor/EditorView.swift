@@ -10,6 +10,7 @@ struct EditorView: View {
     static let timelineHeight = 250.0
 
     let model: EditorModel
+    let timeline: TimelineModel
     let chrome: EditorChrome
     let onShowInFinder: () -> Void
     let onShowFolder: () -> Void
@@ -23,14 +24,15 @@ struct EditorView: View {
                 .frame(height: Self.headerHeight)
                 .overlay(alignment: .bottom) { rule(.horizontal) }
             HStack(spacing: 0) {
-                PreviewStage(model: model, onShowInFinder: onShowInFinder, onShowFolder: onShowFolder)
+                PreviewStage(
+                    model: model, timeline: timeline, onShowInFinder: onShowInFinder, onShowFolder: onShowFolder)
                 EditorRegion(label: "Inspector", ground: Palette.bench100)
                     .opacity(saving ? 0.4 : 1)
                     .allowsHitTesting(!saving)
                     .frame(width: Self.inspectorWidth)
                     .overlay(alignment: .leading) { rule(.vertical) }
             }
-            EditorRegion(label: "Timeline", ground: Palette.bench200)
+            EditorTimeline(model: model, timeline: timeline)
                 .opacity(saving ? 0.4 : 1)
                 .allowsHitTesting(!saving)
                 .frame(height: Self.timelineHeight)
@@ -115,6 +117,7 @@ private struct EditorHeader: View {
 /// itself is drawn by the preview (#20).
 private struct PreviewStage: View {
     let model: EditorModel
+    let timeline: TimelineModel
     let onShowInFinder: () -> Void
     let onShowFolder: () -> Void
     /// The row under the frame, as tall as it is drawn: a wrapped status line grows it,
@@ -154,7 +157,7 @@ private struct PreviewStage: View {
                         .fixedSize()
                 }
                 Spacer(minLength: 0)
-                if let status = model.statusLine {
+                if let status = timeline.status {
                     StatusLine(
                         status: status, retry: { Task { await model.retrySaving() } },
                         showFolder: onShowFolder)
@@ -168,6 +171,11 @@ private struct PreviewStage: View {
             }
             .padding(.horizontal, Spacing.s6)
             .padding(.bottom, Spacing.s4)
+        }
+        .onChange(of: timeline.cutLeavesTooLittle) { _, refused in
+            if refused, timeline.status == .tooLittleLeft {
+                AccessibilityNotification.Announcement(EditorStatus.tooLittleLeft.text).post()
+            }
         }
         // Status messages are read when they appear.
         .onChange(of: model.statusNews) {
@@ -352,7 +360,7 @@ private struct PreviewFrame: View {
     }
 }
 
-/// A region whose parts arrive in later changes: the inspector (#23) and the timeline (#21).
+/// A region whose parts arrive in a later change: the inspector (#23).
 private struct EditorRegion: View {
     let label: String
     let ground: DesignColor

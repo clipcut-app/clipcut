@@ -23,6 +23,8 @@ final class EditorWindowController: NSObject, NSWindowDelegate {
     static let minimumSize = NSSize(width: 1120, height: 760)
 
     let model: EditorModel
+    /// What is selected on the timeline.
+    let timeline: TimelineModel
     let window: NSWindow
     let chrome: EditorChrome
     /// The header's inset beside the window buttons, outside full screen.
@@ -34,6 +36,7 @@ final class EditorWindowController: NSObject, NSWindowDelegate {
 
     init(model: EditorModel) {
         self.model = model
+        timeline = TimelineModel(editor: model)
         let window = EditorWindow(
             contentRect: CGRect(origin: .zero, size: Self.defaultSize),
             styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
@@ -58,7 +61,7 @@ final class EditorWindowController: NSObject, NSWindowDelegate {
         let package = model.package
         let saveFolder = MP4Saver.Exporting.saveFolder.url
         let view = EditorView(
-            model: model, chrome: chrome,
+            model: model, timeline: timeline, chrome: chrome,
             onShowInFinder: { NSWorkspace.shared.activateFileViewerSelecting([package.currentURL]) },
             onShowFolder: {
                 NSWorkspace.shared.activateFileViewerSelecting([saveFolder])
@@ -69,7 +72,8 @@ final class EditorWindowController: NSObject, NSWindowDelegate {
 
     /// Space, the arrows, Home and End for the preview, once nothing focused has taken them.
     private func previewKey(_ event: NSEvent) -> Bool {
-        // While an MP4 saves only Esc, which presses Stop, does anything.
+        // While an MP4 saves only Esc, which presses Stop, does anything. Without the movie
+        // the preview's keys do nothing either.
         guard model.canPlay else { return PreviewKey(keyCode: event.keyCode) != nil }
         let modifiers = event.modifierFlags.intersection([.command, .option, .control, .shift])
         guard modifiers.isSubset(of: .shift), let key = PreviewKey(keyCode: event.keyCode),
