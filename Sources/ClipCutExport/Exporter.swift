@@ -128,8 +128,8 @@ public enum Exporter {
     /// The events file is named by the project, a file anyone could have written, so its
     /// path may not leave the package, also through a link. A project that names no events
     /// file, or one whose file is outside the package, missing or unreadable, has no
-    /// events: nothing is thrown, and a zoom that follows the pointer then stays on the
-    /// middle of the picture, as `CompositionPlan` draws it without events.
+    /// events: nothing is thrown, no cursor is drawn, and a zoom that follows the pointer
+    /// stays on the middle of the picture, as `CompositionPlan` draws it without events.
     ///
     /// This reads and checks a file of up to `InputEventLog.maxSize` bytes. Call it once
     /// for a recording and keep the result, and never call it on the main actor.
@@ -140,13 +140,6 @@ public enum Exporter {
             return []
         }
         return (try? InputEventLog.load(url)) ?? []
-    }
-
-    /// The pointer events one export needs: the recording's, if a zoom that follows the
-    /// pointer will be drawn, and otherwise none, without reading the file.
-    static func pointerEvents(of project: Project, in package: URL) -> [InputEvent] {
-        guard project.zoom.isEnabled, project.zoom.regions.contains(where: { $0.focus == nil }) else { return [] }
-        return loadPointerEvents(of: project, in: package)
     }
 }
 
@@ -244,17 +237,22 @@ private struct Stage {
     let composition: CompositionPlan
     let device: RenderDevice
     let compositor: Compositor
+    /// The picture drawn where the pointer was. None for a recording without pointer events.
+    let cursor: CursorPicture?
     let reader: FrameReader
     /// Makes render targets over the encoder's buffers.
     let targets: CVMetalTextureCache
 
     init(project: Project, package: URL, movie: RecordingMovie, plan: ExportPlan) throws(ExportError) {
         self.plan = plan
-        // Reading the events blocks, which is fine here: this runs on the export's own queue.
-        composition = CompositionPlan(project: project, events: Exporter.pointerEvents(of: project, in: package))
+        // The cursor is drawn from the events in every project, so they are always read.
+        // Reading them blocks, which is fine here: this runs on the export's own queue.
+        let events = Exporter.loadPointerEvents(of: project, in: package)
+        composition = CompositionPlan(project: project, events: events)
         do {
             device = try RenderDevice()
             compositor = try Compositor(device: device, pixelFormat: .bgra8Unorm)
+            cursor = events.isEmpty ? nil : try CursorPicture.systemArrow(device: device)
         } catch {
             throw .renderFailed(String(describing: error))
         }
@@ -284,7 +282,8 @@ private struct Stage {
         else { throw .renderFailed("could not make a render target for a frame") }
         do {
             try compositor.encode(
-                composition, frame: frame.texture, at: plan.time(ofFrame: index), into: target, on: commands)
+                composition, frame: frame.texture, cursor: cursor, at: plan.time(ofFrame: index), into: target,
+                on: commands)
         } catch {
             throw .renderFailed(String(describing: error))
         }
