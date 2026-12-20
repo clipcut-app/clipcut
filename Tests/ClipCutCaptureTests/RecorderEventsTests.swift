@@ -4,7 +4,7 @@ import Testing
 
 @testable import ClipCutCapture
 
-@Suite struct RecorderEventsTests {
+@Suite(.movieTurn) struct RecorderEventsTests {
     let recorder = RecorderTests()
 
     var script: [InputEvent] {

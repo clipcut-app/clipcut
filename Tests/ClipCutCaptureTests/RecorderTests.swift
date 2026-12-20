@@ -6,7 +6,7 @@ import Testing
 
 @testable import ClipCutCapture
 
-@Suite struct RecorderTests {
+@Suite(.movieTurn) struct RecorderTests {
     /// Waits for the encoder, so every frame of a source that does not wait is written.
     let patient = Recorder.Settings(dropsFramesWhenBusy: false)
     let videoPath = "media/screen.mov"

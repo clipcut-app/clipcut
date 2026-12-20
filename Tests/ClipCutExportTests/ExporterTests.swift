@@ -8,7 +8,7 @@ import Testing
 
 @testable import ClipCutExport
 
-@Suite struct ExporterTests {
+@Suite(.movieTurn) struct ExporterTests {
     /// The recording with nothing around it, so an exported frame is a recorded frame.
     let bare = Style(padding: 0, cornerRadius: 0, shadow: 0)
 

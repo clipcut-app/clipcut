@@ -7,7 +7,7 @@ import Testing
 @testable import ClipCutCapture
 
 /// What the recorder does when the package's path stops leading to the folder it made.
-@Suite struct RecorderPackagePathTests {
+@Suite(.movieTurn) struct RecorderPackagePathTests {
     let files = FileManager.default
     let patient = Recorder.Settings(dropsFramesWhenBusy: false)
 
