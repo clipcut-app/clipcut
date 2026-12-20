@@ -12,19 +12,27 @@ struct EditorView: View {
     let model: EditorModel
     let chrome: EditorChrome
     let onShowInFinder: () -> Void
+    let onShowFolder: () -> Void
 
     var body: some View {
+        // While an MP4 saves the timeline and inspector dim and take no input, so the file
+        // matches what was on screen when Save was pressed.
+        let saving = model.saver.isSaving
         VStack(spacing: 0) {
             EditorHeader(model: model, leadingInset: chrome.leadingInset)
                 .frame(height: Self.headerHeight)
                 .overlay(alignment: .bottom) { rule(.horizontal) }
             HStack(spacing: 0) {
-                PreviewStage(model: model, onShowInFinder: onShowInFinder)
+                PreviewStage(model: model, onShowInFinder: onShowInFinder, onShowFolder: onShowFolder)
                 EditorRegion(label: "Inspector", ground: Palette.bench100)
+                    .opacity(saving ? 0.4 : 1)
+                    .allowsHitTesting(!saving)
                     .frame(width: Self.inspectorWidth)
                     .overlay(alignment: .leading) { rule(.vertical) }
             }
             EditorRegion(label: "Timeline", ground: Palette.bench200)
+                .opacity(saving ? 0.4 : 1)
+                .allowsHitTesting(!saving)
                 .frame(height: Self.timelineHeight)
                 .overlay(alignment: .top) { rule(.horizontal) }
         }
@@ -74,19 +82,21 @@ private struct EditorHeader: View {
             .disabled(!model.canUndo)
             .help("Undo (⌘Z)")
 
-            // Saving the MP4 arrives with export (#88).
-            Button {
-            } label: {
-                HStack(spacing: 10) {
-                    EditorIcon(glyph: .save)
-                    Text("Save MP4").textStyle(Typography.bodyStrong)
-                    Text("⌘S").textStyle(Self.shortcut)
+            if model.saver.isSaving {
+                SaveRow(saver: model.saver, stop: model.stopSaving)
+            } else {
+                Button(action: model.saveMP4) {
+                    HStack(spacing: 10) {
+                        EditorIcon(glyph: .save)
+                        Text("Save MP4").textStyle(Typography.bodyStrong)
+                        Text("⌘S").textStyle(Self.shortcut)
+                    }
+                    .padding(.horizontal, Spacing.s4)
                 }
-                .padding(.horizontal, Spacing.s4)
+                .buttonStyle(EditorButtonStyle(kind: .primary))
+                .disabled(!model.canSave)
+                .help("Save MP4 (⌘S)")
             }
-            .buttonStyle(EditorButtonStyle(kind: .primary))
-            .disabled(true)
-            .help("Save MP4 (⌘S)")
         }
         .padding(.leading, leadingInset)
         .padding(.trailing, Spacing.s5)
@@ -104,6 +114,7 @@ private struct EditorHeader: View {
 private struct PreviewStage: View {
     let model: EditorModel
     let onShowInFinder: () -> Void
+    let onShowFolder: () -> Void
     /// The row under the frame, as tall as it is drawn: a wrapped status line grows it,
     /// and the frame moves up to stay clear of it.
     @State private var rowHeight = 30.0
@@ -141,8 +152,10 @@ private struct PreviewStage: View {
                         .fixedSize()
                 }
                 Spacer(minLength: 0)
-                if let status = model.status {
-                    StatusLine(status: status, retry: { Task { await model.retrySaving() } })
+                if let status = model.statusLine {
+                    StatusLine(
+                        status: status, retry: { Task { await model.retrySaving() } },
+                        showFolder: onShowFolder)
                 }
             }
             .frame(minHeight: 30)
@@ -158,6 +171,12 @@ private struct PreviewStage: View {
         .onChange(of: model.statusNews) {
             if let status = model.status { AccessibilityNotification.Announcement(status.text).post() }
         }
+        .onChange(of: model.saver.status) {
+            guard let status = model.saver.status else { return }
+            // The row says it is saving; the line says where once the save has ended.
+            let text = if case .saving = status { "Saving MP4" } else { status.text }
+            AccessibilityNotification.Announcement(text).post()
+        }
     }
 }
 
@@ -165,6 +184,7 @@ private struct PreviewStage: View {
 private struct StatusLine: View {
     let status: EditorStatus
     let retry: () -> Void
+    let showFolder: () -> Void
 
     var body: some View {
         HStack(spacing: Spacing.s3) {
@@ -179,9 +199,71 @@ private struct StatusLine: View {
                 }
                 .buttonStyle(EditorButtonStyle(kind: .quiet, height: 30))
             }
+            if status.showsInFinder {
+                Button(action: showFolder) {
+                    Text("Show in Finder").textStyle(Typography.label).padding(.horizontal, Spacing.s3)
+                }
+                .buttonStyle(EditorButtonStyle(kind: .quiet, height: 30))
+            }
         }
         .accessibilityElement(children: .contain)
     }
+}
+
+/// Save MP4 while it saves: a ruler that fills as frames are written, the share done, and
+/// Stop. Once every frame is written the file is moved into place, which can't be
+/// stopped, so Stop goes.
+private struct SaveRow: View {
+    let saver: MP4Saver
+    let stop: () -> Void
+    @State private var quarter = 0
+
+    private var fraction: Double {
+        switch saver.state {
+        case .saving(_, let fraction): fraction
+        case .finishing, .idle: 1
+        }
+    }
+
+    var body: some View {
+        let percent = Int((fraction * 100).rounded(.down))
+        HStack(spacing: Spacing.s3) {
+            Canvas { context, size in
+                let line = Color(Palette.bench600)
+                context.fill(Path(CGRect(x: 0, y: 10, width: size.width, height: 2)), with: .color(line))
+                for tick in 0..<10 {
+                    let x = (size.width * Double(tick) / 10).rounded()
+                    context.fill(Path(CGRect(x: x, y: 4, width: 1, height: 14)), with: .color(line))
+                }
+                let filled = CGRect(x: 0, y: 8, width: (size.width * fraction).rounded(), height: 6)
+                context.fill(Path(filled), with: .color(Color(Palette.acetate800)))
+            }
+            .frame(width: 160, height: 22)
+            .accessibilityElement()
+            .accessibilityLabel("Saving MP4")
+            .accessibilityValue("\(percent) percent")
+            Text("\(percent)%")
+                .textStyle(Self.percent)
+                .foregroundStyle(Color(Palette.text))
+                .frame(width: 44, alignment: .trailing)
+                .accessibilityHidden(true)
+            if saver.canStop {
+                Button(action: stop) {
+                    Text("Stop").textStyle(Typography.label).padding(.horizontal, 14)
+                }
+                .buttonStyle(EditorButtonStyle(kind: .quiet))
+                .keyboardShortcut(.cancelAction)
+            }
+        }
+        // VoiceOver hears each quarter as it is passed.
+        .onChange(of: percent / 25) { _, now in
+            guard now > quarter, now < 4 else { return }
+            quarter = now
+            AccessibilityNotification.Announcement("\(now * 25) percent").post()
+        }
+    }
+
+    static let percent = TypeStyle(family: .mono, size: 14, lineHeight: 18, weight: 600)
 }
 
 /// The finished frame, drawn by the shared renderer, in its place on the stage.
@@ -228,6 +310,7 @@ private struct PreviewFrame: View {
     }
 
     private func togglePlay() {
+        guard model.canPlay else { return }
         playback.togglePlay(clock: CACurrentMediaTime())
     }
 }

@@ -9,6 +9,9 @@ final class EditorFocus {
     var canUndo: Bool { model?.canUndo ?? false }
     var canRedo: Bool { model?.canRedo ?? false }
 
+    var canSave: Bool { model?.canSave ?? false }
+
     func undo() { model?.undo() }
     func redo() { model?.redo() }
+    func save() { model?.saveMP4() }
 }

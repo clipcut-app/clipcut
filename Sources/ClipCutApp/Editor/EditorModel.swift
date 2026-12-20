@@ -53,6 +53,8 @@ final class EditorModel {
     /// unreadable. The preview says so, and nothing can be edited, as with a missing one.
     private(set) var isMovieUnreadable = false
     private(set) var status: EditorStatus?
+    /// Save MP4, and what the status line says about it.
+    let saver: MP4Saver
     /// Counts each time the status line has news to read out, including the same
     /// message again after Try again fails.
     private(set) var statusNews = 0
@@ -69,8 +71,13 @@ final class EditorModel {
     private var history: EditHistory
     /// Tests name the folder; otherwise it is where the package is when saving fails.
     @ObservationIgnored private let folderName: String?
+    /// Where Save MP4 writes, and how the status line names it.
+    @ObservationIgnored private let saveFolder: (url: URL, name: String)
 
-    init(_ opened: EditorPackage.Opened, autosave: ProjectAutosave? = nil, folderName: String? = nil) {
+    init(
+        _ opened: EditorPackage.Opened, autosave: ProjectAutosave? = nil, folderName: String? = nil,
+        exporting: MP4Saver.Exporting? = nil, saveFolder: (url: URL, name: String)? = nil
+    ) {
         package = opened.package
         project = opened.project
         history = EditHistory(project: opened.project)
@@ -80,6 +87,9 @@ final class EditorModel {
         isMediaMissing = opened.isMediaMissing
         self.autosave = autosave ?? ProjectAutosave(write: { [package = opened.package] in try package.write($0) })
         self.folderName = folderName
+        saver = MP4Saver(
+            exporting: exporting ?? .exporter(package: { [package = opened.package] in package.currentURL }))
+        self.saveFolder = saveFolder ?? MP4Saver.Exporting.saveFolder
         self.autosave.onFailingChange = { [weak self] failing in self?.savingFailed(failing) }
     }
 
@@ -93,8 +103,32 @@ final class EditorModel {
         isMovieUnreadable = true
     }
 
-    var canUndo: Bool { canEdit && history.canUndo }
-    var canRedo: Bool { canEdit && history.canRedo }
+    /// Edits are held while an MP4 saves, so the file matches what was on screen when
+    /// Save was pressed.
+    var takesEdits: Bool { canEdit && !saver.isSaving }
+
+    var canUndo: Bool { takesEdits && history.canUndo }
+    var canRedo: Bool { takesEdits && history.canRedo }
+
+    /// The status line: edits that could not be kept come first, then saving.
+    var statusLine: EditorStatus? { status ?? saver.status }
+
+    var canSave: Bool { canEdit && !saver.isSaving }
+
+    /// Playback stops for a save, and stays stopped until it ends.
+    var canPlay: Bool { !saver.isSaving }
+
+    /// Save MP4: stops playback and saves the project as it is now.
+    func saveMP4() {
+        guard canSave else { return }
+        playback?.pause()
+        saver.save(project, named: name, to: saveFolder.url, folderName: saveFolder.name)
+    }
+
+    /// Stops a save, unless the file is already being moved into place.
+    func stopSaving() {
+        saver.stop()
+    }
 
     /// `0:42` for an untouched recording, `0:42 → 0:31` once anything is trimmed or cut.
     var lengthReadout: String {
@@ -121,26 +155,27 @@ final class EditorModel {
     /// Pass `mergingWithLast: true` for each change after the first in one gesture, such
     /// as a slider drag, so the whole gesture is undone at once.
     func apply(_ command: EditCommand, mergingWithLast: Bool = false) throws(EditError) {
-        guard canEdit else { return }
+        guard takesEdits else { return }
         try history.apply(command, mergingWithLast: mergingWithLast)
         projectChanged()
     }
 
     /// Takes back the last edit, and saves the project as it was before it.
     func undo() {
-        guard canEdit, history.undo() != nil else { return }
+        guard takesEdits, history.undo() != nil else { return }
         projectChanged()
     }
 
     /// Applies the last undone edit again.
     func redo() {
-        guard canEdit, history.redo() != nil else { return }
+        guard takesEdits, history.redo() != nil else { return }
         projectChanged()
     }
 
     private func projectChanged() {
         guard history.project != project else { return }
         project = history.project
+        saver.clearStatus()
         autosave.edited(project)
         replan()
     }

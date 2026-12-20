@@ -75,6 +75,29 @@ import Testing
         #expect(!playback.isPlaying)
     }
 
+    @Test func keysDoNothingWhileAnMP4Saves() async throws {
+        let fake = MP4SaverTests.FakeExport()
+        let model = EditorModel(
+            try EditorPackage.open(package), exporting: fake.make(),
+            saveFolder: (URL(fileURLWithPath: "/Users/someone/Movies/ClipCut"), "~/Movies/ClipCut"))
+        let controller = EditorWindowController(model: model)
+        let playback = try #require(model.playback)
+        model.saveMP4()
+        for (code, characters) in [(UInt16(49), " "), (124, "\u{F703}"), (119, "\u{F72B}")] {
+            let event = try #require(
+                NSEvent.keyEvent(
+                    with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+                    windowNumber: controller.window.windowNumber, context: nil, characters: characters,
+                    charactersIgnoringModifiers: characters, isARepeat: false, keyCode: code))
+            controller.window.keyDown(with: event)
+        }
+        #expect(!playback.isPlaying)
+        #expect(playback.playhead == .zero)
+        for _ in 0..<20 { await Task.yield() }
+        fake.end(.failure(.cancelled))
+        for _ in 0..<20 { await Task.yield() }
+    }
+
     @Test func closingTheWindowTakesDownItsViews() throws {
         let controller = EditorWindowController(model: EditorModel(try EditorPackage.open(package)))
         #expect(controller.window.contentView != nil)

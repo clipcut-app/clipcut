@@ -242,4 +242,111 @@ import Testing
         #expect(!model.canUndo)
         #expect(!model.canRedo)
     }
+
+    func makeSavingModel(_ fake: MP4SaverTests.FakeExport) -> EditorModel {
+        let autosave = ProjectAutosave(write: { [disk] in try disk.write($0) }, wait: { [gate] in await gate.wait() })
+        return EditorModel(
+            opened, autosave: autosave, folderName: "~/Movies/ClipCut", exporting: fake.make(),
+            saveFolder: (URL(fileURLWithPath: "/Users/someone/Movies/ClipCut"), "~/Movies/ClipCut"))
+    }
+
+    /// Lets a save's task and its hops to the main actor run.
+    func settle() async {
+        for _ in 0..<20 { await Task.yield() }
+    }
+
+    func saved() -> MP4Saver.Saved {
+        MP4Saver.Saved(
+            url: URL(fileURLWithPath: "/Users/someone/Movies/ClipCut/recording.mp4"), width: 1920, height: 1080,
+            duration: .milliseconds(31_400), bytes: 9_800_000)
+    }
+
+    @Test func editsWaitWhileAnMP4Saves() async throws {
+        let fake = MP4SaverTests.FakeExport()
+        let model = makeSavingModel(fake)
+        try model.apply(.cut(range(10_000, 21_000)))
+        let cut = model.project
+        model.saveMP4()
+        #expect(model.saver.isSaving)
+        #expect(!model.canSave)
+        #expect(!model.canUndo)
+        try model.apply(.setPadding(0))
+        model.undo()
+        #expect(model.project == cut)
+
+        await settle()
+        fake.end(.success(saved()))
+        await settle()
+        #expect(model.canSave)
+        #expect(model.canUndo)
+    }
+
+    @Test func theSavedLineStaysUntilTheNextEdit() async throws {
+        let fake = MP4SaverTests.FakeExport()
+        let model = makeSavingModel(fake)
+        model.saveMP4()
+        #expect(model.statusLine?.text == "Saving recording-2026-12-19-14-12.mp4 to ~/Movies/ClipCut")
+        await settle()
+        fake.end(.success(saved()))
+        await settle()
+        #expect(model.statusLine?.text == "Saved. 0:31, 1920 × 1080, 9.8 MB.")
+        try model.apply(.setPadding(0))
+        #expect(model.statusLine == nil)
+    }
+
+    @Test func editsThatCouldNotBeKeptOutrankTheSaveLine() async throws {
+        let fake = MP4SaverTests.FakeExport()
+        let model = makeSavingModel(fake)
+        await gate.open()
+        disk.setFailing(true)
+        try model.apply(.setPadding(0))
+        await model.settle()
+        model.saveMP4()
+        await settle()
+        #expect(model.statusLine == .editsNotKept(folder: "~/Movies/ClipCut"))
+        fake.end(.success(saved()))
+        await settle()
+    }
+
+    @Test func savingStopsPlayback() async throws {
+        let fake = MP4SaverTests.FakeExport()
+        let model = makeSavingModel(fake)
+        let playback = try #require(model.playback)
+        playback.togglePlay(clock: 0)
+        model.saveMP4()
+        #expect(!playback.isPlaying)
+        #expect(!model.canPlay)
+        await settle()
+        model.stopSaving()
+        fake.end(.failure(.cancelled))
+        await settle()
+        #expect(model.statusLine?.text == "Stopped. No file was saved.")
+    }
+
+    @Test func theMenuSavesTheEditorInFront() async throws {
+        let focus = EditorFocus()
+        #expect(!focus.canSave)
+        focus.save()
+        let fake = MP4SaverTests.FakeExport()
+        let model = makeSavingModel(fake)
+        focus.model = model
+        #expect(focus.canSave)
+        focus.save()
+        #expect(model.saver.isSaving)
+        #expect(!focus.canSave)
+        await settle()
+        fake.end(.success(saved()))
+        await settle()
+    }
+
+    @Test func aRecordingWithoutItsMovieCannotBeSaved() {
+        var missing = opened
+        missing.isMediaMissing = true
+        let fake = MP4SaverTests.FakeExport()
+        let autosave = ProjectAutosave(write: { [disk] in try disk.write($0) }, wait: { [gate] in await gate.wait() })
+        let model = EditorModel(missing, autosave: autosave, exporting: fake.make())
+        #expect(!model.canSave)
+        model.saveMP4()
+        #expect(!model.saver.isSaving)
+    }
 }
