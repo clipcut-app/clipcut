@@ -165,4 +165,66 @@ import Testing
         let narrow = TimelineLayout.labels(splices: splices, chosen: nil, gap: 4, clearFrom: 900, clearTo: 500)
         #expect(narrow.splices.isEmpty)
     }
+
+    @Test func onlyLabelsThatMightFitAreMeasured() {
+        // Ten thousand splices across 1400 pt, each label 44 pt wide.
+        let splices = (0..<10_000).map { (id: "cut-\($0)", x: Double($0) * 0.14) }
+        var measured = 0
+        func labels(leastWidth: Double, chosen: String? = nil) -> TimelineLayout.Labels {
+            measured = 0
+            return TimelineLayout.labels(
+                splices: splices, leastWidth: leastWidth,
+                width: {
+                    measured += 1
+                    return $0 % 2 == 0 ? 44 : 50
+                }, chosen: chosen, gap: 4, clearFrom: 40, clearTo: 1360)
+        }
+        // Told nothing about how narrow a label can be, the layout measures thousands. Told
+        // the least width, it measures the few with room, and the answer is the same.
+        let all = labels(leastWidth: 0)
+        #expect(measured > 4000)
+        let few = labels(leastWidth: 38)
+        #expect(few == all)
+        #expect(few.splices.count == 27)
+        #expect(measured < 1500)
+        // The chosen one is measured wherever it is, and its neighbours are not.
+        let chosen = labels(leastWidth: 38, chosen: "cut-5000")
+        #expect(chosen == labels(leastWidth: 0, chosen: "cut-5000"))
+        #expect(chosen.splices.contains("cut-5000"))
+        _ = labels(leastWidth: 38, chosen: "cut-5000")
+        #expect(measured < 1500)
+    }
+
+    @Test func aPatternIsCountedOnlyWhereItShows() {
+        // Perforations 7 pt wide every 16 pt from the film's left end, in a 1400 pt view.
+        let fitted = TimelineLayout.repeats(from: 0, every: 16, reach: 0...7, showingFrom: -12, to: 1412)
+        #expect(fitted == 0..<89)
+        // A day of film at 600 pt a second, scrolled to its middle: still one view's worth.
+        let far = TimelineLayout.repeats(from: -25_920_000, every: 16, reach: 0...7, showingFrom: -12, to: 1412)
+        #expect(far == 1_619_999..<1_620_089)
+        // One that only reaches into the view from the left counts; one that ends before it does not.
+        #expect(TimelineLayout.repeats(from: -20, every: 16, reach: 0...7, showingFrom: -12, to: 0) == 1..<2)
+        #expect(TimelineLayout.repeats(from: -20, every: 16, reach: 0...7, showingFrom: -13, to: 0) == 0..<2)
+        // Stripes lean back by the film's height, so they are counted from further right.
+        #expect(TimelineLayout.repeats(from: 0, every: 12, reach: -79...3, showingFrom: 100, to: 200) == 9..<24)
+        // Nothing shows, or the numbers are no use: no marks, and never an endless count.
+        #expect(TimelineLayout.repeats(from: 2000, every: 16, reach: 0...7, showingFrom: -12, to: 1412).isEmpty)
+        #expect(TimelineLayout.repeats(from: 0, every: 0, reach: 0...7, showingFrom: 0, to: 1400).isEmpty)
+        #expect(TimelineLayout.repeats(from: .nan, every: 16, reach: 0...7, showingFrom: 0, to: 1400).isEmpty)
+        #expect(TimelineLayout.repeats(from: -1e300, every: 1e-3, reach: 0...7, showingFrom: 0, to: 1400).isEmpty)
+        let most = TimelineLayout.repeats(from: 0, every: 1e-6, reach: 0...7, showingFrom: 0, to: 1400)
+        #expect(most.count == 100_001)
+    }
+}
+
+extension TimelineLayout {
+    /// The layout with every label's width known up front, as the tests above write it.
+    static func labels(
+        splices: [(id: String, x: Double, width: Double)], chosen: String?, gap: Double, clearFrom: Double,
+        clearTo: Double
+    ) -> Labels {
+        labels(
+            splices: splices.map { ($0.id, $0.x) }, leastWidth: 0, width: { splices[$0].width }, chosen: chosen,
+            gap: gap, clearFrom: clearFrom, clearTo: clearTo)
+    }
 }

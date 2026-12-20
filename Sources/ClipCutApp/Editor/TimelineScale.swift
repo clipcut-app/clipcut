@@ -107,33 +107,63 @@ enum TimelineLayout {
         var endTrim: Bool
     }
 
-    /// A splice's label is `width` wide and centred on the splice at `x`. Two labels keep
-    /// `gap` apart: the chosen splice always has its label, a neighbour of it gives way,
-    /// and otherwise the later of two does. A splice label stays between `clearFrom` and
-    /// `clearTo`, which is the room the trimmed ends' labels leave, and when the chosen
-    /// one can't, the end's label gives way to it.
+    /// A splice's label is centred on the splice at `x`, and `width` says how wide the one
+    /// at an index is. Two labels keep `gap` apart: the chosen splice always has its label,
+    /// a neighbour of it gives way, and otherwise the later of two does. A splice label
+    /// stays between `clearFrom` and `clearTo`, which is the room the trimmed ends' labels
+    /// leave, and when the chosen one can't, the end's label gives way to it.
+    ///
+    /// No label is narrower than `leastWidth`. One with no room even at that width is not
+    /// measured, so a film with thousands of splices measures only the few that might fit.
     static func labels(
-        splices: [(id: String, x: Double, width: Double)], chosen: String?, gap: Double, clearFrom: Double,
-        clearTo: Double
+        splices: [(id: String, x: Double)], leastWidth: Double, width: (Int) -> Double, chosen: String?, gap: Double,
+        clearFrom: Double, clearTo: Double
     ) -> Labels {
-        func span(_ splice: (id: String, x: Double, width: Double)) -> (left: Double, right: Double) {
-            (splice.x - splice.width / 2, splice.x + splice.width / 2)
+        func span(_ index: Int) -> (left: Double, right: Double) {
+            let half = width(index) / 2
+            return (splices[index].x - half, splices[index].x + half)
         }
-        let held = splices.first { $0.id == chosen }.map(span)
         var labels = Labels(splices: [], startTrim: true, endTrim: true)
-        if let chosen, let held {
+        var held: (left: Double, right: Double)?
+        if let chosen, let index = splices.firstIndex(where: { $0.id == chosen }) {
+            let span = span(index)
+            held = span
             labels.splices.insert(chosen)
-            labels.startTrim = held.left >= clearFrom
-            labels.endTrim = held.right <= clearTo
+            labels.startTrim = span.left >= clearFrom
+            labels.endTrim = span.right <= clearTo
         }
+        let least = max(leastWidth, 0) / 2
         var lastRight = -Double.infinity
-        for splice in splices where splice.id != chosen {
-            let (left, right) = span(splice)
+        for (index, splice) in splices.enumerated() where splice.id != chosen {
+            guard splice.x - least >= max(clearFrom, lastRight + gap), splice.x + least <= clearTo else { continue }
+            if let held, splice.x - least < held.right + gap, splice.x + least > held.left - gap { continue }
+            let (left, right) = span(index)
             guard left >= clearFrom, right <= clearTo, left >= lastRight + gap else { continue }
             if let held, left < held.right + gap, right > held.left - gap { continue }
             labels.splices.insert(splice.id)
             lastRight = right
         }
         return labels
+    }
+
+    /// Which repeats of a pattern show. The pattern is one mark every `period` points,
+    /// counted from `start`, and each reaches `reach` either side of its own place. The
+    /// answer is the numbers of the marks that touch `left...right`, none before the first,
+    /// and empty when none shows. Going by number keeps the work to what shows, however far
+    /// the film runs past the view, and it always ends, which adding a step to a far-off
+    /// place might not.
+    static func repeats(
+        from start: Double, every period: Double, reach: ClosedRange<Double>, showingFrom left: Double,
+        to right: Double
+    ) -> Range<Int> {
+        guard start.isFinite, period.isFinite, period > 0, left.isFinite, right.isFinite, left <= right else {
+            return 0..<0
+        }
+        // More than any screen shows. It also keeps the numbers inside an Int.
+        let most = 100_000.0
+        let first = max(((left - reach.upperBound - start) / period).rounded(.up), 0)
+        let last = min(((right - reach.lowerBound - start) / period).rounded(.down), first + most)
+        guard first <= last, first < 1e15 else { return 0..<0 }
+        return Int(first)..<Int(last) + 1
     }
 }
