@@ -139,6 +139,8 @@ import Testing
         missing.isMediaMissing = true
         let model = makeModel(missing)
         #expect(!model.canEdit)
+        // Nothing would move the playhead, so Play is off too.
+        #expect(!model.canPlay)
         let before = model.project
         try model.apply(.setPadding(0))
         #expect(model.project == before)
@@ -150,7 +152,7 @@ import Testing
         #expect(model.canUndo)
         model.movieCouldNotBeRead()
         #expect(model.isMovieUnreadable)
-        #expect(!model.canEdit && !model.canUndo)
+        #expect(!model.canEdit && !model.canUndo && !model.canPlay)
         let before = model.project
         try model.apply(.setPadding(0.1))
         #expect(model.project == before)

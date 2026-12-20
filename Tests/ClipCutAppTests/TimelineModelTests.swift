@@ -149,6 +149,32 @@ import Testing
         #expect(!timeline.cutLeavesTooLittle)
     }
 
+    @Test func theStatusLineSaysWhyCutIsOffUntilASaveHasSomethingNewer() async throws {
+        let fake = MP4SaverTests.FakeExport()
+        let timeline = try makeTimeline(exporting: fake.make())
+        #expect(timeline.status == nil)
+        #expect(timeline.cutTip == "Mark a span on the film first.")
+        timeline.markSpan(from: seconds(0), to: seconds(41.8))
+        #expect(timeline.status == .tooLittleLeft)
+        #expect(timeline.cutTip == "At least 0.5 s has to stay.")
+        // A save has the line while it runs and when it ends, although the mark is still there.
+        timeline.editor.saveMP4()
+        #expect(!timeline.cutLeavesTooLittle)
+        #expect(timeline.status == timeline.editor.saver.status)
+        #expect(timeline.status?.text.hasPrefix("Saving ") == true)
+        for _ in 0..<20 { await Task.yield() }
+        fake.end(.failure(.cancelled))
+        for _ in 0..<20 { await Task.yield() }
+        #expect(timeline.mark != nil)
+        #expect(timeline.status == .stopped)
+        // Marking again is the newer thing, and a mark short enough gives the line back.
+        timeline.moveMark(.end, to: seconds(41.7))
+        #expect(timeline.status == .tooLittleLeft)
+        timeline.moveMark(.end, to: seconds(41))
+        #expect(timeline.status == .stopped)
+        #expect(timeline.cutTip == "Cut")
+    }
+
     @Test func iAndOMarkAtThePlayheadAndEscLetsGo() throws {
         let timeline = try makeTimeline()
         timeline.movePlayhead(to: seconds(12))

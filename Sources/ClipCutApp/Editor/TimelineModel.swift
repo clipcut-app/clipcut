@@ -15,9 +15,9 @@ final class TimelineModel {
         case splice(String)
     }
 
-    /// The selection and the change to the trim or cuts it was made at. A later one lets
-    /// go of it; an edit to the look does not.
-    private var chosen: (selection: Selection, change: Int)?
+    /// The selection, the change to the trim or cuts it was made at, and the number of
+    /// saves started by then. A later change lets go of it; an edit to the look does not.
+    private var chosen: (selection: Selection, change: Int, save: Int)?
     /// The handle being dragged, how many changes the drag has made so far, and where
     /// the playhead was on the film when the handle was pressed.
     private var dragged: (end: TimelineRules.End, changes: Int, place: MediaTime)?
@@ -96,10 +96,23 @@ final class TimelineModel {
     }
 
     /// Cut is off although a span is marked: cutting it would leave too little film. The
-    /// status line says so.
+    /// status line says so until an MP4 is saved, which has news of its own; marking again
+    /// brings it back.
     var cutLeavesTooLittle: Bool {
-        guard let mark else { return false }
+        guard takesEdits, let chosen, chosen.save == editor.saver.saveNumber, let mark else { return false }
         return TimelineRules.leavesTooLittle(mark, on: film)
+    }
+
+    /// The one message under the preview: edits that could not be kept, then why Cut is
+    /// off, then what the last save said.
+    var status: EditorStatus? {
+        editor.status ?? (cutLeavesTooLittle ? .tooLittleLeft : nil) ?? editor.saver.status
+    }
+
+    /// What the Cut button says when the pointer rests on it.
+    var cutTip: String {
+        if mark == nil { return "Mark a span on the film first." }
+        return takesEdits && !canCut ? EditorStatus.tooLittleLeft.text : "Cut"
     }
 
     /// Put back is there: a splice is selected.
@@ -173,7 +186,7 @@ final class TimelineModel {
     }
 
     private func select(_ selection: Selection?) {
-        chosen = selection.map { ($0, editor.timelineChanges) }
+        chosen = selection.map { ($0, editor.timelineChanges, editor.saver.saveNumber) }
     }
 
     // MARK: Cut and put back

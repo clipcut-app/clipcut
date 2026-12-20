@@ -16,6 +16,8 @@ enum EditorStatus: Equatable {
     case encoderFailed
     case recordingUnreadable
     case stalled
+    /// A span is marked on the timeline, and cutting it would leave too little film.
+    case tooLittleLeft
 
     var text: String {
         switch self {
@@ -31,6 +33,7 @@ enum EditorStatus: Equatable {
         case .recordingUnreadable: "Save stopped: the recording in this project can't be read."
         // The stuck export keeps the encoder until ClipCut quits, so a retry alone may stall too.
         case .stalled: "Save stopped: no progress for a minute. Quit and reopen ClipCut, then try again."
+        case .tooLittleLeft: "At least 0.5 s has to stay."
         }
     }
 
@@ -119,8 +122,9 @@ final class EditorModel {
 
     var canSave: Bool { canEdit && !saver.isSaving }
 
-    /// Playback stops for a save, and stays stopped until it ends.
-    var canPlay: Bool { !saver.isSaving }
+    /// Playback stops for a save, and stays stopped until it ends. Without the movie
+    /// there is nothing to play.
+    var canPlay: Bool { canEdit && !saver.isSaving }
 
     /// Save MP4: stops playback and saves the project as it is now.
     func saveMP4() {
