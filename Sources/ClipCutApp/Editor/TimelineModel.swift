@@ -169,12 +169,28 @@ final class TimelineModel {
     func markSpan(from one: MediaTime, to other: MediaTime) {
         guard takesEdits else { return }
         select(TimelineRules.mark(from: one, to: other, on: film).map(Selection.mark))
+        holdMarkEdge(at: other)
     }
 
     /// A drag on an edge of the mark moves that edge.
     func moveMark(_ end: TimelineRules.End, to position: MediaTime) {
         guard takesEdits, let mark else { return }
-        select(.mark(TimelineRules.mark(mark, moving: end, to: position, on: film)))
+        let moved = TimelineRules.mark(mark, moving: end, to: position, on: film)
+        select(.mark(moved))
+        holdMarkEdge(at: end == .start ? moved.start : moved.end)
+    }
+
+    /// While an end of the mark is dragged the preview shows the frame under it, unless
+    /// the video is playing. A span too short to be a mark shows the playhead.
+    private func holdMarkEdge(at place: MediaTime) {
+        guard let playback = editor.playback, !playback.isPlaying else { return }
+        playback.hold(mark == nil ? nil : .frame(film.outputTime(at: place)))
+    }
+
+    /// The drag on the film ended or was cancelled: the preview shows the playhead again.
+    func markReleased() {
+        guard dragged == nil else { return }
+        editor.playback?.hold(nil)
     }
 
     /// I and O: starts or ends the mark at the playhead.
@@ -280,6 +296,8 @@ final class TimelineModel {
         clearSelection()
         editor.playback?.pause()
         dragged = (end, 0, playhead)
+        // The preview shows the frame under the edge until the handle is let go.
+        editor.playback?.hold(end == .start ? .firstFrame : .lastFrame)
     }
 
     /// The pressed handle follows the pointer to `position`. A handle that passes the
@@ -296,6 +314,7 @@ final class TimelineModel {
     func endTrim() {
         if let dragged, dragged.changes > 0 { sayTrimmed(dragged.end) }
         dragged = nil
+        editor.playback?.hold(nil)
     }
 
     private func sayTrimmed(_ end: TimelineRules.End) {
