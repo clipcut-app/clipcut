@@ -142,4 +142,16 @@ import Testing
         #expect(model.mode == .area)
         #expect(press(model, 0, "a") == .ignored)
     }
+
+    @Test @MainActor func theStatusButtonIsATabStopAfterRecord() {
+        let model = model()
+        model.hasScreenAccess = false
+        model.status.set(.permissionNeeded)
+        #expect(!model.canRecord)
+        #expect(model.tabParts == [.close, .modes, .statusButton])
+        model.keyFocus = .statusButton
+        #expect(press(model, ToolbarKeyCode.space) == .press(.statusButton))
+        model.status.clear { $0 == .permissionNeeded }
+        #expect(model.keyFocus == nil)
+    }
 }

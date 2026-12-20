@@ -65,7 +65,12 @@ jobs:
       - name: Mark the start of the tests
         run: touch "$RUNNER_TEMP/tests-started"
       - name: Test, including the Metal render probe
-        run: swift test --skip-build
+        # A run takes under a minute. run-tests.py prints each line as it is written, and at
+        # its limit lists the tests that never finished and samples the test process.
+        timeout-minutes: 10
+        run: >-
+          python3 scripts/run-tests.py --limit 360 --keep "$RUNNER_TEMP/crash-reports" --
+          swift test --skip-build
       - name: Build ClipCut.app
         run: scripts/build-app.sh release
       - name: Check the app's signature, entitlements and launch
@@ -199,7 +204,11 @@ jobs:
       - name: Mark the start of the tests
         run: touch "$RUNNER_TEMP/tests-started"
       - name: Capture tests
-        run: swift test --skip-build --sanitize=thread --filter ClipCutCaptureTests
+        # As in the macOS job: a run that hangs is stopped and says where.
+        timeout-minutes: 10
+        run: >-
+          python3 scripts/run-tests.py --limit 360 --keep "$RUNNER_TEMP/crash-reports" --
+          swift test --skip-build --sanitize=thread --filter ClipCutCaptureTests
       - name: Show crash reports from the tests
         if: failure()
         run: python3 scripts/show-crash-reports.py "$RUNNER_TEMP/tests-started" "$RUNNER_TEMP/crash-reports"

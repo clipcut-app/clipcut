@@ -1,0 +1,58 @@
+import Foundation
+import Testing
+
+@testable import ClipCutApp
+
+@Suite struct StatusMessageTests {
+    @Test func theSlipShowsTheMessageThatMattersMost() {
+        var messages = StatusMessages()
+        #expect(messages.shown == nil)
+        messages.set(.displayGone(switchedTo: "Built-in Display"))
+        messages.set(.startFailed)
+        #expect(messages.shown == .startFailed)
+        messages.set(.permissionNeeded)
+        #expect(messages.shown == .permissionNeeded)
+        messages.clear { $0 == .permissionNeeded }
+        #expect(messages.shown == .startFailed)
+        messages.clearAfterPress()
+        #expect(messages.shown == .displayGone(switchedTo: "Built-in Display"))
+        messages.clearDisplayGone()
+        #expect(messages.shown == nil)
+    }
+
+    @Test func aFailedDiscardShowsAfterAccessAndBeforeAFailedStart() {
+        let package = URL(filePath: "/Users/me/Movies/ClipCut/ClipCut 2026-12-19 at 17.21.04.clipcut")
+        var messages = StatusMessages()
+        messages.set(.startFailed)
+        messages.set(.discardFailed(package))
+        #expect(messages.shown == .discardFailed(package))
+        messages.set(.permissionNeeded)
+        #expect(messages.shown == .permissionNeeded)
+        messages.clearAfterPress()
+        #expect(messages.all == [.permissionNeeded])
+    }
+
+    @Test func aNewDisplayNoticeReplacesTheOld() {
+        var messages = StatusMessages()
+        messages.set(.displayGone(switchedTo: "Studio Display"))
+        messages.set(.displayGone(switchedTo: "Built-in Display"))
+        #expect(messages.all == [.displayGone(switchedTo: "Built-in Display")])
+    }
+
+    @Test func wordsMatchTheSpec() {
+        #expect(StatusMessage.permissionNeeded.sentence == "ClipCut needs Screen Recording access.")
+        #expect(StatusMessage.permissionNeeded.buttonTitle == "Open System Settings")
+        #expect(
+            StatusMessage.startFailed.sentence
+                == "Could not start filming. Try again, or restart ClipCut if it keeps happening.")
+        #expect(StatusMessage.startFailed.buttonTitle == nil)
+        let package = URL(filePath: "/tmp/a.clipcut")
+        #expect(
+            StatusMessage.discardFailed(package).sentence
+                == "Could not delete the recording. It is still in ~/Movies/ClipCut.")
+        #expect(StatusMessage.discardFailed(package).buttonTitle == "Show in Finder")
+        #expect(
+            StatusMessage.displayGone(switchedTo: "Built-in Display").sentence
+                == "That display is gone. Switched to Built-in Display.")
+    }
+}
