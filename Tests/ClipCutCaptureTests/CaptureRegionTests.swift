@@ -73,28 +73,27 @@ import Testing
         #expect(place == PointerPlacement(originX: 40, originY: 30, scale: 2))
     }
 
-    @Test func aWindowMadeWiderIsScaledDownAndCentred() throws {
-        // Twice as wide: half the scale, and 300 pixels free above and below.
+    @Test func aWindowMadeWiderIsScaledDownFromTheTopLeft() throws {
+        // Twice as wide: half the scale, and 600 pixels free under it.
         let place = try #require(
             CaptureRegion.placement(of: CGRect(x: 40, y: 30, width: 1600, height: 600), width: 1600, height: 1200))
-        #expect(place.scale == 1)
+        #expect(place == PointerPlacement(originX: 40, originY: 30, scale: 1))
         let pixel = PointerTracker.Mapping(
             originX: place.originX, originY: place.originY, scale: place.scale, width: 1600, height: 1200
         ).pixel(40 + 1600, 30 + 600)
-        #expect(pixel.x == 1600 && pixel.y == 900)
-        #expect(place.originX == 40 && place.originY == -270)
+        #expect(pixel.x == 1600 && pixel.y == 600)
     }
 
-    @Test func aWindowMadeSmallerIsScaledUpAndCentred() throws {
-        // A quarter of the width and half the height: scaled by 4 to the height, centred
-        // across.
+    @Test func aWindowMadeSmallerIsScaledUpFromTheTopLeft() throws {
+        // A quarter of the width and a quarter of the height but 1.5 times as tall for its
+        // width: scaled by 4 to the height, with room on the right.
         let place = try #require(
             CaptureRegion.placement(of: CGRect(x: 0, y: 0, width: 200, height: 300), width: 1600, height: 1200))
         #expect(place.scale == 4)
         let mapping = PointerTracker.Mapping(
             originX: place.originX, originY: place.originY, scale: place.scale, width: 1600, height: 1200)
-        #expect(mapping.pixel(0, 0) == (x: 400, y: 0))
-        #expect(mapping.pixel(200, 300) == (x: 1200, y: 1200))
+        #expect(mapping.pixel(0, 0) == (x: 0, y: 0))
+        #expect(mapping.pixel(200, 300) == (x: 800, y: 1200))
     }
 
     @Test func aWindowWithNoSizeHasNoPlacement() {

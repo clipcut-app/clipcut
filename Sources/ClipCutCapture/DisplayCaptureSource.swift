@@ -236,7 +236,7 @@ public final class DisplayCaptureSource: CaptureSource {
     }
 
     /// Records one window, wherever it moves. The recording keeps the window's size in pixels
-    /// at the start; a window made bigger or smaller later is scaled to fit it and centred.
+    /// at the start; a window made bigger or smaller later is scaled to fit it, top left.
     ///
     /// A window closed by hiding it rather than letting it go is still open to the system,
     /// as a minimised one or one on another Space is, so the recording goes on until Stop.
@@ -412,14 +412,26 @@ public final class DisplayCaptureSource: CaptureSource {
         }
 
         /// A stream stopped from the system's own controls was stopped by the user, so the
-        /// samples end as they do after `stop()`. Anything else is a failure.
+        /// samples end as they do after `stop()`. A recorded window that closed ends the
+        /// stream with "no capture source" a moment before the watch would see it, so that,
+        /// or a window the watch finds gone, ends as the watch would. Anything else is a
+        /// failure.
         func stopped(with error: any Error) {
             if let error = error as? SCStreamError, error.code == .userStopped {
                 stop()
+            } else if watch.isWatching,
+                (error as NSError).domain == SCStreamErrorDomain && (error as NSError).code == Self.noCaptureSource
+                    || watch.windowHasGone
+            {
+                watch.end()
+                channel.fail(.sourceUnavailable("the window closed"))
             } else {
                 channel.fail(DisplayCaptureSource.captureError(for: error))
             }
         }
+
+        /// `SCStreamError` code -3815: the window or display being filmed went away.
+        static let noCaptureSource = -3815
 
         static func status(of buffer: CMSampleBuffer) -> SCFrameStatus? {
             let all = CMSampleBufferGetSampleAttachmentsArray(buffer, createIfNecessary: false)
@@ -440,15 +452,26 @@ final class WindowWatch: Sendable {
     private struct State {
         var hasEnded = false
         var timer: DispatchSourceTimer?
+        var window: DisplayCaptureSource.Window?
     }
 
     private let state = Mutex(State())
+
+    /// Whether a window is recorded.
+    var isWatching: Bool { state.withLock { $0.window != nil } }
+
+    /// Whether the recorded window has closed, or its number belongs to another process now.
+    var windowHasGone: Bool {
+        guard let window = state.withLock({ $0.window }) else { return false }
+        return DisplayCaptureSource.windowBounds(window) == nil
+    }
 
     /// Does nothing once the recording has ended. A timer is made only to be started: one
     /// let go of before it starts stops the process.
     func start(window: DisplayCaptureSource.Window, queue: DispatchQueue, closed: @escaping @Sendable () -> Void) {
         state.withLock { state in
             guard !state.hasEnded else { return }
+            state.window = window
             let timer = DispatchSource.makeTimerSource(queue: queue)
             timer.schedule(deadline: .now() + .milliseconds(500), repeating: .milliseconds(500))
             timer.setEventHandler { [self] in

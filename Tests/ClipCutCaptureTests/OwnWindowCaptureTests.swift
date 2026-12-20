@@ -138,7 +138,9 @@ struct OwnWindowCaptureTests {
         await marker.close()
     }
 
-    @Test(.enabled(if: RealCapture.isAllowed)) func aResizedWindowIsScaledToFitAndCentred() async throws {
+    /// A window made twice as wide, or twice as tall, while it records.
+    @Test(.enabled(if: RealCapture.isAllowed), arguments: [(2.0, 1.0), (1.0, 2.0)])
+    func aResizedWindowIsScaledToFitFromTheTopLeft(wider: Double, taller: Double) async throws {
         let display = CGMainDisplayID()
         let marker = await MarkerWindow(on: display)
         let window = DisplayCaptureSource.Window(id: CGWindowID(await marker.window.windowNumber), processID: getpid())
@@ -159,11 +161,13 @@ struct OwnWindowCaptureTests {
             )
         }
         try await Task.sleep(for: .milliseconds(600))
-        // Twice as wide, the same height: half the scale, with room above and below.
+        // Half the scale, with room on the right or below.
         await MainActor.run {
             var frame = marker.window.frame
-            frame.origin.x -= frame.width / 2
-            frame.size.width *= 2
+            frame.origin.x -= frame.width * (wider - 1) / 2
+            frame.origin.y -= frame.height * (taller - 1) / 2
+            frame.size.width *= wider
+            frame.size.height *= taller
             marker.window.setFrame(frame, display: true)
             CATransaction.flush()
         }
