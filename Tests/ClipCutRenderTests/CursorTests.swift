@@ -167,6 +167,24 @@ extension GPUTests.CompositorTests {
         }
     }
 
+    @Test(arguments: [
+        CursorMetrics(width: 1e300, height: 4, hotSpotX: 0, hotSpotY: 0),
+        CursorMetrics(width: 4, height: 0.5, hotSpotX: 0, hotSpotY: 0),
+        CursorMetrics(width: .nan, height: 4, hotSpotX: 0, hotSpotY: 0),
+        CursorMetrics(width: 4, height: 4, hotSpotX: 5, hotSpotY: 0),
+        CursorMetrics(width: 4, height: 4, hotSpotX: 0, hotSpotY: -1),
+    ])
+    func refusesMetricsThatWouldDrawAtNoSaneSize(_ metrics: CursorMetrics) {
+        let error = #expect(throws: RenderError.self) {
+            _ = try CursorPicture(
+                pixels: [UInt8](repeating: 0, count: 64), width: 4, height: 4, metrics: metrics, device: renderDevice)
+        }
+        guard case .invalidCursor? = error else {
+            Issue.record("expected invalidCursor, got \(String(describing: error))")
+            return
+        }
+    }
+
     @Test func theSystemArrowLoads() throws {
         let arrow = try CursorPicture.systemArrow(device: renderDevice)
         print("System arrow: \(arrow.metrics), \(arrow.texture.width) x \(arrow.texture.height) pixels")

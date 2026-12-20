@@ -11,14 +11,20 @@ public struct CursorPicture {
     /// - Parameters:
     ///   - pixels: RGBA bytes, top row first: sRGB values with premultiplied alpha, as a
     ///     bitmap context holds them.
-    ///   - metrics: The picture's size in points and its hot spot. The picture can have
-    ///     any number of pixels to a point; more keeps a large cursor sharp.
+    ///   - metrics: The picture's size in points, 1 to 256 a side, and its hot spot inside
+    ///     it. The picture can have any number of pixels to a point; more keeps a large
+    ///     cursor sharp.
     public init(pixels: [UInt8], width: Int, height: Int, metrics: CursorMetrics, device renderDevice: RenderDevice)
         throws
     {
         guard (1...1024).contains(width), (1...1024).contains(height), pixels.count == width * height * 4 else {
             throw RenderError.invalidCursor("needs 1 to 1024 pixels a side and four bytes for each")
         }
+        // A picture's size in points sets how large it is drawn, so it is bounded here and
+        // the frame worked out from it stays a size the GPU's numbers can hold.
+        guard (1.0...256.0).contains(metrics.width), (1.0...256.0).contains(metrics.height),
+            (0...metrics.width).contains(metrics.hotSpotX), (0...metrics.height).contains(metrics.hotSpotY)
+        else { throw RenderError.invalidCursor("needs 1 to 256 points a side and its hot spot inside") }
         // Colours are blended in linear light, where premultiplied values must be linear
         // too. An `_srgb` texture decodes what it stores, so store the encoded form of
         // the linear premultiplied colour.
