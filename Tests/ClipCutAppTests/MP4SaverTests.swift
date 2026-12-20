@@ -215,6 +215,99 @@ import Testing
         #expect(saver.status?.text == "Stopped. No file was saved.")
     }
 
+    @Test func closingWhileSavingAsksFirst() async throws {
+        let fake = FakeExport()
+        let saver = MP4Saver(exporting: fake.make(), calendar: Self.utc)
+        var closed = 0
+        saver.onClose = { closed += 1 }
+        #expect(!saver.askToClose())
+        saver.save(project, named: "Signup bug", to: folder, folderName: "~/Movies/ClipCut")
+        await settle()
+        #expect(saver.askToClose())
+        #expect(saver.isAskingToClose)
+        // Keep saving: the save goes on and nothing closes.
+        saver.keepSaving()
+        #expect(!saver.isAskingToClose)
+        #expect(saver.isSaving)
+        fake.end(.success(saved()))
+        await settle()
+        #expect(closed == 0)
+    }
+
+    @Test func stopAndCloseClosesOnceTheSaveHasEnded() async throws {
+        let fake = FakeExport()
+        let saver = MP4Saver(exporting: fake.make(), calendar: Self.utc)
+        var closed = 0
+        saver.onClose = { closed += 1 }
+        saver.save(project, named: "Signup bug", to: folder, folderName: "~/Movies/ClipCut")
+        await settle()
+        #expect(saver.askToClose())
+        saver.stopAndClose()
+        #expect(closed == 0)
+        fake.end(.failure(.cancelled))
+        await settle()
+        #expect(closed == 1)
+        #expect(saver.status?.text == "Stopped. No file was saved.")
+        // The next save that ends does not close again.
+        saver.save(project, named: "Signup bug", to: folder, folderName: "~/Movies/ClipCut")
+        await settle()
+        fake.end(.success(saved()))
+        await settle()
+        #expect(closed == 1)
+    }
+
+    @Test func stopAndCloseWhileTheFileMovesIntoPlaceClosesOnceItIsSaved() async throws {
+        let fake = FakeExport()
+        let saver = MP4Saver(exporting: fake.make(), calendar: Self.utc)
+        var closed = 0
+        saver.onClose = { closed += 1 }
+        saver.save(project, named: "Signup bug", to: folder, folderName: "~/Movies/ClipCut")
+        await settle()
+        let progress = try #require(fake.progress)
+        progress(ExportProgress(framesDone: 10, frameCount: 10))
+        await settle()
+        #expect(saver.askToClose())
+        saver.stopAndClose()
+        #expect(fake.isRunning)
+        fake.end(.success(saved("signup-bug.mp4")))
+        await settle()
+        #expect(closed == 1)
+        #expect(saver.lastSaved == saved("signup-bug.mp4"))
+    }
+
+    @Test func aSaveThatEndsWhileTheQuestionIsUpCloses() async throws {
+        let fake = FakeExport()
+        let saver = MP4Saver(exporting: fake.make(), calendar: Self.utc)
+        var closed = 0
+        saver.onClose = { closed += 1 }
+        saver.save(project, named: "Signup bug", to: folder, folderName: "~/Movies/ClipCut")
+        await settle()
+        #expect(saver.askToClose())
+        fake.end(.success(saved("signup-bug.mp4")))
+        await settle()
+        #expect(closed == 1)
+        #expect(!saver.isAskingToClose)
+        #expect(saver.lastSaved == saved("signup-bug.mp4"))
+    }
+
+    @Test func stopAndCloseClosesAfterItsLimitIfTheSaveDoesNotEnd() async throws {
+        let fake = FakeExport()
+        let saver = MP4Saver(exporting: fake.make(), calendar: Self.utc)
+        saver.closeLimit = .milliseconds(20)
+        var closed = 0
+        saver.onClose = { closed += 1 }
+        saver.save(project, named: "Signup bug", to: folder, folderName: "~/Movies/ClipCut")
+        await settle()
+        #expect(saver.askToClose())
+        saver.stopAndClose()
+        // The export never answers, as on a disk that has stopped.
+        for _ in 0..<200 where closed == 0 { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(closed == 1)
+        fake.end(.failure(.cancelled))
+        await settle()
+        #expect(closed == 1)
+    }
+
     @Test func aSecondSaveWhileOneRunsIsIgnored() async throws {
         let fake = FakeExport()
         let saver = MP4Saver(exporting: fake.make(), calendar: Self.utc)
