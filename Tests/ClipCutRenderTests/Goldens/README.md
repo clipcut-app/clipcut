@@ -23,7 +23,8 @@ When a change to the look is meant, record the scenes that fail and commit the P
 CLIPCUT_RECORD_GOLDENS=1 swift test --filter frameMatchesItsGoldenPicture
 ```
 
-Only pictures that differ are rewritten. Look at each new picture before committing it,
-and say in the pull request what changed and why.
+Only pictures that differ are rewritten, and the run fails for each one it rewrites, so
+run the tests once more without the variable. Look at each new picture before
+committing it, and say in the pull request what changed and why.
 
 To add a scene, add a case to `GoldenScene` and record its picture the same way.

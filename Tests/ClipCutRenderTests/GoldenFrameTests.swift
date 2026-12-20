@@ -14,15 +14,27 @@ extension GPUTests.CompositorTests {
         case tallRecording = "tall-recording"
         case zoomed = "zoomed"
         case zoomClosingIn = "zoom-closing-in"
+        case shrunkRecording = "shrunk-recording"
 
-        /// The recording's size in pixels. Small, so every block of the chart is drawn large.
-        var recording: (width: Int, height: Int) { self == .tallRecording ? (54, 96) : (96, 54) }
+        /// The recording's size in pixels. Small, so every block of the chart is drawn large,
+        /// but for `shrunkRecording`, which is drawn at under a third of its size as a
+        /// recording of a large display is.
+        var recording: (width: Int, height: Int) {
+            switch self {
+            case .tallRecording: (54, 96)
+            case .shrunkRecording: (768, 432)
+            default: (96, 54)
+            }
+        }
+
+        /// The frame's pixel format: capture's for `shrunkRecording`.
+        var format: MTLPixelFormat { self == .shrunkRecording ? .bgra8Unorm : .rgba8Unorm }
 
         var style: Style {
             let ink = RGBAColor(red: 0x1B, green: 0x2A, blue: 0x41)
             let clay = RGBAColor(red: 0xD9, green: 0x7B, blue: 0x4F)
             switch self {
-            case .defaultStyle, .zoomed, .zoomClosingIn:
+            case .defaultStyle, .zoomed, .zoomClosingIn, .shrunkRecording:
                 return Style()
             case .gradientAndRoundCorners:
                 return Style(
@@ -57,25 +69,28 @@ extension GPUTests.CompositorTests {
 
     /// A frame with a pale two-pixel border around eight columns and four rows of blocks,
     /// each its own colour, so a flipped, shifted or wrongly scaled recording shows.
-    func makeChartFrame(width: Int, height: Int) throws -> any MTLTexture {
+    func makeChartFrame(width: Int, height: Int, format: MTLPixelFormat = .rgba8Unorm) throws -> any MTLTexture {
         var pixels: [UInt8] = []
         for y in 0..<height {
             for x in 0..<width {
-                if min(x, y, width - 1 - x, height - 1 - y) < 2 {
-                    pixels += [240, 236, 228, 255]
-                } else {
+                var pixel: [UInt8] = [240, 236, 228, 255]
+                if min(x, y, width - 1 - x, height - 1 - y) >= 2 {
                     let column = x * 8 / width
                     let row = y * 4 / height
-                    pixels += [UInt8(40 + 28 * column), UInt8(60 + 60 * row), UInt8(250 - 20 * (column + row)), 255]
+                    pixel = [UInt8(40 + 28 * column), UInt8(60 + 60 * row), UInt8(250 - 20 * (column + row)), 255]
                 }
+                // Blue comes first in a BGRA frame.
+                if format == .bgra8Unorm { pixel.swapAt(0, 2) }
+                pixels += pixel
             }
         }
-        return try makeFrame(width: width, height: height, pixels: pixels)
+        return try makeFrame(width: width, height: height, pixels: pixels, format: format)
     }
 
     @Test(arguments: GoldenScene.allCases)
     func frameMatchesItsGoldenPicture(_ scene: GoldenScene) throws {
-        let frame = try makeChartFrame(width: scene.recording.width, height: scene.recording.height)
+        let frame = try makeChartFrame(
+            width: scene.recording.width, height: scene.recording.height, format: scene.format)
         let image = try render(scene.project, frame: frame, width: 320, height: 180, at: scene.time)
         let drawn = GoldenImage(width: 320, height: 180, pixels: image.pixels)
         if let problem = try GoldenFolder.standard.mismatch(of: drawn, named: scene.rawValue) {

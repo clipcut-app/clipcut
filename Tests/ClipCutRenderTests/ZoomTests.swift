@@ -103,6 +103,43 @@ func zoomRegion(
         #expect(abs(view.center.x - 0.75) < 1e-9 && abs(view.center.y - 0.25) < 1e-9)
     }
 
+    @Test func aPlanFromAReadyTrackShowsWhatAPlanFromTheEventsShows() {
+        // The pointer crosses the recording in ten seconds. One zoom follows it and one has
+        // its own focus; a cut and a trim move both in output time.
+        let events = (0...1000).map { step in
+            InputEvent(time: .milliseconds(Int64(step) * 10), kind: .move(x: Double(step) * 0.016, y: 12))
+        }
+        var project = makeZoomProject([zoomRegion(1000, 4000, focus: nil), zoomRegion(6000, 8000)])
+        project.timeline.trim = TimeRange(start: .milliseconds(500), end: .milliseconds(9500))
+        project.timeline.cuts = [
+            Timeline.Cut(id: "cut-1", range: TimeRange(start: .milliseconds(2000), end: .milliseconds(3000)))
+        ]
+        let track = PointerTrack(events: events, recording: project.recording)
+        let fromTrack = CompositionPlan(project: project, pointer: track)
+        let fromEvents = CompositionPlan(project: project, events: events)
+        var zoomedSteps = 0
+        for milliseconds in stride(from: Int64(0), to: 8000, by: 10) {
+            let view = fromTrack.view(atOutput: .milliseconds(milliseconds))
+            #expect(view == fromEvents.view(atOutput: .milliseconds(milliseconds)), "at \(milliseconds) ms")
+            if view.scale > 1 { zoomedSteps += 1 }
+        }
+        #expect(zoomedSteps > 300)
+        // The same track serves the project after an edit.
+        project.zoom.regions.removeLast()
+        let edited = CompositionPlan(project: project, pointer: track)
+        #expect(edited.view(atOutput: .milliseconds(1500)) == fromEvents.view(atOutput: .milliseconds(1500)))
+        #expect(edited.view(atOutput: .milliseconds(6000)) == .whole)
+    }
+
+    @Test func aTrackForAnotherRecordingSizeIsNotFollowed() {
+        let project = makeZoomProject([zoomRegion(1000, 5000, focus: nil)])
+        let events = [InputEvent(time: .zero, kind: .move(x: 12, y: 4))]
+        let other = Recording(video: "media/screen.mov", pixelWidth: 32, pixelHeight: 16)
+        let plan = CompositionPlan(project: project, pointer: PointerTrack(events: events, recording: other))
+        let middle = CameraView(scale: 2, center: NormalizedPoint(x: 0.5, y: 0.5))
+        #expect(plan.view(atOutput: .milliseconds(3000)) == middle)
+    }
+
     @Test func uniformsCropTheSourceToTheView() {
         let plan = CompositionPlan(project: makeZoomProject([]))
         func uniforms(_ view: CameraView) -> CompositorUniforms {

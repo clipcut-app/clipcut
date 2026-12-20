@@ -5,8 +5,8 @@ import Foundation
 struct GoldenFolder {
     /// The pictures frames are compared with.
     var goldens: URL
-    /// Where a frame that differs is written as a new golden picture, in place of failing.
-    /// `nil` unless `CLIPCUT_RECORD_GOLDENS=1`.
+    /// Where a frame that differs is written as a new golden picture. `nil` unless
+    /// `CLIPCUT_RECORD_GOLDENS=1`.
     var recorded: URL?
     /// Where a frame that differs is written with its golden picture and their difference.
     var failures: URL
@@ -29,7 +29,9 @@ struct GoldenFolder {
     /// Returns `nil` when no pixel differs by more than ``GoldenImage/threshold``. Otherwise
     /// it writes `<name>.actual.png`, and `<name>.expected.png` and `<name>.diff.png` when
     /// there is a golden picture of the same size, and returns a sentence for the test's
-    /// failure. When recording, a frame that differs replaces its golden picture instead.
+    /// failure. When recording, a frame that differs replaces its golden picture instead,
+    /// and the sentence says so: a run that records never passes, so one cannot pass for
+    /// a test run by mistake.
     func mismatch(of actual: GoldenImage, named name: String) throws -> String? {
         let files = FileManager.default
         let pictures = ["actual", "expected", "diff"].map { failures.appending(path: "\(name).\($0).png") }
@@ -62,7 +64,8 @@ struct GoldenFolder {
         if let recorded {
             try files.createDirectory(at: recorded, withIntermediateDirectories: true)
             try actual.write(to: recorded.appending(path: "\(name).png"))
-            return nil
+            return "\(name): \(problem). The frame is now the golden picture. Look at it, then run again "
+                + "without CLIPCUT_RECORD_GOLDENS."
         }
         try files.createDirectory(at: failures, withIntermediateDirectories: true)
         try actual.write(to: pictures[0])
