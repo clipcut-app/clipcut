@@ -6,7 +6,8 @@ import Foundation
 /// Build a new plan when the project changes, not per frame: it holds the
 /// project's ``TimelineMap``, which costs up to a millisecond to build, and its
 /// ``ZoomCamera``. Reading the pointer events is the slow part, so keep one
-/// ``PointerTrack`` per recording and pass it to ``init(project:pointer:)``.
+/// ``PointerTrack`` and one ``CursorPath`` per recording and pass both to
+/// ``init(project:pointer:cursor:)``.
 public struct CompositionPlan: Sendable {
     /// Maps output time to source time. Decoders use it to pick the frame for a time.
     public let map: TimelineMap
@@ -16,18 +17,29 @@ public struct CompositionPlan: Sendable {
     public let recordingHeight: Int
     /// The project's style with every value clamped to its documented range.
     public let style: Style
+    /// Where the pointer was, by source time. Without one no cursor is drawn.
+    let cursorPath: CursorPath?
+    /// The project's cursor size, clamped to its documented range.
+    let cursorScale: Double
+
+    /// Pixels in a point of the recorded display, which sets the size of the cursor at a
+    /// scale of 1. Recordings do not store it yet, so this is the value of every Mac
+    /// display made for some years.
+    static let pixelsPerPoint = 2.0
 
     /// Gradient ends in Oklab with straight alpha. A solid background has equal ends.
     let backgroundFrom: SIMD4<Float>
     let backgroundTo: SIMD4<Float>
 
     /// Reads the events into a ``PointerTrack`` first. Code that makes a plan for every
-    /// edit of a project keeps one track and uses ``init(project:pointer:)``.
+    /// edit of a project keeps one track and one path and uses ``init(project:pointer:cursor:)``.
     ///
     /// - Parameter events: The recording's pointer events, which zooms follow. With none,
     ///   a zoom that follows the pointer stays on the middle.
     public init(project: Project, events: [InputEvent] = []) {
-        self.init(project: project, pointer: PointerTrack(events: events, recording: project.recording))
+        self.init(
+            project: project, pointer: PointerTrack(events: events, recording: project.recording),
+            cursor: CursorPath(events: events, recording: project.recording))
     }
 
     /// A plan from pointer positions that were read once. Nothing here grows with the
@@ -35,7 +47,10 @@ public struct CompositionPlan: Sendable {
     ///
     /// - Parameter pointer: The track of this recording's events. One made for a recording
     ///   of another pixel size is not followed: zooms that follow the pointer stay on the middle.
-    public init(project: Project, pointer: PointerTrack) {
+    /// - Parameter cursor: Where the cursor is drawn, from the same events. With `nil`, or
+    ///   a path made for a recording of another pixel size, no cursor is drawn. There is no
+    ///   default, so a caller that keeps a track cannot leave the cursor out by oversight.
+    public init(project: Project, pointer: PointerTrack, cursor: CursorPath?) {
         let map = project.timeline.makeMap()
         self.map = map
         // A zoom with no kept footage in its range is left out. The camera would still be
@@ -45,6 +60,10 @@ public struct CompositionPlan: Sendable {
         camera = ZoomCamera(project: shown, pointer: pointer)
         recordingWidth = max(1, project.recording.pixelWidth)
         recordingHeight = max(1, project.recording.pixelHeight)
+        let recording = project.recording
+        let isSameSize = cursor?.pixelWidth == recording.pixelWidth && cursor?.pixelHeight == recording.pixelHeight
+        cursorPath = isSameSize ? cursor : nil
+        cursorScale = project.cursor.scale.isNaN ? 1 : project.cursor.scale.clamped(to: CursorSettings.scaleRange)
         var style = project.style
         style.padding = style.padding.clamped(to: Style.paddingRange)
         style.cornerRadius = style.cornerRadius.clamped(to: Style.cornerRadiusRange)
