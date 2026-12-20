@@ -181,7 +181,7 @@ import Testing
         #expect(timeline.status == .tooLittleLeft)
         timeline.moveMark(.end, to: seconds(41))
         #expect(timeline.status == .stopped)
-        #expect(timeline.cutTip == "Cut")
+        #expect(timeline.cutTip == "Cut (C)")
     }
 
     @Test func iAndOMarkAtThePlayheadAndEscLetsGo() throws {

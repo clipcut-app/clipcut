@@ -23,6 +23,9 @@ struct TimelineStrip: View {
         }
     }
 
+    /// The pointer is over an edge of the mark, where a press takes hold of it.
+    @State private var isOverMarkEdge = false
+
     /// A click this close to a splice's line chooses it: half the 24 pt the line takes up.
     private static let spliceReach = 12.0
 
@@ -58,6 +61,16 @@ struct TimelineStrip: View {
                     .frame(height: TimelineDrawing.filmHeight)
                     .contentShape(Rectangle())
                     .offset(y: TimelineDrawing.filmTop)
+                    // The pointer says what a press will do: a crosshair to mark, and the
+                    // resize pointer over an edge of the mark.
+                    .pointerStyle(isOverMarkEdge ? .columnResize : .rectSelection)
+                    .onContinuousHover(coordinateSpace: .named(Self.space)) { phase in
+                        var isOver = false
+                        if case .active(let point) = phase, case .edge = pressed(atX: point.x, scale: scale) {
+                            isOver = true
+                        }
+                        if isOver != isOverMarkEdge { isOverMarkEdge = isOver }
+                    }
                     .gesture(
                         DragGesture(minimumDistance: 0, coordinateSpace: .named(Self.space))
                             .onChanged { filmDragged($0, scale: scale) }

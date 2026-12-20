@@ -121,7 +121,7 @@ final class TimelineModel {
     /// What the Cut button says when the pointer rests on it.
     var cutTip: String {
         if mark == nil { return "Mark a span on the film first." }
-        return takesEdits && !canCut ? EditorStatus.tooLittleLeft.text : "Cut"
+        return takesEdits && !canCut ? EditorStatus.tooLittleLeft.text : "Cut (C)"
     }
 
     /// Put back is there: a splice is selected.
