@@ -151,6 +151,7 @@ final class PreviewLayerView: NSView {
         }.value
         planned = model.project
         plan = CompositionPlan(project: planned, events: events)
+        redraw.invalidate()
         self.movie = movie
         model.setRecordingFramesPerSecond(movie.framesPerSecond)
         join()
@@ -207,6 +208,17 @@ final class PreviewLayerView: NSView {
 
     override func layout() {
         super.layout()
+        resize()
+    }
+
+    /// Moving to a display of another scale changes the pixel size but not the bounds,
+    /// so layout alone would leave the picture drawn for the old display.
+    override func viewDidChangeBackingProperties() {
+        super.viewDidChangeBackingProperties()
+        resize()
+    }
+
+    private func resize() {
         let scale = window?.backingScaleFactor ?? 2
         metalLayer.contentsScale = scale
         metalLayer.drawableSize = CGSize(width: bounds.width * scale, height: bounds.height * scale)
