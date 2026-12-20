@@ -122,7 +122,7 @@ private struct PreviewStage: View {
                 }
             } else if let playback = model.playback {
                 PreviewFrame(
-                    playback: playback, bottomMargin: rowHeight + Spacing.s4 + Spacing.s2)
+                    model: model, playback: playback, bottomMargin: rowHeight + Spacing.s4 + Spacing.s2)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -179,9 +179,9 @@ private struct StatusLine: View {
     }
 }
 
-/// The saved frame's place on the stage. The picture itself is drawn into this place by
-/// the renderer.
+/// The finished frame, drawn by the shared renderer, in its place on the stage.
 private struct PreviewFrame: View {
+    let model: EditorModel
     let playback: PreviewPlayback
     let bottomMargin: Double
     @Environment(\.displayScale) private var displayScale
@@ -191,7 +191,7 @@ private struct PreviewFrame: View {
             let frame = PreviewFit.frame(
                 stage: stage.size, savedWidth: playback.plan.width, savedHeight: playback.plan.height,
                 scale: displayScale, bottomMargin: bottomMargin)
-            Color.clear
+            PreviewSurface(model: model, playback: playback)
                 .frame(width: frame.width, height: frame.height)
                 // A hair of bench-500 just outside the picture, as wide as the editor's other
                 // rules, so a background close to the stage colour still has an edge. The
