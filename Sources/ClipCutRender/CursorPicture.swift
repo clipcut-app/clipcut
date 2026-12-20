@@ -54,8 +54,40 @@ public struct CursorPicture {
         self.texture = texture
     }
 
-    /// The system's arrow as it is now, drawn at eight pixels to a point.
-    public static func systemArrow(device: RenderDevice) throws -> CursorPicture {
+    /// Puts a bitmap on the GPU. This waits for the GPU, so call it off the main actor.
+    public init(_ bitmap: CursorBitmap, device: RenderDevice) throws {
+        try self.init(
+            pixels: bitmap.pixels, width: bitmap.width, height: bitmap.height, metrics: bitmap.metrics,
+            device: device)
+    }
+
+    private static func linear(_ value: Double) -> Double {
+        value <= 0.040_45 ? value / 12.92 : pow((value + 0.055) / 1.055, 2.4)
+    }
+
+    private static func encoded(_ value: Double) -> Double {
+        value <= 0.003_130_8 ? value * 12.92 : 1.055 * pow(value, 1 / 2.4) - 0.055
+    }
+}
+
+/// A cursor's pixels before they are on the GPU: RGBA bytes, top row first, sRGB values
+/// with premultiplied alpha, and the picture's size in points with its hot spot.
+public struct CursorBitmap: Sendable {
+    public let pixels: [UInt8]
+    public let width: Int
+    public let height: Int
+    public let metrics: CursorMetrics
+
+    public init(pixels: [UInt8], width: Int, height: Int, metrics: CursorMetrics) {
+        self.pixels = pixels
+        self.width = width
+        self.height = height
+        self.metrics = metrics
+    }
+
+    /// The system's arrow as it is now, drawn at eight pixels to a point. It reads AppKit,
+    /// so it runs on the main actor; make the ``CursorPicture`` from it elsewhere.
+    @MainActor public static func systemArrow() throws -> CursorBitmap {
         let cursor = NSCursor.arrow
         let size = cursor.image.size
         let scale = 8.0
@@ -82,14 +114,6 @@ public struct CursorPicture {
         let metrics = CursorMetrics(
             width: Double(width) / scale, height: Double(height) / scale, hotSpotX: cursor.hotSpot.x,
             hotSpotY: cursor.hotSpot.y)
-        return try CursorPicture(pixels: pixels, width: width, height: height, metrics: metrics, device: device)
-    }
-
-    private static func linear(_ value: Double) -> Double {
-        value <= 0.040_45 ? value / 12.92 : pow((value + 0.055) / 1.055, 2.4)
-    }
-
-    private static func encoded(_ value: Double) -> Double {
-        value <= 0.003_130_8 ? value * 12.92 : 1.055 * pow(value, 1 / 2.4) - 0.055
+        return CursorBitmap(pixels: pixels, width: width, height: height, metrics: metrics)
     }
 }

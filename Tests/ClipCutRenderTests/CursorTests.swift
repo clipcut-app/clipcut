@@ -1,3 +1,4 @@
+import AppKit
 import ClipCutCore
 import Metal
 import Testing
@@ -226,8 +227,12 @@ extension GPUTests.CompositorTests {
         }
     }
 
-    @Test func theSystemArrowLoads() throws {
-        let arrow = try CursorPicture.systemArrow(device: renderDevice)
+    @Test func theSystemArrowLoads() async throws {
+        let bitmap = try await MainActor.run { try CursorBitmap.systemArrow() }
+        // Not to be merged: says once how the system stores its arrow.
+        let stored = await MainActor.run { NSCursor.arrow.image.representations.map { String(describing: $0) } }
+        print("Arrow representations: \(stored)")
+        let arrow = try CursorPicture(bitmap, device: renderDevice)
         let size = "\(arrow.metrics), \(arrow.texture.width) x \(arrow.texture.height) pixels"
         #expect((8.0...64.0).contains(arrow.metrics.width) && (8.0...64.0).contains(arrow.metrics.height), "\(size)")
         #expect(arrow.texture.mipmapLevelCount > 1)

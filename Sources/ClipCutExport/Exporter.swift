@@ -160,7 +160,19 @@ private actor ExportSession {
     ) async throws(ExportError) -> ExportResult {
         var encoder: Encoder?
         do throws(ExportError) {
-            let stage = try Stage(project: project, package: package, movie: movie, plan: plan)
+            // The cursor is drawn from the events in every project, so they are always read.
+            // Reading them blocks, which is fine here: this runs on the export's own queue.
+            let events = Exporter.loadPointerEvents(of: project, in: package)
+            var arrow: CursorBitmap?
+            if !events.isEmpty {
+                // AppKit is read on the main actor; the picture goes to the GPU on this queue.
+                do {
+                    arrow = try await MainActor.run { try CursorBitmap.systemArrow() }
+                } catch {
+                    throw .renderFailed(String(describing: error))
+                }
+            }
+            let stage = try Stage(project: project, events: events, arrow: arrow, movie: movie, plan: plan)
             let started = try Encoder(plan: plan, file: file)
             encoder = started
             var reported = 0
@@ -243,16 +255,16 @@ private struct Stage {
     /// Makes render targets over the encoder's buffers.
     let targets: CVMetalTextureCache
 
-    init(project: Project, package: URL, movie: RecordingMovie, plan: ExportPlan) throws(ExportError) {
+    init(
+        project: Project, events: [InputEvent], arrow: CursorBitmap?, movie: RecordingMovie, plan: ExportPlan
+    ) throws(ExportError) {
         self.plan = plan
-        // The cursor is drawn from the events in every project, so they are always read.
-        // Reading them blocks, which is fine here: this runs on the export's own queue.
-        let events = Exporter.loadPointerEvents(of: project, in: package)
         composition = CompositionPlan(project: project, events: events)
         do {
-            device = try RenderDevice()
-            compositor = try Compositor(device: device, pixelFormat: .bgra8Unorm)
-            cursor = events.isEmpty ? nil : try CursorPicture.systemArrow(device: device)
+            let made = try RenderDevice()
+            device = made
+            compositor = try Compositor(device: made, pixelFormat: .bgra8Unorm)
+            if let arrow { cursor = try CursorPicture(arrow, device: made) } else { cursor = nil }
         } catch {
             throw .renderFailed(String(describing: error))
         }
