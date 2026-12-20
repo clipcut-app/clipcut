@@ -99,6 +99,19 @@ final class PreviewPlayback {
         playhead = Self.frameTime(atOrBefore: max(time, .zero), in: plan)
     }
 
+    /// Moves to the frame nearest `time`: for a place that was a frame of another plan and
+    /// may now sit a few nanoseconds either side of one. Pauses.
+    func seek(nearest time: MediaTime) {
+        seek(to: time + MediaTime(nanoseconds: 500_000_000 / Int64(max(plan.framesPerSecond, 1))))
+    }
+
+    /// Moves to the first frame at or after `time`: the frame that plays from there. Pauses.
+    func seek(atOrAfter time: MediaTime) {
+        seek(to: time)
+        // A frame's time is rounded down to a nanosecond, so one short is the same frame.
+        if time - playhead > MediaTime(nanoseconds: 1) { step(frames: 1) }
+    }
+
     /// Moves `count` frames forward, or back for a negative count. Pauses.
     func step(frames count: Int) {
         pause()

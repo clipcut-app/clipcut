@@ -102,19 +102,22 @@ enum TimelineRules {
         return TimelineMark(start: start, end: min(max(mark.end, start), film.end))
     }
 
-    /// The mark after I or O at the playhead. I starts it there and keeps the end it had,
-    /// or runs to the right handle; O ends it there and keeps the start it had, or runs
-    /// from the left handle. Nil, leaving the mark as it was, if that is under `leastMark`.
+    /// The mark after I or O with the playhead at `position`. I starts it there and keeps
+    /// the end it had, or runs to the right handle; O ends it there and keeps the start it
+    /// had, or runs from the left handle. Nil, leaving the mark as it was, if that is under
+    /// `leastMark`. `position` is a place on the film, as everywhere in these rules: a
+    /// playhead's time in the finished video goes through `film.position(ofOutput:)` first.
     static func mark(
-        _ mark: TimelineMark?, setting end: End, atPlayhead playhead: MediaTime, on film: TimelineFilm
+        _ mark: TimelineMark?, setting end: End, at position: MediaTime, on film: TimelineFilm
     ) -> TimelineMark? {
+        let position = min(max(position, film.start), film.end)
         switch end {
         case .start:
-            let other = mark.map(\.end).flatMap { $0 - playhead > leastMark ? $0 : nil } ?? film.end
-            return other - playhead >= leastMark ? Self.mark(from: playhead, to: other, on: film) : nil
+            let other = mark.map(\.end).flatMap { $0 - position > leastMark ? $0 : nil } ?? film.end
+            return other - position >= leastMark ? Self.mark(from: position, to: other, on: film) : nil
         case .end:
-            let other = mark.map(\.start).flatMap { playhead - $0 > leastMark ? $0 : nil } ?? film.start
-            return playhead - other >= leastMark ? Self.mark(from: other, to: playhead, on: film) : nil
+            let other = mark.map(\.start).flatMap { position - $0 > leastMark ? $0 : nil } ?? film.start
+            return position - other >= leastMark ? Self.mark(from: other, to: position, on: film) : nil
         }
     }
 
