@@ -5,7 +5,8 @@ import Foundation
 ///
 /// Build a new plan when the project changes, not per frame: it holds the
 /// project's ``TimelineMap``, which costs up to a millisecond to build, and its
-/// ``ZoomCamera``, which reads every event.
+/// ``ZoomCamera``. Reading the pointer events is the slow part, so keep one
+/// ``PointerTrack`` per recording and pass it to ``init(project:pointer:)``.
 public struct CompositionPlan: Sendable {
     /// Maps output time to source time. Decoders use it to pick the frame for a time.
     public let map: TimelineMap
@@ -20,16 +21,28 @@ public struct CompositionPlan: Sendable {
     let backgroundFrom: SIMD4<Float>
     let backgroundTo: SIMD4<Float>
 
-    /// - Parameter events: The recording's pointer events, which zooms follow. They are
-    ///   read once, here. With none, a zoom that follows the pointer stays on the middle.
+    /// Reads the events into a ``PointerTrack`` first. Code that makes a plan for every
+    /// edit of a project keeps one track and uses ``init(project:pointer:)``.
+    ///
+    /// - Parameter events: The recording's pointer events, which zooms follow. With none,
+    ///   a zoom that follows the pointer stays on the middle.
     public init(project: Project, events: [InputEvent] = []) {
+        self.init(project: project, pointer: PointerTrack(events: events, recording: project.recording))
+    }
+
+    /// A plan from pointer positions that were read once. Nothing here grows with the
+    /// number of events in the track.
+    ///
+    /// - Parameter pointer: The track of this recording's events. One made for a recording
+    ///   of another pixel size is not followed: zooms that follow the pointer stay on the middle.
+    public init(project: Project, pointer: PointerTrack) {
         let map = project.timeline.makeMap()
         self.map = map
         // A zoom with no kept footage in its range is left out. The camera would still be
         // pulling back from it for half a second after its end, in footage that was kept.
         var shown = project
         shown.zoom.regions = project.zoom.regions.filter { Self.hasKeptFootage(in: $0.range, of: map.keptSegments) }
-        camera = ZoomCamera(project: shown, events: events)
+        camera = ZoomCamera(project: shown, pointer: pointer)
         recordingWidth = max(1, project.recording.pixelWidth)
         recordingHeight = max(1, project.recording.pixelHeight)
         var style = project.style
