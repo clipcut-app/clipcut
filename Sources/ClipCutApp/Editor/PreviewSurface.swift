@@ -96,8 +96,7 @@ final class PreviewLayerView: NSView {
     /// The movie was asked to play, and has started.
     private var asked = false
     private var started = false
-    /// Refreshes in a row with nothing new to draw. The link stops after a few.
-    private var idle = 0
+    private var redraw = PreviewRedraw()
 
     init(model: EditorModel, playback: PreviewPlayback) {
         self.model = model
@@ -164,10 +163,11 @@ final class PreviewLayerView: NSView {
         if model.project != planned {
             planned = model.project
             plan = CompositionPlan(project: planned)
+            redraw.invalidate()
             join()
             return
         }
-        idle = 0
+        redraw.wake()
         if link == nil, window != nil {
             let link = displayLink(target: self, selector: #selector(refresh(_:)))
             link.add(to: .main, forMode: .common)
@@ -192,6 +192,7 @@ final class PreviewLayerView: NSView {
         let scale = window?.backingScaleFactor ?? 2
         metalLayer.contentsScale = scale
         metalLayer.drawableSize = CGSize(width: bounds.width * scale, height: bounds.height * scale)
+        redraw.invalidate()
         changed()
     }
 
@@ -201,12 +202,11 @@ final class PreviewLayerView: NSView {
         var isNew = false
         if let movie, let frame = movie.frame(forHostTime: hostTime) {
             isNew = frame.time != drawnAt || frame.buffer !== drawn
-            if isNew || idle == 0 { draw(frame) }
+            if redraw.shouldDraw(isNew: isNew) { draw(frame) }
         }
         // A paused preview with its frame on screen, or with no movie, has nothing more to
         // do until something changes.
-        idle = isNew || playback.isPlaying || waiting ? 0 : idle + 1
-        if idle > 30 { link.isPaused = true }
+        if redraw.refreshed(isNew: isNew, isBusy: playback.isPlaying || waiting) { link.isPaused = true }
     }
 
     /// Plays, pauses or seeks the movie to match the playhead.
@@ -255,6 +255,7 @@ final class PreviewLayerView: NSView {
             _ = try renderer.draw(frame.buffer, plan: plan, at: time, into: drawable.texture, present: drawable)
             drawn = frame.buffer
             drawnAt = frame.time
+            redraw.drew()
         } catch {
             Self.log.error("Could not draw the preview: \(String(describing: error))")
         }

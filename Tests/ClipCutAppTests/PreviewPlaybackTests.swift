@@ -270,4 +270,32 @@ import Testing
         #expect(!PreviewMovieRules.isReadable(size: CGSize(width: 16_385, height: 100)))
         #expect(!PreviewMovieRules.isReadable(size: CGSize(width: 100, height: CGFloat.nan)))
     }
+
+    @Test func aRefreshWithNoNewFrameAndNoChangeDrawsNothing() {
+        var redraw = PreviewRedraw()
+        #expect(redraw.shouldDraw(isNew: false))
+        redraw.drew()
+        // Playing a still screen: refreshes keep coming, frames do not.
+        for _ in 0..<120 {
+            #expect(!redraw.shouldDraw(isNew: false))
+            let pauses = redraw.refreshed(isNew: false, isBusy: true)
+            #expect(!pauses)
+        }
+        #expect(redraw.shouldDraw(isNew: true))
+        redraw.wake()
+        #expect(!redraw.shouldDraw(isNew: false))
+        redraw.invalidate()
+        #expect(redraw.shouldDraw(isNew: false))
+    }
+
+    @Test func theLinkPausesAfterItsIdleRefreshes() {
+        var redraw = PreviewRedraw()
+        redraw.drew()
+        var pauses: [Bool] = []
+        for _ in 0...PreviewRedraw.idleLimit { pauses.append(redraw.refreshed(isNew: false, isBusy: false)) }
+        #expect(pauses == Array(repeating: false, count: PreviewRedraw.idleLimit) + [true])
+        redraw.wake()
+        let pausesAfterWaking = redraw.refreshed(isNew: false, isBusy: false)
+        #expect(!pausesAfterWaking)
+    }
 }
