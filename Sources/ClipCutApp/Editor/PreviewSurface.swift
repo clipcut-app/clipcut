@@ -95,9 +95,11 @@ final class PreviewLayerView: NSView {
     private var link: CADisplayLink?
     private var plan: CompositionPlan
     private var planned: Project
-    /// The recording's pointer events, read once when the movie opens, exactly as Save MP4
-    /// reads them, so a zoom follows the same pointer in both. Empty until then.
-    private var events: [InputEvent] = []
+    /// The recording's pointer events, read the first time a zoom that follows the pointer
+    /// is on, exactly as Save MP4 reads them, so the zoom follows the same pointer in both.
+    /// Nil until read, so opening a project never waits for them.
+    private var events: [InputEvent]?
+    private var isLoadingEvents = false
     /// The playhead the paused movie was last asked to show.
     private var shown: MediaTime?
     /// A seek, or a start of play, the movie hasn't finished yet.
@@ -143,18 +145,40 @@ final class PreviewLayerView: NSView {
             model.movieCouldNotBeRead()
             return
         }
-        // Up to 64 MiB to read and check, so never on the main actor.
-        let project = model.project
-        let package = model.package.currentURL
-        events = await Task.detached(priority: .userInitiated) {
-            Exporter.loadPointerEvents(of: project, in: package)
-        }.value
-        planned = model.project
-        plan = CompositionPlan(project: planned, events: PreviewMovieRules.pointerEvents(events, for: planned))
-        redraw.invalidate()
         self.movie = movie
         model.setRecordingFramesPerSecond(movie.framesPerSecond)
+        // Starts reading the pointer events in the background if a zoom already follows it.
+        plan = makePlan()
         join()
+    }
+
+    /// The plan for `planned`. Pointer events go in only while a zoom follows the pointer;
+    /// the first time one does, they are read in the background and the plan made again.
+    private func makePlan() -> CompositionPlan {
+        guard PreviewMovieRules.followsPointer(planned) else { return CompositionPlan(project: planned) }
+        guard let events else {
+            loadEvents()
+            return CompositionPlan(project: planned)
+        }
+        return CompositionPlan(project: planned, events: events)
+    }
+
+    private func loadEvents() {
+        guard !isLoadingEvents else { return }
+        isLoadingEvents = true
+        let project = model.project
+        let package = model.package.currentURL
+        Task { [weak self] in
+            // Up to 64 MiB to read and check, so never on the main actor.
+            let loaded = await Task.detached(priority: .userInitiated) {
+                Exporter.loadPointerEvents(of: project, in: package)
+            }.value
+            guard let self else { return }
+            events = loaded
+            plan = makePlan()
+            redraw.invalidate()
+            changed()
+        }
     }
 
     /// Joins the kept spans again, if they changed, and waits for the frame at the playhead.
@@ -181,7 +205,7 @@ final class PreviewLayerView: NSView {
     func changed() {
         if model.project != planned {
             planned = model.project
-            plan = CompositionPlan(project: planned, events: PreviewMovieRules.pointerEvents(events, for: planned))
+            plan = makePlan()
             redraw.invalidate()
             join()
             return

@@ -345,15 +345,15 @@ import Testing
         #expect(PreviewKey(keyCode: 0) == nil)
     }
 
-    @Test func pointerEventsGoToThePlanOnlyForAZoomThatFollowsThePointer() throws {
-        let events = [InputEvent(time: .milliseconds(100), kind: .move(x: 10, y: 20))]
+    @Test func pointerEventsAreNeededOnlyForAZoomThatFollowsThePointer() throws {
         var project = try makeProject()
+        #expect(!PreviewMovieRules.followsPointer(project))
         let range = TimeRange(start: .milliseconds(500), end: .milliseconds(1_500))
         project.zoom = ZoomSettings(isEnabled: false, regions: [ZoomRegion(id: "zoom-1", range: range, scale: 1.6)])
-        #expect(PreviewMovieRules.pointerEvents(events, for: project).isEmpty)
+        #expect(!PreviewMovieRules.followsPointer(project))
         project.zoom.isEnabled = true
-        #expect(PreviewMovieRules.pointerEvents(events, for: project) == events)
+        #expect(PreviewMovieRules.followsPointer(project))
         project.zoom.regions[0].focus = NormalizedPoint(x: 0.5, y: 0.5)
-        #expect(PreviewMovieRules.pointerEvents(events, for: project).isEmpty)
+        #expect(!PreviewMovieRules.followsPointer(project))
     }
 }

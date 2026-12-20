@@ -34,11 +34,10 @@ enum PreviewMovieRules {
         return sides.contains(Double(size.width)) && sides.contains(Double(size.height))
     }
 
-    /// The events a plan needs: all of them while a zoom that follows the pointer is on,
-    /// otherwise none, as Save MP4 decides. A plan without events builds no pointer track,
-    /// so an edit stays cheap however long the recording.
-    static func pointerEvents(_ events: [InputEvent], for project: Project) -> [InputEvent] {
-        guard project.zoom.isEnabled, project.zoom.regions.contains(where: { $0.focus == nil }) else { return [] }
-        return events
+    /// Whether the plan needs the recording's pointer events: zoom is on and a zoom
+    /// follows the pointer, as Save MP4 decides. Without them a plan builds no pointer
+    /// track, so an edit stays cheap however long the recording.
+    static func followsPointer(_ project: Project) -> Bool {
+        project.zoom.isEnabled && project.zoom.regions.contains { $0.focus == nil }
     }
 }
