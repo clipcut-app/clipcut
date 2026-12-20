@@ -24,6 +24,10 @@
               # The editor opens recording packages that anyone could have made, so all
               # of it is reviewed, whatever a file is called.
               - Sources/ClipCutApp/Editor/**
+              # The recorder reads the window list, with each window's app name and title,
+              # and the pointer's position, registers global hot keys and writes recordings,
+              # so all of it is reviewed too.
+              - Sources/ClipCutApp/Recorder/**
               # Outside the editor: code that opens a package; the save folder setting,
               # which keeps a security-scoped bookmark and picks where recordings are written.
               - Sources/ClipCutApp/**/*Package*.swift
