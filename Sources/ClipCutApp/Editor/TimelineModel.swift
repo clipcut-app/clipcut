@@ -286,7 +286,8 @@ final class TimelineModel {
         trim(TimelineRules.trimReset(end, on: film))
     }
 
-    /// ← and → on a focused handle: one frame, or ten with Shift.
+    /// ← and → on a focused handle: one frame, or one second with Shift, for which the
+    /// caller passes the frame rate.
     func nudgeTrim(_ end: TimelineRules.End, frames: Int) {
         guard takesEdits, let rate = editor.playback?.plan.framesPerSecond, rate > 0 else { return }
         let frames = Int64(min(max(frames, -600), 600))

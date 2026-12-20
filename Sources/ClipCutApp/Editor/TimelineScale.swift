@@ -146,6 +146,25 @@ enum TimelineLayout {
         return labels
     }
 
+    /// Which splices get a place to press, by number in `places`, their places across the
+    /// view from left to right. Of several closer than `apart` only the first has one, and
+    /// when more than `most` are left, only those from `left` to `right`. A film with
+    /// thousands of cuts is then not thousands of buttons, and zooming in parts the rest.
+    /// The ones numbered in `keeping` are always in.
+    static func pressable(
+        _ places: [Double], from left: Double, to right: Double, apart: Double, most: Int = 300,
+        keeping: Set<Int> = []
+    ) -> [Int] {
+        var spaced: [Int] = []
+        var last = -Double.infinity
+        for (number, x) in places.enumerated() where keeping.contains(number) || x - last >= apart {
+            spaced.append(number)
+            if !keeping.contains(number) { last = x }
+        }
+        guard spaced.count > most else { return spaced }
+        return spaced.filter { keeping.contains($0) || (places[$0] >= left && places[$0] <= right) }
+    }
+
     /// Which repeats of a pattern show. The pattern is one mark every `period` points,
     /// counted from `start`, and each reaches `reach` either side of its own place. The
     /// answer is the numbers of the marks that touch `left...right`, none before the first,

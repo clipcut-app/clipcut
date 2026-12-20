@@ -197,8 +197,8 @@ struct TimelineDrawing: View {
         let start = film.trimmedFromStart >= least ? film.trimmedFromStart : nil
         let end = film.trimmedFromEnd >= least ? film.trimmedFromEnd : nil
         // A splice's label is centred under it, on a ground 4 pt wider each side. Labels
-        // keep 4 pt apart. The shortest, `−1:05`, is five characters of about 6 pt, so
-        // none is under 32 pt with its ground, and only those with that much room are measured.
+        // keep 4 pt apart. The shortest, `−1:05`, is five characters of 7 pt, 43 pt with
+        // its ground, so none is under 32 pt, and only those with that much room are measured.
         let gap = 4.0
         let labels = TimelineLayout.labels(
             splices: splices.map { ($0.splice.id, $0.x) }, leastWidth: 32,

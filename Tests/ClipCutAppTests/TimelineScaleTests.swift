@@ -195,6 +195,24 @@ import Testing
         #expect(measured < 1500)
     }
 
+    @Test func splicesTooCloseToTellApartShareOnePlaceToPress() {
+        let places = [-40.0, 10, 12, 13.9, 14, 600, 601, 1405, 1500]
+        // Each is 4 pt or more from the last one that got a place.
+        #expect(TimelineLayout.pressable(places, from: -12, to: 1412, apart: 4) == [0, 1, 4, 5, 7, 8])
+        // The selected splice keeps its place, and takes no one else's.
+        #expect(TimelineLayout.pressable(places, from: -12, to: 1412, apart: 4, keeping: [2]) == [0, 1, 2, 4, 5, 7, 8])
+        // Past the most there may be, only those that show have one, and the selected one.
+        #expect(TimelineLayout.pressable(places, from: -12, to: 1412, apart: 4, most: 3) == [1, 4, 5, 7])
+        let kept = TimelineLayout.pressable(places, from: -12, to: 1412, apart: 4, most: 3, keeping: [8])
+        #expect(kept == [1, 4, 5, 7, 8])
+        // Ten thousand splices across the strip are a few hundred places, 4.06 pt apart,
+        // and as many when the film is zoomed in ten times.
+        let many = (0..<10_000).map { Double($0) * 0.14 }
+        #expect(TimelineLayout.pressable(many, from: -12, to: 1412, apart: 4).count == 345)
+        let zoomed = TimelineLayout.pressable(many.map { $0 * 10 - 6000 }, from: -12, to: 1412, apart: 4)
+        #expect(zoomed.count == 339)
+    }
+
     @Test func aPatternIsCountedOnlyWhereItShows() {
         // Perforations 7 pt wide every 16 pt from the film's left end, in a 1400 pt view.
         let fitted = TimelineLayout.repeats(from: 0, every: 16, reach: 0...7, showingFrom: -12, to: 1412)

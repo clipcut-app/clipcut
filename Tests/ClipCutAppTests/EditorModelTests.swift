@@ -252,6 +252,9 @@ import Testing
             saveFolder: (URL(fileURLWithPath: "/Users/someone/Movies/ClipCut"), "~/Movies/ClipCut"))
     }
 
+    /// The status line under the preview, as the window shows it.
+    func line(_ model: EditorModel) -> EditorStatus? { TimelineModel(editor: model).status }
+
     /// Lets a save's task and its hops to the main actor run.
     func settle() async {
         for _ in 0..<20 { await Task.yield() }
@@ -287,13 +290,13 @@ import Testing
         let fake = MP4SaverTests.FakeExport()
         let model = makeSavingModel(fake)
         model.saveMP4()
-        #expect(model.statusLine?.text == "Saving recording-2026-12-19-14-12.mp4 to ~/Movies/ClipCut")
+        #expect(line(model)?.text == "Saving recording-2026-12-19-14-12.mp4 to ~/Movies/ClipCut")
         await settle()
         fake.end(.success(saved()))
         await settle()
-        #expect(model.statusLine?.text == "Saved. 0:31, 1920 × 1080, 9.8 MB.")
+        #expect(line(model)?.text == "Saved. 0:31, 1920 × 1080, 9.8 MB.")
         try model.apply(.setPadding(0))
-        #expect(model.statusLine == nil)
+        #expect(line(model) == nil)
     }
 
     @Test func editsThatCouldNotBeKeptOutrankTheSaveLine() async throws {
@@ -305,7 +308,7 @@ import Testing
         await model.settle()
         model.saveMP4()
         await settle()
-        #expect(model.statusLine == .editsNotKept(folder: "~/Movies/ClipCut"))
+        #expect(line(model) == .editsNotKept(folder: "~/Movies/ClipCut"))
         fake.end(.success(saved()))
         await settle()
     }
@@ -322,7 +325,7 @@ import Testing
         model.stopSaving()
         fake.end(.failure(.cancelled))
         await settle()
-        #expect(model.statusLine?.text == "Stopped. No file was saved.")
+        #expect(line(model)?.text == "Stopped. No file was saved.")
     }
 
     @Test func theMenuSavesTheEditorInFront() async throws {

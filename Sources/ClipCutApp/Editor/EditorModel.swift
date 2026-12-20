@@ -117,9 +117,6 @@ final class EditorModel {
     var canUndo: Bool { takesEdits && history.canUndo }
     var canRedo: Bool { takesEdits && history.canRedo }
 
-    /// The status line: edits that could not be kept come first, then saving.
-    var statusLine: EditorStatus? { status ?? saver.status }
-
     var canSave: Bool { canEdit && !saver.isSaving }
 
     /// Playback stops for a save, and stays stopped until it ends. Without the movie
