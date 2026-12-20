@@ -172,7 +172,7 @@ import Testing
             let pointer = [InputEvent(time: .zero, kind: .move(x: 300, y: 160))]
             try InputEventLog.encode(pointer).write(to: recording.package.appendingPathComponent("pointer.jsonl"))
             recording.project.recording.events = "pointer.jsonl"
-            #expect(Exporter.pointerEvents(of: recording.project, in: recording.package) == pointer)
+            #expect(Exporter.loadPointerEvents(of: recording.project, in: recording.package) == pointer)
 
             /// How red the middle of the picture is at 1.5 s, when the zoom is fully in.
             /// Red rises to the right, so it says where the zoomed view sits.
@@ -195,36 +195,46 @@ import Testing
             #expect(abs(centred - 127) <= 14, "\(centred)")
 
             try Data("not an events file".utf8).write(to: recording.package.appendingPathComponent("pointer.jsonl"))
-            #expect(Exporter.pointerEvents(of: recording.project, in: recording.package).isEmpty)
+            #expect(Exporter.loadPointerEvents(of: recording.project, in: recording.package).isEmpty)
             let damaged = try await redInTheMiddle(recording.project, name: "damaged")
             #expect(abs(damaged - 127) <= 14, "\(damaged)")
         }
     }
 
-    @Test func eventsAreOnlyReadForAZoomThatFollowsThePointer() async throws {
+    @Test func theCursorIsDrawnWhereThePointerWas() async throws {
         try await withTemporaryFolder { folder in
-            let package = folder.appendingPathComponent("demo.clipcut")
-            try FileManager.default.createDirectory(at: package, withIntermediateDirectories: false)
-            let pointer = [InputEvent(time: .zero, kind: .move(x: 3, y: 4))]
-            try InputEventLog.encode(pointer).write(to: package.appendingPathComponent("pointer.jsonl"))
-            var project = makeProject(width: 320, height: 180, duration: seconds(4))
-            project.recording.events = "pointer.jsonl"
-            let range = TimeRange(start: seconds(1), end: seconds(2))
-            let fixed = ZoomRegion(id: "fixed", range: range, scale: 2, focus: NormalizedPoint(x: 0.2, y: 0.2))
-            let follows = ZoomRegion(id: "follows", range: range, scale: 2)
+            var recording = try await TestRecording.make(in: folder, frames: 60, rate: 30)
+            let movies = try destination(in: folder)
+            recording.project.style = bare
+            // No zoom: the cursor does not depend on one. The pointer rests at (100, 80) and
+            // leaves the recorded area at 1 s.
+            let pointer = [
+                InputEvent(time: .zero, kind: .move(x: 100, y: 80)),
+                InputEvent(time: .milliseconds(1000), kind: .move(x: -1, y: 80)),
+            ]
+            try InputEventLog.encode(pointer).write(to: recording.package.appendingPathComponent("pointer.jsonl"))
+            recording.project.recording.events = "pointer.jsonl"
+            var noEvents = recording.project
+            noEvents.recording.events = nil
 
-            project.zoom = ZoomSettings(isEnabled: true, regions: [follows])
-            #expect(Exporter.pointerEvents(of: project, in: package) == pointer)
-            project.zoom = ZoomSettings(isEnabled: false, regions: [follows])
-            #expect(Exporter.pointerEvents(of: project, in: package).isEmpty)
-            project.zoom = ZoomSettings(isEnabled: true, regions: [fixed])
-            #expect(Exporter.pointerEvents(of: project, in: package).isEmpty)
+            let with = try await open(
+                Exporter.export(recording.project, in: recording.package, toFolder: movies, name: "with").url)
+            let without = try await open(
+                Exporter.export(noEvents, in: recording.package, toFolder: movies, name: "without").url)
+            #expect(with.frames.count == 60 && without.frames.count == 60)
 
-            // A path that leaves the package is not read.
-            try InputEventLog.encode(pointer).write(to: folder.appendingPathComponent("outside.jsonl"))
-            project.zoom = ZoomSettings(isEnabled: true, regions: [follows])
-            project.recording.events = "../outside.jsonl"
-            #expect(Exporter.pointerEvents(of: project, in: package).isEmpty)
+            /// How far apart the two exports are at a pixel of a frame, over the three colours.
+            func difference(frame: Int, x: Int, y: Int) -> Int {
+                zip(with.frames[frame].pixel(x: x, y: y), without.frames[frame].pixel(x: x, y: y)).prefix(3)
+                    .reduce(0) { $0 + abs(Int($1.0) - Int($1.1)) }
+            }
+            // The arrow's body is below and right of its tip: 3 and 10 pixels at two pixels
+            // to a point. Up and left of the tip, and far from it, the picture is the recording.
+            #expect(difference(frame: 15, x: 103, y: 90) > 90, "\(with.frames[15].pixel(x: 103, y: 90))")
+            #expect(difference(frame: 15, x: 80, y: 60) < 30)
+            #expect(difference(frame: 15, x: 250, y: 150) < 30)
+            // After the pointer left there is no cursor.
+            #expect(difference(frame: 45, x: 103, y: 90) < 30, "\(with.frames[45].pixel(x: 103, y: 90))")
         }
     }
 

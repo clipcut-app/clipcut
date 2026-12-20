@@ -54,24 +54,65 @@ public struct CursorPicture {
         self.texture = texture
     }
 
-    /// The system's arrow as it is now, drawn at eight pixels to a point.
-    public static func systemArrow(device: RenderDevice) throws -> CursorPicture {
+    /// Puts a bitmap on the GPU. This waits for the GPU, so call it off the main actor.
+    public init(_ bitmap: CursorBitmap, device: RenderDevice) throws {
+        try self.init(
+            pixels: bitmap.pixels, width: bitmap.width, height: bitmap.height, metrics: bitmap.metrics,
+            device: device)
+    }
+
+    private static func linear(_ value: Double) -> Double {
+        value <= 0.040_45 ? value / 12.92 : pow((value + 0.055) / 1.055, 2.4)
+    }
+
+    private static func encoded(_ value: Double) -> Double {
+        value <= 0.003_130_8 ? value * 12.92 : 1.055 * pow(value, 1 / 2.4) - 0.055
+    }
+}
+
+/// A cursor's pixels before they are on the GPU: RGBA bytes, top row first, sRGB values
+/// with premultiplied alpha, and the picture's size in points with its hot spot.
+public struct CursorBitmap: Sendable {
+    public let pixels: [UInt8]
+    public let width: Int
+    public let height: Int
+    public let metrics: CursorMetrics
+
+    public init(pixels: [UInt8], width: Int, height: Int, metrics: CursorMetrics) {
+        self.pixels = pixels
+        self.width = width
+        self.height = height
+        self.metrics = metrics
+    }
+
+    /// The system's arrow as it is now, at ten pixels to a point: the most detail macOS 26
+    /// stores it in, so a large cursor under a zoom stays sharp. It reads AppKit, so it
+    /// runs on the main actor; make the ``CursorPicture`` from it elsewhere.
+    @MainActor public static func systemArrow() throws -> CursorBitmap {
         let cursor = NSCursor.arrow
         let size = cursor.image.size
-        let scale = 8.0
-        let width = Int((size.width * scale).rounded(.up))
-        let height = Int((size.height * scale).rounded(.up))
-        guard (1...1024).contains(width), (1...1024).contains(height) else {
+        guard size.width >= 1, size.height >= 1, size.width <= 256, size.height <= 256 else {
             throw RenderError.invalidCursor("the system's arrow is \(size.width) x \(size.height) points")
+        }
+        // Fewer pixels to a point for an arrow too large to store at ten.
+        let scale = min(10, 1024 / Double(max(size.width, size.height)))
+        let width = min(1024, Int((size.width * scale).rounded(.up)))
+        let height = min(1024, Int((size.height * scale).rounded(.up)))
+        // The arrow comes as bitmaps of several sizes. The smallest one that is large enough
+        // is resampled least; without one, AppKit picks.
+        let stored = cursor.image.representations.filter { $0.pixelsWide >= width }
+            .min { $0.pixelsWide < $1.pixelsWide }
+        var image = stored?.cgImage(forProposedRect: nil, context: nil, hints: nil)
+        if image == nil {
+            var rect = CGRect(x: 0, y: 0, width: Double(width), height: Double(height))
+            image = cursor.image.cgImage(forProposedRect: &rect, context: nil, hints: nil)
         }
         var pixels = [UInt8](repeating: 0, count: width * height * 4)
         let isDrawn = pixels.withUnsafeMutableBytes { buffer -> Bool in
-            var rect = CGRect(x: 0, y: 0, width: Double(width), height: Double(height))
-            guard let space = CGColorSpace(name: CGColorSpace.sRGB),
+            guard let image, let space = CGColorSpace(name: CGColorSpace.sRGB),
                 let context = CGContext(
                     data: buffer.baseAddress, width: width, height: height, bitsPerComponent: 8,
-                    bytesPerRow: width * 4, space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue),
-                let image = cursor.image.cgImage(forProposedRect: &rect, context: nil, hints: nil)
+                    bytesPerRow: width * 4, space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
             else { return false }
             context.interpolationQuality = .high
             context.draw(image, in: CGRect(x: 0, y: 0, width: Double(width), height: Double(height)))
@@ -82,14 +123,6 @@ public struct CursorPicture {
         let metrics = CursorMetrics(
             width: Double(width) / scale, height: Double(height) / scale, hotSpotX: cursor.hotSpot.x,
             hotSpotY: cursor.hotSpot.y)
-        return try CursorPicture(pixels: pixels, width: width, height: height, metrics: metrics, device: device)
-    }
-
-    private static func linear(_ value: Double) -> Double {
-        value <= 0.040_45 ? value / 12.92 : pow((value + 0.055) / 1.055, 2.4)
-    }
-
-    private static func encoded(_ value: Double) -> Double {
-        value <= 0.003_130_8 ? value * 12.92 : 1.055 * pow(value, 1 / 2.4) - 0.055
+        return CursorBitmap(pixels: pixels, width: width, height: height, metrics: metrics)
     }
 }

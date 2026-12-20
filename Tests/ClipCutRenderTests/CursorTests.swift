@@ -226,10 +226,13 @@ extension GPUTests.CompositorTests {
         }
     }
 
-    @Test func theSystemArrowLoads() throws {
-        let arrow = try CursorPicture.systemArrow(device: renderDevice)
+    @Test func theSystemArrowLoads() async throws {
+        let bitmap = try await MainActor.run { try CursorBitmap.systemArrow() }
+        let arrow = try CursorPicture(bitmap, device: renderDevice)
         let size = "\(arrow.metrics), \(arrow.texture.width) x \(arrow.texture.height) pixels"
         #expect((8.0...64.0).contains(arrow.metrics.width) && (8.0...64.0).contains(arrow.metrics.height), "\(size)")
+        // Ten pixels to a point, with smaller sizes for when it is drawn small.
+        #expect(Double(arrow.texture.width) == arrow.metrics.width * 10, "\(size)")
         #expect(arrow.texture.mipmapLevelCount > 1)
         // Drawn at four pixels to a point with the pointer at (40, 20): the arrow's body is
         // below and right of its tip, and there is nothing above and left of it.
