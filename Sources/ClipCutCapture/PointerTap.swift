@@ -18,9 +18,9 @@ final class PointerTap: Sendable {
     ].reduce(0) { $0 | (1 << CGEventMask($1.rawValue)) }
 
     private let tracker: Mutex<PointerTracker>
-    /// Where the recorded part's top left is now, in global points, to follow it if it
-    /// moves while recording.
-    private let origin: (@Sendable () -> CGPoint)?
+    /// Where the recorded picture is now, to follow it if it moves or changes size while
+    /// recording.
+    private let placement: (@Sendable () -> PointerPlacement?)?
     private let clock: RecordingClock
     private let offer: @Sendable (InputEvent) -> Void
     private let isStopped = Atomic(false)
@@ -31,11 +31,12 @@ final class PointerTap: Sendable {
     /// the user has not allowed ClipCut to monitor input; the recording goes on without
     /// pointer events then.
     static func start(
-        mapping: PointerTracker.Mapping, origin: (@Sendable () -> CGPoint)? = nil, interval: MediaTime,
+        mapping: PointerTracker.Mapping, placement: (@Sendable () -> PointerPlacement?)? = nil,
+        interval: MediaTime,
         clock: RecordingClock, offer: @escaping @Sendable (InputEvent) -> Void
     ) -> PointerTap? {
         let tap = PointerTap(
-            tracker: PointerTracker(mapping: mapping, interval: interval), origin: origin, clock: clock,
+            tracker: PointerTracker(mapping: mapping, interval: interval), placement: placement, clock: clock,
             offer: offer)
         guard
             let port = CGEvent.tapCreate(
@@ -56,11 +57,11 @@ final class PointerTap: Sendable {
     }
 
     private init(
-        tracker: PointerTracker, origin: (@Sendable () -> CGPoint)?, clock: RecordingClock,
+        tracker: PointerTracker, placement: (@Sendable () -> PointerPlacement?)?, clock: RecordingClock,
         offer: @escaping @Sendable (InputEvent) -> Void
     ) {
         self.tracker = Mutex(tracker)
-        self.origin = origin
+        self.placement = placement
         self.clock = clock
         self.offer = offer
     }
@@ -109,12 +110,16 @@ final class PointerTap: Sendable {
         let pointer =
             tracker.withLock { $0.needsPointer }
             ? CGEvent(source: nil).map { (x: Double($0.location.x), y: Double($0.location.y)) } : nil
-        let origin = origin?()
+        let place = placement?()
         send(
             tracker.withLock { tracker in
-                if let origin {
-                    tracker.mapping.originX = Double(origin.x)
-                    tracker.mapping.originY = Double(origin.y)
+                if let place {
+                    tracker.mapping.originX = place.originX
+                    tracker.mapping.originY = place.originY
+                    tracker.mapping.scale = place.scale
+                    tracker.mapping.visible = place.visibleWidth.flatMap { width in
+                        place.visibleHeight.map { (width, $0) }
+                    }
                 }
                 return tracker.tick(at: time, pointer: pointer)
             })

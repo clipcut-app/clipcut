@@ -43,6 +43,10 @@ struct PointerTracker: Sendable {
         /// The size of the recorded area, in pixels.
         var width: Double
         var height: Double
+        /// The part of it from its top left that shows what is recorded, in pixels, when
+        /// that is less than all of it: a window made smaller leaves an empty band, and a
+        /// window not on screen shows nothing (zero by zero). `nil` for all of it.
+        var visible: (width: Double, height: Double)?
 
         func pixel(_ x: Double, _ y: Double) -> (x: Double, y: Double) {
             (Self.quarter((x - originX) * scale), Self.quarter((y - originY) * scale))
@@ -53,17 +57,31 @@ struct PointerTracker: Sendable {
         static func quarter(_ value: Double) -> Double { (value * 4).rounded() / 4 }
 
         func contains(_ point: (x: Double, y: Double)) -> Bool {
-            point.x >= 0 && point.x < width && point.y >= 0 && point.y < height
+            let shown = visible ?? (width, height)
+            return point.x >= 0 && point.x < min(shown.width, width) && point.y >= 0
+                && point.y < min(shown.height, height)
         }
 
         /// A point outside the area moved to one pixel past the edge, so where else the
-        /// pointer goes is not kept.
+        /// pointer goes is not kept. Past the visible part it goes to the area's own edge,
+        /// so a cursor is never drawn in an empty band.
         func edge(_ point: (x: Double, y: Double)) -> (x: Double, y: Double) {
-            (min(max(point.x, -1), width), min(max(point.y, -1), height))
+            let shown = visible ?? (width, height)
+            func clamp(_ value: Double, _ shown: Double, _ whole: Double) -> Double {
+                value < 0 ? -1 : value >= min(shown, whole) ? whole : value
+            }
+            return (clamp(point.x, shown.width, width), clamp(point.y, shown.height, height))
+        }
+
+        static func == (lhs: Mapping, rhs: Mapping) -> Bool {
+            lhs.originX == rhs.originX && lhs.originY == rhs.originY && lhs.scale == rhs.scale
+                && lhs.width == rhs.width && lhs.height == rhs.height
+                && lhs.visible?.width == rhs.visible?.width && lhs.visible?.height == rhs.visible?.height
         }
     }
 
-    /// Changed while recording if the recorded display moves on the global grid.
+    /// Changed while recording if the recorded display or window moves, or the window
+    /// changes size.
     var mapping: Mapping
     /// The shortest time between two moves or scrolls delivered.
     let interval: MediaTime

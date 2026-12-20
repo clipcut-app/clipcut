@@ -56,6 +56,22 @@ struct CaptureRegion: Equatable, Sendable {
         }
     }
 
+    /// Where a recorded window's picture sits in frames `width` by `height` pixels, for
+    /// pointer positions: the stream scales the window to fit, keeping its shape, with its
+    /// top left at the frame's top left. So a window made bigger or smaller, or moved to a
+    /// display with another scale, stays whole. `window` is its frame now, in global points.
+    static func placement(of window: CGRect, width: Int, height: Int) -> PointerPlacement? {
+        let size = (width: Double(window.width), height: Double(window.height))
+        guard [Double(window.minX), Double(window.minY), size.width, size.height].allSatisfy(\.isFinite),
+            size.width > 0, size.height > 0, width > 0, height > 0
+        else { return nil }
+        let scale = min(Double(width) / size.width, Double(height) / size.height)
+        return PointerPlacement(
+            originX: Double(window.minX), originY: Double(window.minY), scale: scale,
+            visibleWidth: min(Double(width), size.width * scale),
+            visibleHeight: min(Double(height), size.height * scale))
+    }
+
     /// The nearest even number of pixels.
     static func evenPixels(_ length: Double) -> Int {
         guard length.isFinite, length >= 2, length < 1e9 else { return 0 }
@@ -67,4 +83,20 @@ struct CaptureRegion: Equatable, Sendable {
         guard length.isFinite, length >= 2, length < 1e9 else { return 0 }
         return Int(length / 2) * 2
     }
+}
+
+/// Where the recorded picture is on the global grid now: the point at its top left, and
+/// pixels in a point. Pointer positions are counted from it.
+struct PointerPlacement: Equatable, Sendable {
+    var originX: Double
+    var originY: Double
+    var scale: Double
+    /// How much of the frame from its top left shows the recorded picture, in pixels, when
+    /// that is less than all of it.
+    var visibleWidth: Double?
+    var visibleHeight: Double?
+
+    /// Nothing recorded shows: a window minimised, on another Space or closed. The pointer
+    /// counts as outside wherever it is.
+    static let nothingShown = PointerPlacement(originX: 0, originY: 0, scale: 1, visibleWidth: 0, visibleHeight: 0)
 }

@@ -27,19 +27,41 @@ extension SCStream: CaptureStream {}
 /// a cursor drawn again later. They come through a listen-only event tap that never asks
 /// for key events. If the system refuses the tap, the recording goes on without them.
 public final class DisplayCaptureSource: CaptureSource {
+    /// One window, named by its number and the process that owns it. The window server can
+    /// give a closed window's number to a new window of another app, so both must match.
+    public struct Window: Equatable, Sendable {
+        public var id: CGWindowID
+        public var processID: pid_t
+
+        public init(id: CGWindowID, processID: pid_t) {
+            self.id = id
+            self.processID = processID
+        }
+    }
+
     public struct Configuration: Sendable {
         /// The display to record, or `nil` for the main display.
         public var displayID: CGDirectDisplayID?
         /// The part of the display to record, in points from its bottom-left corner as
         /// AppKit gives it, or `nil` for all of it. At least 64 by 64 points, on the display.
         public var area: CGRect?
+        /// A window to record instead of a display: only that window, following it as it
+        /// moves, with whatever is in front of it left out.
+        public var window: Window?
         /// The most frames to capture in a second. Pointer moves and scrolls are delivered
         /// at most this often too.
         public var framesPerSecond: Int
+        /// ClipCut never records its own windows. Only tests that film a window of their own
+        /// turn this on.
+        var allowsOwnWindow = false
 
-        public init(displayID: CGDirectDisplayID? = nil, area: CGRect? = nil, framesPerSecond: Int = 60) {
+        public init(
+            displayID: CGDirectDisplayID? = nil, area: CGRect? = nil, window: Window? = nil,
+            framesPerSecond: Int = 60
+        ) {
             self.displayID = displayID
             self.area = area
+            self.window = window
             self.framesPerSecond = framesPerSecond
         }
     }
@@ -101,11 +123,13 @@ public final class DisplayCaptureSource: CaptureSource {
         // The channel holds this source until the samples end, so a recording outlives a
         // caller that only keeps the samples.
         let pointer = PointerSlot()
+        let watch = WindowWatch()
         let channel = SampleChannel { [self] in
             pointer.end()
+            watch.end()
             end(recording)
         }
-        let output = StreamOutput(channel: channel, pointer: pointer)
+        let output = StreamOutput(channel: channel, pointer: pointer, watch: watch)
         do throws(CaptureError) {
             let stream = try await makeStream(configuration, output)
             let session = Session(recording: recording, stream: stream, output: output)
@@ -136,6 +160,7 @@ public final class DisplayCaptureSource: CaptureSource {
             if ended { try? await stream.stopCapture() }
         } catch {
             pointer.end()
+            watch.end()
             state.withLock { state in
                 state.isStarting = false
                 if state.session?.recording == recording { state.session = nil }
@@ -180,6 +205,9 @@ public final class DisplayCaptureSource: CaptureSource {
             // Without the permission the system gives different errors in different versions.
             throw CGPreflightScreenCaptureAccess() ? captureError(for: error) : .permissionDenied
         }
+        if let window = configuration.window {
+            return try makeWindowStream(window, in: content, configuration, output: output)
+        }
         let wanted = configuration.displayID ?? CGMainDisplayID()
         guard let display = content.displays.first(where: { $0.displayID == wanted }) else {
             throw .sourceUnavailable("the display is not connected")
@@ -189,17 +217,8 @@ public final class DisplayCaptureSource: CaptureSource {
             exceptingWindows: [])
         let scale = Double(filter.pointPixelScale)
         let region = try CaptureRegion(display: filter.contentRect.size, scale: scale, area: configuration.area)
-        let settings = SCStreamConfiguration()
+        let settings = streamSettings(width: region.width, height: region.height, configuration)
         if let area = region.sourceRect { settings.sourceRect = area }
-        settings.width = region.width
-        settings.height = region.height
-        settings.minimumFrameInterval = CMTime(value: 1, timescale: CMTimeScale(configuration.framesPerSecond))
-        settings.showsCursor = false
-        settings.queueDepth = framesInFlight
-        // The encoder's own format, so frames go to it without a conversion.
-        settings.pixelFormat = kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
-        settings.colorMatrix = CGDisplayStream.yCbCrMatrix_ITU_R_709_2
-        settings.colorSpaceName = CGColorSpace.sRGB
         let stream = SCStream(filter: filter, configuration: settings, delegate: output)
         do {
             try stream.addStreamOutput(output, type: .screen, sampleHandlerQueue: output.queue)
@@ -210,18 +229,95 @@ public final class DisplayCaptureSource: CaptureSource {
         // display if it moves on the global grid.
         let id = display.displayID
         let offset = region.offset
-        let origin: @Sendable () -> CGPoint = {
+        let placement: @Sendable () -> PointerPlacement? = {
             let bounds = CGDisplayBounds(id)
-            return CGPoint(x: bounds.minX + offset.x, y: bounds.minY + offset.y)
+            return PointerPlacement(
+                originX: Double(bounds.minX + offset.x), originY: Double(bounds.minY + offset.y), scale: scale)
         }
-        let start = origin()
-        output.recordPointer(
-            PointerTracker.Mapping(
-                originX: Double(start.x), originY: Double(start.y), scale: scale,
-                width: Double(region.width), height: Double(region.height)),
-            origin: origin,
-            interval: MediaTime(nanoseconds: 1_000_000_000 / Int64(configuration.framesPerSecond)))
+        output.recordPointer(placement, width: region.width, height: region.height, configuration)
         return stream
+    }
+
+    /// Records one window, wherever it moves. The recording keeps the window's size in pixels
+    /// at the start; a window made bigger or smaller later is scaled to fit it, top left.
+    ///
+    /// A window closed by hiding it rather than letting it go is still open to the system,
+    /// as a minimised one or one on another Space is, so the recording goes on until Stop.
+    private static func makeWindowStream(
+        _ chosen: Window, in content: SCShareableContent, _ configuration: Configuration,
+        output: StreamOutput
+    ) throws(CaptureError) -> SCStream {
+        guard chosen.processID != ProcessInfo.processInfo.processIdentifier || configuration.allowsOwnWindow else {
+            throw .invalidConfiguration("ClipCut's own windows are not recorded")
+        }
+        // A window with the chosen number that another process owns now is not the one
+        // chosen, and is never filmed.
+        guard
+            let window = content.windows.first(where: {
+                $0.windowID == chosen.id && $0.owningApplication?.processID == chosen.processID
+            })
+        else {
+            throw .sourceUnavailable("the window is not open")
+        }
+        let filter = SCContentFilter(desktopIndependentWindow: window)
+        let scale = Double(filter.pointPixelScale)
+        let region = try CaptureRegion(display: filter.contentRect.size, scale: scale, area: nil)
+        let settings = streamSettings(width: region.width, height: region.height, configuration)
+        settings.scalesToFit = true
+        settings.preservesAspectRatio = true
+        let stream = SCStream(filter: filter, configuration: settings, delegate: output)
+        do {
+            try stream.addStreamOutput(output, type: .screen, sampleHandlerQueue: output.queue)
+        } catch {
+            throw captureError(for: error)
+        }
+        output.watch.start(window: chosen, queue: output.queue) { [channel = output.channel] in
+            channel.fail(.sourceUnavailable("the window closed"))
+        }
+        // Pointer positions count from the window's picture, wherever it is now and at
+        // whatever size.
+        // Over a window that is minimised, on another Space or closed, the pointer is
+        // outside. Over a part another window covers, it counts as inside.
+        let (width, height) = (region.width, region.height)
+        let reader = WindowPlacement(window: chosen, width: width, height: height)
+        output.recordPointer({ reader.current() }, width: width, height: height, configuration)
+        return stream
+    }
+
+    /// A window's bounds in global points from the main display's top left, or `nil` once
+    /// it has closed or its number belongs to another process's window. Reads only the
+    /// bounds and the owner.
+    public static func windowBounds(_ window: Window) -> CGRect? {
+        windowState(window)?.bounds
+    }
+
+    /// A window's bounds, and whether it is on screen now: not minimised, hidden or on
+    /// another Space. `nil` as for `windowBounds`.
+    static func windowState(_ window: Window) -> (bounds: CGRect, isOnScreen: Bool)? {
+        guard
+            let list = CGWindowListCopyWindowInfo([.optionIncludingWindow], window.id) as? [[String: Any]],
+            let info = list.first(where: { ($0[kCGWindowNumber as String] as? CGWindowID) == window.id }),
+            (info[kCGWindowOwnerPID as String] as? pid_t) == window.processID,
+            let dictionary = info[kCGWindowBounds as String] as? NSDictionary,
+            let bounds = CGRect(dictionaryRepresentation: dictionary as CFDictionary)
+        else { return nil }
+        return (bounds, (info[kCGWindowIsOnscreen as String] as? Bool) ?? false)
+    }
+
+    /// The stream settings every recording shares.
+    private static func streamSettings(width: Int, height: Int, _ configuration: Configuration) -> SCStreamConfiguration
+    {
+        let settings = SCStreamConfiguration()
+        settings.width = width
+        settings.height = height
+        settings.minimumFrameInterval = CMTime(value: 1, timescale: CMTimeScale(configuration.framesPerSecond))
+        settings.showsCursor = false
+        settings.queueDepth = framesInFlight
+        // The encoder's own format, so frames go to it without a conversion.
+        settings.pixelFormat = kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
+        settings.colorMatrix = CGDisplayStream.yCbCrMatrix_ITU_R_709_2
+        settings.colorSpaceName = CGColorSpace.sRGB
+        return settings
     }
 
     /// This process, as the application the filter leaves out, so its windows are never
@@ -254,20 +350,30 @@ public final class DisplayCaptureSource: CaptureSource {
     final class StreamOutput: NSObject, SCStreamOutput, SCStreamDelegate, Sendable {
         let channel: SampleChannel
         let pointer: PointerSlot
+        let watch: WindowWatch
         let clock = RecordingClock()
         let queue = DispatchQueue(label: "io.github.clipcut-app.display-capture", qos: .userInteractive)
 
-        init(channel: SampleChannel, pointer: PointerSlot = PointerSlot()) {
+        init(channel: SampleChannel, pointer: PointerSlot = PointerSlot(), watch: WindowWatch = WindowWatch()) {
             self.channel = channel
             self.pointer = pointer
+            self.watch = watch
         }
 
         /// Starts offering pointer events to the channel, on this output's clock.
+        /// Listens to the pointer for frames `width` by `height` pixels whose picture is where
+        /// `placement` says. With no placement at the start, the recording has no pointer.
         func recordPointer(
-            _ mapping: PointerTracker.Mapping, origin: @escaping @Sendable () -> CGPoint, interval: MediaTime
+            _ placement: @escaping @Sendable () -> PointerPlacement?, width: Int, height: Int,
+            _ configuration: Configuration
         ) {
+            guard let start = placement() else { return }
+            let mapping = PointerTracker.Mapping(
+                originX: start.originX, originY: start.originY, scale: start.scale,
+                width: Double(width), height: Double(height))
+            let interval = MediaTime(nanoseconds: 1_000_000_000 / Int64(configuration.framesPerSecond))
             pointer.start { [channel, clock] in
-                PointerTap.start(mapping: mapping, origin: origin, interval: interval, clock: clock) {
+                PointerTap.start(mapping: mapping, placement: placement, interval: interval, clock: clock) {
                     channel.offer($0)
                 }
             }
@@ -316,14 +422,26 @@ public final class DisplayCaptureSource: CaptureSource {
         }
 
         /// A stream stopped from the system's own controls was stopped by the user, so the
-        /// samples end as they do after `stop()`. Anything else is a failure.
+        /// samples end as they do after `stop()`. A recorded window that closed ends the
+        /// stream with "no capture source" a moment before the watch would see it, so that,
+        /// or a window the watch finds gone, ends as the watch would. Anything else is a
+        /// failure.
         func stopped(with error: any Error) {
             if let error = error as? SCStreamError, error.code == .userStopped {
                 stop()
+            } else if watch.isWatching,
+                (error as NSError).domain == SCStreamErrorDomain && (error as NSError).code == Self.noCaptureSource
+                    || watch.windowHasGone
+            {
+                watch.end()
+                channel.fail(.sourceUnavailable("the window closed"))
             } else {
                 channel.fail(DisplayCaptureSource.captureError(for: error))
             }
         }
+
+        /// `SCStreamError` code -3815: the window or display being filmed went away.
+        static let noCaptureSource = -3815
 
         static func status(of buffer: CMSampleBuffer) -> SCFrameStatus? {
             let all = CMSampleBufferGetSampleAttachmentsArray(buffer, createIfNecessary: false)
@@ -335,5 +453,81 @@ public final class DisplayCaptureSource: CaptureSource {
         static func nanoseconds(_ time: CMTime) -> Int64 {
             CMTimeConvertScale(time, timescale: 1_000_000_000, method: .default).value
         }
+    }
+}
+
+/// While a window is recorded, checks twice a second that it is still open, and says so
+/// once when it has closed: ScreenCaptureKit may only stop sending frames.
+final class WindowWatch: Sendable {
+    private struct State {
+        var hasEnded = false
+        var timer: DispatchSourceTimer?
+        var window: DisplayCaptureSource.Window?
+    }
+
+    private let state = Mutex(State())
+
+    /// Whether a window is recorded.
+    var isWatching: Bool { state.withLock { $0.window != nil } }
+
+    /// Whether the recorded window has closed, or its number belongs to another process now.
+    var windowHasGone: Bool {
+        guard let window = state.withLock({ $0.window }) else { return false }
+        return DisplayCaptureSource.windowBounds(window) == nil
+    }
+
+    /// Does nothing once the recording has ended. A timer is made only to be started: one
+    /// let go of before it starts stops the process.
+    func start(window: DisplayCaptureSource.Window, queue: DispatchQueue, closed: @escaping @Sendable () -> Void) {
+        state.withLock { state in
+            guard !state.hasEnded else { return }
+            state.window = window
+            let timer = DispatchSource.makeTimerSource(queue: queue)
+            timer.schedule(deadline: .now() + .milliseconds(500), repeating: .milliseconds(500))
+            timer.setEventHandler { [self] in
+                guard DisplayCaptureSource.windowBounds(window) == nil else { return }
+                end()
+                closed()
+            }
+            state.timer = timer
+            timer.resume()
+        }
+    }
+
+    func end() {
+        state.withLock { state in
+            state.hasEnded = true
+            state.timer?.cancel()
+            state.timer = nil
+        }
+    }
+}
+
+/// Where a recorded window's picture is, for pointer positions. The pointer thread asks
+/// every few milliseconds; the window server is asked at most ten times a second, so a
+/// window being dragged is followed a little behind.
+final class WindowPlacement: Sendable {
+    private let window: DisplayCaptureSource.Window
+    private let width: Int
+    private let height: Int
+    private let last = Mutex<(at: UInt64, placement: PointerPlacement)?>(nil)
+    static let readEvery: UInt64 = 100_000_000
+
+    init(window: DisplayCaptureSource.Window, width: Int, height: Int) {
+        self.window = window
+        self.width = width
+        self.height = height
+    }
+
+    func current(now: UInt64 = DispatchTime.now().uptimeNanoseconds) -> PointerPlacement {
+        if let last = last.withLock({ $0 }), now &- last.at < Self.readEvery { return last.placement }
+        let placement = read()
+        last.withLock { $0 = (now, placement) }
+        return placement
+    }
+
+    private func read() -> PointerPlacement {
+        guard let state = DisplayCaptureSource.windowState(window), state.isOnScreen else { return .nothingShown }
+        return CaptureRegion.placement(of: state.bounds, width: width, height: height) ?? .nothingShown
     }
 }
