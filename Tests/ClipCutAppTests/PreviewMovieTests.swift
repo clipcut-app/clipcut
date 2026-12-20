@@ -6,7 +6,7 @@ import Testing
 @testable import ClipCutApp
 
 /// Plays a real movie: 20 frames at 10 FPS, frame `i` a flat grey of `i × 12`.
-@MainActor @Suite struct PreviewMovieTests {
+@MainActor @Suite(.movieTurn) struct PreviewMovieTests {
     let movieURL: URL
     static let frameCount = 20
 
