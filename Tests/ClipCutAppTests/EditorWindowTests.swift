@@ -98,6 +98,48 @@ import Testing
         for _ in 0..<20 { await Task.yield() }
     }
 
+    func savingController(_ fake: MP4SaverTests.FakeExport) throws -> EditorWindowController {
+        let model = EditorModel(
+            try EditorPackage.open(package), exporting: fake.make(),
+            saveFolder: (URL(fileURLWithPath: "/Users/someone/Movies/ClipCut"), "~/Movies/ClipCut"))
+        return EditorWindowController(model: model)
+    }
+
+    func settle() async {
+        for _ in 0..<20 { await Task.yield() }
+    }
+
+    @Test func closingWhileAnMP4SavesAsksAndKeepSavingStaysOpen() async throws {
+        let fake = MP4SaverTests.FakeExport()
+        let controller = try savingController(fake)
+        #expect(controller.windowShouldClose(controller.window))
+        controller.model.saveMP4()
+        await settle()
+        #expect(!controller.windowShouldClose(controller.window))
+        #expect(controller.model.saver.isAskingToClose)
+        controller.model.saver.keepSaving()
+        fake.end(.success(MP4SaverTests().saved()))
+        await settle()
+        #expect(controller.window.contentView != nil)
+    }
+
+    @Test func stopAndCloseClosesTheWindowOnceTheSaveHasEnded() async throws {
+        let fake = MP4SaverTests.FakeExport()
+        let controller = try savingController(fake)
+        var closed = 0
+        controller.onClose = { closed += 1 }
+        var quit = 0
+        controller.model.saveMP4()
+        await settle()
+        #expect(controller.askToClose(then: { quit += 1 }))
+        controller.model.saver.stopAndClose()
+        #expect(closed == 0)
+        fake.end(.failure(.cancelled))
+        await settle()
+        #expect(closed == 1)
+        #expect(quit == 1)
+    }
+
     @Test func closingTheWindowTakesDownItsViews() throws {
         let controller = EditorWindowController(model: EditorModel(try EditorPackage.open(package)))
         #expect(controller.window.contentView != nil)

@@ -53,6 +53,7 @@ final class EditorWindowController: NSObject, NSWindowDelegate {
         window.tabbingMode = .disallowed
         window.delegate = self
         window.onUnhandledKey = { [weak self] event in self?.previewKey(event) ?? false }
+        model.saver.onClose = { [weak self] in self?.saveEndedForClose() }
 
         let package = model.package
         let saveFolder = MP4Saver.Exporting.saveFolder.url
@@ -77,6 +78,29 @@ final class EditorWindowController: NSObject, NSWindowDelegate {
         // A held Space would play and pause on every repeat: only the first press counts.
         if key == .space, event.isARepeat { return true }
         return playback.press(key, shift: modifiers.contains(.shift), clock: CACurrentMediaTime())
+    }
+
+    /// Asks in the header whether to stop saving and close, while an MP4 saves. `then`
+    /// runs after the window closes, for quitting.
+    func askToClose(then: (@MainActor () -> Void)? = nil) -> Bool {
+        guard model.saver.askToClose() else { return false }
+        afterClose = then
+        return true
+    }
+
+    private var afterClose: (@MainActor () -> Void)?
+
+    private func saveEndedForClose() {
+        let then = afterClose
+        afterClose = nil
+        window.close()
+        then?()
+    }
+
+    /// The close button or ⌘W while an MP4 saves asks first. Closing without asking would
+    /// leave the save running with no window to stop it.
+    func windowShouldClose(_ sender: NSWindow) -> Bool {
+        !askToClose()
     }
 
     func show() {

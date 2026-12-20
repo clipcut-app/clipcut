@@ -82,7 +82,9 @@ private struct EditorHeader: View {
             .disabled(!model.canUndo)
             .help("Undo (⌘Z)")
 
-            if model.saver.isSaving {
+            if model.saver.isAskingToClose {
+                CloseWhileSavingRow(saver: model.saver)
+            } else if model.saver.isSaving {
                 SaveRow(saver: model.saver, stop: model.stopSaving)
             } else {
                 Button(action: model.saveMP4) {
@@ -172,7 +174,8 @@ private struct PreviewStage: View {
             if let status = model.status { AccessibilityNotification.Announcement(status.text).post() }
         }
         .onChange(of: model.saver.status) {
-            guard let status = model.saver.status else { return }
+            // A line about edits that could not be kept stays on show, and is what is read.
+            guard model.status == nil, let status = model.saver.status else { return }
             // The row says it is saving; the line says where once the save has ended.
             let text = if case .saving = status { "Saving MP4" } else { status.text }
             AccessibilityNotification.Announcement(text).post()
@@ -264,6 +267,30 @@ private struct SaveRow: View {
     }
 
     static let percent = TypeStyle(family: .mono, size: 14, lineHeight: 18, weight: 600)
+}
+
+/// Closing the window or quitting while an MP4 saves asks here, in place of the save row.
+/// Keep saving is the default.
+private struct CloseWhileSavingRow: View {
+    let saver: MP4Saver
+
+    var body: some View {
+        HStack(spacing: Spacing.s3) {
+            Text("Stop saving and close?")
+                .textStyle(Typography.label)
+                .foregroundStyle(Color(Palette.text))
+            Button(action: saver.stopAndClose) {
+                Text("Stop and close").textStyle(Typography.label).padding(.horizontal, 14)
+            }
+            .buttonStyle(EditorButtonStyle(kind: .quiet))
+            Button(action: saver.keepSaving) {
+                Text("Keep saving").textStyle(Typography.bodyStrong).padding(.horizontal, Spacing.s4)
+            }
+            .buttonStyle(EditorButtonStyle(kind: .primary))
+            .keyboardShortcut(.defaultAction)
+        }
+        .onAppear { AccessibilityNotification.Announcement("Stop saving and close?").post() }
+    }
 }
 
 /// The finished frame, drawn by the shared renderer, in its place on the stage.

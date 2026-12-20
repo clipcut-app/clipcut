@@ -44,6 +44,12 @@ final class MP4Saver {
     private(set) var status: EditorStatus?
     /// The last file saved from this window, for the file chip.
     private(set) var lastSaved: Saved?
+    /// Closing the window or quitting while saving asks first, in place of the save row:
+    /// Stop saving and close?
+    private(set) var isAskingToClose = false
+    /// Called once a save that was asked to stop and close has ended, saved or not.
+    @ObservationIgnored var onClose: (() -> Void)?
+    @ObservationIgnored private var closesWhenEnded = false
 
     @ObservationIgnored private let exporting: Exporting
     @ObservationIgnored private let calendar: Calendar
@@ -109,6 +115,28 @@ final class MP4Saver {
         task?.cancel()
     }
 
+    /// Asks whether to stop saving and close, while a save runs. Returns whether anything is
+    /// being saved, so the window knows to stay open.
+    func askToClose() -> Bool {
+        guard isSaving else { return false }
+        isAskingToClose = true
+        return true
+    }
+
+    /// Keep saving: the save row comes back.
+    func keepSaving() {
+        isAskingToClose = false
+    }
+
+    /// Stop and close: stops the save, or lets the file finish moving into place, then
+    /// calls `onClose`.
+    func stopAndClose() {
+        guard isAskingToClose else { return }
+        isAskingToClose = false
+        closesWhenEnded = true
+        stop()
+    }
+
     /// An edit makes the last line about saving out of date.
     func clearStatus() {
         guard !isSaving else { return }
@@ -127,6 +155,11 @@ final class MP4Saver {
         task = nil
         state = .idle
         self.status = status
+        isAskingToClose = false
+        if closesWhenEnded {
+            closesWhenEnded = false
+            onClose?()
+        }
     }
 
     /// The recording's name in lower case with hyphens: `Signup bug` saves as `signup-bug`.
