@@ -1,5 +1,6 @@
 import AppKit
 import ClipCutCore
+import ClipCutExport
 import ClipCutRender
 import CoreVideo
 import Metal
@@ -89,6 +90,9 @@ final class PreviewLayerView: NSView {
     private var link: CADisplayLink?
     private var plan: CompositionPlan
     private var planned: Project
+    /// The recording's pointer events, read once when the movie opens, exactly as Save MP4
+    /// reads them, so a zoom follows the same pointer in both. Empty until then.
+    private var events: [InputEvent] = []
     /// The playhead the paused movie was last asked to show.
     private var shown: MediaTime?
     /// A seek, or a start of play, the movie hasn't finished yet.
@@ -133,6 +137,14 @@ final class PreviewLayerView: NSView {
             Self.log.error("Could not open the recording for the preview: \(String(describing: error))")
             return
         }
+        // Up to 64 MiB to read and check, so never on the main actor.
+        let project = model.project
+        let package = model.package.currentURL
+        events = await Task.detached(priority: .userInitiated) {
+            Exporter.loadPointerEvents(of: project, in: package)
+        }.value
+        planned = model.project
+        plan = CompositionPlan(project: planned, events: events)
         self.movie = movie
         model.setRecordingFramesPerSecond(movie.framesPerSecond)
         join()
@@ -162,7 +174,7 @@ final class PreviewLayerView: NSView {
     func changed() {
         if model.project != planned {
             planned = model.project
-            plan = CompositionPlan(project: planned)
+            plan = CompositionPlan(project: planned, events: events)
             redraw.invalidate()
             join()
             return
