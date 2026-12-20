@@ -115,7 +115,7 @@ func zoomRegion(
             Timeline.Cut(id: "cut-1", range: TimeRange(start: .milliseconds(2000), end: .milliseconds(3000)))
         ]
         let track = PointerTrack(events: events, recording: project.recording)
-        let fromTrack = CompositionPlan(project: project, pointer: track)
+        let fromTrack = CompositionPlan(project: project, pointer: track, cursor: nil)
         let fromEvents = CompositionPlan(project: project, events: events)
         var zoomedSteps = 0
         for milliseconds in stride(from: Int64(0), to: 8000, by: 10) {
@@ -126,7 +126,7 @@ func zoomRegion(
         #expect(zoomedSteps > 300)
         // The same track serves the project after an edit.
         project.zoom.regions.removeLast()
-        let edited = CompositionPlan(project: project, pointer: track)
+        let edited = CompositionPlan(project: project, pointer: track, cursor: nil)
         #expect(edited.view(atOutput: .milliseconds(1500)) == fromEvents.view(atOutput: .milliseconds(1500)))
         #expect(edited.view(atOutput: .milliseconds(6000)) == .whole)
     }
@@ -135,7 +135,8 @@ func zoomRegion(
         let project = makeZoomProject([zoomRegion(1000, 5000, focus: nil)])
         let events = [InputEvent(time: .zero, kind: .move(x: 12, y: 4))]
         let other = Recording(video: "media/screen.mov", pixelWidth: 32, pixelHeight: 16)
-        let plan = CompositionPlan(project: project, pointer: PointerTrack(events: events, recording: other))
+        let plan = CompositionPlan(
+            project: project, pointer: PointerTrack(events: events, recording: other), cursor: nil)
         let middle = CameraView(scale: 2, center: NormalizedPoint(x: 0.5, y: 0.5))
         #expect(plan.view(atOutput: .milliseconds(3000)) == middle)
     }

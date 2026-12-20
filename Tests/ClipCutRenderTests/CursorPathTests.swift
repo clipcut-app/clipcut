@@ -171,7 +171,7 @@ import Testing
         }
         // A plan made without a cursor path, as before there was one.
         let track = PointerTrack(events: [move(0, 960, 540)], recording: project.recording)
-        let bare = CompositionPlan(project: project, pointer: track)
+        let bare = CompositionPlan(project: project, pointer: track, cursor: nil)
         #expect(bare.cursorFrame(atOutput: .zero, width: 1920, height: 1080, metrics: arrow) == nil)
     }
 
