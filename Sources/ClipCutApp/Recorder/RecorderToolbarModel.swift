@@ -24,6 +24,8 @@ enum RecordingMode: String, CaseIterable, Sendable {
 }
 
 struct WindowChoice: Equatable, Sendable {
+    /// The window server's number for the window, to film it and follow it.
+    var id: UInt32
     var app: String
     var title: String
 }
@@ -115,6 +117,8 @@ final class RecorderToolbarModel {
 
     /// Opens the area picker. Set by the toolbar's controller.
     @ObservationIgnored var onPickArea: () -> Void = {}
+    /// Opens the window picker. Set by the toolbar's controller.
+    @ObservationIgnored var onPickWindow: () -> Void = {}
     /// Runs after the mode changes, by any route. Set by the toolbar's controller.
     @ObservationIgnored var onModeChanged: () -> Void = {}
     @ObservationIgnored private let defaults: UserDefaults
@@ -138,6 +142,7 @@ final class RecorderToolbarModel {
     func choose(_ mode: RecordingMode) {
         self.mode = mode
         if mode == .area { onPickArea() }
+        if mode == .window { onPickWindow() }
     }
 
     /// Moves the choice to the next or previous mode, wrapping at the ends, as arrow keys do

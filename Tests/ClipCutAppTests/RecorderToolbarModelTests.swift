@@ -39,6 +39,25 @@ import Testing
         #expect(model.mode == .display)
     }
 
+    @Test func pressingWindowOpensTheWindowPicker() {
+        let model = RecorderToolbarModel(defaults: defaults)
+        var windowPicks = 0
+        var areaPicks = 0
+        model.onPickWindow = { windowPicks += 1 }
+        model.onPickArea = { areaPicks += 1 }
+        model.choose(.window)
+        model.choose(.window)
+        #expect(windowPicks == 2)
+        #expect(model.handleKey("2"))
+        #expect(windowPicks == 3)
+        // The arrows only change the choice.
+        model.stepMode(by: 1)
+        model.stepMode(by: -1)
+        #expect(model.mode == .window)
+        #expect(windowPicks == 3)
+        #expect(areaPicks == 0)
+    }
+
     @Test func pressingAreaOpensThePickerEvenWhenChosen() {
         let model = RecorderToolbarModel(defaults: defaults)
         var opened = 0
@@ -89,9 +108,9 @@ import Testing
 
         model.mode = .window
         #expect(model.sourceReadout == "No window chosen")
-        model.window = WindowChoice(app: "Safari", title: "Release notes")
+        model.window = WindowChoice(id: 7, app: "Safari", title: "Release notes")
         #expect(model.sourceReadout == "Safari, Release notes")
-        model.window = WindowChoice(app: "Finder", title: "")
+        model.window = WindowChoice(id: 7, app: "Finder", title: "")
         #expect(model.sourceReadout == "Finder")
 
         model.mode = .area
@@ -108,7 +127,7 @@ import Testing
         #expect(!model.canRecord)
         #expect(model.sourceReadout == "Area filming isn't built yet")
         model.mode = .window
-        model.window = WindowChoice(app: "Safari", title: "Release notes")
+        model.window = WindowChoice(id: 7, app: "Safari", title: "Release notes")
         #expect(!model.canRecord)
         #expect(model.sourceReadout == "Window filming isn't built yet")
         model.mode = .display
@@ -122,7 +141,7 @@ import Testing
         #expect(model.canRecord)
         model.mode = .window
         #expect(!model.canRecord)
-        model.window = WindowChoice(app: "Safari", title: "Release notes")
+        model.window = WindowChoice(id: 7, app: "Safari", title: "Release notes")
         #expect(model.canRecord)
         model.mode = .area
         #expect(!model.canRecord)

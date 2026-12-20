@@ -104,6 +104,10 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
     private let positions: ToolbarPositions
     private let panel = RecorderToolbarPanel()
     private let picker: AreaPickerController
+    private let windowPicker = WindowPickerController()
+    /// Either picker covers the screen: the area picker on the bar's display, the window
+    /// picker on every display.
+    private var isPicking: Bool { picker.isOpen || windowPicker.isOpen }
     private let countdown = CountdownPanel()
     private let slip = StatusSlipPanel()
     private var slipShown: StatusMessage?
@@ -122,16 +126,23 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
         picker = AreaPickerController(defaults: defaults)
         super.init()
         model.onPickArea = { [weak self] in self?.openPicker() }
+        model.onPickWindow = { [weak self] in self?.openWindowPicker() }
         // Leaving Area mode closes the picker, so Record never confirms an area for another mode.
         model.onModeChanged = { [weak self] in
             guard let self else { return }
             model.status.clearAfterPress()
             updateSlip()
             if model.mode != .area { picker.cancel() }
+            if model.mode != .window { windowPicker.cancel() }
         }
         // The readout and Record follow the area as it is drawn.
         picker.onAreaChange = { [weak model] area in model?.area = area }
         picker.onClose = { [weak self] confirmed in self?.pickerClosed(confirmed: confirmed) }
+        windowPicker.onChoose = { [weak self] choice in
+            self?.model.window = choice
+            self?.pickerClosed(confirmed: false)
+        }
+        windowPicker.onCancel = { [weak self] in self?.pickerClosed(confirmed: false) }
         var view = RecordingToolbarView(
             model: model, onClose: { [weak self] in self?.hide() }, onRecord: { [weak self] in self?.onRecord() },
             onMoved: { [weak self] in self?.saveSpot() })
@@ -152,8 +163,9 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
             guard let self else { return }
             if flow.phase != .idle {
                 apply { $0.escape() }
-            } else if picker.isOpen {
+            } else if isPicking {
                 picker.cancel()
+                windowPicker.cancel()
             } else {
                 hide()
             }
@@ -184,6 +196,7 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
         }
         // The picker belongs to the bar's display; bringing the bar back ends it.
         picker.cancel()
+        windowPicker.cancel()
         model.keyFocus = .modes
         panel.makeKeyAndOrderFront(nil)
     }
@@ -218,10 +231,13 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
             if model.mode == .area { picker.confirm() }
             return
         }
+        // Record keeps the window already chosen, if any, and films it.
+        windowPicker.cancel()
         startRecording()
     }
 
     private func startRecording() {
+        dropClosedWindow()
         guard engine != nil, model.canRecord, flow.phase == .idle, let screen = panel.screen else { return }
         recordingScreen = screen
         let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
@@ -236,7 +252,7 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
         apply { $0.endStopNotice() }
         if flow.isRecording {
             apply { $0.stop() }
-        } else if flow.phase == .idle, !picker.isOpen {
+        } else if flow.phase == .idle, !isPicking {
             if !wantsVisible { show(takingFocus: false) }
             startRecording()
         }
@@ -569,6 +585,10 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
         guard let screen = panel.screen ?? NSScreen.main else { return }
         picker.open(on: screen, displayID: screen.displayIdentifier)
         updateSlip()
+        raiseDimmedBar()
+    }
+
+    private func raiseDimmedBar() {
         panel.level = NSWindow.Level(rawValue: NSWindow.Level.statusBar.rawValue + 1)
         panel.orderFrontRegardless()
         NSAnimationContext.runAnimationGroup { context in
@@ -576,6 +596,22 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
             context.timingFunction = .clamp
             panel.animator().alphaValue = Self.dimmedAlpha
         }
+    }
+
+    /// Window mode covers every display with the window picker. The bar stays above it,
+    /// dimmed to 40%, as for an area.
+    /// Opens and chooses before Window mode can film too, as the area picker did: Record
+    /// stays off and the readout says filming isn't built yet.
+    private func openWindowPicker() {
+        windowPicker.open()
+        updateSlip()
+        raiseDimmedBar()
+    }
+
+    /// A chosen window that has closed is no longer chosen: the readout says no window is
+    /// chosen and Record is off.
+    private func dropClosedWindow() {
+        if let window = model.window, !WindowPickerController.exists(window.id) { model.window = nil }
     }
 
     private func pickerClosed(confirmed: Bool) {
@@ -607,6 +643,7 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
     func show(takingFocus: Bool) {
         // During a recording the bar is the strip, already showing.
         guard flow.phase == .idle else { return }
+        dropClosedWindow()
         let pointer = NSEvent.mouseLocation
         // NSMouseInRect counts a display's top and right edges, where the pointer can rest.
         let screens = NSScreen.screens
@@ -614,6 +651,7 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
             return
         }
         picker.cancel()
+        windowPicker.cancel()
         wantsVisible = true
         // Shown again during the fade after a save: it comes back as the toolbar.
         model.showsStrip = false
@@ -649,6 +687,7 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
         guard flow.phase == .idle else { return }
         wantsVisible = false
         picker.cancel()
+        windowPicker.cancel()
         model.status.clearAfterPress()
         updateSlip()
         let animate = !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
@@ -733,7 +772,7 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
     /// replaces the old with a cut. It hides with the bar, while the picker is open, and
     /// with a cut when the bar folds into the strip.
     private func updateSlip() {
-        let message = wantsVisible && !picker.isOpen && !model.showsStrip ? model.status.shown : nil
+        let message = wantsVisible && !isPicking && !model.showsStrip ? model.status.shown : nil
         guard message != slipShown else { return }
         let was = slipShown
         slipShown = message
