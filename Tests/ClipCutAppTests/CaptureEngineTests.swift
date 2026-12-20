@@ -45,9 +45,10 @@ import Testing
         try await Task.sleep(for: .milliseconds(300))
         // The movie is taken out of the package while it records, so the project cannot be
         // saved next to it when the recording finishes.
-        let files = FileManager.default.enumerator(at: package, includingPropertiesForKeys: nil)
-        let movie = try #require(
-            (files?.allObjects as? [URL])?.first { ["mov", "mp4"].contains($0.pathExtension) })
+        let movie = package.appending(path: "media/screen.mov")
+        for _ in 0..<40 where !FileManager.default.fileExists(atPath: movie.path) {
+            try await Task.sleep(for: .milliseconds(50))
+        }
         try FileManager.default.removeItem(at: movie)
         #expect(await engine.stop() == .unsaved(.writeFailed))
         #expect(engine.lastError == .packageMoved)
