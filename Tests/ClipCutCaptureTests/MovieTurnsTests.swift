@@ -29,7 +29,8 @@ import Testing
         }
         let (now, most, done) = counts.values.withLock { $0 }
         #expect(now == 0)
-        #expect(most == 2)
+        // Not `== 2`: a slow machine may happen to run them one after another.
+        #expect(most <= 2)
         #expect(done == 12)
     }
 

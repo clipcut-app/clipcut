@@ -4,6 +4,10 @@
 /// encoders and decoders at once are more than a small machine's media services take:
 /// writers fail with -11800, readers with -11821, or a run stops for good. A suite that
 /// records, exports or plays a movie takes a turn here around each of its tests.
+///
+/// Swift Testing reports a test as started before it waits for its turn. So when a test
+/// that holds a turn hangs, the log lists every test waiting behind it as unfinished too,
+/// all started at about the same time. The sample of the process shows which one is stuck.
 public actor MovieTurns {
     /// The turns every test target shares.
     public static let shared = MovieTurns(atOnce: 2)
