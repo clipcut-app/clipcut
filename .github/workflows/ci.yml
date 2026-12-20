@@ -68,9 +68,31 @@ jobs:
         # A run takes under a minute. run-tests.py prints each line as it is written, and at
         # its limit lists the tests that never finished and samples the test process.
         timeout-minutes: 10
+        env:
+          # A rendered frame that differs from its golden picture is written here.
+          CLIPCUT_GOLDEN_FAILURES: ${{ runner.temp }}/golden-failures
         run: >-
           python3 scripts/run-tests.py --limit 360 --keep "$RUNNER_TEMP/crash-reports" --
           swift test --skip-build
+      - name: Show frames that differ from their golden pictures
+        # The drawn frames, for reading from the log without downloading the artifact.
+        if: failure()
+        shell: bash
+        run: |
+          shopt -s nullglob
+          for picture in "$RUNNER_TEMP"/golden-failures/*.actual.png; do
+            echo "::group::$(basename "$picture") in base64"
+            base64 -i "$picture"
+            echo "::endgroup::"
+          done
+      - name: Keep frames that differ from their golden pictures
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: golden-failures-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/golden-failures
+          if-no-files-found: ignore
+          retention-days: 7
       - name: Build ClipCut.app
         run: scripts/build-app.sh release
       - name: Check the app's signature, entitlements and launch
