@@ -7,7 +7,7 @@ import Testing
 
 // One at a time: each test writes a movie in real time, so the CI machine never runs many
 // movie writers for this suite at once.
-@Suite(.serialized, .timeLimit(.minutes(1))) @MainActor struct CaptureEngineTests {
+@Suite(.serialized, .timeLimit(.minutes(1)), .traced) @MainActor struct CaptureEngineTests {
     let folder = FileManager.default.temporaryDirectory
         .appending(path: "CaptureEngineTests-\(UUID().uuidString)", directoryHint: .isDirectory)
 
