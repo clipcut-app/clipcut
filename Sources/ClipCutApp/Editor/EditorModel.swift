@@ -25,6 +25,9 @@ final class EditorModel {
     private(set) var project: Project
     /// The recording's movie is gone. The preview says so, and nothing can be edited.
     let isMediaMissing: Bool
+    /// The movie is there but the preview could not open it: not a movie, refused, or
+    /// unreadable. The preview says so, and nothing can be edited, as with a missing one.
+    private(set) var isMovieUnreadable = false
     private(set) var status: EditorStatus?
     /// Counts each time the status line has news to read out, including the same
     /// message again after Try again fails.
@@ -59,7 +62,12 @@ final class EditorModel {
     /// The recording's name, read-only in v1.
     var name: String { package.name }
 
-    var canEdit: Bool { !isMediaMissing }
+    var canEdit: Bool { !isMediaMissing && !isMovieUnreadable }
+
+    /// The preview could not open the recording's movie.
+    func movieCouldNotBeRead() {
+        isMovieUnreadable = true
+    }
 
     var canUndo: Bool { canEdit && history.canUndo }
     var canRedo: Bool { canEdit && history.canRedo }

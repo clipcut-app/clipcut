@@ -111,11 +111,15 @@ private struct PreviewStage: View {
     var body: some View {
         ZStack {
             Color(Palette.bench000)
-            if model.isMediaMissing {
+            if model.isMediaMissing || model.isMovieUnreadable {
                 VStack(spacing: Spacing.s4) {
-                    Text("The recording file is missing from this project.")
-                        .textStyle(Typography.body)
-                        .foregroundStyle(Color(Palette.text))
+                    Text(
+                        model.isMediaMissing
+                            ? "The recording file is missing from this project."
+                            : "ClipCut can't play the recording in this project."
+                    )
+                    .textStyle(Typography.body)
+                    .foregroundStyle(Color(Palette.text))
                     Button(action: onShowInFinder) {
                         Text("Show in Finder").textStyle(Typography.label).padding(.horizontal, 14)
                     }
@@ -130,7 +134,7 @@ private struct PreviewStage: View {
         // Under the frame: what saving writes at the left, the status line at the right.
         .overlay(alignment: .bottom) {
             HStack(alignment: .center, spacing: Spacing.s4) {
-                if !model.isMediaMissing, let playback = model.playback {
+                if model.canEdit, let playback = model.playback {
                     Text(playback.readout)
                         .textStyle(Typography.mono)
                         .foregroundStyle(Color(Palette.textMuted))

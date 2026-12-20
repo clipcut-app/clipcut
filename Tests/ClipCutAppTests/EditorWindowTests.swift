@@ -70,6 +70,13 @@ import Testing
         #expect(!playback.isPlaying)
     }
 
+    @Test func closingTheWindowTakesDownItsViews() throws {
+        let controller = EditorWindowController(model: EditorModel(try EditorPackage.open(package)))
+        #expect(controller.window.contentView != nil)
+        controller.windowWillClose(Notification(name: NSWindow.willCloseNotification))
+        #expect(controller.window.contentView == nil)
+    }
+
     @Test func isNamedForTheRecording() throws {
         let window = EditorWindowController(model: EditorModel(try EditorPackage.open(package))).window
         #expect(window.title == "Recording 2026-12-19 14.12")

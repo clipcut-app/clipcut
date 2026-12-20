@@ -76,6 +76,9 @@ final class EditorWindowController: NSObject, NSWindowDelegate {
     }
 
     func windowWillClose(_ notification: Notification) {
+        // A closed window keeps its views; take them down so the preview's display link,
+        // player and GPU objects stop with the window.
+        window.contentView = nil
         onClose?()
     }
 

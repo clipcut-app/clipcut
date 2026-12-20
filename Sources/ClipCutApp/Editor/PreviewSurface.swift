@@ -13,9 +13,6 @@ import SwiftUI
 final class PreviewRenderer {
     let compositor: Compositor
     private let textures: CVMetalTextureCache
-    /// Textures over frames still being read by the GPU. A frame is drawn at most three
-    /// refreshes before it shows, as many as the layer has drawables, so older ones are done.
-    private var inFlight: [CVMetalTexture] = []
 
     init() throws {
         let device = try RenderDevice()
@@ -50,8 +47,10 @@ final class PreviewRenderer {
         }
         try compositor.encode(plan, frame: frame.texture, at: time, into: target, on: commands)
         if let drawable { commands.present(drawable) }
-        inFlight.append(frame.owner)
-        if inFlight.count > 3 { inFlight.removeFirst(inFlight.count - 3) }
+        // The frame's texture lives on its decoded buffer: keep both until the GPU is done.
+        // Only kept alive here, never used, so it can cross to the GPU's thread.
+        nonisolated(unsafe) let owner = frame.owner
+        commands.addCompletedHandler { _ in withExtendedLifetime(owner) {} }
         commands.commit()
         return commands
     }
@@ -81,6 +80,12 @@ struct PreviewSurface: NSViewRepresentable {
 @MainActor
 final class PreviewLayerView: NSView {
     private static let log = Logger(subsystem: "io.github.clipcut-app.ClipCut", category: "preview")
+
+    /// An error's domain and code only: its description can hold the movie's path.
+    private static func brief(_ error: any Error) -> String {
+        let error = error as NSError
+        return "\(error.domain) error \(error.code)"
+    }
 
     private let model: EditorModel
     private let playback: PreviewPlayback
@@ -134,7 +139,8 @@ final class PreviewLayerView: NSView {
             }
             movie = try await PreviewMovie(url: url)
         } catch {
-            Self.log.error("Could not open the recording for the preview: \(String(describing: error))")
+            Self.log.error("Could not open the recording for the preview: \(Self.brief(error), privacy: .public)")
+            model.movieCouldNotBeRead()
             return
         }
         // Up to 64 MiB to read and check, so never on the main actor.
@@ -165,7 +171,7 @@ final class PreviewLayerView: NSView {
                 started = false
             }
         } catch {
-            Self.log.error("Could not join the kept spans for the preview: \(String(describing: error))")
+            Self.log.error("Could not join the kept spans for the preview: \(Self.brief(error), privacy: .public)")
         }
         changed()
     }
@@ -269,7 +275,7 @@ final class PreviewLayerView: NSView {
             drawnAt = frame.time
             redraw.drew()
         } catch {
-            Self.log.error("Could not draw the preview: \(String(describing: error))")
+            Self.log.error("Could not draw the preview: \(Self.brief(error), privacy: .public)")
         }
     }
 }
