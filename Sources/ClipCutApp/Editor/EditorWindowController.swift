@@ -55,11 +55,12 @@ final class EditorWindowController: NSObject, NSWindowDelegate {
         window.onUnhandledKey = { [weak self] event in self?.previewKey(event) ?? false }
 
         let package = model.package
+        let saveFolder = MP4Saver.Exporting.saveFolder.url
         let view = EditorView(
             model: model, chrome: chrome,
             onShowInFinder: { NSWorkspace.shared.activateFileViewerSelecting([package.currentURL]) },
             onShowFolder: {
-                NSWorkspace.shared.activateFileViewerSelecting([MP4Saver.Exporting.saveFolder.url])
+                NSWorkspace.shared.activateFileViewerSelecting([saveFolder])
             })
         window.contentView = NSHostingView(rootView: view)
         window.center()

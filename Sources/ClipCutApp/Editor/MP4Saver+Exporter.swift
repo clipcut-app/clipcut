@@ -4,7 +4,7 @@ import Foundation
 
 extension MP4Saver.Exporting {
     /// ~/Movies/ClipCut, where recordings go too. Choosing another folder is a setting to come.
-    static var saveFolder: (url: URL, name: String) {
+    @MainActor static var saveFolder: (url: URL, name: String) {
         (CaptureEngine.moviesFolder, CaptureEngine.displayPath(CaptureEngine.moviesFolder))
     }
 
