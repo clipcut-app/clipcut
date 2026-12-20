@@ -315,8 +315,8 @@ import Testing
         let range = TimeRange(start: .zero, end: .milliseconds(1_500))
         project.zoom = ZoomSettings(isEnabled: true, regions: [ZoomRegion(id: "zoom-1", range: range, scale: 2)])
         try FileManager.default.removeItem(at: package.appendingPathComponent("pointer.jsonl"))
-        #expect(
-            try #require(frame(pointer.plan(for: project))) == frame(CompositionPlan(project: project, events: events)))
+        let zoomed = try #require(frame(pointer.plan(for: project)))
+        #expect(zoomed == frame(CompositionPlan(project: project, events: events)))
     }
 
     @Test func aRecordingWithoutPointerEventsPreviewsWithoutACursor() async throws {
