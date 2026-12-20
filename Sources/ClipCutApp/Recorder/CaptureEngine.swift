@@ -1,6 +1,7 @@
 import AppKit
 import ClipCutCapture
 import ClipCutCore
+import ScreenCaptureKit
 
 /// Records the display the toolbar is on into a new package in ~/Movies/ClipCut.
 @MainActor
@@ -32,7 +33,15 @@ final class CaptureEngine: RecordingEngine {
     /// on. Asked when capture ends with an interruption, since ScreenCaptureKit names neither
     /// an unplugged display nor access turned off. Tests replace them.
     var displayIsOnline: @MainActor (CGDirectDisplayID) -> Bool = { CGDisplayIsOnline($0) != 0 }
-    var hasScreenAccess: @MainActor () -> Bool = { CGPreflightScreenCaptureAccess() }
+    var hasScreenAccess: @MainActor () async -> Bool = {
+        guard CGPreflightScreenCaptureAccess() else { return false }
+        // The preflight can keep its answer from launch. Asking for content fails once access
+        // is off; it shows no prompt, since ClipCut had access a moment ago.
+        return (try? await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)) != nil
+    }
+    /// How long to wait after an interruption before looking: the stream can stop before
+    /// macOS has finished taking an unplugged display away.
+    var interruptionSettle: Duration = .milliseconds(500)
 
     init(
         folder: URL = CaptureEngine.moviesFolder,
@@ -108,7 +117,7 @@ final class CaptureEngine: RecordingEngine {
         self.take = take
         Task { [weak self] in
             let result = await take.value
-            self?.takeEnded(take, result)
+            await self?.takeEnded(take, result)
         }
         var didStart = false
         for await value in started {
@@ -132,19 +141,22 @@ final class CaptureEngine: RecordingEngine {
     private func takeEnded(
         _ ended: Task<Result<Recorder.Outcome, RecordingError>, Never>,
         _ result: Result<Recorder.Outcome, RecordingError>
-    ) {
+    ) async {
         guard take == ended, !ending else { return }
         guard started else {
             endedBeforeStartReturned = true
             return
         }
+        var reason = StopNotice.Reason.other
+        if case .success(let outcome) = result {
+            reason = await self.reason(for: outcome.captureError)
+            // A Stop or Discard pressed while looking ends the take as usual.
+            guard take == ended, !ending else { return }
+        }
         end(ended)
         switch result {
         case .success(let outcome):
             let length = Duration.nanoseconds(outcome.project.timeline.sourceDuration.nanoseconds)
-            let reason = Self.reason(
-                for: outcome.captureError, displayOnline: display.map(displayIsOnline) ?? true,
-                accessAllowed: hasScreenAccess())
             onEnded?(.saved(reason, length: length))
         case .failure(let error):
             lastError = error
@@ -154,6 +166,15 @@ final class CaptureEngine: RecordingEngine {
             if error == .packageMoved || !kept { package = nil }
             onEnded?(Self.ending(after: error, kept: kept, diskFull: Self.isNearlyFull(folder)))
         }
+    }
+
+    /// Why capture stopped. After an interruption, looks at the display and access first.
+    private func reason(for error: CaptureError?) async -> StopNotice.Reason {
+        guard case .interrupted? = error else { return Self.reason(for: error) }
+        try? await Task.sleep(for: interruptionSettle)
+        let accessAllowed = await hasScreenAccess()
+        let displayOnline = display.map(displayIsOnline) ?? true
+        return Self.reason(for: error, displayOnline: displayOnline, accessAllowed: accessAllowed)
     }
 
     /// Why capture stopped, from the error it ended with; none when it ran to the longest a

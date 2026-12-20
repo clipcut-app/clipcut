@@ -98,6 +98,7 @@ import Testing
             return end.displayOnline
         }
         engine.hasScreenAccess = { end.accessAllowed }
+        engine.interruptionSettle = .zero
         let (ends, report) = AsyncStream.makeStream(of: CaptureEnding.self)
         engine.onEnded = { report.yield($0) }
         #expect(await engine.start(mode: .display, display: 1, area: nil))
@@ -111,11 +112,14 @@ import Testing
             return
         }
         #expect(reason == end.reason)
-        // Ten frames at 30 a second.
-        #expect(length >= .milliseconds(300) && length <= .milliseconds(400))
         #expect(!engine.isRecording)
         let package = try #require(engine.package)
-        #expect(FileManager.default.fileExists(atPath: package.appending(path: "project.json").path))
+        // The saved movie's length, not the time on the clock. Ten frames at 30 a second; a
+        // source that fails can leave its last unread frames out, so it may run a little short.
+        let project = try ProjectFile.load(package: package)
+        #expect(length == .nanoseconds(project.timeline.sourceDuration.nanoseconds))
+        #expect(length > .zero && length <= .milliseconds(400))
+        if failure == nil { #expect(length >= .milliseconds(300)) }
         // Already ended: a later stop has nothing to stop.
         #expect(await engine.stop() == false)
     }
@@ -131,6 +135,34 @@ import Testing
         #expect(CaptureEngine.displayPath(URL(filePath: "/Volumes/Spare/Clips"), home: home) == "/Volumes/Spare/Clips")
         // The default folder is in the real home, not the sandbox container.
         #expect(CaptureEngine.displayPath(CaptureEngine.moviesFolder) == "~/Movies/ClipCut")
+    }
+
+    @Test func aStopWhileLookingIntoAnInterruptionIsAnOrdinaryStop() async throws {
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let engine = engine(
+            .init(
+                width: 320, height: 200, framesPerSecond: 30, pacing: .realTime,
+                failure: .init(afterFrames: 10, error: .interrupted("stream stopped"))))
+        engine.interruptionSettle = .zero
+        var ended: CaptureEnding?
+        engine.onEnded = { ended = $0 }
+        // Stop is pressed while the engine asks whether access is still on.
+        let (stops, report) = AsyncStream.makeStream(of: Bool.self)
+        engine.hasScreenAccess = { [weak engine] in
+            report.yield(await engine?.stop() ?? false)
+            return true
+        }
+        #expect(await engine.start(mode: .display, display: 1, area: nil))
+        var saved: Bool?
+        for await value in stops {
+            saved = value
+            break
+        }
+        #expect(saved == true)
+        #expect(!engine.isRecording)
+        #expect(ended == nil)
+        let package = try #require(engine.package)
+        #expect(FileManager.default.fileExists(atPath: package.appending(path: "project.json").path))
     }
 
     @Test func namesWhyCaptureStopped() {
