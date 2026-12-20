@@ -2,8 +2,8 @@ import ClipCutDesign
 import QuartzCore
 import SwiftUI
 
-/// The timeline along the bottom of the editor: a bar of controls, with room under it for
-/// the ruler and the film.
+/// The timeline along the bottom of the editor: a bar of controls, then the ruler and the
+/// film under it.
 struct EditorTimeline: View {
     static let barHeight = 44.0
 
@@ -14,8 +14,7 @@ struct EditorTimeline: View {
         VStack(spacing: 0) {
             TimelineBar(model: model, timeline: timeline)
                 .frame(height: Self.barHeight)
-            // The ruler and the film go here.
-            Color.clear
+            TimelineStrip(model: model, timeline: timeline)
         }
         .background(Color(Palette.bench200))
         .accessibilityElement(children: .contain)
