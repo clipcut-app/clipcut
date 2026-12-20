@@ -123,6 +123,32 @@ import Testing
         #expect(controller.window.contentView != nil)
     }
 
+    /// SwiftUI puts a changed view in place when the run loop turns.
+    func turnRunLoop() {
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
+    }
+
+    @Test func escWhileAskedToCloseKeepsSaving() async throws {
+        let fake = MP4SaverTests.FakeExport()
+        let controller = try savingController(fake)
+        controller.model.saveMP4()
+        await settle()
+        #expect(!controller.windowShouldClose(controller.window))
+        #expect(controller.model.saver.isAskingToClose)
+        turnRunLoop()
+        let esc = try #require(
+            NSEvent.keyEvent(
+                with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+                windowNumber: controller.window.windowNumber, context: nil, characters: "\u{1B}",
+                charactersIgnoringModifiers: "\u{1B}", isARepeat: false, keyCode: 53))
+        controller.window.keyDown(with: esc)
+        #expect(!controller.model.saver.isAskingToClose)
+        #expect(controller.model.saver.isSaving)
+        fake.end(.success(MP4SaverTests().saved()))
+        await settle()
+        #expect(controller.window.contentView != nil)
+    }
+
     @Test func stopAndCloseClosesTheWindowOnceTheSaveHasEnded() async throws {
         let fake = MP4SaverTests.FakeExport()
         let controller = try savingController(fake)
