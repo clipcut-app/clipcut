@@ -22,13 +22,16 @@ struct RecordingStripView: View {
             Lamp(lit: model.lampLit)
 
             ZStack(alignment: .leading) {
-                if model.phase == .confirmingDiscard {
+                if let notice = model.stopNotice {
+                    noticeRow(notice).transition(.opacity)
+                } else if model.phase == .confirmingDiscard {
                     confirmRow.transition(.opacity)
                 } else {
                     stripParts.transition(.opacity)
                 }
             }
             .animation(reduceMotion ? nil : Self.crossFade, value: model.phase == .confirmingDiscard)
+            .animation(reduceMotion ? nil : Self.crossFade, value: model.stopNotice)
         }
         .padding(.trailing, Self.groupGap)
         .frame(height: ToolbarPlacement.barSize.height)
@@ -78,6 +81,23 @@ struct RecordingStripView: View {
         }
     }
 
+    /// Capture stopped by itself: why, in place of the time and buttons, while the editor opens.
+    private func noticeRow(_ notice: StopNotice) -> some View {
+        HStack(spacing: Self.groupGap) {
+            Text(notice.sentence)
+                .textStyle(Typography.body)
+                .foregroundStyle(Color(Palette.text))
+                .lineLimit(1)
+                .fixedSize()
+            if let title = notice.buttonTitle {
+                Button(action: actions.showInFinder) {
+                    Text(title).textStyle(QuietLabel.style).quietButton(height: 40, isDefault: true)
+                }
+                .toolbarButton(focused: model.keyFocus == .noticeButton)
+            }
+        }
+    }
+
     private var confirmRow: some View {
         HStack(spacing: Self.groupGap) {
             // Capture carries on while the row shows, so the time it names keeps counting.
@@ -122,6 +142,7 @@ struct StripActions {
     var discard: () -> Void = {}
     var keep: () -> Void = {}
     var confirmDiscard: () -> Void = {}
+    var showInFinder: () -> Void = {}
 }
 
 /// A steady splice square with a splice-ink diamond. Until the fold ends it is not lit.

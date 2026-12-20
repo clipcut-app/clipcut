@@ -92,20 +92,44 @@ import Testing
             .init(
                 width: 320, height: 200, framesPerSecond: 30, frameCount: failure == nil ? 10 : nil, pacing: .realTime,
                 failure: failure.map { .init(afterFrames: 10, error: $0) }))
-        let (ends, report) = AsyncStream.makeStream(of: Bool.self)
+        let (ends, report) = AsyncStream.makeStream(of: CaptureEnding.self)
         engine.onEnded = { report.yield($0) }
         #expect(await engine.start(mode: .display, display: 1, area: nil))
-        var saved: Bool?
+        var ending: CaptureEnding?
         for await value in ends {
-            saved = value
+            ending = value
             break
         }
-        #expect(saved == true)
+        guard case .saved(let reason, let length) = ending else {
+            Issue.record("Not saved: \(String(describing: ending))")
+            return
+        }
+        #expect(reason == (failure == nil ? .other : .displayGone))
+        // Ten frames at 30 a second.
+        #expect(length >= .milliseconds(300) && length <= .milliseconds(400))
         #expect(!engine.isRecording)
         let package = try #require(engine.package)
         #expect(FileManager.default.fileExists(atPath: package.appending(path: "project.json").path))
         // Already ended: a later stop has nothing to stop.
         #expect(await engine.stop() == false)
+    }
+
+    @Test func namesWhyCaptureStopped() {
+        #expect(CaptureEngine.reason(for: .permissionDenied) == .accessTurnedOff)
+        #expect(CaptureEngine.reason(for: .sourceUnavailable("gone")) == .displayGone)
+        #expect(CaptureEngine.reason(for: .fellBehind) == .other)
+        #expect(CaptureEngine.reason(for: .interrupted("system")) == .other)
+        #expect(CaptureEngine.reason(for: nil) == .other)
+        #expect(CaptureEngine.ending(after: .noFrames, kept: false, diskFull: false) == .nothingFilmed)
+        #expect(
+            CaptureEngine.ending(after: .capture(.permissionDenied), kept: false, diskFull: false) == .nothingFilmed)
+        #expect(
+            CaptureEngine.ending(after: .writeFailed("no space"), kept: true, diskFull: true) == .unsaved(.diskFull))
+        #expect(CaptureEngine.ending(after: .writeFailed("io"), kept: true, diskFull: false) == .unsaved(.writeFailed))
+        // The first frame could not be written, so Recorder kept nothing.
+        #expect(CaptureEngine.ending(after: .writeFailed("hevc"), kept: false, diskFull: false) == .nothingFilmed)
+        // A moved package is never called a full disk.
+        #expect(CaptureEngine.ending(after: .packageMoved, kept: true, diskFull: true) == .unsaved(.writeFailed))
     }
 
     @Test func aStopIsNotReportedAsEndingByItself() async throws {

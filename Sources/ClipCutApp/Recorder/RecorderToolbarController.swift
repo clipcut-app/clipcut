@@ -73,7 +73,11 @@ protocol RecordingEngine: AnyObject, Sendable {
     @discardableResult func discard() async -> URL?
     /// Called when a recording that started ends without a stop or discard: its source
     /// failed or it reached the longest a project allows. True when what was filmed was saved.
-    var onEnded: (@MainActor (_ saved: Bool) -> Void)? { get set }
+    var onEnded: (@MainActor (CaptureEnding) -> Void)? { get set }
+    /// The package being recorded, then the last one saved.
+    var package: URL? { get }
+    /// Where recordings are saved.
+    var folder: URL { get }
 }
 
 /// Shows, hides and places the recording toolbar, and keeps its spot on each display.
@@ -83,10 +87,10 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
     /// Nil until capture is wired in; Record does nothing without one.
     var engine: RecordingEngine? {
         didSet {
-            // A capture that ends by itself ends the recording as a stop would.
-            engine?.onEnded = { [weak self] saved in
+            // A capture that stops by itself: the strip says why, and the editor opens.
+            engine?.onEnded = { [weak self] ending in
                 guard let self, let id = self.flow.capture else { return }
-                self.apply { $0.captureEnded(id, saved: saved) }
+                self.apply { $0.captureStopped(id, ending) }
             }
         }
     }
@@ -130,7 +134,8 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
             stop: { [weak self] in self?.apply { $0.stop() } },
             discard: { [weak self] in self?.apply { $0.askToDiscard() } },
             keep: { [weak self] in self?.apply { $0.keep() } },
-            confirmDiscard: { [weak self] in self?.apply { $0.confirmDiscard() } })
+            confirmDiscard: { [weak self] in self?.apply { $0.confirmDiscard() } },
+            showInFinder: { [weak self] in self?.showRecordingInFinder() })
         let host = FirstClickHostingView(rootView: view)
         // The controller sets the panel's size: the toolbar's, or the strip's as it folds.
         host.sizingOptions = []
@@ -193,6 +198,7 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
         case .press(.keep): apply { $0.keep() }
         case .press(.confirmDiscard): apply { $0.confirmDiscard() }
         case .press(.statusButton): pressStatusButton()
+        case .press(.noticeButton): showRecordingInFinder()
         }
         return true
     }
@@ -221,6 +227,8 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
     /// ⇧⌘2: starts on the bar's display when nothing runs, and stops while recording. A
     /// hidden bar comes back on the display under the pointer first.
     func toggleRecording() {
+        // While the strip says why capture stopped, ⇧⌘2 ends that at once and records again.
+        apply { $0.endStopNotice() }
         if flow.isRecording {
             apply { $0.stop() }
         } else if flow.phase == .idle, !picker.isOpen {
@@ -298,6 +306,13 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
             wantsVisible = false
             fadeOutStrip()
             onOpenEditor()
+        case .showStopNotice(let reason, let length):
+            showStopNotice(reason, length: length)
+        case .openEditorBehindStrip:
+            onOpenEditor()
+        case .hideStrip:
+            wantsVisible = false
+            fadeOutStrip()
         case .announce(let text):
             announce(text)
         }
@@ -325,7 +340,7 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
         switch phase {
         case .recording, .confirmingDiscard:
             if model.recordingStartedAt == nil { model.recordingStartedAt = .now }
-        case .stopping where model.recordingStoppedAt == nil:
+        case .stopping where model.recordingStoppedAt == nil, .stopNotice where model.recordingStoppedAt == nil:
             // The lamp goes out and the time stops at once; the strip stays until saving ends.
             model.recordingStoppedAt = .now
             model.lampLit = false
@@ -362,6 +377,7 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
     /// lights. With Reduce Motion it is a cut.
     private func fold() {
         model.lampLit = false
+        model.stopNotice = nil
         model.showsStrip = true
         updateSlip()  // The slip goes with a cut; notices stay on the strip while recording.
         let width = stripWidth()
@@ -380,6 +396,7 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
     /// After a discard, or a recording that saved nothing: the strip opens back out into the
     /// toolbar, with the same mode and area, kept inside the display.
     private func unfold() {
+        model.stopNotice = nil
         model.lampLit = false
         model.showsStrip = false
         var target = panel.frame
@@ -416,8 +433,45 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
                 self.panel.orderOut(nil)
                 self.model.showsStrip = false
                 self.model.lampLit = false
+                self.model.stopNotice = nil
                 self.setBarWidth(ToolbarPlacement.barSize.width)
             }
+        }
+    }
+
+    /// Capture stopped by itself: the strip says why in place of its time and buttons, the
+    /// lamp out, and resizes to fit the sentence.
+    private func showStopNotice(_ reason: StopNotice.Reason, length: Duration?) {
+        let start = model.recordingStartedAt ?? .now
+        let end = model.recordingStoppedAt ?? .now
+        let folder = engine?.folder.path ?? "~/Movies/ClipCut"
+        let notice = StopNotice(
+            reason: reason, savedUpTo: length ?? .milliseconds(Int64(max(0, end.timeIntervalSince(start)) * 1000)),
+            folder: (folder as NSString).abbreviatingWithTildeInPath)
+        model.lampLit = false
+        model.stopNotice = notice
+        announce(notice.sentence)
+        // Wider than the strip; kept inside the display, as an unfold is.
+        var target = panel.frame
+        target.size.width = stripWidth()
+        if let visible = panel.screen?.visibleFrame {
+            target.origin.x = max(visible.minX, min(target.minX, visible.maxX - target.width))
+        }
+        let animate = !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = animate ? Motion.clamp : 0
+            context.timingFunction = .clamp
+            panel.animator().setFrame(target, display: true)
+        }
+    }
+
+    /// Show in Finder after a write failure: the recording if it is there, else its folder.
+    private func showRecordingInFinder() {
+        guard let engine else { return }
+        if let package = engine.package, FileManager.default.fileExists(atPath: package.path) {
+            NSWorkspace.shared.activateFileViewerSelecting([package])
+        } else {
+            NSWorkspace.shared.open(engine.folder)
         }
     }
 
@@ -498,6 +552,7 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
         // Shown again during the fade after a save: it comes back as the toolbar.
         model.showsStrip = false
         model.lampLit = false
+        model.stopNotice = nil
         model.displayName = screen.localizedName
         checkScreenAccess()
         let offset = screen.displayIdentifier.flatMap(positions.offset(forDisplay:))

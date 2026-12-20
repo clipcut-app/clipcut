@@ -129,6 +129,65 @@ import Testing
         #expect(asking.captureEnded(1, saved: true) == [.openEditor])
     }
 
+    @Test func captureThatStopsByItselfSaysWhyThenTheStripGoes() {
+        var flow = recording()
+        let effects = flow.captureStopped(1, .saved(.displayGone, length: .seconds(243)))
+        #expect(
+            effects == [
+                .showStopNotice(.displayGone, length: .seconds(243)), .openEditorBehindStrip,
+                .wait(StopNotice.lasts, .stopNoticeEnded, step: flow.step),
+            ])
+        #expect(flow.phase == .stopNotice(saved: true))
+        #expect(!flow.isRecording)
+        // Presses while the notice shows do nothing.
+        #expect(flow.stop() == [])
+        #expect(flow.toggle(countdown: nil, reduceMotion: false, refresh: sixty) == [])
+        #expect(fireWait(&flow, from: effects) == [.hideStrip])
+        #expect(flow.phase == .idle)
+    }
+
+    @Test func theNoticeShowsWhileTheDiscardQuestionIsUpToo() {
+        var flow = recording()
+        _ = flow.askToDiscard()
+        #expect(
+            flow.captureStopped(1, .saved(.other, length: .seconds(9))).first
+                == .showStopNotice(.other, length: .seconds(9)))
+    }
+
+    @Test func aStopThatCouldNotBeSavedSaysWhyThenTheToolbarComesBack() {
+        var flow = recording()
+        let effects = flow.captureStopped(1, .unsaved(.diskFull))
+        #expect(
+            effects == [
+                .showStopNotice(.diskFull, length: nil), .wait(StopNotice.lasts, .stopNoticeEnded, step: flow.step),
+            ])
+        #expect(fireWait(&flow, from: effects) == [.unfold])
+    }
+
+    @Test func shiftCommandTwoEndsTheNoticeEarlySoANewRecordingCanStart() {
+        var flow = recording()
+        let effects = flow.captureStopped(1, .saved(.other, length: .seconds(5)))
+        #expect(flow.endStopNotice() == [.hideStrip])
+        #expect(flow.phase == .idle)
+        // The notice's own end, later, is ignored.
+        #expect(fireWait(&flow, from: effects) == [])
+        #expect(flow.record(countdown: nil, reduceMotion: false, refresh: sixty) == [.startCapture(2)])
+    }
+
+    @Test func aStopWithNothingFilmedIsAFailedStart() {
+        var flow = recording()
+        #expect(flow.captureStopped(1, .nothingFilmed) == [.unfold, .startFailed])
+        #expect(flow.phase == .idle)
+    }
+
+    @Test func aStopByItselfDuringAStopEndsAsTheStopDoes() {
+        var flow = recording()
+        _ = flow.stop()
+        #expect(flow.captureStopped(1, .saved(.other, length: .seconds(1))) == [.openEditor])
+        var late = recording()
+        #expect(late.captureStopped(2, .saved(.other, length: .seconds(1))) == [])
+    }
+
     @Test func aQuickSaveNeverShowsSaving() {
         var flow = recording()
         let effects = flow.stop()

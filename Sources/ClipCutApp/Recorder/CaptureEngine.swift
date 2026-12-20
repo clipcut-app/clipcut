@@ -21,7 +21,7 @@ final class CaptureEngine: RecordingEngine {
     private var started = false
     /// The take ended by itself before `start` had said it started.
     private var endedBeforeStartReturned = false
-    var onEnded: (@MainActor (_ saved: Bool) -> Void)?
+    var onEnded: (@MainActor (CaptureEnding) -> Void)?
     /// The package being recorded, then the last one saved.
     private(set) var package: URL?
     /// Why the last recording failed, if it did.
@@ -119,12 +119,44 @@ final class CaptureEngine: RecordingEngine {
         }
         end(ended)
         switch result {
-        case .success:
-            onEnded?(true)
+        case .success(let outcome):
+            let length = Duration.nanoseconds(outcome.project.timeline.sourceDuration.nanoseconds)
+            onEnded?(.saved(Self.reason(for: outcome.captureError), length: length))
         case .failure(let error):
             lastError = error
-            onEnded?(false)
+            // Recorder removes a package with no frame written, and a moved package's path
+            // leads somewhere else: Show in Finder then opens the folder.
+            let kept = package.map { FileManager.default.fileExists(atPath: $0.path) } ?? false
+            if error == .packageMoved || !kept { package = nil }
+            onEnded?(Self.ending(after: error, kept: kept, diskFull: Self.isNearlyFull(folder)))
         }
+    }
+
+    /// Why capture stopped, from the error it ended with; none when it ran to the longest a
+    /// project allows.
+    static func reason(for error: CaptureError?) -> StopNotice.Reason {
+        switch error {
+        case .permissionDenied: .accessTurnedOff
+        case .sourceUnavailable: .displayGone
+        case .alreadyRunning, .invalidConfiguration, .resourceAllocation, .interrupted, .fellBehind, nil: .other
+        }
+    }
+
+    /// How a take that failed by itself ended. `Recorder` keeps nothing when no frame was
+    /// written (`kept` is false); a write that failed later keeps the movie but not a project
+    /// to open.
+    static func ending(after error: RecordingError, kept: Bool, diskFull: Bool) -> CaptureEnding {
+        switch error {
+        case .noFrames, .capture, .destinationExists, .cannotCreatePackage: .nothingFilmed
+        case .writeFailed: kept ? .unsaved(diskFull ? .diskFull : .writeFailed) : .nothingFilmed
+        case .packageMoved: .unsaved(.writeFailed)
+        }
+    }
+
+    /// Whether the folder's volume has too little room left to write to.
+    static func isNearlyFull(_ folder: URL) -> Bool {
+        let free = try? folder.resourceValues(forKeys: [.volumeAvailableCapacityKey]).volumeAvailableCapacity
+        return free.map { $0 < 100_000_000 } ?? false
     }
 
     /// The package for a recording started at `date`, numbered " 2", " 3" and on, as Finder
