@@ -24,6 +24,8 @@ actor MovieWriter {
     private let fragmentInterval: MediaTime
     private let waitsForEncoder: Bool
     private let whenMovieOpens: (@Sendable (_ opened: Bool) -> Void)?
+    private let whenMovieFinishes: (@Sendable () -> Void)?
+    private let holdsEncoderBusy: (@Sendable () -> Bool)?
     private let queue = DispatchSerialQueue(label: "io.github.clipcut-app.movie-writer", qos: .userInitiated)
     private var session: Session?
     /// Whether this writer may have put a movie file in the folder.
@@ -56,6 +58,8 @@ actor MovieWriter {
         self.fragmentInterval = settings.fragmentInterval
         self.waitsForEncoder = !settings.dropsFramesWhenBusy
         self.whenMovieOpens = settings.whenMovieOpens
+        self.whenMovieFinishes = settings.whenMovieFinishes
+        self.holdsEncoderBusy = settings.holdsEncoderBusy
     }
 
     private func start() throws(RecordingError) -> Session {
@@ -114,7 +118,7 @@ actor MovieWriter {
         let session = if let session { session } else { try start() }
         // The writer raises an exception for a frame it is not ready for, so this check
         // comes before every append.
-        while !session.input.isReadyForMoreMediaData {
+        while !session.input.isReadyForMoreMediaData || holdsEncoderBusy?() == true {
             guard session.writer.status == .writing else { throw session.failure }
             guard waitsForEncoder, !Task.isCancelled else { return false }
             try? await Task.sleep(for: .milliseconds(1))
@@ -129,6 +133,7 @@ actor MovieWriter {
     func finish(at end: MediaTime) async throws(RecordingError) {
         guard let session else { throw .noFrames }
         guard session.writer.status == .writing else { throw session.failure }
+        whenMovieFinishes?()
         session.input.markAsFinished()
         session.writer.endSession(atSourceTime: Self.time(end))
         await withCheckedContinuation { done in
