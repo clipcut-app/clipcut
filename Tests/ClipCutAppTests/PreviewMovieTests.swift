@@ -1,5 +1,6 @@
 import AVFoundation
 import ClipCutCore
+import ClipCutExport
 import ClipCutRender
 import CoreVideo
 import Metal
@@ -172,6 +173,73 @@ import Testing
         let previewBytes = try await read(preview, on: compositor.renderDevice)
         let directBytes = try await read(direct, on: compositor.renderDevice)
         #expect(previewBytes == directBytes)
+    }
+
+    @Test func thePreviewShowsWhatSaveMP4Saves() async throws {
+        let package = movieURL.deletingLastPathComponent()
+        var project = Project(
+            recording: Recording(video: movieURL.lastPathComponent, pixelWidth: 128, pixelHeight: 128),
+            duration: .milliseconds(2_000))
+        // The default style, so the background, padding, corners and shadow are all drawn.
+        project.timeline.cuts = [
+            .init(id: "cut-1", range: TimeRange(start: .milliseconds(500), end: .milliseconds(1_000)))
+        ]
+        let movies = package.appendingPathComponent("Movies")
+        try FileManager.default.createDirectory(at: movies, withIntermediateDirectories: false)
+        let saved = try await Exporter.export(project, in: package, toFolder: movies, name: "check")
+
+        // 0.75 s into the finished video shows the frame from 0.7 s, recording frame 12.
+        let movie = try await PreviewMovie(url: movieURL)
+        try show(project.timeline, in: movie)
+        let frame = try await frame(of: movie, at: .milliseconds(750))
+        #expect(frame.time == .milliseconds(700))
+        let renderer = try PreviewRenderer()
+        let target = try renderer.compositor.makeTarget(width: saved.width, height: saved.height)
+        try await Self.finish(
+            try renderer.draw(frame.buffer, plan: CompositionPlan(project: project), at: frame.time, into: target))
+        let preview = try await read(target, on: renderer.compositor.renderDevice)
+
+        let file = try await Self.savedFrame(of: saved.url, at: 0.7)
+        try #require(file.count == preview.count)
+        // Video compression moves values by a few levels, most at the corners' edges. The
+        // frame next to this one is 12 levels apart over most of the picture, so a preview
+        // showing the wrong frame, or drawn another way, is far outside these.
+        let differences = zip(preview, file).map { abs(Int($0) - Int($1)) }
+        let mean = Double(differences.reduce(0, +)) / Double(differences.count)
+        let far = differences.count { $0 > 16 }
+        #expect(mean <= 3, "mean difference \(mean)")
+        #expect(far * 100 <= differences.count, "\(far) of \(differences.count) values differ by more than 16")
+        let middle = (saved.height / 2 * saved.width + saved.width / 2) * 4 + 1
+        #expect(abs(Int(preview[middle]) - Self.grey(ofFrame: 12)) <= 5)
+        #expect(abs(Int(file[middle]) - Self.grey(ofFrame: 12)) <= 5)
+    }
+
+    /// The saved video's frame shown at `seconds`, as tightly packed BGRA, top row first.
+    static func savedFrame(of url: URL, at seconds: Double) async throws -> [UInt8] {
+        let asset = AVURLAsset(url: url)
+        // Handed to the decoding task and not used here again.
+        nonisolated(unsafe) let track = try #require(try await asset.loadTracks(withMediaType: .video).first)
+        return try await Task.detached { () throws -> [UInt8] in
+            let reader = try AVAssetReader(asset: asset)
+            let output = AVAssetReaderTrackOutput(
+                track: track, outputSettings: [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA])
+            reader.add(output)
+            guard reader.startReading() else { throw reader.error ?? CocoaError(.fileReadUnknown) }
+            while let sample = output.copyNextSampleBuffer() {
+                let time = CMSampleBufferGetPresentationTimeStamp(sample).seconds
+                guard abs(time - seconds) < 0.001, let picture = CMSampleBufferGetImageBuffer(sample) else { continue }
+                CVPixelBufferLockBaseAddress(picture, .readOnly)
+                defer { CVPixelBufferUnlockBaseAddress(picture, .readOnly) }
+                let width = CVPixelBufferGetWidth(picture)
+                let height = CVPixelBufferGetHeight(picture)
+                let row = CVPixelBufferGetBytesPerRow(picture)
+                guard let base = CVPixelBufferGetBaseAddress(picture)?.assumingMemoryBound(to: UInt8.self) else {
+                    break
+                }
+                return (0..<height).flatMap { y in UnsafeBufferPointer(start: base + y * row, count: width * 4) }
+            }
+            throw CocoaError(.fileReadCorruptFile)
+        }.value
     }
 
     /// Waits for the GPU without blocking the main actor, which the other tests on it
