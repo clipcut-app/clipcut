@@ -54,28 +54,62 @@ import Testing
         // 42 s of film with 2 s trimmed from the start and 5 s from the end, 35 pt a second.
         let film = TimelineFilm(Timeline(sourceDuration: seconds(42), trim: range(2, 37)))
         let scale = TimelineScale(pointsPerSecond: 35, origin: 0)
-        let labels = scale.labels(for: film)
+        let labels = scale.labels(for: film, from: 0, to: 1470)
         // Every 5 s: 175 pt apart. The label at 35 s would sit on the right handle, so it is left out.
         #expect(labels.map(\.text) == ["00:00", "00:05", "00:10", "00:15", "00:20", "00:25", "00:30"])
         #expect(labels.map(\.x) == [70, 245, 420, 595, 770, 945, 1120])
         // The first label stays even when nothing else fits.
         let short = TimelineFilm(Timeline(sourceDuration: seconds(0.5)))
-        #expect(TimelineScale(pointsPerSecond: 35, origin: 0).labels(for: short).map(\.text) == ["00:00"])
+        let scaleOfShort = TimelineScale(pointsPerSecond: 35, origin: 0)
+        #expect(scaleOfShort.labels(for: short, from: 0, to: 1400).map(\.text) == ["00:00"])
+        // Only the labels that show any part of themselves between the two points.
+        #expect(scale.labels(for: film, from: 500, to: 900).map(\.text) == ["00:15", "00:20"])
+        // 100:00 needs 44 pt before the right handle.
+        let long = TimelineFilm(Timeline(sourceDuration: seconds(6040)))
+        let hundred = TimelineScale(pointsPerSecond: 1, origin: 0).labels(for: long, from: 0, to: 6040)
+        #expect(hundred.last?.text == "95:00")
+        let longer = TimelineFilm(Timeline(sourceDuration: seconds(6044)))
+        let hundredFits = TimelineScale(pointsPerSecond: 1, origin: 0).labels(for: longer, from: 0, to: 6044)
+        #expect(hundredFits.last?.text == "100:00")
+    }
+
+    @Test func theRulerIsLaidOutAcrossWhatShowsNotTheWholeFilm() {
+        // Twenty minutes at the closest zoom is 720,000 pt of film, seen through 1400 pt.
+        let film = TimelineFilm(Timeline(sourceDuration: seconds(1200)))
+        let middle = TimelineScale(pointsPerSecond: 600, origin: -360_000)
+        #expect(middle.labels(for: film, from: 0, to: 1400).map(\.text) == ["10:00", "10:01", "10:02"])
+        #expect(middle.ticks(for: film, from: 0, to: 1400) == [0, 600, 1200])
+        // Scrolled to the end: 20:00 would sit on the right handle, its tick is there.
+        let end = TimelineScale(pointsPerSecond: 600, origin: 1400 - 720_000)
+        let labels = end.labels(for: film, from: 0, to: 1400)
+        #expect(labels.map(\.text) == ["19:58", "19:59"])
+        #expect(labels.map(\.x) == [200, 800])
+        #expect(end.ticks(for: film, from: 0, to: 1400) == [200, 800, 1400])
+        // The end of a day of film, far past any count of labels from its start.
+        let day = TimelineFilm(Timeline(sourceDuration: ProjectLimits.maxDuration))
+        let last = TimelineScale(pointsPerSecond: 600, origin: 1400 - ProjectLimits.maxDuration.seconds * 600)
+        #expect(last.labels(for: day, from: 0, to: 1400).map(\.text) == ["1439:58", "1439:59"])
+        #expect(last.ticks(for: day, from: 0, to: 1400).count == 3)
+        // Nothing for a stretch that is not one, or that the film does not reach.
+        #expect(end.labels(for: film, from: 1400, to: 0).isEmpty)
+        #expect(end.ticks(for: film, from: .nan, to: 1400).isEmpty)
+        #expect(end.ticks(for: film, from: 2000, to: 3000).isEmpty)
+        #expect(middle.labels(for: film, from: -.infinity, to: .infinity).isEmpty)
     }
 
     @Test func ticksAreEverySecondUntilTheyCrowd() {
         let film = TimelineFilm(Timeline(sourceDuration: seconds(42), trim: range(2, 37)))
-        let ticks = TimelineScale(pointsPerSecond: 35, origin: 0).ticks(for: film)
+        let ticks = TimelineScale(pointsPerSecond: 35, origin: 0).ticks(for: film, from: 0, to: 1470)
         #expect(ticks.count == 36)
         #expect(ticks.first == 70)
         #expect(ticks.last == 1295)
         // Ten minutes in 1400 pt: a second is 2.3 pt, so the ticks are every 2 s.
         let long = TimelineFilm(Timeline(sourceDuration: seconds(600)))
-        let wide = TimelineScale(fitting: long, in: 1400).ticks(for: long)
+        let wide = TimelineScale(fitting: long, in: 1400).ticks(for: long, from: 0, to: 1400)
         #expect(wide.count == 301)
         // A day fitted to the window stays a handful of ticks.
         let day = TimelineFilm(Timeline(sourceDuration: ProjectLimits.maxDuration))
-        #expect(TimelineScale(fitting: day, in: 1400).ticks(for: day).count == 289)
+        #expect(TimelineScale(fitting: day, in: 1400).ticks(for: day, from: 0, to: 1400).count == 289)
     }
 
     @Test func aBoxThatWouldLeaveTheStripIsMovedBackIn() {
@@ -88,31 +122,47 @@ import Testing
     }
 
     @Test func spliceLabelsKeepClearOfEachOther() {
-        let splices = [(id: "a", x: 100.0), (id: "b", x: 120.0), (id: "c", x: 300.0), (id: "d", x: 340.0)]
-        let plain = TimelineLayout.labels(splices: splices, chosen: nil, spacing: 48, clearFrom: 0, clearTo: 1400)
+        // Each label is 50 pt wide, centred on its splice, and they keep 4 pt apart.
+        let splices = [
+            (id: "a", x: 100.0, width: 50.0), (id: "b", x: 120.0, width: 50.0), (id: "c", x: 300.0, width: 50.0),
+            (id: "d", x: 340.0, width: 50.0),
+        ]
+        let plain = TimelineLayout.labels(splices: splices, chosen: nil, gap: 4, clearFrom: 0, clearTo: 1400)
         #expect(plain == TimelineLayout.Labels(splices: ["a", "c"], startTrim: true, endTrim: true))
         // The chosen splice always has its label, and a neighbour on either side gives way.
-        let chosen = TimelineLayout.labels(splices: splices, chosen: "b", spacing: 48, clearFrom: 0, clearTo: 1400)
+        let chosen = TimelineLayout.labels(splices: splices, chosen: "b", gap: 4, clearFrom: 0, clearTo: 1400)
         #expect(chosen.splices == ["b", "c"])
-        let later = TimelineLayout.labels(splices: splices, chosen: "d", spacing: 48, clearFrom: 0, clearTo: 1400)
+        let later = TimelineLayout.labels(splices: splices, chosen: "d", gap: 4, clearFrom: 0, clearTo: 1400)
         #expect(later.splices == ["a", "d"])
+        // Wider labels need more room: two of 57 pt are clear at 61 pt between centres.
+        func pair(_ distance: Double) -> Set<String> {
+            TimelineLayout.labels(
+                splices: [(id: "a", x: 500, width: 57), (id: "b", x: 500 + distance, width: 57)], chosen: nil, gap: 4,
+                clearFrom: 0, clearTo: 1400
+            ).splices
+        }
+        #expect(pair(60) == ["a"])
+        #expect(pair(61) == ["a", "b"])
     }
 
     @Test func spliceLabelsKeepClearOfTheTrimmedEndsLabels() {
-        let splices = [(id: "a", x: 52.0), (id: "b", x: 700.0), (id: "c", x: 1380.0)]
-        let plain = TimelineLayout.labels(splices: splices, chosen: nil, spacing: 48, clearFrom: 68, clearTo: 1332)
+        // The start's label ends 4 pt before 44, and the end's begins 4 pt after 1356.
+        let splices = [
+            (id: "a", x: 52.0, width: 50.0), (id: "b", x: 700.0, width: 50.0), (id: "c", x: 1380.0, width: 50.0),
+        ]
+        let plain = TimelineLayout.labels(splices: splices, chosen: nil, gap: 4, clearFrom: 44, clearTo: 1356)
         #expect(plain == TimelineLayout.Labels(splices: ["b"], startTrim: true, endTrim: true))
         // A chosen splice beside a trimmed end shows its own label in place of the end's.
-        let start = TimelineLayout.labels(splices: splices, chosen: "a", spacing: 48, clearFrom: 68, clearTo: 1332)
+        let start = TimelineLayout.labels(splices: splices, chosen: "a", gap: 4, clearFrom: 44, clearTo: 1356)
         #expect(start == TimelineLayout.Labels(splices: ["a", "b"], startTrim: false, endTrim: true))
-        let end = TimelineLayout.labels(splices: splices, chosen: "c", spacing: 48, clearFrom: 68, clearTo: 1332)
+        let end = TimelineLayout.labels(splices: splices, chosen: "c", gap: 4, clearFrom: 44, clearTo: 1356)
         #expect(end == TimelineLayout.Labels(splices: ["b", "c"], startTrim: true, endTrim: false))
         // With no label at an end, nothing there is in the way.
         let open = TimelineLayout.labels(
-            splices: splices, chosen: nil, spacing: 48, clearFrom: -.infinity, clearTo: .infinity)
+            splices: splices, chosen: nil, gap: 4, clearFrom: -.infinity, clearTo: .infinity)
         #expect(open.splices == ["a", "b", "c"])
         // A strip too narrow for both ends' labels leaves no room for a splice's.
-        let narrow = TimelineLayout.labels(splices: splices, chosen: nil, spacing: 48, clearFrom: 900, clearTo: 500)
+        let narrow = TimelineLayout.labels(splices: splices, chosen: nil, gap: 4, clearFrom: 900, clearTo: 500)
         #expect(narrow.splices.isEmpty)
     }
 }

@@ -47,35 +47,47 @@ struct TimelineScale: Equatable, Sendable {
         let text: String
     }
 
-    /// The ruler's labels: they count the finished video, so `00:00` is at the left handle,
-    /// and they stop where the next one would not fit before the right handle.
-    func labels(for film: TimelineFilm, labelWidth: Double = 40) -> [Label] {
+    /// The ruler's labels between two points across the view: they count the finished
+    /// video, so `00:00` is at the left handle, and they stop where the next one would not
+    /// fit before the right handle. A label that starts left of `left` and still shows
+    /// part of itself is in.
+    func labels(for film: TimelineFilm, from left: Double, to right: Double, labelWidth: Double = 44) -> [Label] {
         let step = TimelineText.rulerStep(pointsPerSecond: pointsPerSecond)
+        guard let steps = steps(of: step, on: film, from: left - labelWidth, to: right) else { return [] }
         let last = x(of: film.end)
         var labels: [Label] = []
-        var time = MediaTime.zero
-        // At 80 pt apart there are never more than a few dozen on screen; the limit is
-        // for a scale no screen has.
-        while time <= film.finished, labels.count < 1000 {
+        // At 80 pt apart only a few dozen fit a screen; the limit is for a view no screen has.
+        for index in steps.prefix(1000) {
+            let time = MediaTime(nanoseconds: step.nanoseconds * index)
             let x = x(of: film.start + time)
-            if x + labelWidth > last, !labels.isEmpty { break }
+            if x + labelWidth > last, index > 0 { break }
             labels.append(Label(x: x, text: TimelineText.rulerLabel(time)))
-            time += step
         }
         return labels
     }
 
-    /// Where the ruler's ticks go between the handles: every second, or the smallest of
-    /// the ruler's steps that keeps them 4 pt apart.
-    func ticks(for film: TimelineFilm) -> [Double] {
+    /// Where the ruler's ticks go between two points across the view, from handle to
+    /// handle: every second, or the smallest of the ruler's steps that keeps them 4 pt apart.
+    func ticks(for film: TimelineFilm, from left: Double, to right: Double) -> [Double] {
         let step = TimelineText.rulerStep(pointsPerSecond: pointsPerSecond, spacing: 4)
-        var ticks: [Double] = []
-        var time = MediaTime.zero
-        while time <= film.finished, ticks.count < 5000 {
-            ticks.append(x(of: film.start + time))
-            time += step
-        }
-        return ticks
+        guard let steps = steps(of: step, on: film, from: left, to: right) else { return [] }
+        return steps.prefix(5000).map { x(of: film.start + MediaTime(nanoseconds: step.nanoseconds * $0)) }
+    }
+
+    /// Which steps of `step`, counted from the left handle, fall between two points and
+    /// inside the finished video. Walking only these keeps the ruler's cost to what shows,
+    /// however long the film and however close the zoom.
+    private func steps(
+        of step: MediaTime, on film: TimelineFilm, from left: Double, to right: Double
+    ) -> ClosedRange<Int64>? {
+        guard left.isFinite, right.isFinite, left <= right, step > .zero else { return nil }
+        let zero = x(of: film.start)
+        let width = step.seconds * pointsPerSecond
+        let most = Double(max(film.finished.nanoseconds, 0) / step.nanoseconds)
+        let first = max(((left - zero) / width).rounded(.up), 0)
+        let last = min(((right - zero) / width).rounded(.down), most)
+        guard first <= last else { return nil }
+        return Int64(first)...Int64(last)
     }
 }
 
@@ -95,26 +107,32 @@ enum TimelineLayout {
         var endTrim: Bool
     }
 
-    /// Labels closer than `spacing` would run into each other. The chosen splice always
-    /// has its label; a neighbour of it gives way, and otherwise the later of two does. A
-    /// splice label's centre keeps between `clearFrom` and `clearTo`, clear of the trimmed
-    /// ends' labels, and when the chosen one can't, the end's label gives way to it.
+    /// A splice's label is `width` wide and centred on the splice at `x`. Two labels keep
+    /// `gap` apart: the chosen splice always has its label, a neighbour of it gives way,
+    /// and otherwise the later of two does. A splice label stays between `clearFrom` and
+    /// `clearTo`, which is the room the trimmed ends' labels leave, and when the chosen
+    /// one can't, the end's label gives way to it.
     static func labels(
-        splices: [(id: String, x: Double)], chosen: String?, spacing: Double, clearFrom: Double, clearTo: Double
+        splices: [(id: String, x: Double, width: Double)], chosen: String?, gap: Double, clearFrom: Double,
+        clearTo: Double
     ) -> Labels {
-        let chosenX = splices.first { $0.id == chosen }?.x
-        var labels = Labels(splices: [], startTrim: true, endTrim: true)
-        if let chosen, let chosenX {
-            labels.splices.insert(chosen)
-            labels.startTrim = chosenX >= clearFrom
-            labels.endTrim = chosenX <= clearTo
+        func span(_ splice: (id: String, x: Double, width: Double)) -> (left: Double, right: Double) {
+            (splice.x - splice.width / 2, splice.x + splice.width / 2)
         }
-        var last = -Double.infinity
+        let held = splices.first { $0.id == chosen }.map(span)
+        var labels = Labels(splices: [], startTrim: true, endTrim: true)
+        if let chosen, let held {
+            labels.splices.insert(chosen)
+            labels.startTrim = held.left >= clearFrom
+            labels.endTrim = held.right <= clearTo
+        }
+        var lastRight = -Double.infinity
         for splice in splices where splice.id != chosen {
-            guard splice.x >= clearFrom, splice.x <= clearTo, splice.x - last >= spacing else { continue }
-            if let chosenX, abs(splice.x - chosenX) < spacing { continue }
+            let (left, right) = span(splice)
+            guard left >= clearFrom, right <= clearTo, left >= lastRight + gap else { continue }
+            if let held, left < held.right + gap, right > held.left - gap { continue }
             labels.splices.insert(splice.id)
-            last = splice.x
+            lastRight = right
         }
         return labels
     }
