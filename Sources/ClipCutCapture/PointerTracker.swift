@@ -63,7 +63,8 @@ struct PointerTracker: Sendable {
         }
     }
 
-    /// Changed while recording if the recorded display moves on the global grid.
+    /// Changed while recording if the recorded display or window moves, or the window
+    /// changes size.
     var mapping: Mapping
     /// The shortest time between two moves or scrolls delivered.
     let interval: MediaTime

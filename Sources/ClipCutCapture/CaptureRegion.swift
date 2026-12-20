@@ -56,6 +56,23 @@ struct CaptureRegion: Equatable, Sendable {
         }
     }
 
+    /// Where a recorded window's picture sits in frames `width` by `height` pixels, for
+    /// pointer positions: the stream scales the window to fit and centres it, so a window
+    /// made bigger or smaller, or moved to a display with another scale, stays whole.
+    /// `window` is its frame now, in global points.
+    static func placement(of window: CGRect, width: Int, height: Int) -> PointerPlacement? {
+        let size = (width: Double(window.width), height: Double(window.height))
+        guard [Double(window.minX), Double(window.minY), size.width, size.height].allSatisfy(\.isFinite),
+            size.width > 0, size.height > 0, width > 0, height > 0
+        else { return nil }
+        let scale = min(Double(width) / size.width, Double(height) / size.height)
+        // The picture's top left is this far in from the frame's, in pixels.
+        let left = (Double(width) - size.width * scale) / 2
+        let top = (Double(height) - size.height * scale) / 2
+        return PointerPlacement(
+            originX: Double(window.minX) - left / scale, originY: Double(window.minY) - top / scale, scale: scale)
+    }
+
     /// The nearest even number of pixels.
     static func evenPixels(_ length: Double) -> Int {
         guard length.isFinite, length >= 2, length < 1e9 else { return 0 }
@@ -67,4 +84,12 @@ struct CaptureRegion: Equatable, Sendable {
         guard length.isFinite, length >= 2, length < 1e9 else { return 0 }
         return Int(length / 2) * 2
     }
+}
+
+/// Where the recorded picture is on the global grid now: the point at its top left, and
+/// pixels in a point. Pointer positions are counted from it.
+struct PointerPlacement: Equatable, Sendable {
+    var originX: Double
+    var originY: Double
+    var scale: Double
 }
