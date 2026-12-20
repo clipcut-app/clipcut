@@ -444,10 +444,9 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
     private func showStopNotice(_ reason: StopNotice.Reason, length: Duration?) {
         let start = model.recordingStartedAt ?? .now
         let end = model.recordingStoppedAt ?? .now
-        let folder = engine?.folder.path ?? "~/Movies/ClipCut"
         let notice = StopNotice(
             reason: reason, savedUpTo: length ?? .milliseconds(Int64(max(0, end.timeIntervalSince(start)) * 1000)),
-            folder: (folder as NSString).abbreviatingWithTildeInPath)
+            folder: CaptureEngine.displayPath(engine?.folder ?? CaptureEngine.moviesFolder))
         model.lampLit = false
         model.stopNotice = notice
         announce(notice.sentence)
@@ -471,7 +470,8 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
         if let package = engine.package, FileManager.default.fileExists(atPath: package.path) {
             NSWorkspace.shared.activateFileViewerSelecting([package])
         } else {
-            NSWorkspace.shared.open(engine.folder)
+            // Reveals the folder; `open` would launch an app put in its place.
+            NSWorkspace.shared.activateFileViewerSelecting([engine.folder])
         }
     }
 

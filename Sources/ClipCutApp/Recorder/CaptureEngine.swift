@@ -26,6 +26,13 @@ final class CaptureEngine: RecordingEngine {
     private(set) var package: URL?
     /// Why the last recording failed, if it did.
     private(set) var lastError: RecordingError?
+    /// The display being recorded.
+    private var display: CGDirectDisplayID?
+    /// Whether a display is still connected, and whether Screen Recording access is still
+    /// on. Asked when capture ends with an interruption, since ScreenCaptureKit names neither
+    /// an unplugged display nor access turned off. Tests replace them.
+    var displayIsOnline: @MainActor (CGDirectDisplayID) -> Bool = { CGDisplayIsOnline($0) != 0 }
+    var hasScreenAccess: @MainActor () -> Bool = { CGPreflightScreenCaptureAccess() }
 
     init(
         folder: URL = CaptureEngine.moviesFolder,
@@ -41,10 +48,23 @@ final class CaptureEngine: RecordingEngine {
 
     /// ~/Movies/ClipCut in the person's own home folder, not the sandbox container's.
     static var moviesFolder: URL {
-        let home = getpwuid(getuid()).flatMap { String(validatingCString: $0.pointee.pw_dir) } ?? NSHomeDirectory()
-        return URL(filePath: home, directoryHint: .isDirectory)
+        URL(filePath: home, directoryHint: .isDirectory)
             .appending(path: "Movies", directoryHint: .isDirectory)
             .appending(path: "ClipCut", directoryHint: .isDirectory)
+    }
+
+    /// The person's own home folder. In the sandbox `NSHomeDirectory()` is the container.
+    static var home: String {
+        getpwuid(getuid()).flatMap { String(validatingCString: $0.pointee.pw_dir) } ?? NSHomeDirectory()
+    }
+
+    /// A folder as a sentence writes it: ~/Movies/ClipCut rather than the full path.
+    static func displayPath(_ folder: URL, home: String = CaptureEngine.home) -> String {
+        let path = folder.path(percentEncoded: false)
+        let trimmed = path.count > 1 && path.hasSuffix("/") ? String(path.dropLast()) : path
+        guard !home.isEmpty, home != "/" else { return trimmed }
+        if trimmed == home { return "~" }
+        return trimmed.hasPrefix(home + "/") ? "~" + trimmed.dropFirst(home.count) : trimmed
     }
 
     /// "ClipCut 2026-12-19 at 17.21.04.clipcut", as macOS names screenshots.
@@ -75,6 +95,7 @@ final class CaptureEngine: RecordingEngine {
         let (started, report) = AsyncStream.makeStream(of: Bool.self)
         self.source = source
         self.package = package
+        self.display = display
         let take = Task.detached {
             let result = await Self.record(source, to: package) { report.yield($0) }
             // A recording that failed before its source started never reported.
@@ -121,7 +142,10 @@ final class CaptureEngine: RecordingEngine {
         switch result {
         case .success(let outcome):
             let length = Duration.nanoseconds(outcome.project.timeline.sourceDuration.nanoseconds)
-            onEnded?(.saved(Self.reason(for: outcome.captureError), length: length))
+            let reason = Self.reason(
+                for: outcome.captureError, displayOnline: display.map(displayIsOnline) ?? true,
+                accessAllowed: hasScreenAccess())
+            onEnded?(.saved(reason, length: length))
         case .failure(let error):
             lastError = error
             // Recorder removes a package with no frame written, and a moved package's path
@@ -134,8 +158,15 @@ final class CaptureEngine: RecordingEngine {
 
     /// Why capture stopped, from the error it ended with; none when it ran to the longest a
     /// project allows.
-    static func reason(for error: CaptureError?) -> StopNotice.Reason {
+    ///
+    /// An interruption is named from what the engine finds afterwards: access turned off
+    /// first, since the display may still be there, then a display that is gone.
+    static func reason(
+        for error: CaptureError?, displayOnline: Bool = true, accessAllowed: Bool = true
+    ) -> StopNotice.Reason {
         switch error {
+        case .interrupted where !accessAllowed: .accessTurnedOff
+        case .interrupted where !displayOnline: .displayGone
         case .permissionDenied: .accessTurnedOff
         case .sourceUnavailable: .displayGone
         case .alreadyRunning, .invalidConfiguration, .resourceAllocation, .interrupted, .fellBehind: .other

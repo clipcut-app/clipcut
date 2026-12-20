@@ -85,13 +85,19 @@ import Testing
         #expect(left.isEmpty)
     }
 
-    @Test(arguments: [nil, CaptureError.sourceUnavailable("unplugged")])
-    func aTakeThatEndsByItselfIsReportedAndSaved(failure: CaptureError?) async throws {
+    @Test(arguments: SelfEnd.all)
+    func aTakeThatEndsByItselfIsReportedAndSaved(_ end: SelfEnd) async throws {
         defer { try? FileManager.default.removeItem(at: folder) }
+        let failure = end.failure
         let engine = engine(
             .init(
                 width: 320, height: 200, framesPerSecond: 30, frameCount: failure == nil ? 10 : nil, pacing: .realTime,
                 failure: failure.map { .init(afterFrames: 10, error: $0) }))
+        engine.displayIsOnline = { display in
+            #expect(display == 1)
+            return end.displayOnline
+        }
+        engine.hasScreenAccess = { end.accessAllowed }
         let (ends, report) = AsyncStream.makeStream(of: CaptureEnding.self)
         engine.onEnded = { report.yield($0) }
         #expect(await engine.start(mode: .display, display: 1, area: nil))
@@ -104,7 +110,7 @@ import Testing
             Issue.record("Not saved: \(String(describing: ending))")
             return
         }
-        #expect(reason == (failure == nil ? .other : .displayGone))
+        #expect(reason == end.reason)
         // Ten frames at 30 a second.
         #expect(length >= .milliseconds(300) && length <= .milliseconds(400))
         #expect(!engine.isRecording)
@@ -114,6 +120,19 @@ import Testing
         #expect(await engine.stop() == false)
     }
 
+    @Test func sentencesWriteTheHomeFolderAsATilde() {
+        let home = "/Users/someone"
+        let movies = URL(filePath: "/Users/someone/Movies/ClipCut", directoryHint: .isDirectory)
+        #expect(CaptureEngine.displayPath(movies, home: home) == "~/Movies/ClipCut")
+        #expect(CaptureEngine.displayPath(URL(filePath: home, directoryHint: .isDirectory), home: home) == "~")
+        // Only a whole folder name counts, and other places keep their path.
+        let other = URL(filePath: "/Users/someone2/Movies", directoryHint: .isDirectory)
+        #expect(CaptureEngine.displayPath(other, home: home) == "/Users/someone2/Movies")
+        #expect(CaptureEngine.displayPath(URL(filePath: "/Volumes/Spare/Clips"), home: home) == "/Volumes/Spare/Clips")
+        // The default folder is in the real home, not the sandbox container.
+        #expect(CaptureEngine.displayPath(CaptureEngine.moviesFolder) == "~/Movies/ClipCut")
+    }
+
     @Test func namesWhyCaptureStopped() {
         #expect(CaptureEngine.reason(for: .permissionDenied) == .accessTurnedOff)
         #expect(CaptureEngine.reason(for: .sourceUnavailable("gone")) == .displayGone)
@@ -121,6 +140,16 @@ import Testing
         #expect(CaptureEngine.reason(for: .interrupted("system")) == .other)
         #expect(CaptureEngine.reason(for: .ownWindowsNotHidden) == .other)
         #expect(CaptureEngine.reason(for: nil) == .other)
+        // ScreenCaptureKit names neither an unplugged display nor access turned off while
+        // recording: both arrive as an interruption, and the engine looks for itself.
+        #expect(CaptureEngine.reason(for: .interrupted("x"), displayOnline: false, accessAllowed: true) == .displayGone)
+        #expect(
+            CaptureEngine.reason(for: .interrupted("x"), displayOnline: false, accessAllowed: false) == .accessTurnedOff
+        )
+        #expect(CaptureEngine.reason(for: .interrupted("x"), displayOnline: true, accessAllowed: true) == .other)
+        // Other endings keep their own reason.
+        #expect(CaptureEngine.reason(for: .fellBehind, displayOnline: false, accessAllowed: false) == .other)
+        #expect(CaptureEngine.reason(for: nil, displayOnline: false, accessAllowed: false) == .other)
         #expect(CaptureEngine.ending(after: .noFrames, kept: false, diskFull: false) == .nothingFilmed)
         #expect(
             CaptureEngine.ending(after: .capture(.permissionDenied), kept: false, diskFull: false) == .nothingFilmed)
@@ -271,4 +300,22 @@ private struct FailingStart: CaptureSource {
 
 @MainActor private final class Flag {
     var raised = false
+}
+
+/// A capture that ends by itself, what the engine then finds, and the reason it gives.
+struct SelfEnd: Sendable, CustomTestStringConvertible {
+    var failure: CaptureError?
+    var displayOnline = true
+    var accessAllowed = true
+    var reason: StopNotice.Reason
+
+    var testDescription: String { "\(String(describing: failure)) online \(displayOnline) access \(accessAllowed)" }
+
+    static let all = [
+        SelfEnd(failure: nil, reason: .other),
+        SelfEnd(failure: .sourceUnavailable("unplugged"), reason: .displayGone),
+        SelfEnd(failure: .interrupted("stream stopped"), reason: .other),
+        SelfEnd(failure: .interrupted("stream stopped"), displayOnline: false, reason: .displayGone),
+        SelfEnd(failure: .interrupted("stream stopped"), accessAllowed: false, reason: .accessTurnedOff),
+    ]
 }
