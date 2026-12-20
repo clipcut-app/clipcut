@@ -222,6 +222,96 @@ import Testing
         #expect(!playback.isPlaying)
     }
 
+    @Test func aHandleDragIsOneStepAndThePlayheadKeepsItsPlaceOnTheFilm() throws {
+        let timeline = try makeTimeline()
+        timeline.movePlayhead(to: seconds(20))
+        timeline.markSpan(from: seconds(30), to: seconds(32))
+        timeline.beginTrim(.start)
+        #expect(timeline.selection == nil)
+        #expect(timeline.trimming == .start)
+        #expect(timeline.readout == .hint)
+        timeline.dragTrim(to: seconds(1))
+        timeline.dragTrim(to: seconds(5))
+        #expect(timeline.editor.project.timeline.trim == range(5, 42))
+        #expect(timeline.readout.text == "5.0 s trimmed from the start")
+        // The same frame of the recording, 5 s earlier in the finished video.
+        #expect(try playhead(timeline) == seconds(15))
+        #expect(timeline.playhead == seconds(20))
+        // A trim that passes the playhead takes it along.
+        timeline.dragTrim(to: seconds(30))
+        #expect(try playhead(timeline) == .zero)
+        #expect(timeline.playhead == seconds(30))
+        // And lets it go back when the handle returns.
+        timeline.dragTrim(to: seconds(5))
+        #expect(timeline.playhead == seconds(20))
+        timeline.endTrim()
+        #expect(timeline.trimming == nil)
+        #expect(timeline.readout == .hint)
+        timeline.editor.undo()
+        #expect(timeline.editor.project.timeline.trim == range(0, 42))
+        #expect(!timeline.editor.canUndo)
+    }
+
+    @Test func aTrimTooSmallToReadAsATenthStillShowsTheHint() throws {
+        let timeline = try makeTimeline()
+        timeline.beginTrim(.start)
+        timeline.dragTrim(to: seconds(0.04))
+        #expect(timeline.editor.project.timeline.trim == range(0.04, 42))
+        // Not "0.0 s trimmed from the start".
+        #expect(timeline.readout == .hint)
+        timeline.dragTrim(to: seconds(0.05))
+        #expect(timeline.readout.text == "0.1 s trimmed from the start")
+        timeline.endTrim()
+    }
+
+    @Test func aHandleDraggedBackToWhereItStartedLeavesNothingToUndo() throws {
+        let timeline = try makeTimeline()
+        timeline.beginTrim(.end)
+        timeline.dragTrim(to: seconds(30))
+        #expect(timeline.readout.text == "12.0 s trimmed from the end")
+        timeline.dragTrim(to: seconds(99))
+        timeline.endTrim()
+        #expect(timeline.editor.project.timeline.trim == range(0, 42))
+        #expect(!timeline.editor.canUndo)
+        // Without a handle pressed a drag does nothing.
+        timeline.dragTrim(to: seconds(10))
+        #expect(!timeline.editor.canUndo)
+    }
+
+    @Test func bracketsTrimToThePlayheadAndADoubleClickGivesTheEndBack() throws {
+        let timeline = try makeTimeline()
+        timeline.movePlayhead(to: seconds(10))
+        timeline.trimToPlayhead(.start)
+        #expect(timeline.editor.project.timeline.trim == range(10, 42))
+        #expect(try playhead(timeline) == .zero)
+        timeline.movePlayhead(to: seconds(30))
+        timeline.trimToPlayhead(.end)
+        #expect(timeline.editor.project.timeline.trim == range(10, 30))
+        // The playhead cannot be in the trimmed end: it is on the last frame.
+        #expect(try playhead(timeline) == #require(timeline.editor.playback).lastFrameTime)
+        timeline.resetTrim(.start)
+        timeline.resetTrim(.end)
+        #expect(timeline.editor.project.timeline.trim == range(0, 42))
+        timeline.resetTrim(.end)
+        timeline.editor.undo()
+        #expect(timeline.editor.project.timeline.trim == range(0, 30))
+    }
+
+    @Test func thePlayheadStaysOnItsFrameThroughManySmallTrims() throws {
+        let timeline = try makeTimeline()
+        timeline.movePlayhead(to: seconds(20))
+        // Sub-frame moves, as a slow drag makes them.
+        timeline.beginTrim(.start)
+        for step in 1...200 { timeline.dragTrim(to: MediaTime(nanoseconds: Int64(step) * 10_037_111)) }
+        timeline.endTrim()
+        #expect(abs((timeline.playhead - seconds(20)).nanoseconds) <= 8_333_334)
+        // Frame nudges back out and in again land on the same frame.
+        let before = timeline.playhead
+        for _ in 0..<30 { timeline.nudgeTrim(.start, frames: -1) }
+        for _ in 0..<30 { timeline.nudgeTrim(.start, frames: 1) }
+        #expect(abs((timeline.playhead - before).nanoseconds) <= 8_333_334)
+    }
+
     @Test func oOnTheLastFrameEndsTheMarkAtTheHandle() throws {
         let timeline = try makeTimeline()
         let playback = try #require(timeline.editor.playback)
@@ -231,6 +321,19 @@ import Testing
         timeline.markAtPlayhead(.end)
         // Not a frame short of it: a cut leaves no sliver after the splice.
         #expect(timeline.mark == TimelineMark(start: seconds(40), end: seconds(42)))
+    }
+
+    @Test func theRightBracketOnTheLastFrameTakesNothingOffTheEnd() throws {
+        let timeline = try makeTimeline()
+        try #require(timeline.editor.playback).toEnd()
+        timeline.trimToPlayhead(.end)
+        #expect(!timeline.editor.canUndo)
+        // Trimmed to an earlier frame, the playhead is on the new last frame: again nothing.
+        timeline.movePlayhead(to: seconds(30))
+        timeline.trimToPlayhead(.end)
+        #expect(timeline.editor.project.timeline.trim == range(0, 30))
+        timeline.trimToPlayhead(.end)
+        #expect(timeline.editor.project.timeline.trim == range(0, 30))
     }
 
     @Test func undoAndRedoKeepThePlayheadOnItsMomentOfTheRecording() throws {
@@ -264,6 +367,43 @@ import Testing
         #expect(!playback.isPlaying)
     }
 
+    @Test func arrowsNudgeAHandleByFrames() throws {
+        let timeline = try makeTimeline()
+        timeline.nudgeTrim(.end, frames: -10)
+        #expect(timeline.editor.project.timeline.trim.end == MediaTime(nanoseconds: 41_833_333_334))
+        timeline.nudgeTrim(.start, frames: 1)
+        #expect(timeline.editor.project.timeline.trim.start == MediaTime(nanoseconds: 16_666_666))
+        timeline.nudgeTrim(.start, frames: -1)
+        #expect(timeline.editor.project.timeline.trim.start == .zero)
+    }
+
+    @Test func arrowsStepBetweenTheHandlesAndSplices() throws {
+        let timeline = try makeTimeline()
+        try timeline.editor.apply(.cut(range(10, 14)))
+        let playback = try #require(timeline.editor.playback)
+        timeline.stepToStop(forward: true)
+        #expect(playback.playhead == seconds(10))
+        timeline.stepToStop(forward: true)
+        #expect(playback.playhead == playback.lastFrameTime)
+        timeline.stepToStop(forward: true)
+        #expect(playback.playhead == playback.lastFrameTime)
+        timeline.stepToStop(forward: false)
+        #expect(playback.playhead == seconds(10))
+        timeline.stepToStop(forward: false)
+        #expect(playback.playhead == .zero)
+        timeline.stepToStop(forward: false)
+        #expect(playback.playhead == .zero)
+    }
+
+    @Test func edgesSnapToThePlayheadAndToSplices() throws {
+        let timeline = try makeTimeline()
+        try timeline.editor.apply(.cut(range(10, 14)))
+        timeline.movePlayhead(to: seconds(20))
+        #expect(timeline.snapped(seconds(10.1), within: seconds(0.2)) == seconds(10))
+        #expect(timeline.snapped(seconds(19.9), within: seconds(0.2)) == seconds(20))
+        #expect(timeline.snapped(seconds(15), within: seconds(0.2)) == seconds(15))
+    }
+
     @Test func theTimelineTakesNoInputWhileAnMP4Saves() async throws {
         let fake = MP4SaverTests.FakeExport()
         let timeline = try makeTimeline(exporting: fake.make())
@@ -275,7 +415,14 @@ import Testing
         timeline.markAtPlayhead(.start)
         timeline.selectSplice(try #require(timeline.film.splices.first).id)
         #expect(timeline.selection == nil)
+        timeline.beginTrim(.start)
+        timeline.dragTrim(to: seconds(5))
+        timeline.trimToPlayhead(.end)
+        timeline.resetTrim(.end)
+        timeline.nudgeTrim(.end, frames: -1)
         timeline.movePlayhead(to: seconds(20))
+        timeline.stepToStop(forward: true)
+        #expect(timeline.trimming == nil)
         #expect(timeline.editor.project == before)
         #expect(try playhead(timeline) == .zero)
         for _ in 0..<20 { await Task.yield() }
@@ -283,13 +430,18 @@ import Testing
         for _ in 0..<20 { await Task.yield() }
     }
 
-    @Test func aVeryShortRecordingTakesNoMark() throws {
+    @Test func aVeryShortRecordingTakesNoTrimOrMark() throws {
         let timeline = try makeTimeline(length: 0.4)
         #expect(timeline.readout == .tooShort)
         #expect(!timeline.takesEdits)
         timeline.markSpan(from: .zero, to: seconds(0.3))
         timeline.markAtPlayhead(.start)
         #expect(timeline.selection == nil)
+        timeline.beginTrim(.end)
+        timeline.dragTrim(to: seconds(0.2))
+        timeline.trimToPlayhead(.end)
+        timeline.nudgeTrim(.end, frames: -1)
+        #expect(timeline.trimming == nil)
         #expect(!timeline.editor.canUndo)
     }
 }

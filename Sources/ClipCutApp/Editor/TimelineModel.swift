@@ -3,7 +3,7 @@ import Foundation
 import Observation
 
 /// What the timeline shows and does in one editor window: the film, what is selected on
-/// it, and the cuts and put backs. Every edit goes through the editor's model, so
+/// it, and the trims, cuts and put backs. Every edit goes through the editor's model, so
 /// each is one step for Undo.
 @MainActor @Observable
 final class TimelineModel {
@@ -18,6 +18,9 @@ final class TimelineModel {
     /// The selection and the change to the trim or cuts it was made at. A later one lets
     /// go of it; an edit to the look does not.
     private var chosen: (selection: Selection, change: Int)?
+    /// The handle being dragged, how many changes the drag has made so far, and where
+    /// the playhead was on the film when the handle was pressed.
+    private var dragged: (end: TimelineRules.End, changes: Int, place: MediaTime)?
     /// What the readout says for a few seconds after a cut.
     private var notice: (readout: TimelineReadout, number: Int, change: Int)?
     @ObservationIgnored private var notices = 0
@@ -64,12 +67,20 @@ final class TimelineModel {
     /// `00:31.00`, the finished video's length.
     var total: String { TimelineText.timecode(film.finished) }
 
-    /// The timeline takes marks and cuts: not while an MP4 saves, and not for a
+    /// The timeline takes trims, marks and cuts: not while an MP4 saves, and not for a
     /// recording too short to trim or cut.
     var takesEdits: Bool { editor.takesEdits && !TimelineRules.isTooShort(film) }
 
+    /// The handle being dragged, if any.
+    var trimming: TimelineRules.End? { dragged?.end }
+
     var readout: TimelineReadout {
         let film = film
+        if let dragged {
+            let length = dragged.end == .start ? film.trimmedFromStart : film.trimmedFromEnd
+            // A trim that would read "0.0 s" says nothing yet.
+            if length >= .milliseconds(50) { return .trimmed(dragged.end, length: length) }
+        }
         if let mark {
             return .marked(length: mark.length, from: mark.start - film.start, to: mark.end - film.start)
         }
@@ -108,6 +119,23 @@ final class TimelineModel {
         movePlayhead(to: position)
     }
 
+    /// ↑ and ↓: the playhead goes to the previous or next splice or handle.
+    func stepToStop(forward: Bool) {
+        guard editor.canPlay, let playback = editor.playback else { return }
+        let frame = MediaTime(nanoseconds: 1_000_000_000 / Int64(max(playback.plan.framesPerSecond, 1)))
+        let stop =
+            forward
+            ? TimelineRules.stop(after: playback.playhead, frame: frame, on: film)
+            : TimelineRules.stop(before: playback.playhead, on: film)
+        if let stop { playback.seek(to: stop) }
+    }
+
+    /// `position` moved onto the playhead or a splice closer than `distance`.
+    func snapped(_ position: MediaTime, within distance: MediaTime) -> MediaTime {
+        let film = film
+        return TimelineRules.snap(position, to: [playhead] + film.splices.map(\.position), within: distance)
+    }
+
     // MARK: Mark
 
     /// A drag across the film marks the span between its two ends.
@@ -129,9 +157,9 @@ final class TimelineModel {
         if let mark = TimelineRules.mark(mark, setting: end, at: place, on: film) { select(.mark(mark)) }
     }
 
-    /// The playhead's place for O. It rests on the last frame, a frame short of
-    /// the right handle; there it counts as the handle, so a mark ends at the
-    /// end of the video and not a frame short of it.
+    /// The playhead's place for O and `]`. It rests on the last frame, a frame short of
+    /// the right handle; there it counts as the handle, so neither takes a frame off the
+    /// end of the video.
     private func playheadPlace(for end: TimelineRules.End) -> MediaTime {
         guard end == .end, let playback = editor.playback, playback.playhead >= playback.lastFrameTime else {
             return playhead
@@ -198,6 +226,59 @@ final class TimelineModel {
     /// ⌫: cuts the marked span, or puts back the selected splice.
     func delete() {
         if mark != nil { cut() } else if selectedSplice != nil { putBack() }
+    }
+
+    // MARK: Trim
+
+    /// A handle is pressed. Until `endTrim`, every move is part of one step for Undo.
+    func beginTrim(_ end: TimelineRules.End) {
+        guard takesEdits else { return }
+        clearSelection()
+        editor.playback?.pause()
+        dragged = (end, 0, playhead)
+    }
+
+    /// The pressed handle follows the pointer to `position`. A handle that passes the
+    /// playhead takes it along, and lets it go back to its place when it returns.
+    func dragTrim(to position: MediaTime) {
+        guard takesEdits, let dragged else { return }
+        guard trim(TimelineRules.trim(dragged.end, movedTo: position, on: film), mergingWithLast: dragged.changes > 0)
+        else { return }
+        self.dragged?.changes += 1
+        editor.playback?.seek(nearest: film.outputTime(at: dragged.place))
+    }
+
+    func endTrim() {
+        dragged = nil
+    }
+
+    /// `[` and `]`: the handle jumps to the playhead.
+    func trimToPlayhead(_ end: TimelineRules.End) {
+        guard takesEdits else { return }
+        trim(TimelineRules.trim(end, movedTo: playheadPlace(for: end), on: film))
+    }
+
+    /// A double-click on a handle: that end returns to the edge of the recording.
+    func resetTrim(_ end: TimelineRules.End) {
+        guard editor.takesEdits else { return }
+        trim(TimelineRules.trimReset(end, on: film))
+    }
+
+    /// ← and → on a focused handle: one frame, or ten with Shift.
+    func nudgeTrim(_ end: TimelineRules.End, frames: Int) {
+        guard takesEdits, let rate = editor.playback?.plan.framesPerSecond, rate > 0 else { return }
+        let frames = Int64(min(max(frames, -600), 600))
+        let step = MediaTime(nanoseconds: frames * 1_000_000_000 / Int64(rate))
+        let film = film
+        trim(TimelineRules.trim(end, movedTo: (end == .start ? film.start : film.end) + step, on: film))
+    }
+
+    /// Applies a trim. The editor keeps the playhead on its frame of the recording; when
+    /// the trim passes it, it moves to the handle, since it cannot be in a trimmed end.
+    @discardableResult
+    private func trim(_ range: TimeRange?, mergingWithLast: Bool = false) -> Bool {
+        guard let range else { return false }
+        return apply(.trim(range), mergingWithLast: mergingWithLast)
     }
 
     /// Whether the edit changed the project. An edit the project refuses changes nothing.
