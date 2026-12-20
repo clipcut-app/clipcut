@@ -245,6 +245,11 @@ struct OwnWindowCaptureTests {
         let first = placement.current(now: 1_000_000_000)
         await marker.close()
         #expect(placement.current(now: 1_050_000_000) == first, "read again within 100 ms")
+        // The window server drops a closed window from its list a little later, slower under
+        // ThreadSanitizer.
+        for _ in 0..<40 where DisplayCaptureSource.windowBounds(window) != nil {
+            try await Task.sleep(for: .milliseconds(50))
+        }
         #expect(placement.current(now: 1_200_000_000) == .nothingShown, "read again after 100 ms: closed")
         #expect(took / calls < .milliseconds(2))
     }
