@@ -66,6 +66,8 @@ public enum Exporter {
     ///   - folder: An existing folder to save into.
     ///   - name: The file's name without `.mp4`.
     ///   - progress: Called from the export's own thread about once for each percent done.
+    ///     It must return at once: the export does not go on until it has, and time spent
+    ///     in it counts as time without a frame.
     public static func export(
         _ project: Project, in package: URL, toFolder folder: URL, name: String,
         settings: ExportSettings = ExportSettings(), progress: (@Sendable (ExportProgress) -> Void)? = nil
@@ -104,12 +106,17 @@ public enum Exporter {
             }
         }
         guard let ended else {
-            // The session is stuck in a call that may never return, and is left there.
-            // If it goes on after all, the pulse tells it to stop and it removes the file again.
+            // The session is stuck in a call that may never return, and is left there with
+            // its writer, which cannot be cancelled from here: that call waits as well.
+            // The file loses its name now, but its space on the disk is only free when the
+            // session goes on or the app quits. If the session goes on, the pulse and its
+            // cancelled task tell it to stop, and it saves nothing.
             file.discard()
             if Task.isCancelled { throw .cancelled }
             throw .stalled
         }
+        // A session can learn that it was given up before the watch says so.
+        if ended == .failure(.stalled), Task.isCancelled { throw .cancelled }
         return try ended.get()
     }
 

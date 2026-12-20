@@ -7,12 +7,13 @@ import Testing
     typealias Limits = ExportPulse.Limits
 
     let never = Limits(quiet: .seconds(3600), quietOnceCancelled: .seconds(3600))
-    let atOnce = Limits(quiet: .zero, quietOnceCancelled: .zero)
+    /// Three checks a second apart without a step, or one once cancelled.
+    let threeChecks = Limits(quiet: .seconds(3), quietOnceCancelled: .seconds(1))
 
     /// Work that waits until the test lets it go on, also when its task is cancelled.
     final class Held: Sendable {
         private let state = Mutex<(released: Bool, waiter: CheckedContinuation<Void, Never>?)>((false, nil))
-        let stopped = Mutex<(beat: Bool, keep: Bool)?>(nil)
+        let stopped = Mutex<(beat: Bool, keep: Bool, cancelled: Bool)?>(nil)
 
         func wait() async {
             await withCheckedContinuation { waiter in
@@ -34,48 +35,44 @@ import Testing
         }
     }
 
-    @Test func aPulseWithRecentStepsIsNotGivenUp() {
+    @Test func aQuietPulseIsGivenUpAtTheLimitAndTellsTheExportToStop() {
         let pulse = ExportPulse()
-        #expect(!pulse.giveUp(after: never))
-        #expect(pulse.beat())
-        #expect(pulse.keep())
-    }
-
-    @Test func aQuietPulseIsGivenUpAndTellsTheExportToStop() {
-        let pulse = ExportPulse()
-        #expect(pulse.giveUp(after: atOnce))
+        #expect(!pulse.check(threeChecks, every: .seconds(1)))
+        #expect(!pulse.check(threeChecks, every: .seconds(1)))
+        #expect(pulse.check(threeChecks, every: .seconds(1)))
         #expect(!pulse.beat())
         #expect(!pulse.keep())
-        #expect(pulse.giveUp(after: never))
+        #expect(pulse.check(never, every: .seconds(1)))
     }
 
-    @Test func aStepStartsTheLimitAgain() async throws {
+    @Test func aStepStartsTheLimitAgain() {
         let pulse = ExportPulse()
-        try await Task.sleep(for: .milliseconds(300))
-        #expect(pulse.beat())
-        #expect(!pulse.giveUp(after: Limits(quiet: .milliseconds(250), quietOnceCancelled: .zero)))
+        for _ in 1...5 {
+            #expect(!pulse.check(threeChecks, every: .seconds(1)))
+            #expect(!pulse.check(threeChecks, every: .seconds(1)))
+            #expect(pulse.beat())
+        }
+        #expect(pulse.keep())
     }
 
     @Test func aKeptPulseIsNeverGivenUp() {
         let pulse = ExportPulse()
         #expect(pulse.keep())
-        #expect(!pulse.giveUp(after: atOnce))
+        for _ in 1...5 { #expect(!pulse.check(threeChecks, every: .seconds(1))) }
         #expect(pulse.beat())
     }
 
-    @Test func theShorterLimitCountsOnceCancelled() {
+    @Test func theShorterLimitCountsFromTheCancel() {
         let pulse = ExportPulse()
-        let limits = Limits(quiet: .seconds(3600), quietOnceCancelled: .zero)
-        #expect(!pulse.giveUp(after: limits))
+        #expect(!pulse.check(threeChecks, every: .milliseconds(250)))
+        #expect(!pulse.check(threeChecks, every: .milliseconds(250)))
         pulse.hurry()
-        #expect(pulse.giveUp(after: limits))
+        for _ in 1...3 { #expect(!pulse.check(threeChecks, every: .milliseconds(250))) }
+        #expect(pulse.check(threeChecks, every: .milliseconds(250)))
     }
 
     @Test func workThatEndsGivesItsValue() async {
-        let value = await ExportPulse.watch(never) { pulse in
-            _ = pulse.beat()
-            return 7
-        }
+        let value = await ExportPulse.watch(never) { pulse in pulse.beat() ? 7 : 0 }
         #expect(value == 7)
     }
 
@@ -85,7 +82,7 @@ import Testing
         let started = clock.now
         let value = await ExportPulse.watch(Limits(quiet: .milliseconds(100))) { pulse in
             await held.wait()
-            held.stopped.withLock { $0 = (pulse.beat(), pulse.keep()) }
+            held.stopped.withLock { $0 = (pulse.beat(), pulse.keep(), Task.isCancelled) }
             return 7
         }
         #expect(value == nil)
@@ -97,6 +94,7 @@ import Testing
         let stopped = held.stopped.withLock { $0 }
         #expect(stopped?.beat == false)
         #expect(stopped?.keep == false)
+        #expect(stopped?.cancelled == true)
     }
 
     @Test func cancellingWaitsForWorkThatStops() async {

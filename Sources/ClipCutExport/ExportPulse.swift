@@ -15,7 +15,8 @@ final class ExportPulse: Sendable {
         /// A frame takes milliseconds to decode, draw and hand to the encoder, and the
         /// file is complete well under a second after the last frame. A minute leaves room
         /// for a busy Mac, and is about as long as someone will watch a progress bar that
-        /// does not move before taking the export for stuck.
+        /// does not move before taking the export for stuck. Time the Mac is asleep does
+        /// not count.
         var quiet: Duration = .seconds(60)
         /// Once the task is cancelled. A working export stops at its next frame, so one
         /// that has not stopped by now is not going to, and whoever cancelled is waiting.
@@ -23,21 +24,20 @@ final class ExportPulse: Sendable {
     }
 
     private enum State {
-        /// The time of the last step, on a clock that stops while the Mac sleeps, so an
-        /// export is not given up for the time the lid was closed.
-        case running(since: SuspendingClock.Instant, cancelled: Bool)
+        /// How many checks in a row found no new step, and whether the task was cancelled.
+        case running(quietChecks: Int, cancelled: Bool)
         case keeping
         case givenUp
     }
 
-    private let state = Mutex(State.running(since: SuspendingClock.now, cancelled: false))
+    private let state = Mutex(State.running(quietChecks: 0, cancelled: false))
 
     /// Notes a completed step. `false` once the wait was given up: the export must stop
     /// and leave no file.
     func beat() -> Bool {
         state.withLock { state in
             switch state {
-            case .running(_, let cancelled): state = .running(since: .now, cancelled: cancelled)
+            case .running(_, let cancelled): state = .running(quietChecks: 0, cancelled: cancelled)
             case .keeping: break
             case .givenUp: return false
             }
@@ -58,16 +58,22 @@ final class ExportPulse: Sendable {
     /// Notes that the task was cancelled. The shorter limit counts from now.
     func hurry() {
         state.withLock { state in
-            if case .running = state { state = .running(since: .now, cancelled: true) }
+            if case .running = state { state = .running(quietChecks: 0, cancelled: true) }
         }
     }
 
-    /// Gives up the wait if no step was noted for the limit. Returns whether it is given up.
-    func giveUp(after limits: Limits) -> Bool {
+    /// One check, made every `interval`. Gives up the wait if the checks since the last
+    /// step add up to the limit, and returns whether it is given up.
+    ///
+    /// Quiet time is counted in checks, not read from a clock, so time in which the
+    /// checks did not run either does not count: the Mac asleep, or the app stopped.
+    func check(_ limits: Limits, every interval: Duration) -> Bool {
         state.withLock { state in
             switch state {
-            case .running(let since, let cancelled):
-                guard SuspendingClock.now - since >= (cancelled ? limits.quietOnceCancelled : limits.quiet) else {
+            case .running(let quietChecks, let cancelled):
+                let limit = cancelled ? limits.quietOnceCancelled : limits.quiet
+                guard interval * (quietChecks + 1) >= limit else {
+                    state = .running(quietChecks: quietChecks + 1, cancelled: cancelled)
                     return false
                 }
                 state = .givenUp
@@ -82,20 +88,24 @@ final class ExportPulse: Sendable {
     /// step for the limit. Returns what it returned, or `nil` if the wait was given up.
     ///
     /// Cancelling the calling task cancels `work`, and the wait goes on, so that work
-    /// which stops when asked has cleaned up by the time this returns. The limits run on
-    /// a timer of their own and hold when every thread that runs tasks is busy.
+    /// which stops when asked has cleaned up by the time this returns. Work that is given
+    /// up is cancelled too, so that what is left of it stops as soon as it can. The checks
+    /// run on a timer of their own, also when every thread that runs tasks is busy.
     static func watch<Value: Sendable>(
         _ limits: Limits, work: @escaping @Sendable (ExportPulse) async -> Value
     ) async -> Value? {
         let pulse = ExportPulse()
         let end = End<Outcome<Value>>()
         let task = Task { end.set(.ended(await work(pulse))) }
+        let interval = max(min(limits.quiet, limits.quietOnceCancelled, .seconds(1)) / 4, .milliseconds(1))
         let timer = DispatchSource.makeTimerSource(queue: .global(qos: .userInitiated))
-        let shortest = min(limits.quiet, limits.quietOnceCancelled).components
-        let check = min(max(Double(shortest.seconds) + Double(shortest.attoseconds) / 1e18, 0.004) / 4, 0.25)
-        timer.schedule(deadline: .now() + check, repeating: check)
+        let every = DispatchTimeInterval.nanoseconds(
+            Int(interval.components.seconds) * 1_000_000_000 + Int(interval.components.attoseconds / 1_000_000_000))
+        timer.schedule(deadline: .now() + every, repeating: every)
         timer.setEventHandler {
-            if pulse.giveUp(after: limits) { end.set(.givenUp) }
+            guard pulse.check(limits, every: interval) else { return }
+            task.cancel()
+            end.set(.givenUp)
         }
         timer.resume()
         defer { timer.cancel() }
