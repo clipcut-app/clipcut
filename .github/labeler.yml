@@ -21,8 +21,11 @@
               - Sources/ClipCutCommandLine/**
               - Sources/ClipCutCapture/**
               - Sources/ClipCutExport/**
-              # The editor opens recording packages from disk; the save folder setting
-              # keeps a security-scoped bookmark and picks where recordings are written.
+              # The editor opens recording packages that anyone could have made, so all
+              # of it is reviewed, whatever a file is called.
+              - Sources/ClipCutApp/Editor/**
+              # Outside the editor: code that opens a package; the save folder setting,
+              # which keeps a security-scoped bookmark and picks where recordings are written.
               - Sources/ClipCutApp/**/*Package*.swift
               - Sources/ClipCutApp/**/*SaveFolder*.swift
               - Sources/ClipCutApp/**/*Bookmark*.swift
