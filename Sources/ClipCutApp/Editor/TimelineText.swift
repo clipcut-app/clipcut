@@ -30,9 +30,10 @@ enum TimelineText {
 
     /// The gap between ruler labels: the smallest step that keeps them 80 pt apart. The
     /// steps past ten minutes are for recordings of several hours fitted to the window.
-    static func rulerStep(pointsPerSecond: Double) -> MediaTime {
+    /// The ruler's ticks use the same steps at a smaller `spacing`.
+    static func rulerStep(pointsPerSecond: Double, spacing: Double = rulerLabelSpacing) -> MediaTime {
         let seconds: [Int64] = [1, 2, 5, 10, 30, 60, 300, 600, 1800, 3600, 7200, 21_600, 43_200]
-        let step = seconds.first { Double($0) * pointsPerSecond >= rulerLabelSpacing } ?? 86_400
+        let step = seconds.first { Double($0) * pointsPerSecond >= spacing } ?? 86_400
         return MediaTime(nanoseconds: step * 1_000_000_000)
     }
 
