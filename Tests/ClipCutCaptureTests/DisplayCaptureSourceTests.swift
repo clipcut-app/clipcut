@@ -301,7 +301,7 @@ final class FakeStream: CaptureStream, Sendable {
 /// Set `CLIPCUT_QA_FOLDER` to a folder to keep the recording there and look at it,
 /// `CLIPCUT_QA_SECONDS` for its length, and `CLIPCUT_QA_DISPLAY` to 2 or more to record
 /// another display than the main one.
-@Suite(.serialized, .movieTurn, .enabled(if: RealCapture.isAskedFor), .timeLimit(.minutes(2)))
+@Suite(.serialized, .enabled(if: RealCapture.isAskedFor), .timeLimit(.minutes(2)))
 struct RealDisplayCaptureTests {
     static let environment = RealCapture.environment
 

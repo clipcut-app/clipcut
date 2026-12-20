@@ -17,6 +17,8 @@ public actor MovieTurns {
     }
 
     /// Runs `work` once a turn is free, and gives the turn back when it ends or throws.
+    ///
+    /// A cancelled task keeps its place in the line and runs `work` when its turn comes.
     public nonisolated func withTurn(_ work: @Sendable () async throws -> Void) async rethrows {
         await take()
         do {
