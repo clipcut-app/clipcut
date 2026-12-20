@@ -57,7 +57,10 @@ final class EditorWindowController: NSObject, NSWindowDelegate {
         let package = model.package
         let view = EditorView(
             model: model, chrome: chrome,
-            onShowInFinder: { NSWorkspace.shared.activateFileViewerSelecting([package.currentURL]) })
+            onShowInFinder: { NSWorkspace.shared.activateFileViewerSelecting([package.currentURL]) },
+            onShowFolder: {
+                NSWorkspace.shared.activateFileViewerSelecting([MP4Saver.Exporting.saveFolder.url])
+            })
         window.contentView = NSHostingView(rootView: view)
         window.center()
     }
