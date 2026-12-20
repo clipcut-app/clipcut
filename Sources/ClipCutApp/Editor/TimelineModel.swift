@@ -21,6 +21,8 @@ final class TimelineModel {
     /// The handle being dragged, how many changes the drag has made so far, and where
     /// the playhead was on the film when the handle was pressed.
     private var dragged: (end: TimelineRules.End, changes: Int, place: MediaTime)?
+    /// The last thing VoiceOver was told, and its number: the same words twice are two.
+    private(set) var said: (speech: TimelineSpeech, number: Int)?
     /// What the readout says for a few seconds after a cut.
     private var notice: (readout: TimelineReadout, number: Int, change: Int)?
     @ObservationIgnored private var notices = 0
@@ -179,7 +181,22 @@ final class TimelineModel {
     func markAtPlayhead(_ end: TimelineRules.End) {
         guard takesEdits else { return }
         let place = playheadPlace(for: end)
-        if let mark = TimelineRules.mark(mark, setting: end, at: place, on: film) { select(.mark(mark)) }
+        if let mark = TimelineRules.mark(mark, setting: end, at: place, on: film) {
+            select(.mark(mark))
+            markSettled()
+        }
+    }
+
+    /// A drag that marked a span, or moved an edge of the mark, was let go: VoiceOver is
+    /// told the span as it is now, not at every step on the way.
+    func markSettled() {
+        guard let mark else { return }
+        let film = film
+        say(.marked(length: mark.length, from: mark.start - film.start, to: mark.end - film.start, canCut: canCut))
+    }
+
+    private func say(_ speech: TimelineSpeech) {
+        said = (speech, (said?.number ?? 0) + 1)
     }
 
     /// The playhead's place for O and `]`. It rests on the last frame, a frame short of
@@ -215,6 +232,7 @@ final class TimelineModel {
         notices += 1
         let number = notices
         let line = TimelineReadout.cutDone(length: before.finished - after.finished, left: after.finished)
+        say(.cut(length: before.finished - after.finished, left: after.finished))
         notice = (line, number, editor.timelineChanges)
         Task { [weak self, noticeTime] in
             try? await Task.sleep(for: noticeTime)
@@ -244,6 +262,7 @@ final class TimelineModel {
             if apply(.removeCut(id: cut), mergingWithLast: changed) { changed = true }
         }
         guard changed else { return }
+        say(.putBack(length: splice.removed.duration))
         let film = film
         editor.playback?.seek(to: film.outputTime(at: film.position(ofSource: splice.removed.start)))
     }
@@ -273,20 +292,27 @@ final class TimelineModel {
         editor.playback?.seek(nearest: film.outputTime(at: dragged.place))
     }
 
+    /// The handle is let go. VoiceOver is told what the drag trimmed, if it moved.
     func endTrim() {
+        if let dragged, dragged.changes > 0 { sayTrimmed(dragged.end) }
         dragged = nil
+    }
+
+    private func sayTrimmed(_ end: TimelineRules.End) {
+        let film = film
+        say(.trimmed(end, length: end == .start ? film.trimmedFromStart : film.trimmedFromEnd))
     }
 
     /// `[` and `]`: the handle jumps to the playhead.
     func trimToPlayhead(_ end: TimelineRules.End) {
         guard takesEdits else { return }
-        trim(TimelineRules.trim(end, movedTo: playheadPlace(for: end), on: film))
+        if trim(TimelineRules.trim(end, movedTo: playheadPlace(for: end), on: film)) { sayTrimmed(end) }
     }
 
     /// A double-click on a handle: that end returns to the edge of the recording.
     func resetTrim(_ end: TimelineRules.End) {
         guard editor.takesEdits else { return }
-        trim(TimelineRules.trimReset(end, on: film))
+        if trim(TimelineRules.trimReset(end, on: film)) { sayTrimmed(end) }
     }
 
     /// ← and → on a focused handle: one frame, or one second with Shift, for which the
