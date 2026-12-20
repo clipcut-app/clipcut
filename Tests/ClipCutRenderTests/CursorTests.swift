@@ -79,7 +79,7 @@ extension GPUTests.CompositorTests {
         // The pointer at (12, 4) is at (125, 75). At twice the size the red half is 50 pixels
         // wide and 100 high, and the recording ends at 150.
         let image = try renderCursor(project, [move(0, 12, 4)], makeHalfRedPicture())
-        #expect(image[140, 100] == red && image[130, 145] == red)
+        #expect(image[140, 100] == red && image[135, 145] == red)
         #expect(isClose(image[152, 100], bytes(teal)), "past the recording: \(image[152, 100])")
         #expect(isClose(image[140, 152], bytes(teal)), "below the recording: \(image[140, 152])")
         #expect(isClose(image[120, 100], bytes(amber)))
@@ -119,15 +119,16 @@ extension GPUTests.CompositorTests {
     }
 
     @Test func aPictureDrawnSmallIsAveragedNotSampled() throws {
-        // A checkerboard of single black and white pixels, 64 a side, drawn 8 pixels wide.
+        // A checkerboard of single black and white pixels, 128 a side, drawn 12.5 pixels wide
+        // from (75, 75).
         var pixels: [UInt8] = []
-        for y in 0..<64 {
-            for x in 0..<64 { pixels += (x + y) % 2 == 0 ? [255, 255, 255, 255] : [0, 0, 0, 255] }
+        for y in 0..<128 {
+            for x in 0..<128 { pixels += (x + y) % 2 == 0 ? [255, 255, 255, 255] : [0, 0, 0, 255] }
         }
-        let metrics = CursorMetrics(width: 0.64, height: 0.64, hotSpotX: 0, hotSpotY: 0)
-        let picture = try CursorPicture(pixels: pixels, width: 64, height: 64, metrics: metrics, device: renderDevice)
+        let metrics = CursorMetrics(width: 1, height: 1, hotSpotX: 0, hotSpotY: 0)
+        let picture = try CursorPicture(pixels: pixels, width: 128, height: 128, metrics: metrics, device: renderDevice)
         let image = try renderCursor(makeZoomProject([], style: flat), [move(0, 4, 4)], picture)
-        for (x, y) in [(77, 77), (79, 79), (80, 78)] {
+        for (x, y) in [(78, 78), (81, 81), (84, 80)] {
             #expect(isClose(image[x, y], [188, 188, 188, 255], tolerance: 3), "\(x), \(y): \(image[x, y])")
         }
     }
@@ -182,6 +183,21 @@ extension GPUTests.CompositorTests {
         guard case .invalidCursor? = error else {
             Issue.record("expected invalidCursor, got \(String(describing: error))")
             return
+        }
+    }
+
+    // Not to be merged: prints the system arrow as drawn, to look at it once.
+    @Test func theSystemArrowAsDrawn() throws {
+        let arrow = try CursorPicture.systemArrow(device: renderDevice)
+        let style = Style(background: .solid(teal), padding: 0, cornerRadius: 0, shadow: 0)
+        let project = makeProject(recordingWidth: 160, recordingHeight: 90, style: style)
+        let image = try render(
+            CompositionPlan(project: project, events: [move(0, 20, 10)]),
+            frame: makeFrame(filledWith: amber, width: 160, height: 90), cursor: arrow,
+            into: compositor.makeTarget(width: 320, height: 180), at: .zero)
+        let drawn = GoldenImage(width: 320, height: 180, pixels: image.pixels)
+        if let problem = try GoldenFolder.standard.mismatch(of: drawn, named: "system-arrow") {
+            Issue.record(Comment(rawValue: problem))
         }
     }
 
