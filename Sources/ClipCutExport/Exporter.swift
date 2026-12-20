@@ -4,6 +4,7 @@ import ClipCutRender
 import CoreVideo
 import Foundation
 import Metal
+import os
 
 public struct ExportProgress: Hashable, Sendable {
     public var framesDone: Int
@@ -143,6 +144,8 @@ public enum Exporter {
     }
 }
 
+private let exportLog = Logger(subsystem: "io.github.clipcut-app.ClipCut", category: "export")
+
 /// One export's drawing and encoding.
 ///
 /// Decoding, waiting for the GPU and handing frames to the encoder all block, so a session
@@ -166,11 +169,14 @@ private actor ExportSession {
             var arrow: CursorBitmap?
             if !events.isEmpty {
                 // AppKit is read on the main actor; the picture goes to the GPU on this queue.
+                // A video without a cursor is better than no video, so an arrow that cannot
+                // be read is logged and the export goes on.
                 do {
                     arrow = try await MainActor.run { try CursorBitmap.systemArrow() }
                 } catch {
-                    throw .renderFailed(String(describing: error))
+                    exportLog.error("No cursor is drawn: \(String(describing: error), privacy: .public)")
                 }
+                guard !Task.isCancelled else { throw .cancelled }
             }
             let stage = try Stage(project: project, events: events, arrow: arrow, movie: movie, plan: plan)
             let started = try Encoder(plan: plan, file: file)
@@ -261,12 +267,20 @@ private struct Stage {
         self.plan = plan
         composition = CompositionPlan(project: project, events: events)
         do {
-            let made = try RenderDevice()
-            device = made
-            compositor = try Compositor(device: made, pixelFormat: .bgra8Unorm)
-            if let arrow { cursor = try CursorPicture(arrow, device: made) } else { cursor = nil }
+            device = try RenderDevice()
+            compositor = try Compositor(device: device, pixelFormat: .bgra8Unorm)
         } catch {
             throw .renderFailed(String(describing: error))
+        }
+        if let arrow {
+            do {
+                cursor = try CursorPicture(arrow, device: device)
+            } catch {
+                exportLog.error("No cursor is drawn: \(String(describing: error), privacy: .public)")
+                cursor = nil
+            }
+        } else {
+            cursor = nil
         }
         reader = try FrameReader(movie: movie, keptSegments: plan.keptSegments, device: device.device)
         var cache: CVMetalTextureCache?

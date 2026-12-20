@@ -91,12 +91,13 @@ public struct CursorBitmap: Sendable {
     @MainActor public static func systemArrow() throws -> CursorBitmap {
         let cursor = NSCursor.arrow
         let size = cursor.image.size
-        let scale = 10.0
-        let width = Int((size.width * scale).rounded(.up))
-        let height = Int((size.height * scale).rounded(.up))
-        guard (1...1024).contains(width), (1...1024).contains(height) else {
+        guard size.width >= 1, size.height >= 1, size.width <= 256, size.height <= 256 else {
             throw RenderError.invalidCursor("the system's arrow is \(size.width) x \(size.height) points")
         }
+        // Fewer pixels to a point for an arrow too large to store at ten.
+        let scale = min(10, 1024 / Double(max(size.width, size.height)))
+        let width = min(1024, Int((size.width * scale).rounded(.up)))
+        let height = min(1024, Int((size.height * scale).rounded(.up)))
         // The arrow comes as bitmaps of several sizes. The smallest one that is large enough
         // is resampled least; without one, AppKit picks.
         let stored = cursor.image.representations.filter { $0.pixelsWide >= width }
