@@ -30,7 +30,4 @@ enum TimelineReadout: Equatable, Sendable {
 
     /// The hint is drawn quieter than a line about something selected.
     var isHint: Bool { self == .hint || self == .tooShort }
-
-    /// The status line under the preview while a marked span can't be cut.
-    static let tooLittleLeft = "At least 0.5 s has to stay."
 }
