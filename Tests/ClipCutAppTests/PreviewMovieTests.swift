@@ -162,7 +162,7 @@ import Testing
         let compositor = renderer.compositor
 
         let preview = try compositor.makeTarget(width: 160, height: 90)
-        try await Self.finish(try renderer.draw(frame, plan: plan, at: .milliseconds(250), into: preview))
+        try await Self.finish(try renderer.draw(frame, plan: plan, cursor: nil, at: .milliseconds(250), into: preview))
         let direct = try compositor.makeTarget(width: 160, height: 90)
         let texture = try #require(renderer.texture(for: frame))
         let commands = try #require(compositor.renderDevice.queue.makeCommandBuffer())
@@ -196,7 +196,8 @@ import Testing
         let renderer = try PreviewRenderer()
         let target = try renderer.compositor.makeTarget(width: saved.width, height: saved.height)
         try await Self.finish(
-            try renderer.draw(frame.buffer, plan: CompositionPlan(project: project), at: frame.time, into: target))
+            try renderer.draw(
+                frame.buffer, plan: CompositionPlan(project: project), cursor: nil, at: frame.time, into: target))
         let preview = try await read(target, on: renderer.compositor.renderDevice)
 
         let file = try await Self.savedFrame(of: saved.url, at: 0.7)
@@ -212,6 +213,133 @@ import Testing
         let middle = (saved.height / 2 * saved.width + saved.width / 2) * 4 + 1
         #expect(abs(Int(preview[middle]) - Self.grey(ofFrame: 12)) <= 5)
         #expect(abs(Int(file[middle]) - Self.grey(ofFrame: 12)) <= 5)
+    }
+
+    /// The movie's folder as a package with pointer events in it, and a project that names
+    /// them. The pointer rests at (40, 48) of the recording's 128 x 128 pixels.
+    func projectWithPointer() throws -> (project: Project, package: URL) {
+        let package = movieURL.deletingLastPathComponent()
+        let events = [InputEvent(time: .zero, kind: .move(x: 40, y: 48))]
+        try InputEventLog.encode(events).write(to: package.appendingPathComponent("pointer.jsonl"))
+        var project = Project(
+            recording: Recording(video: movieURL.lastPathComponent, pixelWidth: 128, pixelHeight: 128),
+            duration: .milliseconds(2_000))
+        project.recording.events = "pointer.jsonl"
+        return (project, package)
+    }
+
+    /// Reads the pointer as the preview does: the arrow here, the rest off the main actor.
+    func loadPointer(_ project: Project, in package: URL, for renderer: PreviewRenderer) async throws -> PreviewPointer
+    {
+        let arrow = try CursorBitmap.systemArrow()
+        nonisolated(unsafe) let device = renderer.compositor.renderDevice
+        return await Task.detached {
+            PreviewPointer.load(project: project, package: package, arrow: arrow, device: device)
+        }.value
+    }
+
+    /// The pixels a cursor changed between two BGRA pictures of one frame: how many, and
+    /// their middle. The arrow is black and white on a grey of 60, far more than video
+    /// compression moves a value; its soft shadow is not counted.
+    static func cursorPixels(_ with: [UInt8], _ without: [UInt8], width: Int) -> (count: Int, x: Double, y: Double) {
+        var count = 0
+        var sum = (x: 0, y: 0)
+        for pixel in 0..<min(with.count, without.count) / 4
+        where abs(Int(with[pixel * 4 + 1]) - Int(without[pixel * 4 + 1])) > 40 {
+            count += 1
+            sum.x += pixel % width
+            sum.y += pixel / width
+        }
+        return (count, Double(sum.x) / Double(max(count, 1)), Double(sum.y) / Double(max(count, 1)))
+    }
+
+    @Test func thePreviewShowsTheCursorSaveMP4Saves() async throws {
+        // Zoom is off, as in a new project: the cursor does not depend on one.
+        let made = try projectWithPointer()
+        let package = made.package
+        var project = made.project
+        project.cursor.scale = 2
+        var noEvents = project
+        noEvents.recording.events = nil
+        let movies = package.appendingPathComponent("Movies")
+        try FileManager.default.createDirectory(at: movies, withIntermediateDirectories: false)
+        let saved = try await Exporter.export(project, in: package, toFolder: movies, name: "cursor")
+        let savedPlain = try await Exporter.export(noEvents, in: package, toFolder: movies, name: "plain")
+
+        let movie = try await PreviewMovie(url: movieURL)
+        try show(project.timeline, in: movie)
+        let frame = try await frame(of: movie, at: .milliseconds(500))
+        let renderer = try PreviewRenderer()
+        let pointer = try await loadPointer(project, in: package, for: renderer)
+        let picture = try #require(pointer.picture)
+        let target = try renderer.compositor.makeTarget(width: saved.width, height: saved.height)
+        try await Self.finish(
+            try renderer.draw(
+                frame.buffer, plan: pointer.plan(for: project), cursor: picture, at: frame.time, into: target))
+        let preview = try await read(target, on: renderer.compositor.renderDevice)
+        try await Self.finish(
+            try renderer.draw(
+                frame.buffer, plan: CompositionPlan(project: project), cursor: nil, at: frame.time, into: target))
+        let plain = try await read(target, on: renderer.compositor.renderDevice)
+
+        let shown = Self.cursorPixels(preview, plain, width: saved.width)
+        let file = try await Self.savedFrame(of: saved.url, at: 0.5)
+        let filePlain = try await Self.savedFrame(of: savedPlain.url, at: 0.5)
+        let inFile = Self.cursorPixels(file, filePlain, width: saved.width)
+        // The same arrow in the same place: as many pixels, give or take the edges that
+        // compression softens, around the same middle.
+        #expect(shown.count > 150, "the preview's cursor covers \(shown.count) pixels")
+        #expect(abs(inFile.count - shown.count) * 5 <= shown.count, "\(inFile.count) saved, \(shown.count) shown")
+        #expect(abs(inFile.x - shown.x) <= 1.5 && abs(inFile.y - shown.y) <= 1.5, "\(inFile) saved, \(shown) shown")
+    }
+
+    @Test func aPlanForAnEditComesFromThePointerReadOnce() async throws {
+        let made = try projectWithPointer()
+        let package = made.package
+        var project = made.project
+        let renderer = try PreviewRenderer()
+        let pointer = try await loadPointer(project, in: package, for: renderer)
+        let metrics = try #require(pointer.picture).metrics
+        let events = Exporter.loadPointerEvents(of: project, in: package)
+        func frame(_ plan: CompositionPlan) -> CursorFrame? {
+            plan.cursorFrame(atOutput: .milliseconds(500), width: 256, height: 256, metrics: metrics)
+        }
+        // The same cursor as a plan made from the events, which is what Save MP4 makes.
+        let first = try #require(frame(pointer.plan(for: project)))
+        #expect(first == frame(CompositionPlan(project: project, events: events)))
+        // An edit of the cursor's size makes a plan with a cursor of that size, and of the
+        // zoom one that follows the pointer, without the events being read again.
+        project.cursor.scale = 2
+        let larger = try #require(frame(pointer.plan(for: project)))
+        #expect(larger.width == first.width * 2 && larger.height == first.height * 2)
+        let range = TimeRange(start: .zero, end: .milliseconds(1_500))
+        project.zoom = ZoomSettings(isEnabled: true, regions: [ZoomRegion(id: "zoom-1", range: range, scale: 2)])
+        try FileManager.default.removeItem(at: package.appendingPathComponent("pointer.jsonl"))
+        #expect(
+            try #require(frame(pointer.plan(for: project))) == frame(CompositionPlan(project: project, events: events)))
+    }
+
+    @Test func aRecordingWithoutPointerEventsPreviewsWithoutACursor() async throws {
+        let made = try projectWithPointer()
+        let package = made.package
+        var project = made.project
+        let renderer = try PreviewRenderer()
+        let metrics = try CursorBitmap.systemArrow().metrics
+        func hasCursor(_ project: Project) async throws -> Bool {
+            let pointer = try await loadPointer(project, in: package, for: renderer)
+            let frame = pointer.plan(for: project).cursorFrame(
+                atOutput: .milliseconds(500), width: 256, height: 256, metrics: metrics)
+            #expect((frame != nil) == (pointer.picture != nil))
+            return frame != nil
+        }
+        #expect(try await hasCursor(project))
+        // An events file that cannot be read, one outside the package, and none named.
+        try Data("not an events file".utf8).write(to: package.appendingPathComponent("pointer.jsonl"))
+        #expect(try await !hasCursor(project))
+        project.recording.events = "../outside.jsonl"
+        #expect(try await !hasCursor(project))
+        project.recording.events = nil
+        #expect(try await !hasCursor(project))
     }
 
     /// The saved video's frame shown at `seconds`, as tightly packed BGRA, top row first.

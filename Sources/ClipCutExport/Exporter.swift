@@ -163,22 +163,7 @@ private actor ExportSession {
     ) async throws(ExportError) -> ExportResult {
         var encoder: Encoder?
         do throws(ExportError) {
-            // The cursor is drawn from the events in every project, so they are always read.
-            // Reading them blocks, which is fine here: this runs on the export's own queue.
-            let events = Exporter.loadPointerEvents(of: project, in: package)
-            var arrow: CursorBitmap?
-            if !events.isEmpty {
-                // AppKit is read on the main actor; the picture goes to the GPU on this queue.
-                // A video without a cursor is better than no video, so an arrow that cannot
-                // be read is logged and the export goes on.
-                do {
-                    arrow = try await MainActor.run { try CursorBitmap.systemArrow() }
-                } catch {
-                    exportLog.error("No cursor is drawn: \(String(describing: error), privacy: .public)")
-                }
-                guard !Task.isCancelled else { throw .cancelled }
-            }
-            let stage = try Stage(project: project, events: events, arrow: arrow, movie: movie, plan: plan)
+            let stage = try await makeStage(project: project, package: package, movie: movie, plan: plan)
             let started = try Encoder(plan: plan, file: file)
             encoder = started
             var reported = 0
@@ -234,6 +219,30 @@ private actor ExportSession {
             try? await Task.sleep(for: .milliseconds(1))
         }
         try encoder.append(buffer, frame: index)
+    }
+
+    /// Reads the pointer events and the arrow and makes the stage from them. The events
+    /// are only held here: the stage keeps what it made from them, so a long recording's
+    /// events are gone before the first frame is drawn.
+    private func makeStage(
+        project: Project, package: URL, movie: RecordingMovie, plan: ExportPlan
+    ) async throws(ExportError) -> Stage {
+        // The cursor is drawn from the events in every project, so they are always read.
+        // Reading them blocks, which is fine here: this runs on the export's own queue.
+        let events = Exporter.loadPointerEvents(of: project, in: package)
+        var arrow: CursorBitmap?
+        if !events.isEmpty {
+            // AppKit is read on the main actor; the picture goes to the GPU on this queue.
+            // A video without a cursor is better than no video, so an arrow that cannot
+            // be read is logged and the export goes on.
+            do {
+                arrow = try await MainActor.run { try CursorBitmap.systemArrow() }
+            } catch {
+                exportLog.error("No cursor is drawn: \(String(describing: error), privacy: .public)")
+            }
+            guard !Task.isCancelled else { throw .cancelled }
+        }
+        return try Stage(project: project, events: events, arrow: arrow, movie: movie, plan: plan)
     }
 
     /// Ends the video after its last frame and waits until the file is complete.

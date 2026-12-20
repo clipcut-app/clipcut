@@ -70,6 +70,10 @@ public struct CursorPicture {
     }
 }
 
+/// A picture is not changed once made, and Metal lets any thread read a texture, so one
+/// made off the main actor can be handed to the code that draws.
+extension CursorPicture: @unchecked Sendable {}
+
 /// A cursor's pixels before they are on the GPU: RGBA bytes, top row first, sRGB values
 /// with premultiplied alpha, and the picture's size in points with its hot spot.
 public struct CursorBitmap: Sendable {

@@ -1,6 +1,5 @@
 import AppKit
 import ClipCutCore
-import ClipCutExport
 import ClipCutRender
 import CoreVideo
 import Metal
@@ -36,16 +35,17 @@ final class PreviewRenderer {
     }
 
     /// Composes `buffer` as the finished frame at `time` into `target`, and commits.
-    /// `present` shows a drawable once the frame is drawn.
+    /// `cursor` is drawn where the plan has the pointer; there is no default, so no caller
+    /// leaves the cursor out by oversight. `present` shows a drawable once the frame is drawn.
     func draw(
-        _ buffer: CVPixelBuffer, plan: CompositionPlan, at time: MediaTime, into target: any MTLTexture,
-        present drawable: (any MTLDrawable)? = nil
+        _ buffer: CVPixelBuffer, plan: CompositionPlan, cursor: CursorPicture?, at time: MediaTime,
+        into target: any MTLTexture, present drawable: (any MTLDrawable)? = nil
     ) throws -> any MTLCommandBuffer {
         guard let frame = texture(for: buffer) else { throw RenderError.invalidFrame("a frame the GPU can't read") }
         guard let commands = compositor.renderDevice.queue.makeCommandBuffer() else {
             throw RenderError.resourceAllocation("a command buffer")
         }
-        try compositor.encode(plan, frame: frame.texture, at: time, into: target, on: commands)
+        try compositor.encode(plan, frame: frame.texture, cursor: cursor, at: time, into: target, on: commands)
         if let drawable { commands.present(drawable) }
         // The frame's texture lives on its decoded buffer: keep both until the GPU is done.
         // Only kept alive here, never used, so it can cross to the GPU's thread.
@@ -95,11 +95,9 @@ final class PreviewLayerView: NSView {
     private var link: CADisplayLink?
     private var plan: CompositionPlan
     private var planned: Project
-    /// The recording's pointer events, read the first time a zoom that follows the pointer
-    /// is on, exactly as Save MP4 reads them, so the zoom follows the same pointer in both.
-    /// Nil until read, so opening a project never waits for them.
-    private var events: [InputEvent]?
-    private var isLoadingEvents = false
+    /// The recording's pointer and the cursor's picture, read once in the background when
+    /// the recording opens. Nil until then, so opening a project never waits for them.
+    private var pointer: PreviewPointer?
     /// The playhead the paused movie was last asked to show.
     private var shown: MediaTime?
     /// A seek, or a start of play, the movie hasn't finished yet.
@@ -123,6 +121,7 @@ final class PreviewLayerView: NSView {
         metalLayer.device = renderer?.compositor.renderDevice.device
         layer = metalLayer
         setAccessibilityElement(false)
+        loadPointer()
         Task { await openMovie() }
     }
 
@@ -147,34 +146,36 @@ final class PreviewLayerView: NSView {
         }
         self.movie = movie
         model.setRecordingFramesPerSecond(movie.framesPerSecond)
-        // Starts reading the pointer events in the background if a zoom already follows it.
-        plan = makePlan()
         join()
     }
 
-    /// The plan for `planned`. Pointer events go in only while a zoom follows the pointer;
-    /// the first time one does, they are read in the background and the plan made again.
+    /// The plan for `planned`, from the pointer read when the recording opened. Until it
+    /// is read there is no cursor, and a zoom that follows the pointer stays on the middle.
     private func makePlan() -> CompositionPlan {
-        guard PreviewMovieRules.followsPointer(planned) else { return CompositionPlan(project: planned) }
-        guard let events else {
-            loadEvents()
-            return CompositionPlan(project: planned)
-        }
-        return CompositionPlan(project: planned, events: events)
+        pointer?.plan(for: planned) ?? CompositionPlan(project: planned)
     }
 
-    private func loadEvents() {
-        guard !isLoadingEvents else { return }
-        isLoadingEvents = true
+    /// Reads the pointer events and makes the cursor's picture, once, in the background.
+    private func loadPointer() {
+        guard let renderer, model.project.recording.events != nil else { return }
         let project = model.project
         let package = model.package.currentURL
-        Task { [weak self] in
-            // Up to 64 MiB to read and check, so never on the main actor.
+        // AppKit is read here, on the main actor. Without the arrow no cursor is drawn.
+        var arrow: CursorBitmap?
+        do {
+            arrow = try CursorBitmap.systemArrow()
+        } catch {
+            Self.log.error("No cursor is drawn in the preview: \(String(describing: error), privacy: .public)")
+        }
+        // Only used to make the picture, which Metal allows from any thread.
+        nonisolated(unsafe) let device = renderer.compositor.renderDevice
+        Task { [weak self, arrow] in
+            // Up to 64 MiB to read and check, and a wait for the GPU, so never on the main actor.
             let loaded = await Task.detached(priority: .userInitiated) {
-                Exporter.loadPointerEvents(of: project, in: package)
+                PreviewPointer.load(project: project, package: package, arrow: arrow, device: device)
             }.value
             guard let self else { return }
-            events = loaded
+            pointer = loaded
             plan = makePlan()
             redraw.invalidate()
             changed()
@@ -306,7 +307,9 @@ final class PreviewLayerView: NSView {
         // Composed at the frame's own time, so a zoom always matches the picture under it.
         let time = min(frame.time, playback.lastFrameTime)
         do {
-            _ = try renderer.draw(frame.buffer, plan: plan, at: time, into: drawable.texture, present: drawable)
+            _ = try renderer.draw(
+                frame.buffer, plan: plan, cursor: pointer?.picture, at: time, into: drawable.texture,
+                present: drawable)
             drawn = frame.buffer
             drawnAt = frame.time
             redraw.drew()
