@@ -16,6 +16,15 @@ public struct CompositionPlan: Sendable {
     public let recordingHeight: Int
     /// The project's style with every value clamped to its documented range.
     public let style: Style
+    /// Where the pointer was, by source time. Without one no cursor is drawn.
+    let cursorPath: CursorPath?
+    /// The project's cursor size, clamped to its documented range.
+    let cursorScale: Double
+
+    /// Pixels in a point of the recorded display, which sets the size of the cursor at a
+    /// scale of 1. Recordings do not store it yet, so this is the value of every Mac
+    /// display made for some years.
+    static let pixelsPerPoint = 2.0
 
     /// Gradient ends in Oklab with straight alpha. A solid background has equal ends.
     let backgroundFrom: SIMD4<Float>
@@ -27,7 +36,9 @@ public struct CompositionPlan: Sendable {
     /// - Parameter events: The recording's pointer events, which zooms follow. With none,
     ///   a zoom that follows the pointer stays on the middle.
     public init(project: Project, events: [InputEvent] = []) {
-        self.init(project: project, pointer: PointerTrack(events: events, recording: project.recording))
+        self.init(
+            project: project, pointer: PointerTrack(events: events, recording: project.recording),
+            cursor: CursorPath(events: events, recording: project.recording))
     }
 
     /// A plan from pointer positions that were read once. Nothing here grows with the
@@ -35,7 +46,9 @@ public struct CompositionPlan: Sendable {
     ///
     /// - Parameter pointer: The track of this recording's events. One made for a recording
     ///   of another pixel size is not followed: zooms that follow the pointer stay on the middle.
-    public init(project: Project, pointer: PointerTrack) {
+    /// - Parameter cursor: Where the cursor is drawn, from the same events. Without one, or
+    ///   with one made for a recording of another pixel size, no cursor is drawn.
+    public init(project: Project, pointer: PointerTrack, cursor: CursorPath? = nil) {
         let map = project.timeline.makeMap()
         self.map = map
         // A zoom with no kept footage in its range is left out. The camera would still be
@@ -45,6 +58,10 @@ public struct CompositionPlan: Sendable {
         camera = ZoomCamera(project: shown, pointer: pointer)
         recordingWidth = max(1, project.recording.pixelWidth)
         recordingHeight = max(1, project.recording.pixelHeight)
+        let recording = project.recording
+        let isSameSize = cursor?.pixelWidth == recording.pixelWidth && cursor?.pixelHeight == recording.pixelHeight
+        cursorPath = isSameSize ? cursor : nil
+        cursorScale = project.cursor.scale.isNaN ? 1 : project.cursor.scale.clamped(to: CursorSettings.scaleRange)
         var style = project.style
         style.padding = style.padding.clamped(to: Style.paddingRange)
         style.cornerRadius = style.cornerRadius.clamped(to: Style.cornerRadiusRange)
