@@ -75,7 +75,8 @@ struct OwnWindowCaptureTests {
     @Test(.enabled(if: RealCapture.isAllowed)) func aWindowIsFilmedUntilItCloses() async throws {
         let display = CGMainDisplayID()
         var marker: MarkerWindow? = await MarkerWindow(on: display)
-        let id = try #require(await marker.map { CGWindowID($0.window.windowNumber) })
+        let number = await marker?.window.windowNumber
+        let id = CGWindowID(try #require(number))
         let window = DisplayCaptureSource.Window(id: id, processID: getpid())
         let side = await marker!.window.frame.width
         let scale = await marker!.window.backingScaleFactor
