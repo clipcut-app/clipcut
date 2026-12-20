@@ -69,7 +69,7 @@ import Testing
         defer { try? FileManager.default.removeItem(at: folder) }
         let inner = try SyntheticCaptureSource(.init(width: 320, height: 200, framesPerSecond: 30, pacing: .realTime))
         let (made, sourceMade) = AsyncStream.makeStream(of: Void.self)
-        let engine = CaptureEngine(folder: folder) { _ in
+        let engine = CaptureEngine(folder: folder) { _, _ in
             sourceMade.yield()
             return SlowStart(inner: inner)
         }
@@ -94,7 +94,7 @@ import Testing
 
     @Test func aSourceThatFailsWhenRecordingStartsReportsFalseAndLeavesNothing() async throws {
         defer { try? FileManager.default.removeItem(at: folder) }
-        let engine = CaptureEngine(folder: folder) { _ in FailingStart() }
+        let engine = CaptureEngine(folder: folder) { _, _ in FailingStart() }
         #expect(await engine.start(mode: .display, display: 1, area: nil) == false)
         #expect(engine.lastError == .capture(.permissionDenied))
         #expect(!engine.isRecording)
