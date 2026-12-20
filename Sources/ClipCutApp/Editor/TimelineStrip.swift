@@ -8,6 +8,12 @@ import SwiftUI
 struct TimelineStrip: View {
     let timeline: TimelineModel
 
+    /// A move made before the strip was there has landed.
+    init(timeline: TimelineModel) {
+        self.timeline = timeline
+        _setOff = State(initialValue: timeline.motion?.number ?? 0)
+    }
+
     /// What a press on the film turned into. Until the pointer has moved far enough not
     /// to be a click, nothing changes.
     private enum FilmDrag {
@@ -40,6 +46,11 @@ struct TimelineStrip: View {
     @GestureState private var isHandleHeld = false
     /// True while the film is pressed, for the same reason.
     @GestureState private var isFilmHeld = false
+    /// The number of the last move of the film that was set off. A newer one is drawn
+    /// from its start, as the film was, and slides once this takes its number. Each move
+    /// starts from its own beginning, also when the one before has not landed.
+    @State private var setOff: Int
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// The trim handle that has the keyboard, for its focus box.
     @FocusState private var focusedHandle: TimelineRules.End?
     /// The splice that has the keyboard: it keeps its place to press when it is scrolled
@@ -53,9 +64,15 @@ struct TimelineStrip: View {
             let film = timeline.film
             let scale = timeline.viewport.scale(for: film, in: geometry.size.width)
             ZStack(alignment: .topLeading) {
-                TimelineDrawing(
-                    film: film, scale: scale, mark: timeline.mark, selectedSplice: timeline.selectedSplice?.id,
-                    frameAspect: timeline.frameAspect)
+                FilmInMotion(
+                    progress: timeline.motion.map { $0.number == setOff ? 1 : 0 } ?? 1,
+                    motion: timeline.motion?.motion, film: film, scale: scale, viewport: timeline.viewport,
+                    width: geometry.size.width, mark: timeline.mark, selectedSplice: timeline.selectedSplice?.id,
+                    frameAspect: timeline.frameAspect
+                )
+                // After a cut the film closes up, and after a put back it opens, over the
+                // clamp's time. With Reduce Motion it is there at once.
+                .animation(reduceMotion ? nil : .clamp(), value: setOff)
 
                 TimelineRuler(timeline: timeline, space: Self.space)
 
@@ -143,6 +160,10 @@ struct TimelineStrip: View {
         }
         .onChange(of: isHandleHeld) { _, held in
             if !held { timeline.endTrim() }
+        }
+        // A new move has been drawn at its start: now it is set off.
+        .onChange(of: timeline.motion?.number) { _, number in
+            if let number { setOff = number }
         }
         .onChange(of: isFilmHeld) { _, held in
             if !held { timeline.markReleased() }
@@ -350,6 +371,40 @@ private struct TimelinePartStyle: ButtonStyle {
                             .padding(-(Strokes.focus + Strokes.focusOffset))
                     }
                 }
+        }
+    }
+}
+
+/// The strip's drawing, with the film on its way while a cut closes or a put back opens.
+/// `progress` is animated, so this is drawn again for each step and the rest of the strip
+/// is not. What is pressed is where it will be when the film lands.
+private struct FilmInMotion: View, Animatable {
+    /// How far the move has come, from 0, as the film was, to 1, where it lands.
+    var progress: Double
+    let motion: TimelineMotion?
+    let film: TimelineFilm
+    let scale: TimelineScale
+    let viewport: TimelineViewport
+    let width: Double
+    let mark: TimelineMark?
+    let selectedSplice: String?
+    let frameAspect: Double
+
+    // SwiftUI may read and set this off the main actor.
+    nonisolated var animatableData: Double {
+        get { progress }
+        set { progress = newValue }
+    }
+
+    var body: some View {
+        if let motion, progress < 1 {
+            let moving = TimelineFilm(motion.timeline(at: progress))
+            TimelineDrawing(
+                film: moving, scale: viewport.scale(for: moving, in: width), mark: mark,
+                selectedSplice: selectedSplice, frameAspect: frameAspect, movingSplices: motion.moving)
+        } else {
+            TimelineDrawing(
+                film: film, scale: scale, mark: mark, selectedSplice: selectedSplice, frameAspect: frameAspect)
         }
     }
 }

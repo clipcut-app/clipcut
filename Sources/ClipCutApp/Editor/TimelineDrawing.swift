@@ -21,6 +21,8 @@ struct TimelineDrawing: View {
     let mark: TimelineMark?
     let selectedSplice: String?
     let frameAspect: Double
+    /// Splices whose lines and labels wait: the film there is still sliding.
+    var movingSplices: Set<String> = []
 
     static let rulerLabel = TypeStyle(family: .mono, size: 10, lineHeight: 12, weight: 400)
     static let removedLabel = TypeStyle(family: .mono, size: 10, lineHeight: 12, weight: 600)
@@ -39,7 +41,7 @@ struct TimelineDrawing: View {
             let labelRoom = room(in: view)
             // A splice's line leans 6 pt either side of its place.
             let splices = film.splices.map { (splice: $0, x: scale.x(of: $0.position)) }
-                .filter { $0.x >= view.from - 8 && $0.x <= view.to + 8 }
+                .filter { $0.x >= view.from - 8 && $0.x <= view.to + 8 && !movingSplices.contains($0.splice.id) }
             let labelled = drawRemovedLabels(&context, splices.filter { $0.x >= view.from && $0.x <= view.to })
             if let mark { drawMark(&context, mark, labelRoom) }
             // A line is 2.5 pt wide, so one within a point of the last adds nothing to see.

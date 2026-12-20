@@ -188,6 +188,36 @@ import Testing
         #expect(!timeline.editor.canUndo)
     }
 
+    @Test func aCutAndAPutBackSetTheFilmMovingAndOtherEditsDoNot() throws {
+        let timeline = try makeTimeline()
+        #expect(timeline.motion == nil)
+        timeline.markSpan(from: seconds(10), to: seconds(14))
+        timeline.cut()
+        let closing = try #require(timeline.motion)
+        #expect(closing.number == 1)
+        #expect(closing.motion.closes)
+        // Half way through, half of the 4 s is still on the film.
+        #expect(closing.motion.timeline(at: 0.5).outputDuration == seconds(40))
+        timeline.selectSplice(try #require(timeline.film.splices.first).id)
+        timeline.putBack()
+        let opening = try #require(timeline.motion)
+        #expect(opening.number == 2)
+        #expect(!opening.motion.closes)
+        #expect(opening.motion.timeline(at: 1) == timeline.editor.project.timeline)
+        // A trim and an Undo land where they are, and end a move that was on its way.
+        timeline.movePlayhead(to: seconds(30))
+        timeline.trimToPlayhead(.end)
+        #expect(timeline.motion == nil)
+        timeline.editor.undo()
+        #expect(timeline.motion == nil)
+        // The next move is a new one.
+        timeline.markSpan(from: seconds(20), to: seconds(22))
+        timeline.cut()
+        #expect(timeline.motion?.number == 3)
+        timeline.editor.undo()
+        #expect(timeline.motion == nil)
+    }
+
     @Test func theLineAboutACutGoesWhenItsTimeIsUpUnlessALaterCutReplacedIt() throws {
         let timeline = try makeTimeline()
         timeline.markSpan(from: seconds(12), to: seconds(16))
