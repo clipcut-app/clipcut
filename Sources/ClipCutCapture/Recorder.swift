@@ -47,10 +47,10 @@ public enum Recorder {
     /// The least time between two frames written. Well under a frame at 240 a second, and
     /// many ticks of the movie's clock.
     static let shortestFrameGap = MediaTime.milliseconds(1)
-    /// The fewest frames in a row the encoder must have been too busy for before it counts
-    /// as stopped. A screen that hardly changes sends few frames, far apart, and two of
-    /// them left out are not an encoder that takes none.
-    static let fewestBusyFrames = 30
+    /// The most that the time between two frames the encoder was too busy for adds to the
+    /// time it has taken none. A screen that does not change sends no frames, and that
+    /// time says nothing about the encoder.
+    static let longestBusyGap = MediaTime.milliseconds(1000)
 
     public struct Settings: Sendable {
         /// `true` for a live recording: a frame that arrives while the encoder is busy is
@@ -64,8 +64,7 @@ public enum Recorder {
         /// what the package's path means in between.
         var whenMovieOpens: (@Sendable (_ opened: Bool) -> Void)?
         /// The longest one call into the movie writer may take, and the longest a live
-        /// recording goes on while the encoder takes none of its frames, if those are at
-        /// least `fewestBusyFrames`.
+        /// recording goes on while frames arrive and the encoder takes none of them.
         ///
         /// A call takes milliseconds. The slowest working case is a disk that has to spin
         /// up first, about ten seconds. Half a minute leaves room for that, and someone
@@ -104,7 +103,8 @@ public enum Recorder {
     ///
     /// A recording whose encoder stops answering, or takes no frame for half a minute, ends
     /// with `RecordingError.writeFailed`. Its movie is kept as far as it was written, in a
-    /// package without a `project.json`.
+    /// package without a `project.json`. If the encoder stopped answering before the first
+    /// frame, the package's empty folders are left as well.
     public static func record<Source: CaptureSource>(
         _ source: Source, to package: URL, settings: Settings = Settings()
     ) async throws(RecordingError) -> Outcome {
@@ -149,11 +149,17 @@ public enum Recorder {
             // Kept on disk with a movie that is kept, for recovery.
             _ = take.events?.finish()
             if take.written == 0 {
-                // A writer that has stopped answering is not asked again. Its movie, if it
-                // made one, is removed by name.
-                if take.writerIsStuck { folder.removeMovie() } else { await take.discardMovie() }
+                if !take.writerIsStuck { await take.discardMovie() }
                 if take.events != nil { folder.removeEvents() }
-                folder.removeFolders()
+                if take.writerIsStuck {
+                    // A writer that has stopped answering is not asked again, and its movie
+                    // is removed by name. The folders stay: the writer opens its movie by
+                    // path whenever it goes on, and while they are there that path cannot
+                    // come to mean another recording's package.
+                    folder.removeMovie()
+                } else {
+                    folder.removeFolders()
+                }
             }
             throw error
         }
@@ -191,10 +197,10 @@ public enum Recorder {
         /// Whether a call into the movie writer did not return in time. The writer's queue
         /// is then held by that call, so nothing more is asked of it.
         var writerIsStuck = false
-        /// The time of the first frame the encoder was too busy for since the last one it
-        /// took, and how many it was too busy for since then.
-        var busySince: MediaTime?
-        var busyFrames = 0
+        /// The time of the newest frame the encoder was too busy for since the last one it
+        /// took, and for how long it has taken none while frames arrived.
+        var lastBusy: MediaTime?
+        var busyTime = MediaTime.zero
 
         /// Writes frames until the samples end or the recording is as long as a project
         /// allows. Returns the error the samples ended with, if any.
@@ -229,8 +235,8 @@ public enum Recorder {
                 guard frame.time < settings.maxDuration else { return nil }
                 events?.keepUp(at: frame.time)
                 if try await append(frame) {
-                    busySince = nil
-                    busyFrames = 0
+                    lastBusy = nil
+                    busyTime = .zero
                     if let lastTime {
                         let interval = frame.time - lastTime
                         frameInterval = written == 1 ? interval : min(frameInterval, interval)
@@ -265,10 +271,9 @@ public enum Recorder {
             if !taken {
                 // A live recording leaves out a frame the encoder is too busy for. One that
                 // leaves out every frame is no longer recording, and must not look as if it is.
-                let since = busySince ?? frame.time
-                busySince = since
-                busyFrames += 1
-                guard busyFrames < Recorder.fewestBusyFrames || frame.time - since < settings.encoderLimit else {
+                if let lastBusy { busyTime = busyTime + min(frame.time - lastBusy, Recorder.longestBusyGap) }
+                lastBusy = frame.time
+                guard busyTime < settings.encoderLimit else {
                     throw .writeFailed("the encoder stopped taking frames")
                 }
             }
@@ -287,10 +292,7 @@ public enum Recorder {
         /// Stops the writer and removes the movie, if there is one.
         mutating func discardMovie() async {
             guard let movie else { return }
-            if await Limited.run(for: callLimit, { await movie.discard() }) == nil {
-                writerIsStuck = true
-                folder.removeMovie()
-            }
+            if await Limited.run(for: callLimit, { await movie.discard() }) == nil { writerIsStuck = true }
         }
 
         private var callLimit: Duration { .nanoseconds(settings.encoderLimit.nanoseconds) }
