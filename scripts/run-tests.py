@@ -1,0 +1,214 @@
+#!/usr/bin/env python3
+"""Run a test command, print its output as it is written, and stop it if it hangs.
+
+Usage: run-tests.py --limit SECONDS [--keep DIR] -- COMMAND [ARG...]
+
+The command writes to a pseudo-terminal, so it flushes every line and the log of a hung run
+ends where the run did. When the limit passes, the tests that had started and not finished
+are listed, each test process is sampled (macOS), the processes are killed and the exit
+status is 124. Otherwise the exit status is the command's own.
+"""
+
+import argparse
+import codecs
+import os
+import pathlib
+import pty
+import re
+import select
+import shutil
+import signal
+import subprocess
+import sys
+import time
+
+TIMED_OUT = 124
+ANSI = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]")
+# Swift Testing: "◇ Test name() started." and "✔ Test name() passed after 0.1 seconds.".
+# A test with arguments ends as "Test name(_:) with 3 test cases passed after ...".
+EVENT = re.compile(
+    r"(?<![\w.])Test (?!case |run )(.+?)(?: with \d+ test cases?)? "
+    r"(started\.|passed after |failed after )"
+)
+# Processes worth sampling, by the start of their name. `ps` cuts long names short.
+TEST_PROCESSES = ("swiftpm-testing", "xctest", "ClipCutPackageTe")
+MAX_SAMPLE_LINES = 700
+MAX_LISTED = 300
+
+
+class Tracker:
+    """Which tests have started and not finished, read from the test output."""
+
+    def __init__(self):
+        self.running = {}
+
+    def feed(self, line, now):
+        for name, what in EVENT.findall(ANSI.sub("", line)):
+            if what == "started.":
+                self.running.setdefault(name, []).append(now)
+            elif self.running.get(name):
+                self.running[name].pop(0)
+                if not self.running[name]:
+                    del self.running[name]
+
+    def unfinished(self):
+        """(start time, name) of each test still running, oldest first."""
+        return sorted((start, name) for name, starts in self.running.items() for start in starts)
+
+
+def descendants(root):
+    """(pid, name) of every process below `root`, parents before children."""
+    listing = subprocess.run(
+        ["ps", "-axo", "pid=,ppid=,comm="], capture_output=True, text=True, check=False
+    ).stdout
+    children = {}
+    for row in listing.splitlines():
+        fields = row.split(None, 2)
+        if len(fields) == 3 and fields[0].isdigit() and fields[1].isdigit():
+            children.setdefault(int(fields[1]), []).append((int(fields[0]), fields[2]))
+    found, queue = [], [root]
+    while queue:
+        for pid, name in children.get(queue.pop(0), []):
+            found.append((pid, name))
+            queue.append(pid)
+    return found
+
+
+def sample(pid, name, keep):
+    """Print where each thread of a process is, from the macOS `sample` tool."""
+    if not shutil.which("sample"):
+        return
+    report = pathlib.Path(keep) / f"sample-{pid}.txt"
+    try:
+        report.parent.mkdir(parents=True, exist_ok=True)
+        # A test process signed by Apple can only be sampled as root.
+        for prefix in ([], ["sudo", "-n"]):
+            subprocess.run(
+                [*prefix, "sample", str(pid), "2", "-mayDie", "-file", str(report)],
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                timeout=60,
+                check=False,
+            )
+            if report.is_file():
+                break
+        lines = report.read_text(errors="replace").splitlines()
+    except (OSError, subprocess.SubprocessError) as error:
+        print(f"Could not sample {name} ({pid}): {error}", flush=True)
+        return
+    # The call graph of every thread comes first; the lists after it repeat it.
+    end = next((i for i, line in enumerate(lines) if line.startswith("Total number in stack")), len(lines))
+    shown = lines[: min(end, MAX_SAMPLE_LINES)]
+    print(f"::group::Sample of {name} ({pid})", flush=True)
+    print("\n".join(shown))
+    if len(shown) < end:
+        print(f"... {end - len(shown)} more lines in {report.name}")
+    print("::endgroup::", flush=True)
+
+
+def kill_tree(process):
+    for pid, _ in reversed(descendants(process.pid)):
+        try:
+            os.kill(pid, signal.SIGKILL)
+        except OSError:
+            pass
+    process.kill()
+    process.wait()
+
+
+def report_hang(process, tracker, limit, keep, now):
+    unfinished = tracker.unfinished()
+    print(f"::error::The tests did not finish within {limit} seconds.", flush=True)
+    print(f"Started and not finished ({len(unfinished)}):")
+    for start, name in unfinished[:MAX_LISTED]:
+        print(f"  {name} (started {now - start:.0f} s ago)")
+    if len(unfinished) > MAX_LISTED:
+        print(f"  ... and {len(unfinished) - MAX_LISTED} more")
+    sys.stdout.flush()
+    below = descendants(process.pid)
+    chosen = [(pid, name) for pid, name in below if os.path.basename(name).startswith(TEST_PROCESSES)]
+    for pid, name in chosen or below:
+        sample(pid, os.path.basename(name), keep)
+
+
+def run(command, limit, keep, out=sys.stdout):
+    """Runs the command and returns the exit status to end with."""
+    primary, secondary = pty.openpty()
+    # A terminal makes the command flush each line. These two keep colours and redrawn
+    # progress lines out of the log all the same.
+    environment = {**os.environ, "TERM": "dumb", "NO_COLOR": "1"}
+    process = subprocess.Popen(
+        command,
+        stdin=subprocess.DEVNULL,
+        stdout=secondary,
+        stderr=secondary,
+        start_new_session=True,
+        env=environment,
+    )
+    os.close(secondary)
+
+    def stop(number, _frame):
+        kill_tree(process)
+        sys.exit(128 + number)
+
+    previous = {number: signal.signal(number, stop) for number in (signal.SIGTERM, signal.SIGINT)}
+    tracker = Tracker()
+    decoder = codecs.getincrementaldecoder("utf-8")("replace")
+    pending = ""
+    deadline = time.monotonic() + limit
+    exited_at = None
+    try:
+        while True:
+            now = time.monotonic()
+            if exited_at is None and process.poll() is not None:
+                exited_at = now
+            if exited_at is None and now >= deadline:
+                out.write(pending + ("\n" if pending else ""))
+                out.flush()
+                report_hang(process, tracker, limit, keep, now)
+                kill_tree(process)
+                return TIMED_OUT
+            # A process the command left behind can hold the terminal open after it exits.
+            if exited_at is not None and now - exited_at > 5:
+                break
+            if not select.select([primary], [], [], 0.5)[0]:
+                if exited_at is not None:
+                    break
+                continue
+            try:
+                data = os.read(primary, 65536)
+            except OSError:
+                data = b""
+            if not data:
+                break
+            pending += decoder.decode(data)
+            *lines, pending = pending.split("\n")
+            for line in lines:
+                line = line.rstrip("\r")
+                tracker.feed(line, time.monotonic())
+                out.write(line + "\n")
+            out.flush()
+        out.write(pending + ("\n" if pending else ""))
+        out.flush()
+        status = process.wait()
+        return status if status >= 0 else 128 - status
+    finally:
+        os.close(primary)
+        for number, handler in previous.items():
+            signal.signal(number, handler)
+
+
+def main(argv):
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--limit", type=int, required=True, help="seconds the command may run")
+    parser.add_argument("--keep", default="test-samples", help="folder for the full process samples")
+    parser.add_argument("command", nargs="+", help="the test command, after --")
+    arguments = parser.parse_args(argv)
+    if arguments.limit <= 0:
+        parser.error("--limit must be more than 0")
+    return run(arguments.command, arguments.limit, arguments.keep)
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

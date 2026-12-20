@@ -1,0 +1,178 @@
+"""Tests for run-tests.py. Run with: python3 -m unittest discover -s scripts -p 'test_*.py'"""
+
+import contextlib
+import importlib.util
+import io
+import os
+import pathlib
+import sys
+import tempfile
+import time
+import unittest
+
+SCRIPT = pathlib.Path(__file__).resolve().parent / "run-tests.py"
+spec = importlib.util.spec_from_file_location("run_tests", SCRIPT)
+runner = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(runner)
+
+
+def python(code):
+    return [sys.executable, "-c", code]
+
+
+def is_running(pid):
+    try:
+        os.kill(pid, 0)
+    except OSError:
+        return False
+    # A killed process stays listed until its parent collects it.
+    try:
+        state = pathlib.Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[0]
+    except (OSError, IndexError):
+        return True
+    return state != "Z"
+
+
+class TrackerTests(unittest.TestCase):
+    def feed(self, *lines):
+        tracker = runner.Tracker()
+        for line in lines:
+            tracker.feed(line, 0)
+        return [name for _, name in tracker.unfinished()]
+
+    def test_a_test_that_passed_or_failed_is_finished(self):
+        unfinished = self.feed(
+            "◇ Test run started.",
+            "◇ Suite RecorderTests started.",
+            "◇ Test discardRemovesThePackage() started.",
+            "◇ Test roundTrips() started.",
+            "◇ Test stops() started.",
+            "✔ Test roundTrips() passed after 0.001 seconds.",
+            "✘ Test stops() recorded an issue at RecorderTests.swift:206:6: Caught error: no",
+            "✘ Test stops() failed after 20.325 seconds with 1 issue.",
+        )
+        self.assertEqual(unfinished, ["discardRemovesThePackage()"])
+
+    def test_a_test_with_arguments_ends_with_its_case_count(self):
+        unfinished = self.feed(
+            "◇ Test packagePaths(path:isSafe:) started.",
+            '◇ Test case passing 2 arguments path → "a started.", isSafe → true to packagePaths(path:isSafe:) started.',
+            "◇ Test fits(recording:expected:) started.",
+            "✔ Test packagePaths(path:isSafe:) with 11 test cases passed after 0.004 seconds.",
+            "✘ Test fits(recording:expected:) with 1 test case failed after 0.004 seconds with 1 issue.",
+        )
+        self.assertEqual(unfinished, [])
+
+    def test_two_tests_with_one_name_are_counted_apart(self):
+        unfinished = self.feed(
+            "◇ Test errorTextNamesNoPath() started.",
+            "◇ Test errorTextNamesNoPath() started.",
+            "✔ Test errorTextNamesNoPath() passed after 1.968 seconds.",
+        )
+        self.assertEqual(unfinished, ["errorTextNamesNoPath()"])
+
+    def test_colours_and_two_events_on_one_line_are_read(self):
+        unfinished = self.feed(
+            "\x1b[90m◇\x1b[0m Test a() started.◇ Test b() started.",
+            "\x1b[32m✔\x1b[0m Test b() passed after 0.1 seconds.",
+            "➜ Test c() skipped.",
+        )
+        self.assertEqual(unfinished, ["a()"])
+
+    def test_the_oldest_test_is_listed_first(self):
+        tracker = runner.Tracker()
+        tracker.feed("◇ Test late() started.", 9)
+        tracker.feed("◇ Test early() started.", 2)
+        self.assertEqual(tracker.unfinished(), [(2, "early()"), (9, "late()")])
+
+
+class RunTests(unittest.TestCase):
+    def run_command(self, command, limit=30):
+        out = io.StringIO()
+        with tempfile.TemporaryDirectory() as keep, contextlib.redirect_stdout(out):
+            status = runner.run(command, limit, keep, out=out)
+        return status, out.getvalue()
+
+    def test_passes_on_the_output_and_the_exit_status(self):
+        status, text = self.run_command(
+            python("import sys; print('to stdout'); print('to stderr ✔', file=sys.stderr); sys.exit(3)")
+        )
+        self.assertEqual(status, 3)
+        self.assertIn("to stdout\n", text)
+        self.assertIn("to stderr ✔\n", text)
+        self.assertNotIn("\r", text)
+
+    def test_a_command_that_succeeds_exits_zero(self):
+        self.assertEqual(self.run_command(python("print('fine')")), (0, "fine\n"))
+
+    def test_a_command_killed_by_a_signal_fails(self):
+        status, _ = self.run_command(python("import os, signal; os.kill(os.getpid(), signal.SIGSEGV)"))
+        self.assertEqual(status, 128 + 11)
+
+    def test_the_command_writes_to_a_terminal(self):
+        _, text = self.run_command(python("import sys; print(sys.stdout.isatty(), sys.stderr.isatty())"))
+        self.assertEqual(text, "True True\n")
+
+    def test_the_command_is_asked_for_plain_output(self):
+        _, text = self.run_command(python("import os; print(os.environ['TERM'], os.environ['NO_COLOR'])"))
+        self.assertEqual(text, "dumb 1\n")
+
+    def test_output_is_passed_on_before_the_command_ends(self):
+        # The command waits for a file that is only made once its first line has been seen.
+        with tempfile.TemporaryDirectory() as folder:
+            seen = pathlib.Path(folder) / "seen"
+
+            class Out(io.StringIO):
+                def write(self, text):
+                    if "first" in text:
+                        seen.touch()
+                    return super().write(text)
+
+            code = (
+                "import os, sys, time\nprint('first')\n"
+                f"while not os.path.exists({str(seen)!r}): time.sleep(0.05)\nprint('second')"
+            )
+            out = Out()
+            status = runner.run(python(code), 20, folder, out=out)
+        self.assertEqual((status, out.getvalue()), (0, "first\nsecond\n"))
+
+    def test_a_hung_command_is_stopped_and_its_unfinished_tests_named(self):
+        with tempfile.TemporaryDirectory() as folder:
+            pids = pathlib.Path(folder) / "pids"
+            code = (
+                "import os, subprocess, sys, time\n"
+                "child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(600)'],"
+                " start_new_session=True)\n"
+                f"open({str(pids)!r}, 'w').write(f'{{os.getpid()}} {{child.pid}}')\n"
+                "print('◇ Test hangs() started.')\nprint('◇ Test fine() started.')\n"
+                "print('✔ Test fine() passed after 0.1 seconds.')\nprint('no newline', end='', flush=True)\n"
+                "time.sleep(600)"
+            )
+            started = time.monotonic()
+            status, text = self.run_command(python(code), limit=2)
+            self.assertLess(time.monotonic() - started, 20)
+            command, child = (int(pid) for pid in pids.read_text().split())
+        self.assertEqual(status, runner.TIMED_OUT)
+        self.assertIn("no newline\n::error::The tests did not finish within 2 seconds.\n", text)
+        self.assertIn("Started and not finished (1):\n  hangs() (started ", text)
+        self.assertNotIn("  fine()", text)
+        self.assertFalse(is_running(command), "the command is still running")
+        self.assertFalse(is_running(child), "a process the command started is still running")
+
+    def test_a_process_left_behind_does_not_hold_up_the_result(self):
+        code = (
+            "import subprocess, sys\n"
+            "subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(30)'])\nprint('done')"
+        )
+        started = time.monotonic()
+        status, text = self.run_command(python(code))
+        self.assertEqual((status, text), (0, "done\n"))
+        self.assertLess(time.monotonic() - started, 15)
+
+    def test_the_limit_must_be_positive(self):
+        with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+            runner.main(["--limit", "0", "--", "true"])
+
+
+if __name__ == "__main__":
+    unittest.main()
