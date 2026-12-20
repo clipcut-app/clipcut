@@ -175,9 +175,21 @@ final class TimelineModel {
         viewport.reveal(place, film: film, in: stripWidth, isPlaying: false)
     }
 
-    /// The playhead moved: the view follows it, a page at a time while playing.
+    /// The playhead jumped by a key, a cut or a put back: if that took it out of view, it
+    /// is brought to the middle. A pointer in the strip moves the playhead without this,
+    /// and so does an edit that only shifts it by part of a frame.
     func revealPlayhead() {
-        viewport.reveal(playhead, film: film, in: stripWidth, isPlaying: editor.playback?.isPlaying ?? false)
+        viewport.reveal(playhead, film: film, in: stripWidth, isPlaying: false)
+    }
+
+    /// The playhead moved on from `old` while playing: the view turns a page when it runs
+    /// off the right edge. A playhead that was already out of view is left there, since
+    /// the film was scrolled away from it and stays where it was put.
+    func playheadPlayed(from old: MediaTime) {
+        guard editor.playback?.isPlaying == true else { return }
+        let x = scale.x(of: old)
+        guard x >= -0.5, x < stripWidth else { return }
+        viewport.reveal(playhead, film: film, in: stripWidth, isPlaying: true)
     }
 
     /// The place on the film under a pointer `x` points across the strip. A pointer past
@@ -210,6 +222,7 @@ final class TimelineModel {
             ? TimelineRules.stop(after: playback.playhead, frame: frame, on: film)
             : TimelineRules.stop(before: playback.playhead, on: film)
         if let stop { playback.seek(to: stop) }
+        revealPlayhead()
     }
 
     /// `position` moved onto the playhead or a splice closer than `distance`. While a
@@ -302,6 +315,7 @@ final class TimelineModel {
         let before = film
         guard let range = TimelineRules.cut(mark, on: before), apply(.cut(range)) else { return }
         editor.playback?.seek(atOrAfter: mark.start - before.start)
+        revealPlayhead()
         let after = film
         notices += 1
         let number = notices
@@ -339,6 +353,7 @@ final class TimelineModel {
         say(.putBack(length: splice.removed.duration))
         let film = film
         editor.playback?.seek(to: film.outputTime(at: film.position(ofSource: splice.removed.start)))
+        revealPlayhead()
     }
 
     /// ⌫: cuts the marked span, or puts back the selected splice.
@@ -400,6 +415,8 @@ final class TimelineModel {
         let step = MediaTime(nanoseconds: frames * 1_000_000_000 / Int64(rate))
         let film = film
         trim(TimelineRules.trim(end, movedTo: (end == .start ? film.start : film.end) + step, on: film))
+        // A handle moved by the keyboard stays in sight.
+        reveal(end == .start ? self.film.start : self.film.end)
     }
 
     /// Applies a trim. The editor keeps the playhead on its frame of the recording; when

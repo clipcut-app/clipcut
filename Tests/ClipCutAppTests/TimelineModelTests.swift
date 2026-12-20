@@ -87,20 +87,59 @@ import Testing
         #expect(timeline.scale == TimelineScale(pointsPerSecond: 35, origin: 0))
     }
 
-    @Test func theViewFollowsThePlayheadAndAFocusedHandleOutOfIt() throws {
+    @Test func aJumpOfThePlayheadOutOfViewBringsItToTheMiddleAndAPointerDoesNot() throws {
         let timeline = try makeTimeline(length: 40)
         timeline.stripResized(to: 1400)
         // 140 pt a second: the first 10 s show.
         #expect(timeline.scrolled(.zoom(by: 4), atX: 0))
+        // A click in the ruler or on the film never moves the film under the pointer.
         timeline.movePlayhead(to: seconds(35))
-        timeline.revealPlayhead()
+        #expect(timeline.scale.origin == 0)
+        // ↑ goes to the left handle, which shows: nothing moves. A cut out of view does.
+        timeline.stepToStop(forward: false)
+        #expect(timeline.scale.origin == 0)
+        timeline.markSpan(from: seconds(30), to: seconds(32))
+        timeline.cut()
+        #expect(try playhead(timeline) == seconds(30))
         #expect(timeline.scale.x(of: timeline.playhead) == 700)
-        // Inside the view nothing moves.
-        timeline.movePlayhead(to: seconds(33))
-        timeline.revealPlayhead()
-        #expect(timeline.scale.origin == -4200)
+        // The keyboard moves the right handle, which is out of view: it is brought in, with
+        // the second it trimmed between it and the right edge.
+        timeline.nudgeTrim(.end, frames: -60)
+        #expect(timeline.film.end == seconds(37))
+        #expect(timeline.scale.x(of: timeline.film.end) == 1260)
         timeline.reveal(.zero)
         #expect(timeline.scale.origin == 0)
+    }
+
+    @Test func aPlayingPlayheadTurnsThePageUnlessTheFilmWasScrolledAwayFromIt() throws {
+        let timeline = try makeTimeline(length: 40)
+        let playback = try #require(timeline.editor.playback)
+        timeline.stripResized(to: 1400)
+        #expect(timeline.scrolled(.zoom(by: 4), atX: 0))
+        // Playing from 9.5 s, half a second from the right edge of the first page.
+        timeline.movePlayhead(to: seconds(9.5))
+        playback.togglePlay(clock: 100)
+        var old = timeline.playhead
+        playback.tick(clock: 100.25)
+        timeline.playheadPlayed(from: old)
+        #expect(timeline.scale.origin == 0)
+        old = timeline.playhead
+        playback.tick(clock: 100.5)
+        timeline.playheadPlayed(from: old)
+        #expect(timeline.scale.origin == -1400)
+        #expect(timeline.scale.x(of: timeline.playhead) == 0)
+        // Two fingers move the film away to look at something else: it stays there.
+        #expect(timeline.scrolled(.move(by: -2000), atX: 700))
+        old = timeline.playhead
+        playback.tick(clock: 101)
+        timeline.playheadPlayed(from: old)
+        #expect(timeline.scale.origin == -3400)
+        // Paused, a move of the playhead is not followed this way at all.
+        playback.pause()
+        old = timeline.playhead
+        timeline.movePlayhead(to: seconds(1))
+        timeline.playheadPlayed(from: old)
+        #expect(timeline.scale.origin == -3400)
     }
 
     @Test func cuttingAMarkClosesTheFilmAndLandsThePlayheadOnTheSplice() throws {
