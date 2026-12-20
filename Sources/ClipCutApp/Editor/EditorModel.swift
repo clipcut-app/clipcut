@@ -7,12 +7,36 @@ import Observation
 enum EditorStatus: Equatable {
     /// Writing the project failed. Shown with Try again until a write succeeds.
     case editsNotKept(folder: String)
+    case saving(file: String, folder: String)
+    case saved(length: String, width: Int, height: Int, size: String)
+    case stopped
+    case noSpace(needed: String, free: String)
+    case diskFull(needed: String)
+    case cantWrite(folder: String)
+    case encoderFailed
+    case recordingUnreadable
+    case stalled
 
     var text: String {
         switch self {
         case .editsNotKept(let folder):
             "Could not save your edits to \(folder). They stay in this window until it closes."
+        case .saving(let file, let folder): "Saving \(file) to \(folder)"
+        case .saved(let length, let width, let height, let size): "Saved. \(length), \(width) × \(height), \(size)."
+        case .stopped: "Stopped. No file was saved."
+        case .noSpace(let needed, let free): "Not enough space to save. Needs about \(needed), \(free) free."
+        case .diskFull(let needed): "Save stopped: the disk is full. Free about \(needed) and try again."
+        case .cantWrite(let folder): "Could not write to \(folder). Nothing was saved."
+        case .encoderFailed: "Save stopped: the video could not be encoded. Try again."
+        case .recordingUnreadable: "Save stopped: the recording in this project can't be read."
+        // The stuck export keeps the encoder until ClipCut quits, so a retry alone may stall too.
+        case .stalled: "Save stopped: no progress for a minute. Quit and reopen ClipCut, then try again."
         }
+    }
+
+    /// The line comes with Show in Finder.
+    var showsInFinder: Bool {
+        if case .cantWrite = self { true } else { false }
     }
 }
 

@@ -1,0 +1,219 @@
+import ClipCutCore
+import ClipCutExport
+import Foundation
+import Observation
+
+/// Save MP4: one press, no dialog. Names the file, checks for room, runs the export and
+/// says how it went. The export itself is handed in, so this runs without an encoder in
+/// tests.
+@MainActor @Observable
+final class MP4Saver {
+    enum State: Equatable {
+        case idle
+        /// Frames are being written. `fraction` is the share done, from 0 to 1.
+        case saving(file: String, fraction: Double)
+        /// Every frame is written and the file is being moved into place. This can't be stopped.
+        case finishing(file: String)
+    }
+
+    /// A saved MP4.
+    struct Saved: Equatable, Sendable {
+        var url: URL
+        var width: Int
+        var height: Int
+        var duration: MediaTime
+        var bytes: Int
+
+        var fileName: String { url.lastPathComponent }
+    }
+
+    /// The parts of saving that need the encoder and the disk.
+    struct Exporting {
+        /// About how many bytes the file will take.
+        var estimate: (Project) async throws(ExportError) -> Int
+        /// Bytes free for the file in a folder, or nil if that can't be told.
+        var freeSpace: (URL) -> Int64?
+        /// Saves `project` into the folder under the name, or the name with a number added.
+        /// Throws `ExportError.cancelled` once its task is cancelled.
+        var export:
+            (Project, URL, String, @escaping @Sendable (ExportProgress) -> Void) async throws(ExportError) -> Saved
+    }
+
+    private(set) var state = State.idle
+    /// What the status line says about saving, until the next save or edit clears it.
+    private(set) var status: EditorStatus?
+    /// The last file saved from this window, for the file chip.
+    private(set) var lastSaved: Saved?
+
+    @ObservationIgnored private let exporting: Exporting
+    @ObservationIgnored private let calendar: Calendar
+    @ObservationIgnored private var task: Task<Void, Never>?
+    /// Counts saves, so a progress report from an earlier one is ignored.
+    @ObservationIgnored private var saveNumber = 0
+
+    init(exporting: Exporting, calendar: Calendar = .current) {
+        self.exporting = exporting
+        self.calendar = calendar
+    }
+
+    var isSaving: Bool { state != .idle }
+
+    /// Stop is offered until every frame is written.
+    var canStop: Bool {
+        if case .saving = state { true } else { false }
+    }
+
+    /// Starts saving `project` into `folder`, which the status line calls `folderName`.
+    /// The file is named after `recordingName`, the recording's name as the header shows it.
+    /// Does nothing while a save is running.
+    func save(_ project: Project, named recordingName: String, to folder: URL, folderName: String) {
+        guard !isSaving else { return }
+        saveNumber += 1
+        let number = saveNumber
+        let name = Self.fileName(recordingName: recordingName, recordedAt: project.createdAt, calendar: calendar)
+        let file = name + ".mp4"
+        state = .saving(file: file, fraction: 0)
+        status = .saving(file: file, folder: folderName)
+        task = Task { [exporting] in
+            let ended: EditorStatus
+            var estimate = 0
+            do throws(ExportError) {
+                estimate = try await exporting.estimate(project)
+                // Stop pressed while the movie was being read for the estimate.
+                guard !Task.isCancelled else { throw .cancelled }
+                let free = exporting.freeSpace(folder)
+                guard Self.hasRoom(estimate: estimate, free: free) else {
+                    self.ended(
+                        number,
+                        status: .noSpace(needed: Self.size(Self.needed(estimate: estimate)), free: Self.size(free ?? 0))
+                    )
+                    return
+                }
+                let saved = try await exporting.export(project, folder, name) { [weak self] progress in
+                    Task { @MainActor in self?.progressed(progress, save: number, file: file) }
+                }
+                lastSaved = saved
+                ended = .saved(
+                    length: EditorModel.length(saved.duration), width: saved.width, height: saved.height,
+                    size: Self.size(Int64(saved.bytes)))
+            } catch {
+                ended = Self.status(for: error, folderName: folderName, needed: Self.needed(estimate: estimate))
+            }
+            self.ended(number, status: ended)
+        }
+    }
+
+    /// Stops the save, unless every frame is written and the file is being moved into place.
+    func stop() {
+        guard canStop else { return }
+        task?.cancel()
+    }
+
+    /// An edit makes the last line about saving out of date.
+    func clearStatus() {
+        guard !isSaving else { return }
+        status = nil
+    }
+
+    private func progressed(_ progress: ExportProgress, save number: Int, file: String) {
+        guard number == saveNumber, isSaving, state != .finishing(file: file) else { return }
+        state =
+            progress.framesDone >= progress.frameCount
+            ? .finishing(file: file) : .saving(file: file, fraction: progress.fraction)
+    }
+
+    private func ended(_ number: Int, status: EditorStatus) {
+        guard number == saveNumber else { return }
+        task = nil
+        state = .idle
+        self.status = status
+    }
+
+    /// The recording's name in lower case with hyphens: `Signup bug` saves as `signup-bug`.
+    /// Letters and digits are kept; every run of anything else, such as spaces, dots,
+    /// slashes, symbols, and control or format characters, becomes one hyphen, with none at
+    /// either end. Cut to `maxNameBytes`. A name with no letters or digits saves under
+    /// when the recording was made.
+    static func fileName(recordingName: String, recordedAt date: Date, calendar: Calendar) -> String {
+        var name = ""
+        var pendingHyphen = false
+        var afterLetter = false
+        for scalar in recordingName.lowercased().precomposedStringWithCanonicalMapping.unicodeScalars {
+            let kept: Bool
+            switch scalar.properties.generalCategory {
+            case .uppercaseLetter, .lowercaseLetter, .titlecaseLetter, .modifierLetter, .otherLetter:
+                kept = true
+                afterLetter = true
+            case .decimalNumber:
+                kept = true
+                afterLetter = false
+            // An accent stays only on the letter it belongs to.
+            case .nonspacingMark, .spacingMark: kept = afterLetter
+            default:
+                kept = false
+                afterLetter = false
+            }
+            guard kept else {
+                pendingHyphen = !name.isEmpty
+                continue
+            }
+            let next = (pendingHyphen ? "-" : "") + String(scalar)
+            guard name.utf8.count + next.utf8.count <= maxNameBytes else { break }
+            name += next
+            pendingHyphen = false
+        }
+        return name.isEmpty ? fileName(recordedAt: date, calendar: calendar) : name
+    }
+
+    /// The longest name, in UTF-8 bytes, leaving room for `-99.mp4` and the exporter's
+    /// hidden temporary name inside a file name's limit.
+    static let maxNameBytes = 100
+
+    /// `recording-2026-12-19-14-12`, from when the recording was made.
+    static func fileName(recordedAt date: Date, calendar: Calendar) -> String {
+        let c = calendar.dateComponents([.year, .month, .day, .hour, .minute], from: date)
+        func two(_ n: Int?) -> String { String(format: "%02d", n ?? 0) }
+        return
+            "recording-\(String(format: "%04d", c.year ?? 0))-\(two(c.month))-\(two(c.day))-\(two(c.hour))-\(two(c.minute))"
+    }
+
+    /// Bytes as Finder counts them, in thousands: `820 KB`, `9.8 MB`, `14 MB`, `1.2 GB`.
+    /// One decimal under 10, none from 10 up.
+    static func size(_ bytes: Int64) -> String {
+        var value = Double(max(bytes, 0)) / 1_000
+        for unit in ["KB", "MB", "GB"] {
+            let shown = value < 10 ? (value * 10).rounded() / 10 : value.rounded()
+            if shown < 1_000 || unit == "GB" {
+                let text = shown < 10 && shown != shown.rounded() ? String(format: "%.1f", shown) : "\(Int(shown))"
+                return "\(text) \(unit)"
+            }
+            value /= 1_000
+        }
+        return ""
+    }
+
+    /// The free space a save needs: the estimate and a tenth more, since a busy recording
+    /// can come out larger than estimated.
+    static func needed(estimate: Int) -> Int64 {
+        Int64(estimate) + Int64(estimate) / 10
+    }
+
+    /// Whether `free` bytes are enough. A folder whose free space can't be told is tried.
+    static func hasRoom(estimate: Int, free: Int64?) -> Bool {
+        guard let free else { return true }
+        return free >= needed(estimate: estimate)
+    }
+
+    /// What the status line says after a save that did not finish.
+    static func status(for error: ExportError, folderName: String, needed: Int64) -> EditorStatus {
+        switch error {
+        case .cancelled: .stopped
+        case .diskFull: .diskFull(needed: size(needed))
+        case .encodeFailed, .renderFailed, .invalidProject: .encoderFailed
+        case .destinationUnavailable, .destinationChanged, .writeFailed, .namesTaken, .invalidFileName:
+            .cantWrite(folder: folderName)
+        case .unreadableRecording: .recordingUnreadable
+        case .stalled: .stalled
+        }
+    }
+}
