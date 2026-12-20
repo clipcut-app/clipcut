@@ -36,7 +36,7 @@ There is no Xcode project. The app is the `ClipCutApp` executable in
 ```sh
 scripts/build-app.sh            # or: scripts/build-app.sh debug
 open .build/app/ClipCut.app
-scripts/check-app.sh            # signature, entitlements, launches to a window
+scripts/check-app.sh            # signature, entitlements, launches to the toolbar only
 ```
 
 The script copies `App/Info.plist` into the bundle and signs it ad hoc with the

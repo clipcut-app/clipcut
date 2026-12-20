@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Checks a built ClipCut.app: valid signature, Hardened Runtime, the signed
 # entitlements are exactly App/ClipCut.entitlements, the icon is compiled, the design
-# fonts are bundled, and the app launches to a window.
+# fonts are bundled, and the app launches to its recording toolbar and nothing else.
 #
 # Usage: scripts/check-app.sh [path/to/ClipCut.app]
 set -euo pipefail
@@ -76,24 +76,40 @@ cat > "$scratch/windows.swift" <<'SWIFT'
 import CoreGraphics
 import Foundation
 
-// Window owner and bounds are readable without the Screen Recording permission.
+// Window owner and layer are readable without the Screen Recording permission. The
+// toolbar floats on the floating layer; ordinary windows are on layer 0, and ClipCut opens
+// none at launch.
 let pid = Int(CommandLine.arguments[1])!
-for _ in 0..<20 {
+let toolbarLayer = Int(CGWindowLevelForKey(.floatingWindow))
+func layers() -> [Int] {
     let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] ?? []
-    if windows.contains(where: { $0[kCGWindowOwnerPID as String] as? Int == pid && $0[kCGWindowLayer as String] as? Int == 0 }) {
-        exit(0)
-    }
+    return windows.compactMap { $0[kCGWindowOwnerPID as String] as? Int == pid ? $0[kCGWindowLayer as String] as? Int : nil }
+}
+for _ in 0..<20 where !layers().contains(toolbarLayer) {
     Thread.sleep(forTimeInterval: 0.5)
 }
-exit(1)
+// A moment more for any window that opens after the toolbar.
+Thread.sleep(forTimeInterval: 1)
+let seen = layers()
+if !seen.contains(toolbarLayer) { exit(1) }
+if seen.contains(0) { exit(2) }
+exit(0)
 SWIFT
 
-if ! xcrun swift "$scratch/windows.swift" "$pid"; then
-    echo "::error::ClipCut launched but no window appeared within 10 seconds."
+status=0
+xcrun swift "$scratch/windows.swift" "$pid" || status=$?
+if [ "$status" -eq 1 ]; then
+    echo "::error::ClipCut launched but its toolbar did not appear within 10 seconds."
+    exit 1
+elif [ "$status" -eq 2 ]; then
+    echo "::error::ClipCut opened a window at launch; it should show only its toolbar."
+    exit 1
+elif [ "$status" -ne 0 ]; then
+    echo "::error::The window check itself failed (exit status $status)."
     exit 1
 fi
 if ! kill -0 "$pid" 2>/dev/null; then
-    echo "::error::ClipCut quit after opening its window."
+    echo "::error::ClipCut quit after showing its toolbar."
     exit 1
 fi
-echo "ClipCut launched and opened a window."
+echo "ClipCut launched to its toolbar and no other window."
