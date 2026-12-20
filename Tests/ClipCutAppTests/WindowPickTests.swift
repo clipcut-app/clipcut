@@ -36,6 +36,6 @@ import Testing
 
     @Test func theChoiceNamesTheAppAndTitle() {
         let choice = WindowPick.choice(for: window(9, CGRect(x: 0, y: 0, width: 100, height: 100)))
-        #expect(choice == WindowChoice(id: 9, app: "App 9", title: "Title 9"))
+        #expect(choice == WindowChoice(id: 9, processID: 100, app: "App 9", title: "Title 9"))
     }
 }

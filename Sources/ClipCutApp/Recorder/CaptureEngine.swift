@@ -3,12 +3,20 @@ import ClipCutCapture
 import ClipCutCore
 import ScreenCaptureKit
 
-/// Records the display the toolbar is on into a new package in ~/Movies/ClipCut.
+/// What a recording films.
+enum RecordingTarget: Equatable, Sendable {
+    case display(CGDirectDisplayID)
+    /// In points from the display's bottom-left corner.
+    case area(CGRect, on: CGDirectDisplayID)
+    /// Only while the window's number and owner both match the choice.
+    case window(DisplayCaptureSource.Window)
+}
+
+/// Records a display, an area of one, or a window into a new package in ~/Movies/ClipCut.
 @MainActor
 final class CaptureEngine: RecordingEngine {
-    /// Makes the source for a display, or for an area of it in points from its bottom-left
-    /// corner. Tests pass a synthetic source.
-    typealias SourceMaker = @MainActor (CGDirectDisplayID, CGRect?) throws(CaptureError) -> any CaptureSource
+    /// Makes the source for what is filmed. Tests pass a synthetic source.
+    typealias SourceMaker = @MainActor (RecordingTarget) throws(CaptureError) -> any CaptureSource
 
     /// Where recordings go. Fixed until the save folder setting lands.
     let folder: URL
@@ -28,12 +36,15 @@ final class CaptureEngine: RecordingEngine {
     private(set) var package: URL?
     /// Why the last recording failed, if it did.
     private(set) var lastError: RecordingError?
-    /// The display being recorded.
-    private var display: CGDirectDisplayID?
-    /// Whether a display is still connected, and whether Screen Recording access is still
-    /// on. Asked when capture ends with an interruption, since ScreenCaptureKit names neither
-    /// an unplugged display nor access turned off. Tests replace them.
+    /// What is being recorded.
+    private var target: RecordingTarget?
+    /// Whether a display is still connected, whether a window is still open, and whether
+    /// Screen Recording access is still on. Asked when capture ends with an interruption,
+    /// since ScreenCaptureKit names none of these. Tests replace them.
     var displayIsOnline: @MainActor (CGDirectDisplayID) -> Bool = { CGDisplayIsOnline($0) != 0 }
+    var windowIsOpen: @MainActor (DisplayCaptureSource.Window) -> Bool = {
+        DisplayCaptureSource.windowBounds($0) != nil
+    }
     var hasScreenAccess: @MainActor () async -> Bool = {
         guard CGPreflightScreenCaptureAccess() else { return false }
         // The preflight can keep its answer from launch. Asking for content fails once access
@@ -57,8 +68,12 @@ final class CaptureEngine: RecordingEngine {
 
     init(
         folder: URL = CaptureEngine.moviesFolder,
-        makeSource: @escaping SourceMaker = { display, area throws(CaptureError) in
-            try DisplayCaptureSource(.init(displayID: display, area: area))
+        makeSource: @escaping SourceMaker = { target throws(CaptureError) in
+            switch target {
+            case .display(let display): try DisplayCaptureSource(.init(displayID: display))
+            case .area(let area, let display): try DisplayCaptureSource(.init(displayID: display, area: area))
+            case .window(let window): try DisplayCaptureSource(.init(window: window))
+            }
         },
         now: @escaping @MainActor () -> Date = { .now }
     ) {
@@ -98,19 +113,12 @@ final class CaptureEngine: RecordingEngine {
 
     var isRecording: Bool { take != nil }
 
-    /// Window records once its source lands.
-    static let recordableModes: Set<RecordingMode> = [.display, .area]
-
-    func start(mode: RecordingMode, display: CGDirectDisplayID, area: CGRect?) async -> Bool {
-        // The toolbar keeps Record off for the other modes.
-        guard Self.recordableModes.contains(mode), take == nil else { return false }
-        // Area mode records only a confirmed area; the toolbar keeps Record off without one.
-        let area = mode == .area ? area : nil
-        guard mode != .area || area != nil else { return false }
+    func start(_ target: RecordingTarget) async -> Bool {
+        guard take == nil else { return false }
         lastError = nil
         let source: any CaptureSource
         do {
-            source = try makeSource(display, area)
+            source = try makeSource(target)
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         } catch {
             return false
@@ -119,7 +127,7 @@ final class CaptureEngine: RecordingEngine {
         let (started, report) = AsyncStream.makeStream(of: Bool.self)
         self.source = source
         self.package = package
-        self.display = display
+        self.target = target
         let take = Task.detached {
             let result = await Self.record(source, to: package) { report.yield($0) }
             // A recording that failed before its source started never reported.
@@ -185,11 +193,20 @@ final class CaptureEngine: RecordingEngine {
 
     /// Why capture stopped. After an interruption, looks at the display and access first.
     private func reason(for error: CaptureError?) async -> StopNotice.Reason {
+        // The source watches a recorded window and says when it has closed.
+        if case .window? = target, case .sourceUnavailable? = error { return .windowClosed }
         guard case .interrupted? = error else { return Self.reason(for: error) }
         try? await Task.sleep(for: interruptionSettle)
         let accessAllowed = await hasScreenAccess()
-        let displayOnline = display.map(displayIsOnline) ?? true
-        return Self.reason(for: error, displayOnline: displayOnline, accessAllowed: accessAllowed)
+        switch target {
+        case .display(let display), .area(_, let display):
+            return Self.reason(for: error, displayOnline: displayIsOnline(display), accessAllowed: accessAllowed)
+        case .window(let window):
+            let reason = Self.reason(for: error, accessAllowed: accessAllowed)
+            return reason == .other && !windowIsOpen(window) ? .windowClosed : reason
+        case nil:
+            return Self.reason(for: error, accessAllowed: accessAllowed)
+        }
     }
 
     /// Why capture stopped, from the error it ended with; none when it ran to the longest a

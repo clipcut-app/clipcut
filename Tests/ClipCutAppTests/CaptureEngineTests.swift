@@ -15,7 +15,7 @@ import Testing
         _ configuration: SyntheticCaptureSource.Configuration = .init(
             width: 320, height: 200, framesPerSecond: 30, pacing: .realTime)
     ) -> CaptureEngine {
-        CaptureEngine(folder: folder) { _, _ throws(CaptureError) in try SyntheticCaptureSource(configuration) }
+        CaptureEngine(folder: folder) { _ throws(CaptureError) in try SyntheticCaptureSource(configuration) }
     }
 
     @Test func namesPackagesAsMacOSNamesScreenshots() {
@@ -28,7 +28,7 @@ import Testing
     @Test func recordsADisplayIntoANewPackage() async throws {
         defer { try? FileManager.default.removeItem(at: folder) }
         let engine = engine()
-        #expect(await engine.start(mode: .display, display: 1, area: nil))
+        #expect(await engine.start(.display(1)))
         try await Task.sleep(for: .milliseconds(300))
         #expect(await engine.stop()?.isSaved == true)
         let package = try #require(engine.package)
@@ -40,7 +40,7 @@ import Testing
     @Test func aStopThatCannotFinishTheMovieSaysItWasFilmedButNotSaved() async throws {
         defer { try? FileManager.default.removeItem(at: folder) }
         let engine = engine()
-        #expect(await engine.start(mode: .display, display: 1, area: nil))
+        #expect(await engine.start(.display(1)))
         let package = try #require(engine.package)
         try await Task.sleep(for: .milliseconds(300))
         // The movie is taken out of the package while it records, so the project cannot be
@@ -62,7 +62,7 @@ import Testing
         defer { try? FileManager.default.removeItem(at: folder) }
         let engine = engine()
         #expect(await engine.diskSpace() == nil)
-        #expect(await engine.start(mode: .display, display: 1, area: nil))
+        #expect(await engine.start(.display(1)))
         try await Task.sleep(for: .milliseconds(300))
         let space = try #require(await engine.diskSpace())
         #expect(space.free > 0)
@@ -78,7 +78,7 @@ import Testing
     @Test func discardRemovesThePackage() async throws {
         defer { try? FileManager.default.removeItem(at: folder) }
         let engine = engine()
-        #expect(await engine.start(mode: .display, display: 1, area: nil))
+        #expect(await engine.start(.display(1)))
         let package = try #require(engine.package)
         try await Task.sleep(for: .milliseconds(200))
         await engine.discard()
@@ -90,11 +90,11 @@ import Testing
         defer { try? FileManager.default.removeItem(at: folder) }
         let inner = try SyntheticCaptureSource(.init(width: 320, height: 200, framesPerSecond: 30, pacing: .realTime))
         let (made, sourceMade) = AsyncStream.makeStream(of: Void.self)
-        let engine = CaptureEngine(folder: folder) { _, _ in
+        let engine = CaptureEngine(folder: folder) { _ in
             sourceMade.yield()
             return SlowStart(inner: inner)
         }
-        let started = Task { await engine.start(mode: .display, display: 1, area: nil) }
+        let started = Task { await engine.start(.display(1)) }
         // The engine sets up the take right after making the source, before it first waits,
         // so once the source is made the take is there to discard.
         for await _ in made { break }
@@ -108,15 +108,15 @@ import Testing
 
     @Test func aSourceThatFailsToStartReportsFalse() async {
         defer { try? FileManager.default.removeItem(at: folder) }
-        let engine = CaptureEngine(folder: folder) { _, _ throws(CaptureError) in throw .permissionDenied }
-        #expect(await engine.start(mode: .display, display: 1, area: nil) == false)
+        let engine = CaptureEngine(folder: folder) { _ throws(CaptureError) in throw .permissionDenied }
+        #expect(await engine.start(.display(1)) == false)
         #expect(!engine.isRecording)
     }
 
     @Test func aSourceThatFailsWhenRecordingStartsReportsFalseAndLeavesNothing() async throws {
         defer { try? FileManager.default.removeItem(at: folder) }
-        let engine = CaptureEngine(folder: folder) { _, _ in FailingStart() }
-        #expect(await engine.start(mode: .display, display: 1, area: nil) == false)
+        let engine = CaptureEngine(folder: folder) { _ in FailingStart() }
+        #expect(await engine.start(.display(1)) == false)
         #expect(engine.lastError == .capture(.permissionDenied))
         #expect(!engine.isRecording)
         let left = (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
@@ -139,7 +139,7 @@ import Testing
         engine.interruptionSettle = .zero
         let (ends, report) = AsyncStream.makeStream(of: CaptureEnding.self)
         engine.onEnded = { report.yield($0) }
-        #expect(await engine.start(mode: .display, display: 1, area: nil))
+        #expect(await engine.start(.display(1)))
         var ending: CaptureEnding?
         for await value in ends {
             ending = value
@@ -190,7 +190,7 @@ import Testing
             report.yield(await engine?.stop()?.isSaved ?? false)
             return true
         }
-        #expect(await engine.start(mode: .display, display: 1, area: nil))
+        #expect(await engine.start(.display(1)))
         var saved: Bool?
         for await value in stops {
             saved = value
@@ -237,7 +237,7 @@ import Testing
         let engine = engine()
         let reported = Flag()
         engine.onEnded = { _ in reported.raised = true }
-        #expect(await engine.start(mode: .display, display: 1, area: nil))
+        #expect(await engine.start(.display(1)))
         try await Task.sleep(for: .milliseconds(200))
         #expect(await engine.stop()?.isSaved == true)
         try await Task.sleep(for: .milliseconds(50))
@@ -276,11 +276,11 @@ import Testing
         let (made, sourceMade) = AsyncStream.makeStream(of: Void.self)
         let engine = CaptureEngine(
             folder: folder,
-            makeSource: { _, _ in
+            makeSource: { _ in
                 sourceMade.yield()
                 return SlowStart(inner: inner)
             }, now: { date })
-        let started = Task { await engine.start(mode: .display, display: 1, area: nil) }
+        let started = Task { await engine.start(.display(1)) }
         // The engine sets up the take right after making the source, before it first waits,
         // so once the source is made the take is there to discard.
         for await _ in made { break }
@@ -302,7 +302,7 @@ import Testing
     @Test func finishingDuringAStopWaitsForTheSave() async throws {
         defer { try? FileManager.default.removeItem(at: folder) }
         let engine = engine()
-        #expect(await engine.start(mode: .display, display: 1, area: nil))
+        #expect(await engine.start(.display(1)))
         let package = try #require(engine.package)
         try await Task.sleep(for: .milliseconds(200))
         // Stop is under way when the app quits.
@@ -317,7 +317,7 @@ import Testing
     @Test func finishingDuringADiscardWaitsForTheDelete() async throws {
         defer { try? FileManager.default.removeItem(at: folder) }
         let engine = engine()
-        #expect(await engine.start(mode: .display, display: 1, area: nil))
+        #expect(await engine.start(.display(1)))
         let package = try #require(engine.package)
         try await Task.sleep(for: .milliseconds(200))
         let discarding = Task { await engine.discard() }
@@ -331,7 +331,7 @@ import Testing
     @Test func finishingWhileRecordingStopsAndSaves() async throws {
         defer { try? FileManager.default.removeItem(at: folder) }
         let engine = engine()
-        #expect(await engine.start(mode: .display, display: 1, area: nil))
+        #expect(await engine.start(.display(1)))
         let package = try #require(engine.package)
         try await Task.sleep(for: .milliseconds(200))
         await engine.finish()
@@ -340,31 +340,71 @@ import Testing
         await engine.finish()  // Nothing left to finish.
     }
 
-    @Test func windowWaitsForItsSource() async {
-        let engine = engine()
-        #expect(await engine.start(mode: .window, display: 1, area: nil) == false)
-    }
-
-    @Test func areaModeRecordsTheConfirmedAreaOnly() async throws {
+    @Test func eachTargetMakesItsOwnSource() async throws {
         defer { try? FileManager.default.removeItem(at: folder) }
-        var asked: [CGRect?] = []
-        let engine = CaptureEngine(folder: folder) { display, area throws(CaptureError) in
-            #expect(display == 2)
-            asked.append(area)
+        var asked: [RecordingTarget] = []
+        let engine = CaptureEngine(folder: folder) { target throws(CaptureError) in
+            asked.append(target)
             return try SyntheticCaptureSource(.init(width: 320, height: 200, framesPerSecond: 30, pacing: .realTime))
         }
-        let area = CGRect(x: 10, y: 20, width: 300, height: 200)
-        // Without a confirmed area nothing starts.
-        #expect(await engine.start(mode: .area, display: 2, area: nil) == false)
-        #expect(asked.isEmpty)
-        #expect(await engine.start(mode: .area, display: 2, area: area))
-        try await Task.sleep(for: .milliseconds(200))
-        #expect(await engine.stop()?.isSaved == true)
-        // Display mode records the whole display, whatever area was last confirmed.
-        #expect(await engine.start(mode: .display, display: 2, area: area))
-        try await Task.sleep(for: .milliseconds(200))
-        #expect(await engine.stop()?.isSaved == true)
-        #expect(asked == [area, nil])
+        let targets: [RecordingTarget] = [
+            .display(2), .area(CGRect(x: 10, y: 20, width: 300, height: 200), on: 2),
+            .window(.init(id: 42, processID: 100)),
+        ]
+        for target in targets {
+            #expect(await engine.start(target))
+            try await Task.sleep(for: .milliseconds(200))
+            #expect(await engine.stop()?.isSaved == true)
+        }
+        #expect(asked == targets)
+    }
+
+    @Test func aWatchedWindowThatClosesIsNamed() async throws {
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let engine = engine(
+            .init(
+                width: 320, height: 200, framesPerSecond: 30, pacing: .realTime,
+                failure: .init(afterFrames: 10, error: .sourceUnavailable("the window closed"))))
+        let (ends, report) = AsyncStream.makeStream(of: CaptureEnding.self)
+        engine.onEnded = { report.yield($0) }
+        #expect(await engine.start(.window(.init(id: 42, processID: 100))))
+        var ending: CaptureEnding?
+        for await value in ends {
+            ending = value
+            break
+        }
+        guard case .saved(let reason, _) = ending else {
+            Issue.record("Not saved: \(String(describing: ending))")
+            return
+        }
+        #expect(reason == .windowClosed)
+    }
+
+    @Test func anInterruptedWindowThatHasGoneIsNamed() async throws {
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let engine = engine(
+            .init(
+                width: 320, height: 200, framesPerSecond: 30, pacing: .realTime,
+                failure: .init(afterFrames: 10, error: .interrupted("stream stopped"))))
+        engine.interruptionSettle = .zero
+        engine.hasScreenAccess = { true }
+        engine.windowIsOpen = { window in
+            #expect(window == .init(id: 42, processID: 100))
+            return false
+        }
+        let (ends, report) = AsyncStream.makeStream(of: CaptureEnding.self)
+        engine.onEnded = { report.yield($0) }
+        #expect(await engine.start(.window(.init(id: 42, processID: 100))))
+        var ending: CaptureEnding?
+        for await value in ends {
+            ending = value
+            break
+        }
+        guard case .saved(let reason, _) = ending else {
+            Issue.record("Not saved: \(String(describing: ending))")
+            return
+        }
+        #expect(reason == .windowClosed)
     }
 }
 

@@ -22,6 +22,8 @@ struct StopNotice: Equatable, Sendable {
         case accessTurnedOff
         /// The recorded display was disconnected.
         case displayGone
+        /// The recorded window closed.
+        case windowClosed
         case diskFull
         /// Any other write failure.
         case writeFailed
@@ -41,6 +43,7 @@ struct StopNotice: Equatable, Sendable {
         return switch reason {
         case .accessTurnedOff: "Recording stopped. Screen Recording access was turned off."
         case .displayGone: "Display disconnected at \(time). Recording stopped."
+        case .windowClosed: "The window closed at \(time). Recording stopped."
         case .diskFull: "Disk full. Saved up to \(time)."
         case .writeFailed: "Could not write to \(folder). Saved up to \(time)."
         case .other: "Recording stopped. Saved up to \(time)."
