@@ -1,6 +1,8 @@
 import AVFoundation
 import ClipCutCore
+import ClipCutRender
 import CoreVideo
+import Metal
 import Testing
 
 @testable import ClipCutApp
@@ -145,5 +147,61 @@ import Testing
         let text = movieURL.deletingLastPathComponent().appendingPathComponent("notes.mov")
         try Data("not a movie".utf8).write(to: text)
         await #expect(throws: (any Error).self) { try await PreviewMovie(url: text) }
+    }
+
+    @Test func thePreviewDrawsWhatTheCompositorDraws() async throws {
+        let movie = try await PreviewMovie(url: movieURL)
+        try show(timeline(cutting: 500, 1_000), in: movie)
+        let frame = try await frame(of: movie, at: .milliseconds(250)).buffer
+        let renderer = try PreviewRenderer()
+        let project = Project(
+            recording: Recording(video: "media/screen.mov", pixelWidth: 128, pixelHeight: 128),
+            duration: .milliseconds(2_000))
+        let plan = CompositionPlan(project: project)
+        let compositor = renderer.compositor
+
+        let preview = try compositor.makeTarget(width: 160, height: 90)
+        try await Self.finish(try renderer.draw(frame, plan: plan, at: .milliseconds(250), into: preview))
+        let direct = try compositor.makeTarget(width: 160, height: 90)
+        let texture = try #require(renderer.texture(for: frame))
+        let commands = try #require(compositor.renderDevice.queue.makeCommandBuffer())
+        try compositor.encode(plan, frame: texture.texture, at: .milliseconds(250), into: direct, on: commands)
+        commands.commit()
+        try await Self.finish(commands)
+
+        let previewBytes = try await read(preview, on: compositor.renderDevice)
+        let directBytes = try await read(direct, on: compositor.renderDevice)
+        #expect(previewBytes == directBytes)
+    }
+
+    /// Waits for the GPU without blocking the main actor, which the other tests on it
+    /// (and AVFoundation's callbacks) need. Fails after 5 s.
+    static func finish(_ commands: any MTLCommandBuffer) async throws {
+        for _ in 0..<5_000 {
+            switch commands.status {
+            case .completed: return
+            case .error: throw commands.error ?? CocoaError(.featureUnsupported)
+            default: try await Task.sleep(for: .milliseconds(1))
+            }
+        }
+        Issue.record("the GPU did not finish in 5 s")
+        throw CancellationError()
+    }
+
+    func read(_ texture: any MTLTexture, on renderDevice: RenderDevice) async throws -> [UInt8] {
+        let row = texture.width * 4
+        let buffer = try #require(
+            renderDevice.device.makeBuffer(length: row * texture.height, options: .storageModeShared))
+        let commands = try #require(renderDevice.queue.makeCommandBuffer())
+        let blit = try #require(commands.makeBlitCommandEncoder())
+        blit.copy(
+            from: texture, sourceSlice: 0, sourceLevel: 0, sourceOrigin: MTLOrigin(x: 0, y: 0, z: 0),
+            sourceSize: MTLSize(width: texture.width, height: texture.height, depth: 1), to: buffer,
+            destinationOffset: 0, destinationBytesPerRow: row, destinationBytesPerImage: row * texture.height)
+        blit.endEncoding()
+        commands.commit()
+        try await Self.finish(commands)
+        let bytes = buffer.contents().bindMemory(to: UInt8.self, capacity: row * texture.height)
+        return Array(UnsafeBufferPointer(start: bytes, count: row * texture.height))
     }
 }
