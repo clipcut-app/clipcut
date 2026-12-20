@@ -1,0 +1,88 @@
+import AppKit
+import Metal
+
+/// The picture drawn as the cursor, ready for the GPU. Make one and use it for every frame.
+public struct CursorPicture {
+    public let metrics: CursorMetrics
+    /// Linear light with premultiplied alpha once read, and mipmapped, so the picture
+    /// stays clean when it is drawn smaller than it is stored.
+    let texture: any MTLTexture
+
+    /// - Parameters:
+    ///   - pixels: RGBA bytes, top row first: sRGB values with premultiplied alpha, as a
+    ///     bitmap context holds them.
+    ///   - metrics: The picture's size in points and its hot spot. The picture can have
+    ///     any number of pixels to a point; more keeps a large cursor sharp.
+    public init(pixels: [UInt8], width: Int, height: Int, metrics: CursorMetrics, device renderDevice: RenderDevice)
+        throws
+    {
+        guard (1...1024).contains(width), (1...1024).contains(height), pixels.count == width * height * 4 else {
+            throw RenderError.invalidCursor("needs 1 to 1024 pixels a side and four bytes for each")
+        }
+        // Colours are blended in linear light, where premultiplied values must be linear
+        // too. An `_srgb` texture decodes what it stores, so store the encoded form of
+        // the linear premultiplied colour.
+        var stored = pixels
+        for offset in stride(from: 0, to: stored.count, by: 4) {
+            let alpha = Double(stored[offset + 3]) / 255
+            for channel in offset..<offset + 3 where alpha < 1 {
+                let straight = alpha > 0 ? min(Double(stored[channel]) / 255 / alpha, 1) : 0
+                stored[channel] = UInt8((Self.encoded(Self.linear(straight) * alpha) * 255).rounded())
+            }
+        }
+        let descriptor = MTLTextureDescriptor.texture2DDescriptor(
+            pixelFormat: .rgba8Unorm_srgb, width: width, height: height, mipmapped: true)
+        descriptor.usage = [.shaderRead, .renderTarget]
+        guard let texture = renderDevice.device.makeTexture(descriptor: descriptor),
+            let commands = renderDevice.queue.makeCommandBuffer(), let blit = commands.makeBlitCommandEncoder()
+        else { throw RenderError.resourceAllocation("a cursor picture") }
+        texture.replace(
+            region: MTLRegionMake2D(0, 0, width, height), mipmapLevel: 0, withBytes: stored, bytesPerRow: width * 4)
+        blit.generateMipmaps(for: texture)
+        blit.endEncoding()
+        commands.commit()
+        commands.waitUntilCompleted()
+        if let error = commands.error { throw RenderError.commandFailed(String(describing: error)) }
+        self.metrics = metrics
+        self.texture = texture
+    }
+
+    /// The system's arrow as it is now, drawn at eight pixels to a point.
+    public static func systemArrow(device: RenderDevice) throws -> CursorPicture {
+        let cursor = NSCursor.arrow
+        let size = cursor.image.size
+        let scale = 8.0
+        let width = Int((size.width * scale).rounded(.up))
+        let height = Int((size.height * scale).rounded(.up))
+        guard (1...1024).contains(width), (1...1024).contains(height) else {
+            throw RenderError.invalidCursor("the system's arrow is \(size.width) x \(size.height) points")
+        }
+        var pixels = [UInt8](repeating: 0, count: width * height * 4)
+        let isDrawn = pixels.withUnsafeMutableBytes { buffer -> Bool in
+            var rect = CGRect(x: 0, y: 0, width: Double(width), height: Double(height))
+            guard let space = CGColorSpace(name: CGColorSpace.sRGB),
+                let context = CGContext(
+                    data: buffer.baseAddress, width: width, height: height, bitsPerComponent: 8,
+                    bytesPerRow: width * 4, space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue),
+                let image = cursor.image.cgImage(forProposedRect: &rect, context: nil, hints: nil)
+            else { return false }
+            context.interpolationQuality = .high
+            context.draw(image, in: CGRect(x: 0, y: 0, width: Double(width), height: Double(height)))
+            return true
+        }
+        guard isDrawn else { throw RenderError.resourceAllocation("a picture of the system's arrow") }
+        // A cursor's hot spot is measured from the top left of its image, as the rows here are.
+        let metrics = CursorMetrics(
+            width: Double(width) / scale, height: Double(height) / scale, hotSpotX: cursor.hotSpot.x,
+            hotSpotY: cursor.hotSpot.y)
+        return try CursorPicture(pixels: pixels, width: width, height: height, metrics: metrics, device: device)
+    }
+
+    private static func linear(_ value: Double) -> Double {
+        value <= 0.040_45 ? value / 12.92 : pow((value + 0.055) / 1.055, 2.4)
+    }
+
+    private static func encoded(_ value: Double) -> Double {
+        value <= 0.003_130_8 ? value * 12.92 : 1.055 * pow(value, 1 / 2.4) - 0.055
+    }
+}

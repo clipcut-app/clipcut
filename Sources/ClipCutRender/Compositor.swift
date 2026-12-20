@@ -15,6 +15,11 @@ public final class Compositor {
 
     private let pipeline: any MTLRenderPipelineState
     private let sampler: any MTLSamplerState
+    /// Reads the cursor picture: between its sizes when drawn smaller, and clear outside
+    /// its edges, so they are soft at any position.
+    private let cursorSampler: any MTLSamplerState
+    /// Bound in place of a cursor picture when a frame has no cursor.
+    private let noCursor: any MTLTexture
     private let pass = MTLRenderPassDescriptor()
 
     /// Formats a compositor can draw into. Plain 8-bit formats get sRGB-encoded values
@@ -49,12 +54,27 @@ public final class Compositor {
             throw RenderError.resourceAllocation("a sampler")
         }
 
+        samplerDescriptor.mipFilter = .linear
+        samplerDescriptor.sAddressMode = .clampToZero
+        samplerDescriptor.tAddressMode = .clampToZero
+        let blank = MTLTextureDescriptor.texture2DDescriptor(
+            pixelFormat: .rgba8Unorm_srgb, width: 1, height: 1, mipmapped: false)
+        blank.usage = [.shaderRead]
+        guard let cursorSampler = device.makeSamplerState(descriptor: samplerDescriptor),
+            let noCursor = device.makeTexture(descriptor: blank)
+        else { throw RenderError.resourceAllocation("the cursor's sampler") }
+        noCursor.replace(
+            region: MTLRegionMake2D(0, 0, 1, 1), mipmapLevel: 0, withBytes: [UInt8](repeating: 0, count: 4),
+            bytesPerRow: 4)
+
         pass.colorAttachments[0].loadAction = .dontCare
         pass.colorAttachments[0].storeAction = .store
 
         self.renderDevice = renderDevice
         self.pixelFormat = pixelFormat
         self.sampler = sampler
+        self.cursorSampler = cursorSampler
+        self.noCursor = noCursor
     }
 
     /// A texture this compositor can draw into, for callers that do not bring their own.
@@ -79,10 +99,12 @@ public final class Compositor {
     ///   - plan: Built once from the project with ``CompositionPlan/init(project:)``.
     ///   - frame: The decoded recording frame for that time, in one of ``frameFormats``.
     ///     Plain unorm formats are read as sRGB; `_srgb` and float formats as linear.
+    ///   - cursor: The picture to draw where the plan has the pointer at that time. With
+    ///     none, or a plan made without pointer events, no cursor is drawn.
     ///   - time: Output time, from 0 up to the timeline's output duration.
     public func encode(
-        _ plan: CompositionPlan, frame: any MTLTexture, at time: MediaTime, into target: any MTLTexture,
-        on commandBuffer: any MTLCommandBuffer
+        _ plan: CompositionPlan, frame: any MTLTexture, cursor: CursorPicture? = nil, at time: MediaTime,
+        into target: any MTLTexture, on commandBuffer: any MTLCommandBuffer
     ) throws {
         guard let sourceTime = plan.map.sourceTime(atOutput: time) else {
             throw RenderError.timeOutsideTimeline(time)
@@ -102,12 +124,19 @@ public final class Compositor {
                 "needs a single-sample 2D colour texture on this device with shader read usage")
         }
 
+        if let cursor, cursor.texture.device !== device {
+            throw RenderError.invalidCursor("the picture was made on another device")
+        }
+        let cursorFrame = cursor.flatMap {
+            plan.cursorFrame(atOutput: time, width: target.width, height: target.height, metrics: $0.metrics)
+        }
+
         var uniforms = plan.uniforms(
             width: target.width, height: target.height,
             sourceWidth: frame.width, sourceHeight: frame.height,
             decodeSource: Self.isEncodedSRGB(frame.pixelFormat),
             encodeOutput: Self.isEncodedSRGB(pixelFormat),
-            view: plan.camera.view(at: sourceTime))
+            view: plan.camera.view(at: sourceTime), cursor: cursorFrame, cursorTexels: cursor?.texture.width ?? 1)
 
         pass.colorAttachments[0].texture = target
         defer { pass.colorAttachments[0].texture = nil }
@@ -119,6 +148,8 @@ public final class Compositor {
         encoder.setFragmentBytes(&uniforms, length: MemoryLayout<CompositorUniforms>.stride, index: 0)
         encoder.setFragmentTexture(frame, index: 0)
         encoder.setFragmentSamplerState(sampler, index: 0)
+        encoder.setFragmentTexture(cursorFrame == nil ? noCursor : cursor?.texture, index: 1)
+        encoder.setFragmentSamplerState(cursorSampler, index: 1)
         encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
         encoder.endEncoding()
     }

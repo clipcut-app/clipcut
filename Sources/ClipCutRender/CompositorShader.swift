@@ -1,5 +1,6 @@
 extension Compositor {
-    /// One full-frame pass: background, shadow, then the recording with rounded corners.
+    /// One full-frame pass: background, shadow, then the recording with rounded corners
+    /// and the cursor on it.
     /// Every term is worked out per pixel from closed forms, so there are no
     /// intermediate textures and nothing to allocate per frame.
     static let shaderSource = """
@@ -15,6 +16,8 @@ extension Compositor {
             float4 shape;           // corner radius, shadow blur, shadow opacity, shadow offset
             float4 sampling;        // xy: source texels per pixel, z: decode source, w: encode output
             float4 crop;            // part of the source shown, xy: top left, zw: size, in 0 to 1
+            float4 cursor;          // cursor picture: min x, min y, max x, max y in pixels; all zero for none
+            float4 cursorSampling;  // x: level of the cursor picture's mipmaps
         };
 
         struct VertexOut {
@@ -134,7 +137,9 @@ extension Compositor {
         fragment float4 compositor_fragment(VertexOut in [[stage_in]],
                                             constant Uniforms &u [[buffer(0)]],
                                             texture2d<float> source [[texture(0)]],
-                                            sampler source_sampler [[sampler(0)]]) {
+                                            sampler source_sampler [[sampler(0)]],
+                                            texture2d<float> cursor_picture [[texture(1)]],
+                                            sampler cursor_sampler [[sampler(1)]]) {
             float2 p = in.position.xy;
 
             float t = saturate(dot(p, u.gradient.xy) + u.gradient.z);
@@ -173,6 +178,13 @@ extension Compositor {
                 }
                 float4 s = read_source(source, source_sampler, uv, pixel_uv, u.sampling.xy, u.sampling.z > 0.5);
                 s.rgb *= s.a;
+                // The cursor lies on the recording and is clipped with it. One pixel past
+                // the picture's edges the sampler still blends towards clear.
+                if (u.cursor.z > u.cursor.x && all(p > u.cursor.xy - 1.0) && all(p < u.cursor.zw + 1.0)) {
+                    float2 cursor_uv = (p - u.cursor.xy) / (u.cursor.zw - u.cursor.xy);
+                    float4 c = cursor_picture.sample(cursor_sampler, cursor_uv, level(u.cursorSampling.x));
+                    s = c + s * (1.0 - c.a);
+                }
                 s *= coverage;
                 color = s + color * (1.0 - s.a);
             }

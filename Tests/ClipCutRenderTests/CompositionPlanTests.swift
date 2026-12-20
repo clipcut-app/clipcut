@@ -68,8 +68,8 @@ func makeProject(
     }
 
     @Test func uniformsMatchTheShaderLayout() {
-        #expect(MemoryLayout<CompositorUniforms>.size == 112)
-        #expect(MemoryLayout<CompositorUniforms>.stride == 112)
+        #expect(MemoryLayout<CompositorUniforms>.size == 144)
+        #expect(MemoryLayout<CompositorUniforms>.stride == 144)
     }
 
     @Test(arguments: [
