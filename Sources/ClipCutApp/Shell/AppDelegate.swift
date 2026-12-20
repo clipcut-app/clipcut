@@ -100,6 +100,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if toolbar.isVisible { toolbar.focus() } else { toolbar.show(takingFocus: true) }
     }
 
+    /// Closing the last editor window leaves ClipCut running with the toolbar.
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
+
     /// Clicking ClipCut in the Dock brings the toolbar back after it was closed.
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
         if let toolbar, !toolbar.isVisible { toolbar.show(takingFocus: true) }
