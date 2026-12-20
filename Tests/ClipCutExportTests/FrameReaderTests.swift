@@ -91,7 +91,7 @@ func onItsOwnThread<T: Sendable>(_ body: @escaping @Sendable () throws -> T) asy
     }
 }
 
-@Suite struct FrameReaderTests {
+@Suite(.movieTurn) struct FrameReaderTests {
     /// What a test keeps of a frame, since the frame itself stays on the reader's thread.
     struct Seen: Equatable, Sendable {
         /// The number drawn in the frame's band.
