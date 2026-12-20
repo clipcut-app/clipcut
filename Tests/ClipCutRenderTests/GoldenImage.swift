@@ -25,7 +25,8 @@ struct GoldenImage: Equatable {
 
     /// Colours further apart than this count as different. It is a CIELAB distance
     /// (ΔE 1976), where about 2.3 is the smallest difference people notice side by side.
-    /// One or two stored levels, which GPUs can disagree on, stay under it.
+    /// One stored level in every channel, which GPUs can disagree on, stays under it;
+    /// two levels do not for dark colours.
     static let threshold = 2.0
 
     init(width: Int, height: Int, pixels: [UInt8]) {
