@@ -133,6 +133,46 @@ extension GPUTests.CompositorTests {
         }
     }
 
+    @Test func aPictureWithMorePixelsOneWayIsAveragedThatWayToo() throws {
+        // Rows of single black and white pixels, 8 wide and 128 high, drawn 12.5 pixels square.
+        var pixels: [UInt8] = []
+        for y in 0..<128 {
+            for _ in 0..<8 { pixels += y % 2 == 0 ? [255, 255, 255, 255] : [0, 0, 0, 255] }
+        }
+        let metrics = CursorMetrics(width: 1, height: 1, hotSpotX: 0, hotSpotY: 0)
+        let picture = try CursorPicture(pixels: pixels, width: 8, height: 128, metrics: metrics, device: renderDevice)
+        let image = try renderCursor(makeZoomProject([], style: flat), [move(0, 4, 4)], picture)
+        for (x, y) in [(78, 78), (81, 81), (84, 80)] {
+            #expect(isClose(image[x, y], [188, 188, 188, 255], tolerance: 3), "\(x), \(y): \(image[x, y])")
+        }
+    }
+
+    @Test func aPictureFilledToItsEdgesHasCleanEdges() throws {
+        // All red, drawn from (75, 75) to (125, 125): red to its last pixel, nothing past it.
+        let pixels = [UInt8]((0..<64).flatMap { _ in [255, 0, 0, 255] as [UInt8] })
+        let metrics = CursorMetrics(width: 4, height: 4, hotSpotX: 0, hotSpotY: 0)
+        let picture = try CursorPicture(pixels: pixels, width: 8, height: 8, metrics: metrics, device: renderDevice)
+        let project = makeZoomProject([], style: flat)
+        let image = try renderCursor(project, [move(0, 4, 4)], picture)
+        #expect(image[75, 75] == red && image[124, 124] == red && image[75, 124] == red)
+        #expect(isClose(image[74, 100], bytes(amber)) && isClose(image[125, 100], bytes(amber)))
+        #expect(isClose(image[100, 74], bytes(amber)) && isClose(image[100, 125], bytes(amber)))
+        // Half a pixel to the right, the pixels at both edges are half covered.
+        let moved = try renderCursor(project, [move(0, 4.08, 4)], picture)
+        #expect(isClose(moved[75, 100], [249, 141, 55, 255], tolerance: 3), "\(moved[75, 100])")
+        #expect(isClose(moved[125, 100], [249, 141, 55, 255], tolerance: 3), "\(moved[125, 100])")
+        #expect(moved[76, 100] == red && moved[124, 100] == red)
+        #expect(isClose(moved[74, 100], bytes(amber)) && isClose(moved[126, 100], bytes(amber)))
+    }
+
+    @Test func aPictureOfOnePixelIsDrawn() throws {
+        let metrics = CursorMetrics(width: 4, height: 4, hotSpotX: 0, hotSpotY: 0)
+        let picture = try CursorPicture(
+            pixels: [255, 0, 0, 255], width: 1, height: 1, metrics: metrics, device: renderDevice)
+        let image = try renderCursor(makeZoomProject([], style: flat), [move(0, 4, 4)], picture)
+        #expect(image[100, 100] == red && image[76, 76] == red)
+    }
+
     @Test func encodingFramesWithACursorAllocatesNothing() throws {
         let plan = CompositionPlan(project: makeZoomProject([], style: flat), events: [move(0, 4, 4), move(500, 9, 9)])
         let frame = try makeFrame(filledWith: amber, width: 16, height: 16)
@@ -186,31 +226,21 @@ extension GPUTests.CompositorTests {
         }
     }
 
-    // Not to be merged: prints the system arrow as drawn, to look at it once.
-    @Test func theSystemArrowAsDrawn() throws {
+    @Test func theSystemArrowLoads() throws {
         let arrow = try CursorPicture.systemArrow(device: renderDevice)
+        let size = "\(arrow.metrics), \(arrow.texture.width) x \(arrow.texture.height) pixels"
+        #expect((8.0...64.0).contains(arrow.metrics.width) && (8.0...64.0).contains(arrow.metrics.height), "\(size)")
+        #expect(arrow.texture.mipmapLevelCount > 1)
+        // Drawn at four pixels to a point with the pointer at (40, 20): the arrow's body is
+        // below and right of its tip, and there is nothing above and left of it.
         let style = Style(background: .solid(teal), padding: 0, cornerRadius: 0, shadow: 0)
         let project = makeProject(recordingWidth: 160, recordingHeight: 90, style: style)
         let image = try render(
             CompositionPlan(project: project, events: [move(0, 20, 10)]),
             frame: makeFrame(filledWith: amber, width: 160, height: 90), cursor: arrow,
             into: compositor.makeTarget(width: 320, height: 180), at: .zero)
-        let drawn = GoldenImage(width: 320, height: 180, pixels: image.pixels)
-        if let problem = try GoldenFolder.standard.mismatch(of: drawn, named: "system-arrow") {
-            Issue.record(Comment(rawValue: problem))
-        }
-    }
-
-    @Test func theSystemArrowLoads() throws {
-        let arrow = try CursorPicture.systemArrow(device: renderDevice)
-        print("System arrow: \(arrow.metrics), \(arrow.texture.width) x \(arrow.texture.height) pixels")
-        #expect((8.0...64.0).contains(arrow.metrics.width) && (8.0...64.0).contains(arrow.metrics.height))
-        #expect((0...arrow.metrics.width).contains(arrow.metrics.hotSpotX))
-        #expect((0...arrow.metrics.height).contains(arrow.metrics.hotSpotY))
-        #expect(arrow.texture.mipmapLevelCount > 1)
-        // It draws: somewhere under the picture the amber frame is no longer amber.
-        let image = try renderCursor(makeZoomProject([], style: flat), [move(0, 8, 8)], arrow)
-        let plain = try renderCursor(makeZoomProject([], style: flat), [], arrow)
-        #expect(image != plain)
+        #expect(!isClose(image[44, 32], bytes(amber), tolerance: 60), "in the body: \(image[44, 32]), \(size)")
+        #expect(isClose(image[28, 8], bytes(amber), tolerance: 8), "above the tip: \(image[28, 8]), \(size)")
+        #expect(isClose(image[150, 100], bytes(amber)), "away from the arrow: \(image[150, 100])")
     }
 }

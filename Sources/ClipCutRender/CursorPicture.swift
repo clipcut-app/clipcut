@@ -44,7 +44,8 @@ public struct CursorPicture {
         else { throw RenderError.resourceAllocation("a cursor picture") }
         texture.replace(
             region: MTLRegionMake2D(0, 0, width, height), mipmapLevel: 0, withBytes: stored, bytesPerRow: width * 4)
-        blit.generateMipmaps(for: texture)
+        // A picture of one pixel has no smaller sizes to make.
+        if texture.mipmapLevelCount > 1 { blit.generateMipmaps(for: texture) }
         blit.endEncoding()
         commands.commit()
         commands.waitUntilCompleted()

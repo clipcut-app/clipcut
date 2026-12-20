@@ -178,11 +178,14 @@ extension Compositor {
                 }
                 float4 s = read_source(source, source_sampler, uv, pixel_uv, u.sampling.xy, u.sampling.z > 0.5);
                 s.rgb *= s.a;
-                // The cursor lies on the recording and is clipped with it. One pixel past
-                // the picture's edges the sampler still blends towards clear.
-                if (u.cursor.z > u.cursor.x && all(p > u.cursor.xy - 1.0) && all(p < u.cursor.zw + 1.0)) {
+                // The cursor lies on the recording and is clipped with it. A pixel the
+                // picture's rectangle covers in part gets that part of the picture.
+                float2 in_cursor = min(p - u.cursor.xy, u.cursor.zw - p);
+                float cursor_coverage = saturate(min(in_cursor.x, in_cursor.y) + 0.5);
+                if (u.cursor.z > u.cursor.x && cursor_coverage > 0.0) {
                     float2 cursor_uv = (p - u.cursor.xy) / (u.cursor.zw - u.cursor.xy);
                     float4 c = cursor_picture.sample(cursor_sampler, cursor_uv, level(u.cursorSampling.x));
+                    c *= cursor_coverage;
                     s = c + s * (1.0 - c.a);
                 }
                 s *= coverage;

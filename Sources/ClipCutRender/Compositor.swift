@@ -15,8 +15,7 @@ public final class Compositor {
 
     private let pipeline: any MTLRenderPipelineState
     private let sampler: any MTLSamplerState
-    /// Reads the cursor picture: between its sizes when drawn smaller, and clear outside
-    /// its edges, so they are soft at any position.
+    /// Reads the cursor picture between its sizes when it is drawn smaller.
     private let cursorSampler: any MTLSamplerState
     /// Bound in place of a cursor picture when a frame has no cursor.
     private let noCursor: any MTLTexture
@@ -55,8 +54,6 @@ public final class Compositor {
         }
 
         samplerDescriptor.mipFilter = .linear
-        samplerDescriptor.sAddressMode = .clampToZero
-        samplerDescriptor.tAddressMode = .clampToZero
         let blank = MTLTextureDescriptor.texture2DDescriptor(
             pixelFormat: .rgba8Unorm_srgb, width: 1, height: 1, mipmapped: false)
         blank.usage = [.shaderRead]
@@ -136,7 +133,8 @@ public final class Compositor {
             sourceWidth: frame.width, sourceHeight: frame.height,
             decodeSource: Self.isEncodedSRGB(frame.pixelFormat),
             encodeOutput: Self.isEncodedSRGB(pixelFormat),
-            view: plan.camera.view(at: sourceTime), cursor: cursorFrame, cursorTexels: cursor?.texture.width ?? 1)
+            view: plan.camera.view(at: sourceTime), cursor: cursorFrame,
+            cursorTexels: (cursor?.texture.width ?? 1, cursor?.texture.height ?? 1))
 
         pass.colorAttachments[0].texture = target
         defer { pass.colorAttachments[0].texture = nil }

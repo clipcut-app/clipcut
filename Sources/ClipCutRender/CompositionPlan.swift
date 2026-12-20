@@ -154,7 +154,7 @@ public struct CompositionPlan: Sendable {
 
     func uniforms(
         width: Int, height: Int, sourceWidth: Int, sourceHeight: Int, decodeSource: Bool, encodeOutput: Bool,
-        view: CameraView = .whole, cursor: CursorFrame? = nil, cursorTexels: Int = 1
+        view: CameraView = .whole, cursor: CursorFrame? = nil, cursorTexels: (width: Int, height: Int) = (1, 1)
     ) -> CompositorUniforms {
         let layout = layout(width: width, height: height)
         let rect = layout.recordingRect
@@ -169,6 +169,14 @@ public struct CompositionPlan: Sendable {
             let step = (x: direction.x / length, y: direction.y / length)
             let offset = 0.5 - (Double(width) / 2 * step.x + Double(height) / 2 * step.y)
             gradient = SIMD4(Float(step.x), Float(step.y), Float(offset), 0)
+        }
+        // The cursor picture's texels in an output pixel, along the axis with more of them,
+        // as a level of its mipmaps.
+        var cursorLevel = 0.0
+        if let cursor {
+            let across = Double(max(1, cursorTexels.width)) / cursor.width
+            let down = Double(max(1, cursorTexels.height)) / cursor.height
+            cursorLevel = max(0, log2(max(across, down)))
         }
         return CompositorUniforms(
             backgroundFrom: backgroundFrom,
@@ -187,9 +195,7 @@ public struct CompositionPlan: Sendable {
             cursor: cursor.map {
                 SIMD4(Float($0.x), Float($0.y), Float($0.x + $0.width), Float($0.y + $0.height))
             } ?? SIMD4(0, 0, 0, 0),
-            // The picture's texels in an output pixel, as a level of its mipmaps.
-            cursorSampling: SIMD4(
-                Float(cursor.map { max(0, log2(Double(max(1, cursorTexels)) / $0.width)) } ?? 0), 0, 0, 0))
+            cursorSampling: SIMD4(Float(cursorLevel), 0, 0, 0))
     }
 }
 
