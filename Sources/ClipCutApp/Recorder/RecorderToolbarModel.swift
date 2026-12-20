@@ -100,6 +100,9 @@ final class RecorderToolbarModel {
     var stopNotice: StopNotice? {
         didSet { if !tabParts.contains(where: { $0 == keyFocus }) { keyFocus = defaultFocus } }
     }
+    /// Set while the disk recordings go to has less than 2 GB free: the strip's time turns
+    /// marker and this sentence shows under it.
+    var diskWarning: DiskWarning?
     /// The strip's lamp lights once the toolbar has folded into it.
     var lampLit = false
     /// Whether Record starts a countdown first. On by default.

@@ -207,6 +207,33 @@ final class CaptureEngine: RecordingEngine {
     }
 
     /// Whether the folder's volume has too little room left to write to.
+    /// Bytes free where recordings go, and bytes the recording has written so far. Nil when
+    /// nothing is recording or the volume does not say. Reads the disk, so it runs off the
+    /// main actor.
+    func diskSpace() async -> (free: Int64, written: Int64)? {
+        guard started, let package else { return nil }
+        let folder = folder
+        return await Task.detached { Self.diskSpace(folder: folder, package: package) }.value
+    }
+
+    /// Free space counts what macOS would purge to make room, as a write would see it.
+    nonisolated static func diskSpace(folder: URL, package: URL) -> (free: Int64, written: Int64)? {
+        let keys: Set<URLResourceKey> = [.volumeAvailableCapacityForImportantUsageKey]
+        guard let free = try? folder.resourceValues(forKeys: keys).volumeAvailableCapacityForImportantUsage else {
+            return nil
+        }
+        var written: Int64 = 0
+        let sizeKeys: [URLResourceKey] = [.totalFileAllocatedSizeKey, .isRegularFileKey]
+        let files = FileManager.default.enumerator(at: package, includingPropertiesForKeys: sizeKeys)
+        while let file = files?.nextObject() as? URL {
+            guard let values = try? file.resourceValues(forKeys: Set(sizeKeys)), values.isRegularFile == true else {
+                continue
+            }
+            written += Int64(values.totalFileAllocatedSize ?? 0)
+        }
+        return (free, written)
+    }
+
     static func isNearlyFull(_ folder: URL) -> Bool {
         let free = try? folder.resourceValues(forKeys: [.volumeAvailableCapacityKey]).volumeAvailableCapacity
         return free.map { $0 < 100_000_000 } ?? false

@@ -78,6 +78,8 @@ protocol RecordingEngine: AnyObject, Sendable {
     var package: URL? { get }
     /// Where recordings are saved.
     var folder: URL { get }
+    /// Bytes free where recordings go, and bytes written so far; nil when not recording.
+    func diskSpace() async -> (free: Int64, written: Int64)?
 }
 
 /// Shows, hides and places the recording toolbar, and keeps its spot on each display.
@@ -109,6 +111,8 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
     private var recordingScreen: NSScreen?
     /// Ends the splice flash on its display's frames.
     private var frameWaiter: FrameWaiter?
+    /// Checks free space while recording.
+    private var diskWatch: Task<Void, Never>?
     private var wantsVisible = false
 
     init(model: RecorderToolbarModel, defaults: UserDefaults = .standard) {
@@ -340,6 +344,7 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
         switch phase {
         case .recording, .confirmingDiscard:
             if model.recordingStartedAt == nil { model.recordingStartedAt = .now }
+            if diskWatch == nil { watchDisk() }
         case .stopping where model.recordingStoppedAt == nil, .stopNotice where model.recordingStoppedAt == nil:
             // The lamp goes out and the time stops at once; the strip stays until saving ends.
             model.recordingStoppedAt = .now
@@ -347,11 +352,17 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
         case .idle:
             model.recordingStartedAt = nil
             model.recordingStoppedAt = nil
+            model.diskWarning = nil
             recordingScreen = nil
             frameWaiter?.cancel()
             frameWaiter = nil
         default:
             break
+        }
+        if phase != .recording, phase != .confirmingDiscard {
+            // A stop keeps the warning on the frozen time until the strip goes.
+            diskWatch?.cancel()
+            diskWatch = nil
         }
         model.phase = phase
         if model.showsStrip, wasConfirming != (phase == .confirmingDiscard) {
@@ -378,6 +389,7 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
     private func fold() {
         model.lampLit = false
         model.stopNotice = nil
+        model.diskWarning = nil
         model.showsStrip = true
         updateSlip()  // The slip goes with a cut; notices stay on the strip while recording.
         let width = stripWidth()
@@ -450,9 +462,16 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
         model.lampLit = false
         model.stopNotice = notice
         announce(notice.sentence)
-        // Wider than the strip; kept inside the display, as an unfold is.
+        // Wider than the strip.
+        fitStrip()
+    }
+
+    /// Sizes the strip to what it shows now, left edge fixed but kept inside the display, as
+    /// an unfold is. On the clamp curve; a cut with Reduce Motion.
+    private func fitStrip() {
         var target = panel.frame
         target.size.width = stripWidth()
+        guard target.width != panel.frame.width else { return }
         if let visible = panel.screen?.visibleFrame {
             target.origin.x = max(visible.minX, min(target.minX, visible.maxX - target.width))
         }
@@ -462,6 +481,32 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
             context.timingFunction = .clamp
             panel.animator().setFrame(target, display: true)
         }
+    }
+
+    /// While recording, free space is checked every 10 s. Under 2 GB the strip's time turns
+    /// marker with a line under it; it goes at the first check that finds 2 GB again.
+    private func watchDisk() {
+        diskWatch = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: DiskWarning.interval)
+                guard !Task.isCancelled, let self else { return }
+                await checkDisk()
+            }
+        }
+    }
+
+    private func checkDisk() async {
+        guard let space = await engine?.diskSpace(), diskWatch?.isCancelled == false,
+            let start = model.recordingStartedAt
+        else { return }
+        let recorded = Duration.milliseconds(Int64(max(0, Date.now.timeIntervalSince(start)) * 1000))
+        let warning = DiskWarning(freeBytes: space.free, writtenBytes: space.written, recordedFor: recorded)
+        guard warning != model.diskWarning else { return }
+        let appeared = model.diskWarning == nil
+        model.diskWarning = warning
+        if appeared, let warning { announce(warning.sentence) }
+        // The confirm row stands in for the time and the line, so its width does not change.
+        if flow.phase == .recording, model.showsStrip { fitStrip() }
     }
 
     /// Show in Finder after a write failure: the recording if it is there, else its folder.

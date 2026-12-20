@@ -65,18 +65,32 @@ struct RecordingStripView: View {
         }
     }
 
-    /// hh:mm:ss, or Saving… while a slow stop writes the last fragment.
+    /// hh:mm:ss, or Saving… while a slow stop writes the last fragment. With low disk the
+    /// time turns marker and says what is free in a line under it.
     @ViewBuilder private var time: some View {
         if model.phase == .stopping(showsSaving: true) {
             Text(RecordingFlow.saving).textStyle(Typography.timecodeLarge).foregroundStyle(Color(Palette.text))
         } else {
-            TimelineView(.periodic(from: model.recordingStartedAt ?? .now, by: 1)) { context in
-                let time = elapsed(at: context.date)
-                Text(Timecode.strip(time))
-                    .textStyle(Typography.timecodeLarge)
-                    .foregroundStyle(Color(Palette.text))
-                    // Read on focus only, not every second.
-                    .accessibilityLabel(Timecode.spoken(time))
+            let warning = model.diskWarning
+            VStack(alignment: .leading, spacing: 4) {
+                TimelineView(.periodic(from: model.recordingStartedAt ?? .now, by: 1)) { context in
+                    let time = elapsed(at: context.date)
+                    Text(Timecode.strip(time))
+                        .textStyle(Typography.timecodeLarge)
+                        .foregroundStyle(Color(warning == nil ? Palette.text : Palette.marker))
+                        // Read on focus only, not every second; the warning comes after the time.
+                        .accessibilityLabel(
+                            [Timecode.spoken(time), warning?.sentence].compactMap { $0 }.joined(separator: ". "))
+                }
+                if let warning {
+                    Text(warning.sentence)
+                        .textStyle(Typography.label)
+                        .foregroundStyle(Color(Palette.textSecondary))
+                        .lineLimit(1)
+                        .fixedSize()
+                        // Read with the time, and announced once when it appears.
+                        .accessibilityHidden(true)
+                }
             }
         }
     }
