@@ -30,12 +30,16 @@ public final class DisplayCaptureSource: CaptureSource {
     public struct Configuration: Sendable {
         /// The display to record, or `nil` for the main display.
         public var displayID: CGDirectDisplayID?
+        /// The part of the display to record, in points from its bottom-left corner as
+        /// AppKit gives it, or `nil` for all of it. At least 64 by 64 points, on the display.
+        public var area: CGRect?
         /// The most frames to capture in a second. Pointer moves and scrolls are delivered
         /// at most this often too.
         public var framesPerSecond: Int
 
-        public init(displayID: CGDirectDisplayID? = nil, framesPerSecond: Int = 60) {
+        public init(displayID: CGDirectDisplayID? = nil, area: CGRect? = nil, framesPerSecond: Int = 60) {
             self.displayID = displayID
+            self.area = area
             self.framesPerSecond = framesPerSecond
         }
     }
@@ -184,14 +188,11 @@ public final class DisplayCaptureSource: CaptureSource {
             display: display, excludingApplications: try ownApplications(among: content.applications),
             exceptingWindows: [])
         let scale = Double(filter.pointPixelScale)
-        let width = evenPixels(Double(filter.contentRect.width) * scale)
-        let height = evenPixels(Double(filter.contentRect.height) * scale)
-        guard width >= 2, height >= 2, max(width, height) <= ProjectLimits.maxPixelDimension else {
-            throw .sourceUnavailable("the display has no size a project can store")
-        }
+        let region = try CaptureRegion(display: filter.contentRect.size, scale: scale, area: configuration.area)
         let settings = SCStreamConfiguration()
-        settings.width = width
-        settings.height = height
+        if let area = region.sourceRect { settings.sourceRect = area }
+        settings.width = region.width
+        settings.height = region.height
         settings.minimumFrameInterval = CMTime(value: 1, timescale: CMTimeScale(configuration.framesPerSecond))
         settings.showsCursor = false
         settings.queueDepth = framesInFlight
@@ -205,12 +206,20 @@ public final class DisplayCaptureSource: CaptureSource {
         } catch {
             throw captureError(for: error)
         }
-        let bounds = CGDisplayBounds(display.displayID)
+        // Pointer positions count from the recorded part's top left, which moves with the
+        // display if it moves on the global grid.
+        let id = display.displayID
+        let offset = region.offset
+        let origin: @Sendable () -> CGPoint = {
+            let bounds = CGDisplayBounds(id)
+            return CGPoint(x: bounds.minX + offset.x, y: bounds.minY + offset.y)
+        }
+        let start = origin()
         output.recordPointer(
             PointerTracker.Mapping(
-                originX: Double(bounds.origin.x), originY: Double(bounds.origin.y), scale: scale,
-                width: Double(width), height: Double(height)),
-            display: display.displayID,
+                originX: Double(start.x), originY: Double(start.y), scale: scale,
+                width: Double(region.width), height: Double(region.height)),
+            origin: origin,
             interval: MediaTime(nanoseconds: 1_000_000_000 / Int64(configuration.framesPerSecond)))
         return stream
     }
@@ -231,8 +240,7 @@ public final class DisplayCaptureSource: CaptureSource {
 
     /// Video with halved colour resolution needs an even number of pixels each way.
     static func evenPixels(_ length: Double) -> Int {
-        guard length.isFinite, length >= 2, length < 1e9 else { return 0 }
-        return Int(length.rounded()) / 2 * 2
+        CaptureRegion.evenPixels(length)
     }
 
     /// An error's text can name a window or an app, so only its domain and code are kept.
@@ -255,9 +263,11 @@ public final class DisplayCaptureSource: CaptureSource {
         }
 
         /// Starts offering pointer events to the channel, on this output's clock.
-        func recordPointer(_ mapping: PointerTracker.Mapping, display: CGDirectDisplayID, interval: MediaTime) {
+        func recordPointer(
+            _ mapping: PointerTracker.Mapping, origin: @escaping @Sendable () -> CGPoint, interval: MediaTime
+        ) {
             pointer.start { [channel, clock] in
-                PointerTap.start(mapping: mapping, display: display, interval: interval, clock: clock) {
+                PointerTap.start(mapping: mapping, origin: origin, interval: interval, clock: clock) {
                     channel.offer($0)
                 }
             }

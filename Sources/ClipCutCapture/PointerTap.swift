@@ -18,8 +18,9 @@ final class PointerTap: Sendable {
     ].reduce(0) { $0 | (1 << CGEventMask($1.rawValue)) }
 
     private let tracker: Mutex<PointerTracker>
-    /// The recorded display, to follow it if it moves on the global grid while recording.
-    private let display: CGDirectDisplayID?
+    /// Where the recorded part's top left is now, in global points, to follow it if it
+    /// moves while recording.
+    private let origin: (@Sendable () -> CGPoint)?
     private let clock: RecordingClock
     private let offer: @Sendable (InputEvent) -> Void
     private let isStopped = Atomic(false)
@@ -30,11 +31,11 @@ final class PointerTap: Sendable {
     /// the user has not allowed ClipCut to monitor input; the recording goes on without
     /// pointer events then.
     static func start(
-        mapping: PointerTracker.Mapping, display: CGDirectDisplayID? = nil, interval: MediaTime,
+        mapping: PointerTracker.Mapping, origin: (@Sendable () -> CGPoint)? = nil, interval: MediaTime,
         clock: RecordingClock, offer: @escaping @Sendable (InputEvent) -> Void
     ) -> PointerTap? {
         let tap = PointerTap(
-            tracker: PointerTracker(mapping: mapping, interval: interval), display: display, clock: clock,
+            tracker: PointerTracker(mapping: mapping, interval: interval), origin: origin, clock: clock,
             offer: offer)
         guard
             let port = CGEvent.tapCreate(
@@ -55,11 +56,11 @@ final class PointerTap: Sendable {
     }
 
     private init(
-        tracker: PointerTracker, display: CGDirectDisplayID?, clock: RecordingClock,
+        tracker: PointerTracker, origin: (@Sendable () -> CGPoint)?, clock: RecordingClock,
         offer: @escaping @Sendable (InputEvent) -> Void
     ) {
         self.tracker = Mutex(tracker)
-        self.display = display
+        self.origin = origin
         self.clock = clock
         self.offer = offer
     }
@@ -108,7 +109,7 @@ final class PointerTap: Sendable {
         let pointer =
             tracker.withLock { $0.needsPointer }
             ? CGEvent(source: nil).map { (x: Double($0.location.x), y: Double($0.location.y)) } : nil
-        let origin = display.map { CGDisplayBounds($0).origin }
+        let origin = origin?()
         send(
             tracker.withLock { tracker in
                 if let origin {

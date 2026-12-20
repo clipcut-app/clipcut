@@ -6,8 +6,9 @@ import ScreenCaptureKit
 /// Records the display the toolbar is on into a new package in ~/Movies/ClipCut.
 @MainActor
 final class CaptureEngine: RecordingEngine {
-    /// Makes the source for a display. Tests pass a synthetic source.
-    typealias SourceMaker = @MainActor (CGDirectDisplayID) throws(CaptureError) -> any CaptureSource
+    /// Makes the source for a display, or for an area of it in points from its bottom-left
+    /// corner. Tests pass a synthetic source.
+    typealias SourceMaker = @MainActor (CGDirectDisplayID, CGRect?) throws(CaptureError) -> any CaptureSource
 
     /// Where recordings go. Fixed until the save folder setting lands.
     let folder: URL
@@ -45,8 +46,8 @@ final class CaptureEngine: RecordingEngine {
 
     init(
         folder: URL = CaptureEngine.moviesFolder,
-        makeSource: @escaping SourceMaker = { display throws(CaptureError) in
-            try DisplayCaptureSource(.init(displayID: display))
+        makeSource: @escaping SourceMaker = { display, area throws(CaptureError) in
+            try DisplayCaptureSource(.init(displayID: display, area: area))
         },
         now: @escaping @MainActor () -> Date = { .now }
     ) {
@@ -86,16 +87,19 @@ final class CaptureEngine: RecordingEngine {
 
     var isRecording: Bool { take != nil }
 
-    /// Window and Area record once their sources land.
-    static let recordableModes: Set<RecordingMode> = [.display]
+    /// Window records once its source lands.
+    static let recordableModes: Set<RecordingMode> = [.display, .area]
 
     func start(mode: RecordingMode, display: CGDirectDisplayID, area: CGRect?) async -> Bool {
         // The toolbar keeps Record off for the other modes.
         guard Self.recordableModes.contains(mode), take == nil else { return false }
+        // Area mode records only a confirmed area; the toolbar keeps Record off without one.
+        let area = mode == .area ? area : nil
+        guard mode != .area || area != nil else { return false }
         lastError = nil
         let source: any CaptureSource
         do {
-            source = try makeSource(display)
+            source = try makeSource(display, area)
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         } catch {
             return false
