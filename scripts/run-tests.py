@@ -26,8 +26,9 @@ TIMED_OUT = 124
 ANSI = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]")
 # Swift Testing: "◇ Test name() started." and "✔ Test name() passed after 0.1 seconds.".
 # A test with arguments ends as "Test name(_:) with 3 test cases passed after ...".
+# XCTest's "Test Case '-[A.B c]' started." lines end another way and are left out.
 EVENT = re.compile(
-    r"(?<![\w.])Test (?!case |run )(.+?)(?: with \d+ test cases?)? "
+    r"(?<![\w.])Test (?!(?:[Cc]ase|run) )(.+?)(?: with \d+ test cases?)? "
     r"(started\.|passed after |failed after )"
 )
 # Processes worth sampling, by the start of their name. `ps` cuts long names short.

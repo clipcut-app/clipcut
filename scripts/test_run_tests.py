@@ -97,6 +97,14 @@ class TrackerTests(unittest.TestCase):
         )
         self.assertEqual(unfinished, ["a()"])
 
+    def test_xctest_cases_are_not_listed(self):
+        unfinished = self.feed(
+            "Test Suite 'All tests' started at 2026-12-20 00:05:13.684.",
+            "Test Case '-[ClipCutTests.Old testOne]' started.",
+            "Test Case '-[ClipCutTests.Old testOne]' passed (0.001 seconds).",
+        )
+        self.assertEqual(unfinished, [])
+
     def test_the_oldest_test_is_listed_first(self):
         tracker = runner.Tracker()
         tracker.feed("◇ Test late() started.", 9)
