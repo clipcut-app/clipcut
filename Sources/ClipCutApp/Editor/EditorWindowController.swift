@@ -1,6 +1,7 @@
 import AppKit
 import ClipCutDesign
 import Observation
+import QuartzCore
 import SwiftUI
 
 /// Window state the header lays itself out around.
@@ -33,10 +34,11 @@ final class EditorWindowController: NSObject, NSWindowDelegate {
 
     init(model: EditorModel) {
         self.model = model
-        window = NSWindow(
+        let window = EditorWindow(
             contentRect: CGRect(origin: .zero, size: Self.defaultSize),
             styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
             backing: .buffered, defer: true)
+        self.window = window
         windowedInset = Self.leadingInset(of: window)
         chrome = EditorChrome(leadingInset: windowedInset)
         super.init()
@@ -50,6 +52,7 @@ final class EditorWindowController: NSObject, NSWindowDelegate {
         window.isReleasedWhenClosed = false
         window.tabbingMode = .disallowed
         window.delegate = self
+        window.onUnhandledKey = { [weak self] event in self?.previewKey(event) ?? false }
 
         let package = model.package
         let view = EditorView(
@@ -59,11 +62,25 @@ final class EditorWindowController: NSObject, NSWindowDelegate {
         window.center()
     }
 
+    /// Space, the arrows, Home and End for the preview, once nothing focused has taken them.
+    private func previewKey(_ event: NSEvent) -> Bool {
+        let modifiers = event.modifierFlags.intersection([.command, .option, .control, .shift])
+        guard modifiers.isSubset(of: .shift), let key = PreviewKey(keyCode: event.keyCode),
+            let playback = model.playback
+        else { return false }
+        // A held Space would play and pause on every repeat: only the first press counts.
+        if key == .space, event.isARepeat { return true }
+        return playback.press(key, shift: modifiers.contains(.shift), clock: CACurrentMediaTime())
+    }
+
     func show() {
         window.makeKeyAndOrderFront(nil)
     }
 
     func windowWillClose(_ notification: Notification) {
+        // A closed window keeps its views; take them down so the preview's display link,
+        // player and GPU objects stop with the window.
+        window.contentView = nil
         onClose?()
     }
 
@@ -96,5 +113,15 @@ final class EditorWindowController: NSObject, NSWindowDelegate {
     private static func leadingInset(of window: NSWindow) -> Double {
         let buttonsEnd = window.standardWindowButton(.zoomButton)?.frame.maxX ?? 68
         return buttonsEnd + Spacing.s4
+    }
+}
+
+/// The editor's window. A key that nothing in the window took goes to `onUnhandledKey`
+/// before the usual beep.
+final class EditorWindow: NSWindow {
+    var onUnhandledKey: ((NSEvent) -> Bool)?
+
+    override func keyDown(with event: NSEvent) {
+        if onUnhandledKey?(event) != true { super.keyDown(with: event) }
     }
 }

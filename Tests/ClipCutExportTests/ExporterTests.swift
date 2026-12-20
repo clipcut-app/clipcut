@@ -297,6 +297,114 @@ import Testing
         }
     }
 
+    /// Keeps the function the export gave the writer to call, for the test to call later.
+    final class Unanswered: Sendable {
+        private let done = Mutex<(@Sendable () -> Void)?>(nil)
+
+        func keep(_ done: @escaping @Sendable () -> Void) { self.done.withLock { $0 = done } }
+        func answer() { done.withLock { $0 }?() }
+    }
+
+    @Test func anExportStuckInAStepIsEndedAndLeavesNoFile() async throws {
+        try await withTemporaryFolder { folder in
+            let recording = try await TestRecording.make(in: folder, frames: 6, rate: 30)
+            let movies = try destination(in: folder)
+            // A step that does not return, as a call to a decoder that has stopped answering does not.
+            let stuck = DispatchSemaphore(value: 0)
+
+            await #expect(throws: ExportError.stalled) {
+                try await Exporter.export(
+                    recording.project, in: recording.package, toFolder: movies, name: "stuck",
+                    limits: ExportPulse.Limits(quiet: .milliseconds(500)), progress: { _ in stuck.wait() })
+            }
+            #expect(try names(in: movies).isEmpty)
+
+            // The step returns after all. The export it belongs to saves nothing.
+            stuck.signal()
+            try await Task.sleep(for: .milliseconds(300))
+            #expect(try names(in: movies).isEmpty)
+        }
+    }
+
+    @Test func aWriterThatNeverCompletesTheFileEndsTheExport() async throws {
+        try await withTemporaryFolder { folder in
+            let recording = try await TestRecording.make(in: folder, frames: 6, rate: 30)
+            let movies = try destination(in: folder)
+            let writer = Unanswered()
+
+            await #expect(throws: ExportError.stalled) {
+                try await Exporter.export(
+                    recording.project, in: recording.package, toFolder: movies, name: "stuck",
+                    limits: ExportPulse.Limits(quiet: .milliseconds(500)), finish: { _, done in writer.keep(done) })
+            }
+            #expect(try names(in: movies).isEmpty)
+            writer.answer()
+        }
+    }
+
+    @Test func cancellingAnExportThatDoesNotStopEndsItSoon() async throws {
+        try await withTemporaryFolder { folder in
+            let recording = try await TestRecording.make(in: folder, frames: 6, rate: 30)
+            let movies = try destination(in: folder)
+            let writer = Unanswered()
+            let (waits, wait) = AsyncStream<Void>.makeStream()
+
+            let export = Task {
+                defer { wait.finish() }
+                return try await Exporter.export(
+                    recording.project, in: recording.package, toFolder: movies, name: "stopped",
+                    limits: ExportPulse.Limits(quietOnceCancelled: .milliseconds(200)),
+                    finish: { _, done in
+                        writer.keep(done)
+                        wait.yield()
+                    })
+            }
+            // Cancelled once every frame is written and the export waits for a writer that
+            // does not answer.
+            for await _ in waits { break }
+            export.cancel()
+
+            await #expect(throws: ExportError.cancelled) { try await export.value }
+            #expect(try names(in: movies).isEmpty)
+            writer.answer()
+        }
+    }
+
+    @Test func aFileCompletedAfterTheExportWasEndedIsNotKept() async throws {
+        try await withTemporaryFolder { folder in
+            let recording = try await TestRecording.make(in: folder, frames: 6, rate: 30)
+            let movies = try destination(in: folder)
+            let answered = Atomic(false)
+
+            await #expect(throws: ExportError.stalled) {
+                try await Exporter.export(
+                    recording.project, in: recording.package, toFolder: movies, name: "late",
+                    limits: ExportPulse.Limits(quiet: .milliseconds(500)),
+                    finish: { writer, done in
+                        // The writer completes the file, but says so long after the limit.
+                        writer.finishWriting {
+                            DispatchQueue.global().asyncAfter(deadline: .now() + 1.5) {
+                                done()
+                                answered.store(true, ordering: .relaxed)
+                            }
+                        }
+                    })
+            }
+            #expect(try names(in: movies).isEmpty)
+
+            // The late answer comes, unless the export was ended before it got that far.
+            let clock = ContinuousClock()
+            let latest = clock.now + .seconds(5)
+            while clock.now < latest {
+                let hasAnswered = answered.load(ordering: .relaxed)
+                if hasAnswered { break }
+                try await Task.sleep(for: .milliseconds(20))
+            }
+            try await Task.sleep(for: .milliseconds(200))
+            #expect(try names(in: movies).isEmpty)
+        }
+    }
+
     @Test func savingAgainNeverReplacesAFile() async throws {
         try await withTemporaryFolder { folder in
             var recording = try await TestRecording.make(in: folder, frames: 6, rate: 30)

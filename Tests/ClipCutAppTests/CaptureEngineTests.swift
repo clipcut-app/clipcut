@@ -37,6 +37,23 @@ import Testing
         #expect(!engine.isRecording)
     }
 
+    @Test func measuresDiskSpaceOnlyWhileRecording() async throws {
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let engine = engine()
+        #expect(await engine.diskSpace() == nil)
+        #expect(await engine.start(mode: .display, display: 1, area: nil))
+        try await Task.sleep(for: .milliseconds(300))
+        let space = try #require(await engine.diskSpace())
+        #expect(space.free > 0)
+        #expect(space.written >= 0)
+        #expect(await engine.stop())
+        #expect(await engine.diskSpace() == nil)
+        // What a finished package holds counts as written.
+        let package = try #require(engine.package)
+        let saved = try #require(CaptureEngine.diskSpace(folder: folder, package: package))
+        #expect(saved.written > 0)
+    }
+
     @Test func discardRemovesThePackage() async throws {
         defer { try? FileManager.default.removeItem(at: folder) }
         let engine = engine()
