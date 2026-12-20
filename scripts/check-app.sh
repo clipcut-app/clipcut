@@ -101,8 +101,11 @@ xcrun swift "$scratch/windows.swift" "$pid" || status=$?
 if [ "$status" -eq 1 ]; then
     echo "::error::ClipCut launched but its toolbar did not appear within 10 seconds."
     exit 1
-elif [ "$status" -ne 0 ]; then
+elif [ "$status" -eq 2 ]; then
     echo "::error::ClipCut opened a window at launch; it should show only its toolbar."
+    exit 1
+elif [ "$status" -ne 0 ]; then
+    echo "::error::The window check itself failed (exit status $status)."
     exit 1
 fi
 if ! kill -0 "$pid" 2>/dev/null; then
