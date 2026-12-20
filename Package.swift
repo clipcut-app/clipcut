@@ -38,17 +38,22 @@ var targets: [Target] = [
         .target(name: "ClipCutRender", dependencies: ["ClipCutCore"]),
         .testTarget(name: "ClipCutRenderTests", dependencies: ["ClipCutRender"]),
         .target(name: "ClipCutCapture", dependencies: ["ClipCutCore"]),
-        .testTarget(name: "ClipCutCaptureTests", dependencies: ["ClipCutCapture", "ClipCutCore"]),
+        // A limit shared by the test targets that write or read movies. No product has it.
+        .target(name: "ClipCutTestSupport", path: "Tests/ClipCutTestSupport"),
+        .testTarget(
+            name: "ClipCutCaptureTests", dependencies: ["ClipCutCapture", "ClipCutCore", "ClipCutTestSupport"]),
         .target(name: "ClipCutExport", dependencies: ["ClipCutCore", "ClipCutRender"]),
         // The tests record a synthetic source to get a real package to export.
-        .testTarget(name: "ClipCutExportTests", dependencies: ["ClipCutExport", "ClipCutCapture", "ClipCutCore"]),
+        .testTarget(
+            name: "ClipCutExportTests",
+            dependencies: ["ClipCutExport", "ClipCutCapture", "ClipCutCore", "ClipCutTestSupport"]),
         // Design tokens as plain values; the app turns them into SwiftUI colours and fonts.
         .target(name: "ClipCutDesign"),
         .testTarget(name: "ClipCutDesignTests", dependencies: ["ClipCutDesign"]),
         .executableTarget(
             name: "ClipCutApp",
             dependencies: ["ClipCutCore", "ClipCutDesign", "ClipCutCapture", "ClipCutExport", "ClipCutRender"]),
-        .testTarget(name: "ClipCutAppTests", dependencies: ["ClipCutApp"]),
+        .testTarget(name: "ClipCutAppTests", dependencies: ["ClipCutApp", "ClipCutTestSupport"]),
     ]
 #endif
 

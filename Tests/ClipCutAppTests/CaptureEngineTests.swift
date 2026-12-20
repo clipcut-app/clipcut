@@ -85,27 +85,113 @@ import Testing
         #expect(left.isEmpty)
     }
 
-    @Test(arguments: [nil, CaptureError.sourceUnavailable("unplugged")])
-    func aTakeThatEndsByItselfIsReportedAndSaved(failure: CaptureError?) async throws {
+    @Test(arguments: SelfEnd.all)
+    func aTakeThatEndsByItselfIsReportedAndSaved(_ end: SelfEnd) async throws {
         defer { try? FileManager.default.removeItem(at: folder) }
+        let failure = end.failure
         let engine = engine(
             .init(
                 width: 320, height: 200, framesPerSecond: 30, frameCount: failure == nil ? 10 : nil, pacing: .realTime,
                 failure: failure.map { .init(afterFrames: 10, error: $0) }))
-        let (ends, report) = AsyncStream.makeStream(of: Bool.self)
+        engine.displayIsOnline = { display in
+            #expect(display == 1)
+            return end.displayOnline
+        }
+        engine.hasScreenAccess = { end.accessAllowed }
+        engine.interruptionSettle = .zero
+        let (ends, report) = AsyncStream.makeStream(of: CaptureEnding.self)
         engine.onEnded = { report.yield($0) }
         #expect(await engine.start(mode: .display, display: 1, area: nil))
-        var saved: Bool?
+        var ending: CaptureEnding?
         for await value in ends {
+            ending = value
+            break
+        }
+        guard case .saved(let reason, let length) = ending else {
+            Issue.record("Not saved: \(String(describing: ending))")
+            return
+        }
+        #expect(reason == end.reason)
+        #expect(!engine.isRecording)
+        let package = try #require(engine.package)
+        // The saved movie's length, not the time on the clock. Ten frames at 30 a second, but
+        // a frame not yet read when the samples end is left out, so it can run a frame or two
+        // short.
+        let project = try ProjectFile.load(package: package)
+        #expect(length == .nanoseconds(project.timeline.sourceDuration.nanoseconds))
+        #expect(length > .zero && length <= .milliseconds(400))
+        // Already ended: a later stop has nothing to stop.
+        #expect(await engine.stop() == false)
+    }
+
+    @Test func sentencesWriteTheHomeFolderAsATilde() {
+        let home = "/Users/someone"
+        let movies = URL(filePath: "/Users/someone/Movies/ClipCut", directoryHint: .isDirectory)
+        #expect(CaptureEngine.displayPath(movies, home: home) == "~/Movies/ClipCut")
+        #expect(CaptureEngine.displayPath(URL(filePath: home, directoryHint: .isDirectory), home: home) == "~")
+        // Only a whole folder name counts, and other places keep their path.
+        let other = URL(filePath: "/Users/someone2/Movies", directoryHint: .isDirectory)
+        #expect(CaptureEngine.displayPath(other, home: home) == "/Users/someone2/Movies")
+        #expect(CaptureEngine.displayPath(URL(filePath: "/Volumes/Spare/Clips"), home: home) == "/Volumes/Spare/Clips")
+        // The default folder is in the real home, not the sandbox container.
+        #expect(CaptureEngine.displayPath(CaptureEngine.moviesFolder) == "~/Movies/ClipCut")
+    }
+
+    @Test func aStopWhileLookingIntoAnInterruptionIsAnOrdinaryStop() async throws {
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let engine = engine(
+            .init(
+                width: 320, height: 200, framesPerSecond: 30, pacing: .realTime,
+                failure: .init(afterFrames: 10, error: .interrupted("stream stopped"))))
+        engine.interruptionSettle = .zero
+        var ended: CaptureEnding?
+        engine.onEnded = { ended = $0 }
+        // Stop is pressed while the engine asks whether access is still on.
+        let (stops, report) = AsyncStream.makeStream(of: Bool.self)
+        engine.hasScreenAccess = { [weak engine] in
+            report.yield(await engine?.stop() ?? false)
+            return true
+        }
+        #expect(await engine.start(mode: .display, display: 1, area: nil))
+        var saved: Bool?
+        for await value in stops {
             saved = value
             break
         }
         #expect(saved == true)
         #expect(!engine.isRecording)
+        #expect(ended == nil)
         let package = try #require(engine.package)
         #expect(FileManager.default.fileExists(atPath: package.appending(path: "project.json").path))
-        // Already ended: a later stop has nothing to stop.
-        #expect(await engine.stop() == false)
+    }
+
+    @Test func namesWhyCaptureStopped() {
+        #expect(CaptureEngine.reason(for: .permissionDenied) == .accessTurnedOff)
+        #expect(CaptureEngine.reason(for: .sourceUnavailable("gone")) == .displayGone)
+        #expect(CaptureEngine.reason(for: .fellBehind) == .other)
+        #expect(CaptureEngine.reason(for: .interrupted("system")) == .other)
+        #expect(CaptureEngine.reason(for: .ownWindowsNotHidden) == .other)
+        #expect(CaptureEngine.reason(for: nil) == .other)
+        // ScreenCaptureKit names neither an unplugged display nor access turned off while
+        // recording: both arrive as an interruption, and the engine looks for itself.
+        #expect(CaptureEngine.reason(for: .interrupted("x"), displayOnline: false, accessAllowed: true) == .displayGone)
+        #expect(
+            CaptureEngine.reason(for: .interrupted("x"), displayOnline: false, accessAllowed: false) == .accessTurnedOff
+        )
+        #expect(CaptureEngine.reason(for: .interrupted("x"), displayOnline: true, accessAllowed: true) == .other)
+        // Other endings keep their own reason.
+        #expect(CaptureEngine.reason(for: .fellBehind, displayOnline: false, accessAllowed: false) == .other)
+        #expect(CaptureEngine.reason(for: nil, displayOnline: false, accessAllowed: false) == .other)
+        #expect(CaptureEngine.ending(after: .noFrames, kept: false, diskFull: false) == .nothingFilmed)
+        #expect(
+            CaptureEngine.ending(after: .capture(.permissionDenied), kept: false, diskFull: false) == .nothingFilmed)
+        #expect(
+            CaptureEngine.ending(after: .writeFailed("no space"), kept: true, diskFull: true) == .unsaved(.diskFull))
+        #expect(CaptureEngine.ending(after: .writeFailed("io"), kept: true, diskFull: false) == .unsaved(.writeFailed))
+        // The first frame could not be written, so Recorder kept nothing.
+        #expect(CaptureEngine.ending(after: .writeFailed("hevc"), kept: false, diskFull: false) == .nothingFilmed)
+        // A moved package is never called a full disk.
+        #expect(CaptureEngine.ending(after: .packageMoved, kept: true, diskFull: true) == .unsaved(.writeFailed))
     }
 
     @Test func aStopIsNotReportedAsEndingByItself() async throws {
@@ -246,4 +332,22 @@ private struct FailingStart: CaptureSource {
 
 @MainActor private final class Flag {
     var raised = false
+}
+
+/// A capture that ends by itself, what the engine then finds, and the reason it gives.
+struct SelfEnd: Sendable, CustomTestStringConvertible {
+    var failure: CaptureError?
+    var displayOnline = true
+    var accessAllowed = true
+    var reason: StopNotice.Reason
+
+    var testDescription: String { "\(String(describing: failure)) online \(displayOnline) access \(accessAllowed)" }
+
+    static let all = [
+        SelfEnd(failure: nil, reason: .other),
+        SelfEnd(failure: .sourceUnavailable("unplugged"), reason: .displayGone),
+        SelfEnd(failure: .interrupted("stream stopped"), reason: .other),
+        SelfEnd(failure: .interrupted("stream stopped"), displayOnline: false, reason: .displayGone),
+        SelfEnd(failure: .interrupted("stream stopped"), accessAllowed: false, reason: .accessTurnedOff),
+    ]
 }

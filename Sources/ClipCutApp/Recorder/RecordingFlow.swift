@@ -23,10 +23,13 @@ struct RecordingFlow: Equatable, Sendable {
         /// that takes longer than 400 ms.
         case stopping(showsSaving: Bool)
         case discarding
+        /// Capture stopped by itself: the strip shows why for a few seconds, then goes, or
+        /// opens back into the toolbar when nothing was saved.
+        case stopNotice(saved: Bool)
     }
 
     enum Event: Equatable, Sendable {
-        case countdownTick, flashEnded, confirmTimedOut, savingSlow
+        case countdownTick, flashEnded, confirmTimedOut, savingSlow, stopNoticeEnded
     }
 
     enum Effect: Equatable, Sendable {
@@ -42,6 +45,13 @@ struct RecordingFlow: Equatable, Sendable {
         /// Show the start-failed sentence under the toolbar and announce it.
         case startFailed
         case openEditor
+        /// Show why capture stopped on the strip, with the lamp out, and announce it. `length`
+        /// is how much was saved, when known; otherwise the strip's own time.
+        case showStopNotice(StopNotice.Reason, length: Duration?)
+        /// Open the editor on the saved recording while the strip still shows why it stopped.
+        case openEditorBehindStrip
+        /// The strip fades out after its notice, the editor already open.
+        case hideStrip
         /// For VoiceOver.
         case announce(String)
     }
@@ -160,6 +170,8 @@ struct RecordingFlow: Equatable, Sendable {
         case (.savingSlow, .stopping(showsSaving: false)):
             move(to: .stopping(showsSaving: true))
             return [.announce(Self.saving)]
+        case (.stopNoticeEnded, .stopNotice):
+            return endStopNotice()
         default:
             return []
         }
@@ -189,10 +201,42 @@ struct RecordingFlow: Equatable, Sendable {
             return [.startFailed]
         case .recording, .confirmingDiscard, .stopping:
             return saved ? [.openEditor] : [.unfold]
-        case .discarding, .idle, .countdown, .flash:
+        case .discarding, .idle, .countdown, .flash, .stopNotice:
             // A discard while capture was still starting never showed the strip.
             return ran ? [.unfold] : []
         }
+    }
+
+    /// Capture `id` stopped by itself while recording: its source went away or failed,
+    /// writing failed, or it reached the longest a project allows. The strip says why, and
+    /// the editor opens on what was saved. When nothing was filmed it counts as a failed start.
+    mutating func captureStopped(_ id: Int, _ ending: CaptureEnding) -> [Effect] {
+        // A stop or discard already under way ends as those do.
+        guard id == capture, isRecording else { return captureEnded(id, saved: ending.isSaved) }
+        capture = nil
+        captureRuns = false
+        switch ending {
+        case .nothingFilmed:
+            move(to: .idle)
+            return [.unfold, .startFailed]
+        case .saved(let reason, let length):
+            move(to: .stopNotice(saved: true))
+            return [
+                .showStopNotice(reason, length: length), .openEditorBehindStrip,
+                .wait(StopNotice.lasts, .stopNoticeEnded, step: step),
+            ]
+        case .unsaved(let reason):
+            move(to: .stopNotice(saved: false))
+            return [.showStopNotice(reason, length: nil), .wait(StopNotice.lasts, .stopNoticeEnded, step: step)]
+        }
+    }
+
+    /// ⇧⌘2 while the strip says why capture stopped: the notice ends at once, so a new
+    /// recording can start.
+    mutating func endStopNotice() -> [Effect] {
+        guard case .stopNotice(let saved) = phase else { return [] }
+        move(to: .idle)
+        return saved ? [.hideStrip] : [.unfold]
     }
 
     /// Shown in place of the time while a slow stop writes the last fragment.
