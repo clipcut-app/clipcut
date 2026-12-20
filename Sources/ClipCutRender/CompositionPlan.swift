@@ -154,7 +154,7 @@ public struct CompositionPlan: Sendable {
 
     func uniforms(
         width: Int, height: Int, sourceWidth: Int, sourceHeight: Int, decodeSource: Bool, encodeOutput: Bool,
-        view: CameraView = .whole
+        view: CameraView = .whole, cursor: CursorFrame? = nil, cursorTexels: (width: Int, height: Int) = (1, 1)
     ) -> CompositorUniforms {
         let layout = layout(width: width, height: height)
         let rect = layout.recordingRect
@@ -170,6 +170,14 @@ public struct CompositionPlan: Sendable {
             let offset = 0.5 - (Double(width) / 2 * step.x + Double(height) / 2 * step.y)
             gradient = SIMD4(Float(step.x), Float(step.y), Float(offset), 0)
         }
+        // The cursor picture's texels in an output pixel, along the axis with more of them,
+        // as a level of its mipmaps.
+        var cursorLevel = 0.0
+        if let cursor {
+            let across = Double(max(1, cursorTexels.width)) / cursor.width
+            let down = Double(max(1, cursorTexels.height)) / cursor.height
+            cursorLevel = max(0, log2(max(across, down)))
+        }
         return CompositorUniforms(
             backgroundFrom: backgroundFrom,
             backgroundTo: backgroundTo,
@@ -183,7 +191,11 @@ public struct CompositionPlan: Sendable {
             sampling: SIMD4(
                 Float(sourceWidth) / Float(rect.width) * crop.z, Float(sourceHeight) / Float(rect.height) * crop.w,
                 decodeSource ? 1 : 0, encodeOutput ? 1 : 0),
-            crop: crop)
+            crop: crop,
+            cursor: cursor.map {
+                SIMD4(Float($0.x), Float($0.y), Float($0.x + $0.width), Float($0.y + $0.height))
+            } ?? SIMD4(0, 0, 0, 0),
+            cursorSampling: SIMD4(Float(cursorLevel), 0, 0, 0))
     }
 }
 
@@ -214,7 +226,7 @@ public struct CompositionLayout: Hashable, Sendable {
 }
 
 /// Matches `Uniforms` in the compositor shader. Only `SIMD4<Float>` fields, so the
-/// layout is the same on both sides: seven 16-byte vectors, nothing in between.
+/// layout is the same on both sides: nine 16-byte vectors, nothing in between.
 struct CompositorUniforms {
     var backgroundFrom: SIMD4<Float>
     var backgroundTo: SIMD4<Float>
@@ -231,6 +243,11 @@ struct CompositorUniforms {
     /// The part of the source drawn in the rectangle. xy: top left corner. zw: size.
     /// Fractions of the source; (0, 0, 1, 1) is all of it.
     var crop: SIMD4<Float>
+    /// Where the cursor picture is drawn: min x, min y, max x, max y in pixels. All zero
+    /// draws no cursor.
+    var cursor: SIMD4<Float>
+    /// x: the level of the cursor picture's mipmaps to read.
+    var cursorSampling: SIMD4<Float>
 }
 
 /// Gradients are mixed in Oklab, so the middle of a gradient between two saturated

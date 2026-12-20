@@ -15,6 +15,8 @@ extension GPUTests.CompositorTests {
         case zoomed = "zoomed"
         case zoomClosingIn = "zoom-closing-in"
         case shrunkRecording = "shrunk-recording"
+        case cursor = "cursor"
+        case largeCursorZoomed = "large-cursor-zoomed"
 
         /// The recording's size in pixels. Small, so every block of the chart is drawn large,
         /// but for `shrunkRecording`, which is drawn at under a third of its size as a
@@ -34,7 +36,7 @@ extension GPUTests.CompositorTests {
             let ink = RGBAColor(red: 0x1B, green: 0x2A, blue: 0x41)
             let clay = RGBAColor(red: 0xD9, green: 0x7B, blue: 0x4F)
             switch self {
-            case .defaultStyle, .zoomed, .zoomClosingIn, .shrunkRecording:
+            case .defaultStyle, .zoomed, .zoomClosingIn, .shrunkRecording, .cursor, .largeCursorZoomed:
                 return Style()
             case .gradientAndRoundCorners:
                 return Style(
@@ -51,16 +53,25 @@ extension GPUTests.CompositorTests {
         /// the lower left, from 1 s to 5 s.
         var project: Project {
             var project = makeProject(recordingWidth: recording.width, recordingHeight: recording.height, style: style)
-            if self == .zoomed || self == .zoomClosingIn {
+            if self == .zoomed || self == .zoomClosingIn || self == .largeCursorZoomed {
                 project.zoom = ZoomSettings(isEnabled: true, regions: [zoomRegion(1000, 5000)])
             }
+            if self == .largeCursorZoomed { project.cursor.scale = 2 }
             return project
+        }
+
+        /// Where the pointer is. The cursor scenes have it over the lower left of the recording.
+        var events: [InputEvent] {
+            switch self {
+            case .cursor, .largeCursorZoomed: [InputEvent(time: .zero, kind: .move(x: 30.25, y: 34.5))]
+            default: []
+            }
         }
 
         /// The output time drawn: halfway into the move for `zoomClosingIn`.
         var time: MediaTime {
             switch self {
-            case .zoomed: .milliseconds(3000)
+            case .zoomed, .largeCursorZoomed: .milliseconds(3000)
             case .zoomClosingIn: .milliseconds(1300)
             default: .zero
             }
@@ -91,7 +102,10 @@ extension GPUTests.CompositorTests {
     func frameMatchesItsGoldenPicture(_ scene: GoldenScene) throws {
         let frame = try makeChartFrame(
             width: scene.recording.width, height: scene.recording.height, format: scene.format)
-        let image = try render(scene.project, frame: frame, width: 320, height: 180, at: scene.time)
+        let plan = CompositionPlan(project: scene.project, events: scene.events)
+        let image = try render(
+            plan, frame: frame, cursor: makePointerPicture(), into: compositor.makeTarget(width: 320, height: 180),
+            at: scene.time)
         let drawn = GoldenImage(width: 320, height: 180, pixels: image.pixels)
         if let problem = try GoldenFolder.standard.mismatch(of: drawn, named: scene.rawValue) {
             Issue.record(Comment(rawValue: problem))

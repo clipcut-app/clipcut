@@ -51,14 +51,14 @@ extension GPUTests {
         }
 
         func render(
-            _ plan: CompositionPlan, frame: any MTLTexture, into target: any MTLTexture, at time: MediaTime = .zero,
-            with drawer: Compositor? = nil
+            _ plan: CompositionPlan, frame: any MTLTexture, cursor: CursorPicture? = nil, into target: any MTLTexture,
+            at time: MediaTime = .zero, with drawer: Compositor? = nil
         ) throws -> Image {
             let bytesPerRow = target.width * 4
             let readback = try #require(
                 renderDevice.device.makeBuffer(length: bytesPerRow * target.height, options: .storageModeShared))
             let commands = try #require(renderDevice.queue.makeCommandBuffer())
-            try (drawer ?? compositor).encode(plan, frame: frame, at: time, into: target, on: commands)
+            try (drawer ?? compositor).encode(plan, frame: frame, cursor: cursor, at: time, into: target, on: commands)
             let blit = try #require(commands.makeBlitCommandEncoder())
             blit.copy(
                 from: target, sourceSlice: 0, sourceLevel: 0, sourceOrigin: MTLOrigin(x: 0, y: 0, z: 0),

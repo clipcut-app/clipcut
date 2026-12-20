@@ -68,8 +68,8 @@ func makeProject(
     }
 
     @Test func uniformsMatchTheShaderLayout() {
-        #expect(MemoryLayout<CompositorUniforms>.size == 112)
-        #expect(MemoryLayout<CompositorUniforms>.stride == 112)
+        #expect(MemoryLayout<CompositorUniforms>.size == 144)
+        #expect(MemoryLayout<CompositorUniforms>.stride == 144)
     }
 
     @Test(arguments: [
@@ -114,5 +114,26 @@ func makeProject(
             width: 960, height: 540, sourceWidth: 1920, sourceHeight: 1080, decodeSource: true, encodeOutput: false)
         #expect(uniforms.sampling == SIMD4(2, 2, 1, 0))
         #expect(uniforms.rect == SIMD4(0, 0, 960, 540))
+    }
+
+    @Test func cursorUniformsHoldItsCornersAndTheMipmapLevelToRead() {
+        let plan = CompositionPlan(project: makeProject(style: Style(padding: 0)))
+        func uniforms(_ cursor: CursorFrame?, texels: (width: Int, height: Int)) -> CompositorUniforms {
+            plan.uniforms(
+                width: 960, height: 540, sourceWidth: 1920, sourceHeight: 1080, decodeSource: true,
+                encodeOutput: false, cursor: cursor, cursorTexels: texels)
+        }
+        let frame = CursorFrame(x: 10.5, y: 20, width: 16, height: 32)
+        // Four texels to a pixel each way is the third size down, counting from 0.
+        let even = uniforms(frame, texels: (64, 128))
+        #expect(even.cursor == SIMD4(10.5, 20, 26.5, 52))
+        #expect(even.cursorSampling == SIMD4(2, 0, 0, 0))
+        // The axis with more texels to a pixel decides.
+        #expect(uniforms(frame, texels: (16, 256)).cursorSampling.x == 3)
+        #expect(uniforms(frame, texels: (128, 32)).cursorSampling.x == 3)
+        // A picture drawn larger than it is stored is read at full size.
+        #expect(uniforms(frame, texels: (8, 8)).cursorSampling.x == 0)
+        let none = uniforms(nil, texels: (64, 64))
+        #expect(none.cursor == .zero && none.cursorSampling == .zero)
     }
 }

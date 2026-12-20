@@ -134,11 +134,17 @@ import Testing
         // Twice the size around (0.25, 0.75) from 1 s: the lower left quarter fills the frame.
         var project = makeProject(style: edgeToEdge)
         project.zoom = ZoomSettings(isEnabled: true, regions: [zoomRegion(1000, 5000)])
-        let events = [move(0, 480, 810), move(3500, 0, 540), move(4000, 1440, 270)]
+        let events = [
+            move(0, 480, 810), move(3500, 0, 540), move(3600, 1440, 810), move(3800, 480, 270),
+            move(4000, 1440, 270),
+        ]
         #expect(frame(project, events, at: 500) == [472, 804, 34, 46])
         #expect(frame(project, events, at: 3000) == [960 - 16, 540 - 12, 68, 92])
         #expect(frame(project, events, at: 3500) == [-16, -12, 68, 92])
-        // The pointer is in the part of the recording the zoom does not show.
+        // The pointer is in the part of the recording the zoom does not show: to its
+        // right, above it, then both.
+        #expect(frame(project, events, at: 3600) == nil)
+        #expect(frame(project, events, at: 3800) == nil)
         #expect(frame(project, events, at: 4000) == nil)
         #expect(frame(project, events, at: 6000) == [1432, 264, 34, 46])
     }
