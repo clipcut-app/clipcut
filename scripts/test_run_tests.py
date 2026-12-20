@@ -16,6 +16,24 @@ runner = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(runner)
 
 
+# A test run that hangs. It leaves two more processes: one in a session of its own, as SwiftPM
+# starts the test process, and one whose parent exits at once.
+HANGS = """
+import os, subprocess, sys, time
+sleep = [sys.executable, "-c", "import time; time.sleep(600)"]
+child = subprocess.Popen(sleep, start_new_session=True)
+spawn = f"import subprocess; print(subprocess.Popen({sleep!r}, stdout=-3, stderr=-3).pid)"
+orphan = subprocess.run([sys.executable, "-c", spawn], capture_output=True, text=True).stdout.strip()
+with open(PIDS, "w") as file:
+    file.write(f"{os.getpid()} {child.pid} {orphan}")
+print("◇ Test hangs() started.")
+print("◇ Test fine() started.")
+print("✔ Test fine() passed after 0.1 seconds.")
+print("no newline", end="", flush=True)
+time.sleep(600)
+"""
+
+
 def python(code):
     return [sys.executable, "-c", code]
 
@@ -139,25 +157,30 @@ class RunTests(unittest.TestCase):
     def test_a_hung_command_is_stopped_and_its_unfinished_tests_named(self):
         with tempfile.TemporaryDirectory() as folder:
             pids = pathlib.Path(folder) / "pids"
-            code = (
-                "import os, subprocess, sys, time\n"
-                "child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(600)'],"
-                " start_new_session=True)\n"
-                f"open({str(pids)!r}, 'w').write(f'{{os.getpid()}} {{child.pid}}')\n"
-                "print('◇ Test hangs() started.')\nprint('◇ Test fine() started.')\n"
-                "print('✔ Test fine() passed after 0.1 seconds.')\nprint('no newline', end='', flush=True)\n"
-                "time.sleep(600)"
-            )
             started = time.monotonic()
-            status, text = self.run_command(python(code), limit=2)
+            status, text = self.run_command(python(HANGS.replace("PIDS", repr(str(pids)))), limit=3)
             self.assertLess(time.monotonic() - started, 20)
-            command, child = (int(pid) for pid in pids.read_text().split())
+            command, child, orphan = (int(pid) for pid in pids.read_text().split())
         self.assertEqual(status, runner.TIMED_OUT)
-        self.assertIn("no newline\n::error::The tests did not finish within 2 seconds.\n", text)
+        self.assertIn("no newline\n::error::The tests did not finish within 3 seconds.\n", text)
         self.assertIn("Started and not finished (1):\n  hangs() (started ", text)
         self.assertNotIn("  fine()", text)
         self.assertFalse(is_running(command), "the command is still running")
         self.assertFalse(is_running(child), "a process the command started is still running")
+        self.assertFalse(is_running(orphan), "a process whose parent had gone is still running")
+
+    def test_a_command_that_closes_its_output_and_hangs_is_still_stopped(self):
+        started = time.monotonic()
+        status, text = self.run_command(python("import os, time; os.close(1); os.close(2); time.sleep(600)"), limit=2)
+        self.assertEqual(status, runner.TIMED_OUT)
+        self.assertIn("did not finish within 2 seconds", text)
+        self.assertLess(time.monotonic() - started, 20)
+
+    def test_a_burst_of_output_just_before_the_exit_is_all_passed_on(self):
+        code = "import sys; sys.stdout.write(''.join(f'line {n}\\n' for n in range(20000))); sys.exit(1)"
+        status, text = self.run_command(python(code))
+        self.assertEqual(status, 1)
+        self.assertEqual(text.splitlines(), [f"line {n}" for n in range(20000)])
 
     def test_a_process_left_behind_does_not_hold_up_the_result(self):
         code = (

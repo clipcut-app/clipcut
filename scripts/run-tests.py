@@ -57,19 +57,19 @@ class Tracker:
 
 
 def descendants(root):
-    """(pid, name) of every process below `root`, parents before children."""
+    """(pid, process group, name) of every process below `root`, parents before children."""
     listing = subprocess.run(
-        ["ps", "-axo", "pid=,ppid=,comm="], capture_output=True, text=True, check=False
+        ["ps", "-axo", "pid=,ppid=,pgid=,comm="], capture_output=True, text=True, check=False
     ).stdout
     children = {}
     for row in listing.splitlines():
-        fields = row.split(None, 2)
-        if len(fields) == 3 and fields[0].isdigit() and fields[1].isdigit():
-            children.setdefault(int(fields[1]), []).append((int(fields[0]), fields[2]))
+        fields = row.split(None, 3)
+        if len(fields) == 4 and all(field.isdigit() for field in fields[:3]):
+            children.setdefault(int(fields[1]), []).append((int(fields[0]), int(fields[2]), fields[3]))
     found, queue = [], [root]
     while queue:
-        for pid, name in children.get(queue.pop(0), []):
-            found.append((pid, name))
+        for pid, group, name in children.get(queue.pop(0), []):
+            found.append((pid, group, name))
             queue.append(pid)
     return found
 
@@ -108,12 +108,24 @@ def sample(pid, name, keep):
 
 
 def kill_tree(process):
-    for pid, _ in reversed(descendants(process.pid)):
+    """Kills the command and everything below it.
+
+    SwiftPM starts the test process in a process group of its own, so the processes are found
+    through their parents. Killing each one's group as well reaches a process whose parent
+    has already gone, as long as it stayed in a group with one that is still listed.
+    """
+    below = descendants(process.pid)
+    for pid, _, _ in reversed(below):
         try:
             os.kill(pid, signal.SIGKILL)
         except OSError:
             pass
-    process.kill()
+    # The command leads its own session, so no group here holds this script.
+    for group in {process.pid} | {group for _, group, _ in below}:
+        try:
+            os.killpg(group, signal.SIGKILL)
+        except OSError:
+            pass
     process.wait()
 
 
@@ -126,10 +138,10 @@ def report_hang(process, tracker, limit, keep, now):
     if len(unfinished) > MAX_LISTED:
         print(f"  ... and {len(unfinished) - MAX_LISTED} more")
     sys.stdout.flush()
-    below = descendants(process.pid)
-    chosen = [(pid, name) for pid, name in below if os.path.basename(name).startswith(TEST_PROCESSES)]
+    below = [(pid, os.path.basename(name)) for pid, _, name in descendants(process.pid)]
+    chosen = [(pid, name) for pid, name in below if name.startswith(TEST_PROCESSES)]
     for pid, name in chosen or below:
-        sample(pid, os.path.basename(name), keep)
+        sample(pid, name, keep)
 
 
 def run(command, limit, keep, out=sys.stdout):
@@ -146,7 +158,6 @@ def run(command, limit, keep, out=sys.stdout):
         start_new_session=True,
         env=environment,
     )
-    os.close(secondary)
 
     def stop(number, _frame):
         kill_tree(process)
@@ -158,6 +169,10 @@ def run(command, limit, keep, out=sys.stdout):
     pending = ""
     deadline = time.monotonic() + limit
     exited_at = None
+    readable = True
+    # This script keeps its own end of the terminal open until it has read everything:
+    # macOS throws away unread output when the last writer closes. So the output never
+    # reads as ended, and the loop stops on the command's exit or on the limit.
     try:
         while True:
             now = time.monotonic()
@@ -169,10 +184,15 @@ def run(command, limit, keep, out=sys.stdout):
                 report_hang(process, tracker, limit, keep, now)
                 kill_tree(process)
                 return TIMED_OUT
-            # A process the command left behind can hold the terminal open after it exits.
+            # A process the command left behind may go on writing after it exits.
             if exited_at is not None and now - exited_at > 5:
                 break
-            if not select.select([primary], [], [], 0.5)[0]:
+            if not readable:
+                if exited_at is not None:
+                    break
+                time.sleep(0.2)
+                continue
+            if not select.select([primary], [], [], 0.5 if exited_at is None else 0.1)[0]:
                 if exited_at is not None:
                     break
                 continue
@@ -181,7 +201,8 @@ def run(command, limit, keep, out=sys.stdout):
             except OSError:
                 data = b""
             if not data:
-                break
+                readable = False
+                continue
             pending += decoder.decode(data)
             *lines, pending = pending.split("\n")
             for line in lines:
@@ -194,6 +215,7 @@ def run(command, limit, keep, out=sys.stdout):
         status = process.wait()
         return status if status >= 0 else 128 - status
     finally:
+        os.close(secondary)
         os.close(primary)
         for number, handler in previous.items():
             signal.signal(number, handler)
