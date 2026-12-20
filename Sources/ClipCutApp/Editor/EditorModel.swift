@@ -115,6 +115,9 @@ final class EditorModel {
 
     var canSave: Bool { canEdit && !saver.isSaving }
 
+    /// Playback stops for a save, and stays stopped until it ends.
+    var canPlay: Bool { !saver.isSaving }
+
     /// Save MP4: stops playback and saves the project as it is now.
     func saveMP4() {
         guard canSave else { return }

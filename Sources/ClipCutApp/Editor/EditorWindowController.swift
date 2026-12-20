@@ -68,6 +68,8 @@ final class EditorWindowController: NSObject, NSWindowDelegate {
 
     /// Space, the arrows, Home and End for the preview, once nothing focused has taken them.
     private func previewKey(_ event: NSEvent) -> Bool {
+        // While an MP4 saves only Esc, which presses Stop, does anything.
+        guard model.canPlay else { return PreviewKey(keyCode: event.keyCode) != nil }
         let modifiers = event.modifierFlags.intersection([.command, .option, .control, .shift])
         guard modifiers.isSubset(of: .shift), let key = PreviewKey(keyCode: event.keyCode),
             let playback = model.playback

@@ -310,6 +310,7 @@ private struct PreviewFrame: View {
     }
 
     private func togglePlay() {
+        guard model.canPlay else { return }
         playback.togglePlay(clock: CACurrentMediaTime())
     }
 }

@@ -315,6 +315,7 @@ import Testing
         playback.togglePlay(clock: 0)
         model.saveMP4()
         #expect(!playback.isPlaying)
+        #expect(!model.canPlay)
         await settle()
         model.stopSaving()
         fake.end(.failure(.cancelled))
