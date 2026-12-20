@@ -131,7 +131,8 @@ import Testing
         var quit = 0
         controller.model.saveMP4()
         await settle()
-        #expect(controller.askToClose(then: { quit += 1 }))
+        let asked = controller.askToClose(then: { quit += 1 })
+        #expect(asked)
         controller.model.saver.stopAndClose()
         #expect(closed == 0)
         fake.end(.failure(.cancelled))
