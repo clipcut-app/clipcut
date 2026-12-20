@@ -30,11 +30,32 @@ import Testing
         let engine = engine()
         #expect(await engine.start(mode: .display, display: 1, area: nil))
         try await Task.sleep(for: .milliseconds(300))
-        #expect(await engine.stop())
+        #expect(await engine.stop()?.isSaved == true)
         let package = try #require(engine.package)
         #expect(package.deletingLastPathComponent().standardizedFileURL == folder.standardizedFileURL)
         #expect(FileManager.default.fileExists(atPath: package.appending(path: "project.json").path))
         #expect(!engine.isRecording)
+    }
+
+    @Test func aStopThatCannotFinishTheMovieSaysItWasFilmedButNotSaved() async throws {
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let engine = engine()
+        #expect(await engine.start(mode: .display, display: 1, area: nil))
+        let package = try #require(engine.package)
+        try await Task.sleep(for: .milliseconds(300))
+        // The movie is taken out of the package while it records, so the project cannot be
+        // saved next to it when the recording finishes.
+        let movie = package.appending(path: "media/screen.mov")
+        for _ in 0..<40 where !FileManager.default.fileExists(atPath: movie.path) {
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        try FileManager.default.removeItem(at: movie)
+        #expect(await engine.stop() == .unsaved(.writeFailed))
+        #expect(engine.lastError == .packageMoved)
+        #expect(!engine.isRecording)
+        // The path no longer leads to what was recorded: Show in Finder opens the folder.
+        #expect(engine.package == nil)
+        #expect(!FileManager.default.fileExists(atPath: package.appending(path: "project.json").path))
     }
 
     @Test func measuresDiskSpaceOnlyWhileRecording() async throws {
@@ -46,7 +67,7 @@ import Testing
         let space = try #require(await engine.diskSpace())
         #expect(space.free > 0)
         #expect(space.written >= 0)
-        #expect(await engine.stop())
+        #expect(await engine.stop()?.isSaved == true)
         #expect(await engine.diskSpace() == nil)
         // What a finished package holds counts as written.
         let package = try #require(engine.package)
@@ -138,7 +159,7 @@ import Testing
         #expect(length == .nanoseconds(project.timeline.sourceDuration.nanoseconds))
         #expect(length > .zero && length <= .milliseconds(400))
         // Already ended: a later stop has nothing to stop.
-        #expect(await engine.stop() == false)
+        #expect(await engine.stop() == nil)
     }
 
     @Test func sentencesWriteTheHomeFolderAsATilde() {
@@ -166,7 +187,7 @@ import Testing
         // Stop is pressed while the engine asks whether access is still on.
         let (stops, report) = AsyncStream.makeStream(of: Bool.self)
         engine.hasScreenAccess = { [weak engine] in
-            report.yield(await engine?.stop() ?? false)
+            report.yield(await engine?.stop()?.isSaved ?? false)
             return true
         }
         #expect(await engine.start(mode: .display, display: 1, area: nil))
@@ -218,7 +239,7 @@ import Testing
         engine.onEnded = { _ in reported.raised = true }
         #expect(await engine.start(mode: .display, display: 1, area: nil))
         try await Task.sleep(for: .milliseconds(200))
-        #expect(await engine.stop())
+        #expect(await engine.stop()?.isSaved == true)
         try await Task.sleep(for: .milliseconds(50))
         #expect(!reported.raised)
     }
@@ -338,11 +359,11 @@ import Testing
         #expect(asked.isEmpty)
         #expect(await engine.start(mode: .area, display: 2, area: area))
         try await Task.sleep(for: .milliseconds(200))
-        #expect(await engine.stop())
+        #expect(await engine.stop()?.isSaved == true)
         // Display mode records the whole display, whatever area was last confirmed.
         #expect(await engine.start(mode: .display, display: 2, area: area))
         try await Task.sleep(for: .milliseconds(200))
-        #expect(await engine.stop())
+        #expect(await engine.stop()?.isSaved == true)
         #expect(asked == [area, nil])
     }
 }

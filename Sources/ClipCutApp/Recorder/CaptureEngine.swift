@@ -271,19 +271,23 @@ final class CaptureEngine: RecordingEngine {
         return url
     }
 
-    func stop() async -> Bool {
-        guard let take, let source, !ending else { return false }
+    /// Stops and saves. Nil when there is nothing to stop: nothing is recording, or a stop
+    /// or discard is already under way, which ends the take its own way.
+    func stop() async -> CaptureEnding? {
+        guard let take, let source, !ending else { return nil }
         ending = true
         defer { endingDone() }
         await source.stop()
         let result = await take.value
         end(take)
         switch result {
-        case .success:
-            return true
+        case .success(let outcome):
+            return .saved(.other, length: .nanoseconds(outcome.project.timeline.sourceDuration.nanoseconds))
         case .failure(let error):
             lastError = error
-            return false
+            let kept = package.map { FileManager.default.fileExists(atPath: $0.path) } ?? false
+            if error == .packageMoved || !kept { package = nil }
+            return Self.ending(after: error, kept: kept, diskFull: Self.isNearlyFull(folder))
         }
     }
 

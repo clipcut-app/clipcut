@@ -188,6 +188,29 @@ import Testing
         #expect(late.captureStopped(2, .saved(.other, length: .seconds(1))) == [])
     }
 
+    @Test func aStopThatCouldNotFinishTheMovieOpensTheToolbarAgain() {
+        var flow = recording()
+        let stopping = flow.stop()
+        #expect(flow.stopFinished(1, .unsaved(.diskFull)) == [.unfold])
+        #expect(flow.phase == .idle)
+        // "Saving…" never comes after.
+        #expect(fireWait(&flow, from: stopping) == [])
+    }
+
+    @Test func aStopThatSavedOpensTheEditorAndOneThatFilmedNothingIsAFailedStart() {
+        var saved = recording()
+        _ = saved.stop()
+        #expect(saved.stopFinished(1, .saved(.other, length: .seconds(3))) == [.openEditor])
+        var empty = recording()
+        _ = empty.stop()
+        #expect(empty.stopFinished(1, .nothingFilmed) == [.unfold, .startFailed])
+        // An old capture's end is ignored.
+        var late = recording()
+        _ = late.stop()
+        #expect(late.stopFinished(2, .nothingFilmed) == [])
+        #expect(late.phase == .stopping(showsSaving: false))
+    }
+
     @Test func aQuickSaveNeverShowsSaving() {
         var flow = recording()
         let effects = flow.stop()

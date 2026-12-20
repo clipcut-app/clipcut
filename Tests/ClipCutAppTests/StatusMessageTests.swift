@@ -52,7 +52,31 @@ import Testing
                 == "Could not delete the recording. It is still in ~/Movies/ClipCut.")
         #expect(StatusMessage.discardFailed(package).buttonTitle == "Show in Finder")
         #expect(
+            StatusMessage.saveFailed(package, diskFull: false).sentence
+                == "Could not finish saving the recording. It is in ~/Movies/ClipCut.")
+        #expect(
+            StatusMessage.saveFailed(package, diskFull: true).sentence
+                == "Disk full. Could not finish saving the recording.")
+        #expect(StatusMessage.saveFailed(package, diskFull: true).buttonTitle == "Show in Finder")
+        #expect(
             StatusMessage.displayGone(switchedTo: "Built-in Display").sentence
                 == "That display is gone. Switched to Built-in Display.")
+    }
+
+    @Test func aFailedSaveStandsWithAFailedDiscardAndGoesAfterAPress() {
+        let package = URL(filePath: "/tmp/a.clipcut")
+        var messages = StatusMessages()
+        messages.set(.displayGone(switchedTo: "Studio Display"))
+        messages.set(.startFailed)
+        messages.set(.saveFailed(package, diskFull: false))
+        #expect(messages.shown == .saveFailed(package, diskFull: false))
+        // The newer of the two that stand as high shows.
+        messages.set(.discardFailed(package))
+        #expect(messages.shown == .discardFailed(package))
+        messages.set(.saveFailed(package, diskFull: true))
+        messages.set(.permissionNeeded)
+        #expect(messages.shown == .permissionNeeded)
+        messages.clearAfterPress()
+        #expect(messages.all == [.displayGone(switchedTo: "Studio Display"), .permissionNeeded])
     }
 }

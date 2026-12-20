@@ -231,6 +231,16 @@ struct RecordingFlow: Equatable, Sendable {
         }
     }
 
+    /// Capture `id` ended after Stop. A saved recording opens in the editor. Otherwise the
+    /// strip opens back into the toolbar, which says what went wrong under it: a movie that
+    /// could not be finished is the controller's to name; nothing filmed is a failed start.
+    mutating func stopFinished(_ id: Int, _ ending: CaptureEnding) -> [Effect] {
+        guard id == capture, case .stopping = phase, ending == .nothingFilmed else {
+            return captureEnded(id, saved: ending.isSaved)
+        }
+        return captureEnded(id, saved: false) + [.startFailed]
+    }
+
     /// ⇧⌘2 while the strip says why capture stopped: the notice ends at once, so a new
     /// recording can start.
     mutating func endStopNotice() -> [Effect] {
