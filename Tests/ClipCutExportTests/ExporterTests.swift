@@ -297,6 +297,70 @@ import Testing
         }
     }
 
+    @Test func aWriterThatNeverFinishesEndsTheExportAtTheLimit() async throws {
+        try await withTemporaryFolder { folder in
+            let recording = try await TestRecording.make(in: folder, frames: 6, rate: 30)
+            let movies = try destination(in: folder)
+            let clock = ContinuousClock()
+            let started = clock.now
+
+            // The writer is never asked to finish, so it never says that it has.
+            await #expect(throws: ExportError.encodeFailed("the encoder did not finish the file")) {
+                try await Exporter.export(
+                    recording.project, in: recording.package, toFolder: movies, name: "stuck",
+                    finish: ExportFinish(limit: .milliseconds(300)) { _, _ in })
+            }
+            #expect(clock.now - started < .seconds(30))
+            #expect(try names(in: movies).isEmpty)
+        }
+    }
+
+    @Test func cancellingWhileTheWriterFinishesLeavesNoFile() async throws {
+        try await withTemporaryFolder { folder in
+            let recording = try await TestRecording.make(in: folder, frames: 6, rate: 30)
+            let movies = try destination(in: folder)
+            let (waits, wait) = AsyncStream<Void>.makeStream()
+
+            let export = Task {
+                defer { wait.finish() }
+                return try await Exporter.export(
+                    recording.project, in: recording.package, toFolder: movies, name: "stopped",
+                    finish: ExportFinish(limit: .seconds(60)) { _, _ in wait.yield() })
+            }
+            // Cancelled once every frame is written and the export waits for the writer.
+            for await _ in waits { break }
+            export.cancel()
+
+            await #expect(throws: ExportError.cancelled) { try await export.value }
+            #expect(try names(in: movies).isEmpty)
+        }
+    }
+
+    @Test func aWriterThatFinishesAfterTheLimitLeavesNoFile() async throws {
+        try await withTemporaryFolder { folder in
+            let recording = try await TestRecording.make(in: folder, frames: 6, rate: 30)
+            let movies = try destination(in: folder)
+            let (answers, answer) = AsyncStream<Void>.makeStream()
+
+            // The writer completes the file, but its answer comes after the limit.
+            let late = ExportFinish(limit: .milliseconds(100)) { writer, done in
+                writer.finishWriting {
+                    DispatchQueue.global().asyncAfter(deadline: .now() + 0.5) {
+                        done()
+                        answer.yield()
+                    }
+                }
+            }
+            await #expect(throws: ExportError.encodeFailed("the encoder did not finish the file")) {
+                try await Exporter.export(
+                    recording.project, in: recording.package, toFolder: movies, name: "late", finish: late)
+            }
+            #expect(try names(in: movies).isEmpty)
+            for await _ in answers { break }
+            #expect(try names(in: movies).isEmpty)
+        }
+    }
+
     @Test func savingAgainNeverReplacesAFile() async throws {
         try await withTemporaryFolder { folder in
             var recording = try await TestRecording.make(in: folder, frames: 6, rate: 30)
