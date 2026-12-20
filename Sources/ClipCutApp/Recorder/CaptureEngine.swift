@@ -138,7 +138,8 @@ final class CaptureEngine: RecordingEngine {
         switch error {
         case .permissionDenied: .accessTurnedOff
         case .sourceUnavailable: .displayGone
-        case .alreadyRunning, .invalidConfiguration, .resourceAllocation, .interrupted, .fellBehind, nil: .other
+        case .alreadyRunning, .invalidConfiguration, .resourceAllocation, .interrupted, .fellBehind: .other
+        case .ownWindowsNotHidden, nil: .other
         }
     }
 

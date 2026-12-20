@@ -119,6 +119,7 @@ import Testing
         #expect(CaptureEngine.reason(for: .sourceUnavailable("gone")) == .displayGone)
         #expect(CaptureEngine.reason(for: .fellBehind) == .other)
         #expect(CaptureEngine.reason(for: .interrupted("system")) == .other)
+        #expect(CaptureEngine.reason(for: .ownWindowsNotHidden) == .other)
         #expect(CaptureEngine.reason(for: nil) == .other)
         #expect(CaptureEngine.ending(after: .noFrames, kept: false, diskFull: false) == .nothingFilmed)
         #expect(
