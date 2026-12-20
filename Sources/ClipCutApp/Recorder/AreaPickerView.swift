@@ -20,6 +20,10 @@ final class AreaPickerPanel: NSPanel {
         sharingType = .none
         animationBehavior = .none
         acceptsMouseMovedEvents = true
+        // A clear part of a window lets clicks through to the app behind unless the window
+        // asks for them. The area itself is clear, and pressing in it must move the area,
+        // not select text in the window under it.
+        ignoresMouseEvents = false
         setFrame(screen.frame, display: false)
     }
 
@@ -31,7 +35,7 @@ final class AreaPickerPanel: NSPanel {
 /// Coordinates are the display's points with the origin at the bottom left, the same as
 /// `AreaSelection`, since the view fills the display.
 final class AreaPickerView: NSView {
-    static let hint = "Drag to draw an area. Return to film it, Esc to go back."
+    static let hint = "Drag to draw an area. Record or Return films it, Esc goes back."
 
     private(set) var selection: AreaSelection {
         didSet {
@@ -114,6 +118,7 @@ final class AreaPickerView: NSView {
     }
 
     override func cursorUpdate(with event: NSEvent) {
+        guard !dragging else { return }
         cursor(at: convert(event.locationInWindow, from: nil)).set()
     }
 

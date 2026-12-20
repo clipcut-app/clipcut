@@ -136,7 +136,10 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
             if model.mode != .window { windowPicker.cancel() }
         }
         // The readout and Record follow the area as it is drawn.
-        picker.onAreaChange = { [weak model] area in model?.area = area }
+        picker.onAreaChange = { [weak self] area in
+            self?.model.area = area
+            self?.fitBarToPicker()
+        }
         picker.onClose = { [weak self] confirmed in self?.pickerClosed(confirmed: confirmed) }
         windowPicker.onChoose = { [weak self] choice in
             self?.model.window = choice
@@ -580,21 +583,33 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
     }
 
     /// Area mode hands the display the bar is on to the picker. The bar stays where it is,
-    /// above the picker and dimmed to 40%, so Record can still confirm.
+    /// above the picker, so Record can confirm: dimmed to 40% until there is an area.
     private func openPicker() {
         guard let screen = panel.screen ?? NSScreen.main else { return }
         picker.open(on: screen, displayID: screen.displayIdentifier)
-        updateSlip()
-        raiseDimmedBar()
+        raiseBarOverPicker()
     }
 
-    private func raiseDimmedBar() {
-        panel.level = NSWindow.Level(rawValue: NSWindow.Level.statusBar.rawValue + 1)
+    /// The bar and its StatusSlip go above the picker. The slip stays at full strength, so
+    /// the reason Record is off can always be read.
+    private func raiseBarOverPicker() {
+        let level = NSWindow.Level(rawValue: NSWindow.Level.statusBar.rawValue + 1)
+        panel.level = level
+        slip.level = level
         panel.orderFrontRegardless()
+        updateSlip()
+        fitBarToPicker()
+    }
+
+    /// 40% while the picker has nothing for Record to film, full strength once it has.
+    private func fitBarToPicker() {
+        guard isPicking else { return }
+        let alpha = model.dimsBarWhilePicking ? Self.dimmedAlpha : 1
+        guard panel.alphaValue != alpha else { return }
         NSAnimationContext.runAnimationGroup { context in
             context.duration = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? 0 : Motion.clamp
             context.timingFunction = .clamp
-            panel.animator().alphaValue = Self.dimmedAlpha
+            panel.animator().alphaValue = alpha
         }
     }
 
@@ -604,8 +619,7 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
     /// stays off and the readout says filming isn't built yet.
     private func openWindowPicker() {
         windowPicker.open()
-        updateSlip()
-        raiseDimmedBar()
+        raiseBarOverPicker()
     }
 
     /// A chosen window that has closed is no longer chosen: the readout says no window is
@@ -616,6 +630,7 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
 
     private func pickerClosed(confirmed: Bool) {
         panel.level = .floating
+        slip.level = .floating
         if wantsVisible { panel.alphaValue = 1 }
         updateArea()
         updateSlip()
@@ -769,10 +784,10 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
     }
 
     /// Shows, changes or hides the slip under the bar. Never two at once: a new message
-    /// replaces the old with a cut. It hides with the bar, while the picker is open, and
-    /// with a cut when the bar folds into the strip.
+    /// replaces the old with a cut. It hides with the bar and with a cut when the bar folds
+    /// into the strip. It stays while a picker is open, above it with the bar.
     private func updateSlip() {
-        let message = wantsVisible && !isPicking && !model.showsStrip ? model.status.shown : nil
+        let message = wantsVisible && !model.showsStrip ? model.status.shown : nil
         guard message != slipShown else { return }
         let was = slipShown
         slipShown = message

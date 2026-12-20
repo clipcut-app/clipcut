@@ -247,6 +247,11 @@ final class RecorderToolbarModel {
         }
     }
 
+    /// While a picker is open the bar sits at 40% above it. The area picker brings it back to
+    /// full strength once there is an area, so Record reads as ready; the window picker closes
+    /// as a window is chosen, so the bar stays dimmed there.
+    var dimsBarWhilePicking: Bool { mode != .area || area == nil }
+
     /// Record is off until there is something to film.
     var canRecord: Bool {
         guard hasScreenAccess, recordableModes.contains(mode) else { return false }
