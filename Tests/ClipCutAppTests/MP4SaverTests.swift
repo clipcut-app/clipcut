@@ -26,10 +26,16 @@ import Testing
         private var ending: CheckedContinuation<Result<MP4Saver.Saved, ExportError>, Never>?
         var free: Int64? = 1_000_000_000
         var estimate = 9_000_000
+        /// Holds the estimate until `finishEstimate()`, as reading a long movie would.
+        var holdsEstimate = false
+        private var estimating: CheckedContinuation<Void, Never>?
 
         func make() -> MP4Saver.Exporting {
             MP4Saver.Exporting(
-                estimate: { [self] _ in estimate },
+                estimate: { [self] _ in
+                    if holdsEstimate { await withCheckedContinuation { estimating = $0 } }
+                    return estimate
+                },
                 freeSpace: { [self] _ in free },
                 export: { [self] (_, folder, name, progress) async throws(ExportError) -> MP4Saver.Saved in
                     asked.append((folder, name))
@@ -40,6 +46,11 @@ import Testing
         }
 
         var isRunning: Bool { ending != nil }
+
+        func finishEstimate() {
+            estimating?.resume()
+            estimating = nil
+        }
 
         func end(_ result: Result<MP4Saver.Saved, ExportError>) {
             ending?.resume(returning: result)
@@ -58,10 +69,57 @@ import Testing
         for _ in 0..<20 { await Task.yield() }
     }
 
-    @Test func namesTheFileAfterWhenItWasRecorded() {
-        #expect(MP4Saver.fileName(recordedAt: project.createdAt, calendar: Self.utc) == "recording-2026-12-19-14-12")
+    func fileName(_ recordingName: String) -> String {
+        MP4Saver.fileName(recordingName: recordingName, recordedAt: project.createdAt, calendar: Self.utc)
+    }
+
+    @Test func namesTheFileAfterTheRecordingInLowerCaseWithHyphens() {
+        #expect(fileName("Signup bug") == "signup-bug")
+        #expect(fileName("Recording 2026-12-19 14.12") == "recording-2026-12-19-14-12")
+        #expect(fileName("ClipCut 2026-12-19 at 17.21.04") == "clipcut-2026-12-19-at-17-21-04")
+        #expect(fileName("  --Bug #12!! ") == "bug-12")
+        #expect(fileName("Café crème") == "café-crème")
+        // The same letters typed with separate accents save under the same name.
+        #expect(fileName("Cafe\u{301} cre\u{300}me") == "café-crème")
+        #expect(fileName("日本語 デモ") == "日本語-デモ")
+    }
+
+    @Test func aNameCanNeverLeaveTheFolderOrHideTheFile() {
+        #expect(fileName("../.hidden/evil") == "hidden-evil")
+        #expect(fileName(".mp4") == "mp4")
+        #expect(fileName("a\\b:c") == "a-b-c")
+        // Control and format characters, including ones that reverse text or hide in a letter.
+        #expect(fileName("a\u{0}b\nc\u{202E}d\u{200D}e\u{FEFF}f") == "a-b-c-d-e-f")
+        // An accent with no letter before it is dropped.
+        #expect(fileName("\u{301}x") == "x")
+    }
+
+    @Test func aLongNameIsCutShort() {
+        let name = fileName(String(repeating: "word ", count: 60))
+        #expect(name.utf8.count <= MP4Saver.maxNameBytes)
+        #expect(name.hasPrefix("word-word"))
+        #expect(!name.hasSuffix("-"))
+        let wide = fileName(String(repeating: "語", count: 60))
+        #expect(wide.utf8.count <= MP4Saver.maxNameBytes)
+        #expect(wide == String(repeating: "語", count: 33))
+    }
+
+    @Test func aNameWithNoLettersOrDigitsSavesUnderWhenItWasRecorded() {
+        #expect(fileName("!!! ...") == "recording-2026-12-19-14-12")
+        #expect(fileName("") == "recording-2026-12-19-14-12")
         let morning = Date(timeIntervalSince1970: 1_797_656_640)  // 2026-12-19 05:04 UTC
         #expect(MP4Saver.fileName(recordedAt: morning, calendar: Self.utc) == "recording-2026-12-19-05-04")
+    }
+
+    @Test func savesUnderTheNameTheRecordingHasNow() async throws {
+        let fake = FakeExport()
+        let saver = MP4Saver(exporting: fake.make(), calendar: Self.utc)
+        saver.save(project, named: "Signup bug", to: folder, folderName: "~/Movies/ClipCut")
+        await settle()
+        #expect(fake.asked.map(\.name) == ["signup-bug"])
+        #expect(saver.status?.text == "Saving signup-bug.mp4 to ~/Movies/ClipCut")
+        fake.end(.success(saved("signup-bug.mp4")))
+        await settle()
     }
 
     @Test func sizesReadLikeFinders() {
@@ -87,7 +145,7 @@ import Testing
     @Test func savesUnderTheRecordingsNameAndSaysWhatItSaved() async throws {
         let fake = FakeExport()
         let saver = MP4Saver(exporting: fake.make(), calendar: Self.utc)
-        saver.save(project, to: folder, folderName: "~/Movies/ClipCut")
+        saver.save(project, named: "Recording 2026-12-19 14.12", to: folder, folderName: "~/Movies/ClipCut")
         #expect(saver.state == .saving(file: "recording-2026-12-19-14-12.mp4", fraction: 0))
         #expect(saver.status == .saving(file: "recording-2026-12-19-14-12.mp4", folder: "~/Movies/ClipCut"))
         await settle()
@@ -105,7 +163,7 @@ import Testing
     @Test func theRulerFollowsTheFramesWrittenThenTheFileIsMovedIntoPlace() async throws {
         let fake = FakeExport()
         let saver = MP4Saver(exporting: fake.make(), calendar: Self.utc)
-        saver.save(project, to: folder, folderName: "~/Movies/ClipCut")
+        saver.save(project, named: "Recording 2026-12-19 14.12", to: folder, folderName: "~/Movies/ClipCut")
         await settle()
         let progress = try #require(fake.progress)
         progress(ExportProgress(framesDone: 420, frameCount: 1_000))
@@ -130,7 +188,7 @@ import Testing
     @Test func stopEndsTheSaveAndSaysNothingWasSaved() async throws {
         let fake = FakeExport()
         let saver = MP4Saver(exporting: fake.make(), calendar: Self.utc)
-        saver.save(project, to: folder, folderName: "~/Movies/ClipCut")
+        saver.save(project, named: "Recording 2026-12-19 14.12", to: folder, folderName: "~/Movies/ClipCut")
         await settle()
         #expect(saver.canStop)
         saver.stop()
@@ -142,12 +200,27 @@ import Testing
         #expect(saver.status?.text == "Stopped. No file was saved.")
     }
 
+    @Test func stopWhileTheMovieIsReadForTheEstimateSaysStopped() async throws {
+        let fake = FakeExport()
+        fake.holdsEstimate = true
+        fake.free = 0
+        let saver = MP4Saver(exporting: fake.make(), calendar: Self.utc)
+        saver.save(project, named: "Signup bug", to: folder, folderName: "~/Movies/ClipCut")
+        await settle()
+        saver.stop()
+        fake.finishEstimate()
+        await settle()
+        #expect(fake.asked.isEmpty)
+        #expect(saver.state == .idle)
+        #expect(saver.status?.text == "Stopped. No file was saved.")
+    }
+
     @Test func aSecondSaveWhileOneRunsIsIgnored() async throws {
         let fake = FakeExport()
         let saver = MP4Saver(exporting: fake.make(), calendar: Self.utc)
-        saver.save(project, to: folder, folderName: "~/Movies/ClipCut")
+        saver.save(project, named: "Recording 2026-12-19 14.12", to: folder, folderName: "~/Movies/ClipCut")
         await settle()
-        saver.save(project, to: folder, folderName: "~/Movies/ClipCut")
+        saver.save(project, named: "Recording 2026-12-19 14.12", to: folder, folderName: "~/Movies/ClipCut")
         await settle()
         #expect(fake.asked.count == 1)
         fake.end(.success(saved()))
@@ -159,7 +232,7 @@ import Testing
         fake.estimate = 12_700_000
         fake.free = 6_000_000
         let saver = MP4Saver(exporting: fake.make(), calendar: Self.utc)
-        saver.save(project, to: folder, folderName: "~/Movies/ClipCut")
+        saver.save(project, named: "Recording 2026-12-19 14.12", to: folder, folderName: "~/Movies/ClipCut")
         await settle()
         #expect(fake.asked.isEmpty)
         #expect(saver.state == .idle)
@@ -180,7 +253,7 @@ import Testing
     func aFailedSaveSaysWhy(error: ExportError, message: String) async throws {
         let fake = FakeExport()
         let saver = MP4Saver(exporting: fake.make(), calendar: Self.utc)
-        saver.save(project, to: folder, folderName: "~/Movies/ClipCut")
+        saver.save(project, named: "Recording 2026-12-19 14.12", to: folder, folderName: "~/Movies/ClipCut")
         await settle()
         fake.end(.failure(error))
         await settle()
@@ -198,11 +271,11 @@ import Testing
     @Test func aSaveAfterAFailedOneStartsAfresh() async throws {
         let fake = FakeExport()
         let saver = MP4Saver(exporting: fake.make(), calendar: Self.utc)
-        saver.save(project, to: folder, folderName: "~/Movies/ClipCut")
+        saver.save(project, named: "Recording 2026-12-19 14.12", to: folder, folderName: "~/Movies/ClipCut")
         await settle()
         fake.end(.failure(.encodeFailed("x")))
         await settle()
-        saver.save(project, to: folder, folderName: "~/Movies/ClipCut")
+        saver.save(project, named: "Recording 2026-12-19 14.12", to: folder, folderName: "~/Movies/ClipCut")
         await settle()
         #expect(fake.asked.count == 2)
         #expect(saver.status == .saving(file: "recording-2026-12-19-14-12.mp4", folder: "~/Movies/ClipCut"))

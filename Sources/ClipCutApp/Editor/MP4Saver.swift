@@ -64,12 +64,13 @@ final class MP4Saver {
     }
 
     /// Starts saving `project` into `folder`, which the status line calls `folderName`.
+    /// The file is named after `recordingName`, the recording's name as the header shows it.
     /// Does nothing while a save is running.
-    func save(_ project: Project, to folder: URL, folderName: String) {
+    func save(_ project: Project, named recordingName: String, to folder: URL, folderName: String) {
         guard !isSaving else { return }
         saveNumber += 1
         let number = saveNumber
-        let name = Self.fileName(recordedAt: project.createdAt, calendar: calendar)
+        let name = Self.fileName(recordingName: recordingName, recordedAt: project.createdAt, calendar: calendar)
         let file = name + ".mp4"
         state = .saving(file: file, fraction: 0)
         status = .saving(file: file, folder: folderName)
@@ -78,6 +79,8 @@ final class MP4Saver {
             var estimate = 0
             do throws(ExportError) {
                 estimate = try await exporting.estimate(project)
+                // Stop pressed while the movie was being read for the estimate.
+                guard !Task.isCancelled else { throw .cancelled }
                 let free = exporting.freeSpace(folder)
                 guard Self.hasRoom(estimate: estimate, free: free) else {
                     self.ended(
@@ -125,6 +128,46 @@ final class MP4Saver {
         state = .idle
         self.status = status
     }
+
+    /// The recording's name in lower case with hyphens: `Signup bug` saves as `signup-bug`.
+    /// Letters and digits are kept; every run of anything else, such as spaces, dots,
+    /// slashes, symbols, and control or format characters, becomes one hyphen, with none at
+    /// either end. Cut to `maxNameBytes`. A name with no letters or digits saves under
+    /// when the recording was made.
+    static func fileName(recordingName: String, recordedAt date: Date, calendar: Calendar) -> String {
+        var name = ""
+        var pendingHyphen = false
+        var afterLetter = false
+        for scalar in recordingName.lowercased().precomposedStringWithCanonicalMapping.unicodeScalars {
+            let kept: Bool
+            switch scalar.properties.generalCategory {
+            case .uppercaseLetter, .lowercaseLetter, .titlecaseLetter, .modifierLetter, .otherLetter:
+                kept = true
+                afterLetter = true
+            case .decimalNumber:
+                kept = true
+                afterLetter = false
+            // An accent stays only on the letter it belongs to.
+            case .nonspacingMark, .spacingMark: kept = afterLetter
+            default:
+                kept = false
+                afterLetter = false
+            }
+            guard kept else {
+                pendingHyphen = !name.isEmpty
+                continue
+            }
+            let next = (pendingHyphen ? "-" : "") + String(scalar)
+            guard name.utf8.count + next.utf8.count <= maxNameBytes else { break }
+            name += next
+            pendingHyphen = false
+        }
+        return name.isEmpty ? fileName(recordedAt: date, calendar: calendar) : name
+    }
+
+    /// The longest name, in UTF-8 bytes, leaving room for `-99.mp4` and the exporter's
+    /// hidden temporary name inside a file name's limit.
+    static let maxNameBytes = 100
 
     /// `recording-2026-12-19-14-12`, from when the recording was made.
     static func fileName(recordedAt date: Date, calendar: Calendar) -> String {
