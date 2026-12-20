@@ -144,6 +144,18 @@ import Testing
         #expect(model.project == before)
     }
 
+    @Test func aMovieThePreviewCannotReadStopsEditing() throws {
+        let model = makeModel()
+        try model.apply(.setPadding(0))
+        #expect(model.canUndo)
+        model.movieCouldNotBeRead()
+        #expect(model.isMovieUnreadable)
+        #expect(!model.canEdit && !model.canUndo)
+        let before = model.project
+        try model.apply(.setPadding(0.1))
+        #expect(model.project == before)
+    }
+
     @Test func undoTakesBackTheLastEditAndSavesTheProjectBeforeIt() async throws {
         let model = makeModel()
         let original = model.project

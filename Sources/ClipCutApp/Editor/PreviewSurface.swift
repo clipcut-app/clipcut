@@ -1,5 +1,6 @@
 import AppKit
 import ClipCutCore
+import ClipCutExport
 import ClipCutRender
 import CoreVideo
 import Metal
@@ -12,9 +13,6 @@ import SwiftUI
 final class PreviewRenderer {
     let compositor: Compositor
     private let textures: CVMetalTextureCache
-    /// Textures over frames still being read by the GPU. A frame is drawn at most three
-    /// refreshes before it shows, as many as the layer has drawables, so older ones are done.
-    private var inFlight: [CVMetalTexture] = []
 
     init() throws {
         let device = try RenderDevice()
@@ -49,8 +47,10 @@ final class PreviewRenderer {
         }
         try compositor.encode(plan, frame: frame.texture, at: time, into: target, on: commands)
         if let drawable { commands.present(drawable) }
-        inFlight.append(frame.owner)
-        if inFlight.count > 3 { inFlight.removeFirst(inFlight.count - 3) }
+        // The frame's texture lives on its decoded buffer: keep both until the GPU is done.
+        // Only kept alive here, never used, so it can cross to the GPU's thread.
+        nonisolated(unsafe) let owner = frame.owner
+        commands.addCompletedHandler { _ in withExtendedLifetime(owner) {} }
         commands.commit()
         return commands
     }
@@ -81,6 +81,12 @@ struct PreviewSurface: NSViewRepresentable {
 final class PreviewLayerView: NSView {
     private static let log = Logger(subsystem: "io.github.clipcut-app.ClipCut", category: "preview")
 
+    /// An error's domain and code only: its description can hold the movie's path.
+    private static func brief(_ error: any Error) -> String {
+        let error = error as NSError
+        return "\(error.domain) error \(error.code)"
+    }
+
     private let model: EditorModel
     private let playback: PreviewPlayback
     private let metalLayer = CAMetalLayer()
@@ -89,6 +95,11 @@ final class PreviewLayerView: NSView {
     private var link: CADisplayLink?
     private var plan: CompositionPlan
     private var planned: Project
+    /// The recording's pointer events, read the first time a zoom that follows the pointer
+    /// is on, exactly as Save MP4 reads them, so the zoom follows the same pointer in both.
+    /// Nil until read, so opening a project never waits for them.
+    private var events: [InputEvent]?
+    private var isLoadingEvents = false
     /// The playhead the paused movie was last asked to show.
     private var shown: MediaTime?
     /// A seek, or a start of play, the movie hasn't finished yet.
@@ -130,12 +141,44 @@ final class PreviewLayerView: NSView {
             }
             movie = try await PreviewMovie(url: url)
         } catch {
-            Self.log.error("Could not open the recording for the preview: \(String(describing: error))")
+            Self.log.error("Could not open the recording for the preview: \(Self.brief(error), privacy: .public)")
+            model.movieCouldNotBeRead()
             return
         }
         self.movie = movie
         model.setRecordingFramesPerSecond(movie.framesPerSecond)
+        // Starts reading the pointer events in the background if a zoom already follows it.
+        plan = makePlan()
         join()
+    }
+
+    /// The plan for `planned`. Pointer events go in only while a zoom follows the pointer;
+    /// the first time one does, they are read in the background and the plan made again.
+    private func makePlan() -> CompositionPlan {
+        guard PreviewMovieRules.followsPointer(planned) else { return CompositionPlan(project: planned) }
+        guard let events else {
+            loadEvents()
+            return CompositionPlan(project: planned)
+        }
+        return CompositionPlan(project: planned, events: events)
+    }
+
+    private func loadEvents() {
+        guard !isLoadingEvents else { return }
+        isLoadingEvents = true
+        let project = model.project
+        let package = model.package.currentURL
+        Task { [weak self] in
+            // Up to 64 MiB to read and check, so never on the main actor.
+            let loaded = await Task.detached(priority: .userInitiated) {
+                Exporter.loadPointerEvents(of: project, in: package)
+            }.value
+            guard let self else { return }
+            events = loaded
+            plan = makePlan()
+            redraw.invalidate()
+            changed()
+        }
     }
 
     /// Joins the kept spans again, if they changed, and waits for the frame at the playhead.
@@ -153,7 +196,7 @@ final class PreviewLayerView: NSView {
                 started = false
             }
         } catch {
-            Self.log.error("Could not join the kept spans for the preview: \(String(describing: error))")
+            Self.log.error("Could not join the kept spans for the preview: \(Self.brief(error), privacy: .public)")
         }
         changed()
     }
@@ -162,7 +205,7 @@ final class PreviewLayerView: NSView {
     func changed() {
         if model.project != planned {
             planned = model.project
-            plan = CompositionPlan(project: planned)
+            plan = makePlan()
             redraw.invalidate()
             join()
             return
@@ -189,6 +232,17 @@ final class PreviewLayerView: NSView {
 
     override func layout() {
         super.layout()
+        resize()
+    }
+
+    /// Moving to a display of another scale changes the pixel size but not the bounds,
+    /// so layout alone would leave the picture drawn for the old display.
+    override func viewDidChangeBackingProperties() {
+        super.viewDidChangeBackingProperties()
+        resize()
+    }
+
+    private func resize() {
         let scale = window?.backingScaleFactor ?? 2
         metalLayer.contentsScale = scale
         metalLayer.drawableSize = CGSize(width: bounds.width * scale, height: bounds.height * scale)
@@ -257,7 +311,7 @@ final class PreviewLayerView: NSView {
             drawnAt = frame.time
             redraw.drew()
         } catch {
-            Self.log.error("Could not draw the preview: \(String(describing: error))")
+            Self.log.error("Could not draw the preview: \(Self.brief(error), privacy: .public)")
         }
     }
 }

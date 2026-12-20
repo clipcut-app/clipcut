@@ -1,4 +1,5 @@
 import ClipCutDesign
+import QuartzCore
 import SwiftUI
 
 /// The editor window's layout: header across the top, preview in the middle, inspector on
@@ -110,11 +111,15 @@ private struct PreviewStage: View {
     var body: some View {
         ZStack {
             Color(Palette.bench000)
-            if model.isMediaMissing {
+            if model.isMediaMissing || model.isMovieUnreadable {
                 VStack(spacing: Spacing.s4) {
-                    Text("The recording file is missing from this project.")
-                        .textStyle(Typography.body)
-                        .foregroundStyle(Color(Palette.text))
+                    Text(
+                        model.isMediaMissing
+                            ? "The recording file is missing from this project."
+                            : "ClipCut can't play the recording in this project."
+                    )
+                    .textStyle(Typography.body)
+                    .foregroundStyle(Color(Palette.text))
                     Button(action: onShowInFinder) {
                         Text("Show in Finder").textStyle(Typography.label).padding(.horizontal, 14)
                     }
@@ -129,7 +134,7 @@ private struct PreviewStage: View {
         // Under the frame: what saving writes at the left, the status line at the right.
         .overlay(alignment: .bottom) {
             HStack(alignment: .center, spacing: Spacing.s4) {
-                if !model.isMediaMissing, let playback = model.playback {
+                if model.canEdit, let playback = model.playback {
                     Text(playback.readout)
                         .textStyle(Typography.mono)
                         .foregroundStyle(Color(Palette.textMuted))
@@ -185,6 +190,7 @@ private struct PreviewFrame: View {
     let playback: PreviewPlayback
     let bottomMargin: Double
     @Environment(\.displayScale) private var displayScale
+    @FocusState private var isFocused: Bool
 
     var body: some View {
         GeometryReader { stage in
@@ -200,11 +206,29 @@ private struct PreviewFrame: View {
                     Rectangle().strokeBorder(Color(Palette.bench500), lineWidth: Strokes.hair)
                         .padding(-Strokes.hair)
                 }
+                .overlay {
+                    if isFocused {
+                        Rectangle()
+                            .strokeBorder(Color(Palette.focus), lineWidth: Strokes.focus)
+                            .padding(-(Strokes.focus + Strokes.focusOffset))
+                    }
+                }
+                .contentShape(Rectangle())
+                .onTapGesture(perform: togglePlay)
+                // In the Tab order after Save MP4. Its keys are the window's: Space, the
+                // arrows, Home and End reach the preview once nothing else takes them.
+                .focusable(interactions: .activate)
+                .focused($isFocused)
                 .position(x: frame.midX, y: frame.midY)
                 .accessibilityElement()
                 .accessibilityLabel("Preview")
                 .accessibilityValue(playback.accessibilityValue)
+                .accessibilityAction(.default, togglePlay)
         }
+    }
+
+    private func togglePlay() {
+        playback.togglePlay(clock: CACurrentMediaTime())
     }
 }
 

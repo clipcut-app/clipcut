@@ -44,6 +44,44 @@ import Testing
         #expect(controller.chrome.leadingInset == windowed)
     }
 
+    @Test func keysNothingElseTookMoveThePreview() throws {
+        let controller = EditorWindowController(model: EditorModel(try EditorPackage.open(package)))
+        let playback = try #require(controller.model.playback)
+        func press(
+            _ code: UInt16, _ characters: String, _ modifiers: NSEvent.ModifierFlags = [], isARepeat: Bool = false
+        ) throws {
+            let event = try #require(
+                NSEvent.keyEvent(
+                    with: .keyDown, location: .zero, modifierFlags: modifiers, timestamp: 0,
+                    windowNumber: controller.window.windowNumber, context: nil, characters: characters,
+                    charactersIgnoringModifiers: characters, isARepeat: isARepeat, keyCode: code))
+            controller.window.keyDown(with: event)
+        }
+        try press(124, "\u{F703}", [.function, .numericPad])
+        #expect(playback.frameIndex == 1)
+        try press(124, "\u{F703}", [.shift, .function, .numericPad])
+        #expect(playback.frameIndex == 1 + playback.plan.framesPerSecond)
+        try press(115, "\u{F729}", [.function])
+        #expect(playback.playhead == .zero)
+        // ⌘→ belongs to the menus, not the preview.
+        try press(124, "\u{F703}", [.command, .function, .numericPad])
+        #expect(playback.playhead == .zero)
+        try press(49, " ")
+        #expect(playback.isPlaying)
+        // Holding Space down repeats the key: that neither pauses nor plays again.
+        try press(49, " ", isARepeat: true)
+        #expect(playback.isPlaying)
+        try press(49, " ")
+        #expect(!playback.isPlaying)
+    }
+
+    @Test func closingTheWindowTakesDownItsViews() throws {
+        let controller = EditorWindowController(model: EditorModel(try EditorPackage.open(package)))
+        #expect(controller.window.contentView != nil)
+        controller.windowWillClose(Notification(name: NSWindow.willCloseNotification))
+        #expect(controller.window.contentView == nil)
+    }
+
     @Test func isNamedForTheRecording() throws {
         let window = EditorWindowController(model: EditorModel(try EditorPackage.open(package))).window
         #expect(window.title == "Recording 2026-12-19 14.12")
