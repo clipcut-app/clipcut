@@ -127,7 +127,7 @@ import Testing
         for kind in ["actual", "expected", "diff"] { #expect(!scratch.hasFailure("chart.\(kind).png")) }
     }
 
-    @Test func recordingReplacesOnlyGoldenPicturesThatDiffer() throws {
+    @Test func recordingReplacesOnlyGoldenPicturesThatDifferAndSaysSo() throws {
         try picture().write(to: golden("same"))
         try picture().write(to: golden("changed"))
         var close = picture()
@@ -136,8 +136,10 @@ import Testing
         changed[3, 3] = [0, 255, 0]
 
         #expect(try scratch.recording.mismatch(of: close, named: "same") == nil)
-        #expect(try scratch.recording.mismatch(of: changed, named: "changed") == nil)
-        #expect(try scratch.recording.mismatch(of: picture(), named: "new-scene") == nil)
+        for (drawn, name) in [(changed, "changed"), (picture(), "new-scene")] {
+            let said = try #require(try scratch.recording.mismatch(of: drawn, named: name))
+            #expect(said.hasPrefix("\(name): ") && said.contains("is now the golden picture"), "\(said)")
+        }
 
         #expect(try GoldenImage(contentsOf: golden("same")) == picture())
         #expect(try GoldenImage(contentsOf: golden("changed")) == changed)
