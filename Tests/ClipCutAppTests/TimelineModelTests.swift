@@ -175,13 +175,51 @@ import Testing
         #expect(cuts(timeline) == [range(15, 18)])
     }
 
-    @Test func aMarkIsLetGoByAnyChangeToTheProject() throws {
+    @Test func aMarkIsLetGoWhenTheTrimOrTheCutsChange() throws {
         let timeline = try makeTimeline()
         timeline.markSpan(from: seconds(12), to: seconds(16))
         try timeline.editor.apply(.trim(range(0, 41)))
         #expect(timeline.selection == nil)
+        timeline.markSpan(from: seconds(12), to: seconds(16))
         timeline.editor.undo()
         #expect(timeline.selection == nil)
+        timeline.markSpan(from: seconds(12), to: seconds(16))
+        timeline.editor.redo()
+        #expect(timeline.selection == nil)
+    }
+
+    @Test func editsToTheLookLeaveTheSelectionAndTheCutLineAlone() throws {
+        let timeline = try makeTimeline()
+        let mark = TimelineMark(start: seconds(12), end: seconds(16))
+        timeline.markSpan(from: mark.start, to: mark.end)
+        try timeline.editor.apply(.setPadding(0.1))
+        #expect(timeline.mark == mark)
+        timeline.editor.undo()
+        #expect(timeline.mark == mark)
+        // C still cuts it, and the line about the cut outlasts a change of padding.
+        timeline.cut()
+        #expect(cuts(timeline) == [range(12, 16)])
+        try timeline.editor.apply(.setPadding(0.2))
+        #expect(timeline.readout.text == "Cut 4.0 s. 0:38 left.")
+
+        let splice = try #require(timeline.film.splices.first).id
+        timeline.selectSplice(splice)
+        try timeline.editor.apply(.setPadding(0.05))
+        #expect(timeline.selection == .splice(splice))
+        #expect(timeline.canPutBack)
+    }
+
+    @Test func aCutLandsOnTheFirstFrameAfterTheSplice() throws {
+        let timeline = try makeTimeline()
+        let playback = try #require(timeline.editor.playback)
+        // 12.005 s is between two frames at 60 FPS.
+        timeline.markSpan(from: seconds(12.005), to: seconds(16))
+        timeline.cut()
+        #expect(playback.playhead == playback.plan.time(ofFrame: 721))
+        #expect(playback.playhead > seconds(12.005))
+        // That frame shows the recording from after the cut.
+        #expect(playback.sourceTime >= seconds(16))
+        #expect(!playback.isPlaying)
     }
 
     @Test func oOnTheLastFrameEndsTheMarkAtTheHandle() throws {
@@ -215,6 +253,15 @@ import Testing
         let frame = playback.playhead
         try timeline.editor.apply(.setPadding(0.1))
         #expect(playback.playhead == frame)
+        // It does not stop playing either. Undo of a cut does: the film moves under the playhead.
+        playback.togglePlay(clock: 0)
+        try timeline.editor.apply(.setPadding(0.2))
+        timeline.editor.undo()
+        timeline.editor.undo()
+        #expect(playback.isPlaying)
+        timeline.editor.undo()
+        #expect(cuts(timeline).isEmpty)
+        #expect(!playback.isPlaying)
     }
 
     @Test func theTimelineTakesNoInputWhileAnMP4Saves() async throws {

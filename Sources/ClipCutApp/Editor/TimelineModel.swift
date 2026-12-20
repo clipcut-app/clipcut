@@ -15,7 +15,8 @@ final class TimelineModel {
         case splice(String)
     }
 
-    /// The selection and the project change it was made at. Any later change lets go of it.
+    /// The selection and the change to the trim or cuts it was made at. A later one lets
+    /// go of it; an edit to the look does not.
     private var chosen: (selection: Selection, change: Int)?
     /// What the readout says for a few seconds after a cut.
     private var notice: (readout: TimelineReadout, number: Int, change: Int)?
@@ -32,7 +33,7 @@ final class TimelineModel {
 
     /// The project's timeline as a strip of film.
     var film: TimelineFilm {
-        let change = editor.changeCount
+        let change = editor.timelineChanges
         if let cache, cache.change == change { return cache.film }
         let film = TimelineFilm(editor.project.timeline)
         cache = (change, film)
@@ -40,7 +41,7 @@ final class TimelineModel {
     }
 
     var selection: Selection? {
-        guard let chosen, chosen.change == editor.changeCount else { return nil }
+        guard let chosen, chosen.change == editor.timelineChanges else { return nil }
         return chosen.selection
     }
 
@@ -73,7 +74,7 @@ final class TimelineModel {
             return .marked(length: mark.length, from: mark.start - film.start, to: mark.end - film.start)
         }
         if let selectedSplice { return .splice(removed: selectedSplice.removed.duration) }
-        if let notice, notice.change == editor.changeCount { return notice.readout }
+        if let notice, notice.change == editor.timelineChanges { return notice.readout }
         return TimelineRules.isTooShort(film) ? .tooShort : .hint
     }
 
@@ -144,22 +145,24 @@ final class TimelineModel {
     }
 
     private func select(_ selection: Selection?) {
-        chosen = selection.map { ($0, editor.changeCount) }
+        chosen = selection.map { ($0, editor.timelineChanges) }
     }
 
     // MARK: Cut and put back
 
     /// C, or the Cut button: removes the marked span. The film closes up, a splice marks
-    /// the join and the playhead lands on it.
+    /// the join and the playhead lands on the first frame after it, the one that plays
+    /// from there.
     func cut() {
         guard takesEdits, let mark else { return }
         let before = film
         guard let range = TimelineRules.cut(mark, on: before), apply(.cut(range)) else { return }
-        editor.playback?.seek(to: mark.start - before.start)
+        editor.playback?.seek(atOrAfter: mark.start - before.start)
         let after = film
         notices += 1
         let number = notices
-        notice = (.cutDone(length: before.finished - after.finished, left: after.finished), number, editor.changeCount)
+        let line = TimelineReadout.cutDone(length: before.finished - after.finished, left: after.finished)
+        notice = (line, number, editor.timelineChanges)
         Task { [weak self, noticeTime] in
             try? await Task.sleep(for: noticeTime)
             self?.noticeEnded(number)
@@ -199,8 +202,8 @@ final class TimelineModel {
 
     /// Whether the edit changed the project. An edit the project refuses changes nothing.
     private func apply(_ command: EditCommand, mergingWithLast: Bool = false) -> Bool {
-        let change = editor.changeCount
+        let change = editor.timelineChanges
         try? editor.apply(command, mergingWithLast: mergingWithLast)
-        return editor.changeCount != change
+        return editor.timelineChanges != change
     }
 }
