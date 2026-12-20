@@ -56,7 +56,9 @@ public enum Exporter {
     /// name is taken.
     ///
     /// Cancel the task to stop: the export then throws `ExportError.cancelled` and leaves
-    /// no file. The project is a value, so edits made while the export runs do not reach it.
+    /// no file, unless the video was already complete and only being moved into place,
+    /// which is not stopped. The project is a value, so edits made while the export runs
+    /// do not reach it.
     ///
     /// An export that completes no frame for a minute, because this Mac's decoder or
     /// encoder has stopped answering, throws `ExportError.stalled` and leaves no file.

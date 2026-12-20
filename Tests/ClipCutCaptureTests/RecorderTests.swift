@@ -2,6 +2,7 @@ import AVFoundation
 import ClipCutCore
 import CoreVideo
 import Foundation
+import Synchronization
 import Testing
 
 @testable import ClipCutCapture
@@ -268,6 +269,124 @@ import Testing
             let decoded = try await decode(package.appendingPathComponent(videoPath))
             #expect(decoded.compactMap(\.number) == [0, 1, 3, 4])
             #expect(outcome.project.timeline.sourceDuration == frameTime(4) + frameTime(1))
+        }
+    }
+
+    @Test func aWriterThatStopsAnsweringAtTheFirstFrameEndsTheRecordingAndLeavesNoMovie() async throws {
+        try await withFolder { folder in
+            let package = folder.appendingPathComponent("stuck.clipcut")
+            // A call into the encoder that does not return, as one to an encoder that has
+            // stopped answering does not.
+            let stuck = DispatchSemaphore(value: 0)
+            var limited = patient
+            limited.encoderLimit = .milliseconds(300)
+            limited.whenMovieOpens = { opened in if !opened { stuck.wait() } }
+            let settings = limited
+            let source = try source()
+
+            await #expect(throws: RecordingError.writeFailed("the encoder stopped answering")) {
+                try await Recorder.record(source, to: package, settings: settings)
+            }
+            // The folders stay, so the path cannot be given to another recording while the
+            // writer may still open its movie there.
+            #expect(try FileManager.default.subpathsOfDirectory(atPath: package.path) == ["media"])
+            await #expect(throws: RecordingError.destinationExists) {
+                try await Recorder.record(ScriptedSource(frames: []), to: package)
+            }
+            // The source was stopped, so it can start again.
+            _ = try await source.start()
+            await source.stop()
+            stuck.signal()
+        }
+    }
+
+    @Test func aWriterThatStopsAnsweringAtTheEndKeepsTheMovieWithoutAProject() async throws {
+        try await withFolder { folder in
+            let package = folder.appendingPathComponent("stuck.clipcut")
+            let stuck = DispatchSemaphore(value: 0)
+            var limited = patient
+            limited.encoderLimit = .milliseconds(2000)
+            limited.whenMovieFinishes = { stuck.wait() }
+            let settings = limited
+            let source = try source()
+            let clock = ContinuousClock()
+            let started = clock.now
+
+            await #expect(throws: RecordingError.writeFailed("the encoder stopped answering")) {
+                try await Recorder.record(source, to: package, settings: settings)
+            }
+            #expect(clock.now - started < .seconds(30))
+            #expect(FileManager.default.fileExists(atPath: package.appendingPathComponent(videoPath).path))
+            #expect(!FileManager.default.fileExists(atPath: package.appendingPathComponent("project.json").path))
+            stuck.signal()
+        }
+    }
+
+    @Test func aLiveRecordingWhoseEncoderTakesNoFrameEnds() async throws {
+        try await withFolder { folder in
+            var frames: [CaptureFrame] = []
+            for try await sample in try await source().start() {
+                if case .frame(let frame) = sample { frames.append(frame) }
+            }
+            // The encoder is too busy for every frame from the sixth on: 40 frames, 1.3 s.
+            let busy = Atomic(false)
+            var scripted = ScriptedSource(frames: frames, hookBeforeFrame: 5)
+            scripted.hook = { busy.store(true, ordering: .relaxed) }
+            let source = scripted
+            var below = Recorder.Settings()
+            below.holdsEncoderBusy = { busy.load(ordering: .relaxed) }
+            below.encoderLimit = .milliseconds(5000)
+            var above = below
+            above.encoderLimit = .milliseconds(500)
+            let settings = (below: below, above: above)
+
+            // Less than the limit: the frames are left out and the recording goes on to its end.
+            do {
+                let outcome = try await Recorder.record(
+                    source, to: folder.appendingPathComponent("busy.clipcut"), settings: settings.below)
+                #expect(outcome.droppedFrames >= 40)
+            } catch RecordingError.noFrames {
+                // The encoder was not ready for any of the first five frames either.
+            }
+
+            // Longer than the limit: the recording ends, and does not look finished.
+            busy.store(false, ordering: .relaxed)
+            let package = folder.appendingPathComponent("stopped.clipcut")
+            await #expect(throws: RecordingError.writeFailed("the encoder stopped taking frames")) {
+                try await Recorder.record(source, to: package, settings: settings.above)
+            }
+            #expect(!FileManager.default.fileExists(atPath: package.appendingPathComponent("project.json").path))
+        }
+    }
+
+    /// A screen that stays still sends no frames. That time is not time the encoder took none.
+    @Test func timeWithoutFramesDoesNotCountAgainstTheEncoder() async throws {
+        try await withFolder { folder in
+            var frames: [CaptureFrame] = []
+            for try await sample in try await source(frames: 12).start() {
+                if case .frame(let frame) = sample { frames.append(frame) }
+            }
+            // Three frames, a minute of nothing, then nine more. The encoder is too busy for
+            // every frame after the first.
+            for index in 3..<12 { frames[index].time = frames[index].time + .milliseconds(60_000) }
+            let busy = Atomic(false)
+            var scripted = ScriptedSource(frames: frames, hookBeforeFrame: 1)
+            scripted.hook = { busy.store(true, ordering: .relaxed) }
+            let source = scripted
+            var limited = Recorder.Settings()
+            limited.encoderLimit = .milliseconds(5000)
+            limited.holdsEncoderBusy = { busy.load(ordering: .relaxed) }
+            let settings = limited
+
+            // The frames arrived over a third of a second, well under the limit, so the
+            // recording goes on to its end.
+            do {
+                let outcome = try await Recorder.record(
+                    source, to: folder.appendingPathComponent("still.clipcut"), settings: settings)
+                #expect(outcome.droppedFrames >= 11)
+            } catch RecordingError.noFrames {
+                // The encoder was not ready for the first frame either.
+            }
         }
     }
 }
