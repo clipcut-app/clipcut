@@ -30,6 +30,22 @@ import Testing
         #expect(TimelineText.length(MediaTime(nanoseconds: .max)) == "153722867:17")
     }
 
+    @Test func theReadoutNamesWhatIsSelected() {
+        #expect(TimelineReadout.hint.text == "Drag on the film to mark a span. Drag the ends to trim.")
+        #expect(TimelineReadout.tooShort.text == "Too short to trim or cut.")
+        #expect(
+            TimelineReadout.marked(length: time(4.2), from: time(12.4), to: time(16.6)).text
+                == "4.2 s marked, 00:12.40 to 00:16.60")
+        #expect(TimelineReadout.splice(removed: time(4.2)).text == "4.2 s cut here")
+        #expect(TimelineReadout.trimmed(.start, length: time(1.8)).text == "1.8 s trimmed from the start")
+        #expect(TimelineReadout.trimmed(.end, length: time(75)).text == "1:15 trimmed from the end")
+        #expect(TimelineReadout.cutDone(length: time(4.2), left: time(31)).text == "Cut 4.2 s. 0:31 left.")
+        #expect(TimelineReadout.cutDone(length: time(90), left: time(725.4)).text == "Cut 1:30. 12:05 left.")
+        #expect(TimelineReadout.hint.isHint)
+        #expect(TimelineReadout.tooShort.isHint)
+        #expect(!TimelineReadout.splice(removed: time(4.2)).isHint)
+    }
+
     @Test func rulerLabelsAreWholeSeconds() {
         #expect(TimelineText.rulerLabel(.zero) == "00:00")
         #expect(TimelineText.rulerLabel(time(5)) == "00:05")

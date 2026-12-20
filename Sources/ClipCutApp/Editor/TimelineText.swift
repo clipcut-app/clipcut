@@ -12,11 +12,14 @@ enum TimelineText {
     /// and seconds from a minute up (`1:05`).
     static func length(_ time: MediaTime) -> String {
         let tenths = count(time, of: 100_000_000)
-        guard tenths < 600 else {
-            let seconds = count(time, of: 1_000_000_000)
-            return "\(seconds / 60):\(two(seconds % 60))"
-        }
+        guard tenths < 600 else { return minutes(time) }
         return "\(tenths / 10).\(tenths % 10) s"
+    }
+
+    /// A length as the header writes it, to the nearest second: `0:31`, `12:05`.
+    static func minutes(_ time: MediaTime) -> String {
+        let seconds = count(time, of: 1_000_000_000)
+        return "\(seconds / 60):\(two(seconds % 60))"
     }
 
     /// A ruler label: `00:05`, `12:30`.

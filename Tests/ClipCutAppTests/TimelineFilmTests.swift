@@ -83,6 +83,25 @@ import Testing
         #expect(film.length == seconds(30))
     }
 
+    @Test func aSpliceKeepsItsIDWhateverOrderItsCutsAreStoredIn() {
+        let cuts = [cut("cut-7", 10, 14), cut("cut-3", 10, 12), cut("cut-5", 10, 20)]
+        for order in [cuts, cuts.reversed(), [cuts[1], cuts[2], cuts[0]]] {
+            let film = TimelineFilm(Timeline(sourceDuration: seconds(42), cuts: order))
+            #expect(film.splices.map(\.id) == ["cut-3"])
+            #expect(film.splices[0].cuts == ["cut-3", "cut-5", "cut-7"])
+        }
+    }
+
+    @Test func aSpliceKeepsItsIDWhenALaterCutStartsWhereItDoes() {
+        // `cut-10` sorts before `cut-9` as text, and is the newer of the two.
+        let cuts = [cut("cut-9", 10, 14), cut("cut-10", 10, 16)]
+        for order in [cuts, cuts.reversed()] {
+            let film = TimelineFilm(Timeline(sourceDuration: seconds(42), cuts: order))
+            #expect(film.splices.map(\.id) == ["cut-9"])
+            #expect(film.splices[0].cuts == ["cut-9", "cut-10"])
+        }
+    }
+
     @Test func aSpliceShowsOnlyWhatItTakesOutBetweenTheHandles() {
         // One cut is wholly in the trimmed start, one straddles the right handle.
         let timeline = Timeline(
