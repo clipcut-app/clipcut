@@ -104,6 +104,35 @@ class TrackerTests(unittest.TestCase):
         self.assertEqual(tracker.unfinished(), [(2, "early()"), (9, "late()")])
 
 
+class SampleTests(unittest.TestCase):
+    def sample_with_a_slow_tool(self, seconds_left):
+        """Calls `sample` with a stand-in tool that takes 30 seconds, and times it."""
+        out = io.StringIO()
+        with tempfile.TemporaryDirectory() as folder:
+            tool = pathlib.Path(folder) / "sample"
+            tool.write_text("#!/bin/sh\nexec sleep 30\n")
+            tool.chmod(0o755)
+            path = os.environ["PATH"]
+            os.environ["PATH"] = f"{folder}{os.pathsep}{path}"
+            started = time.monotonic()
+            try:
+                with contextlib.redirect_stdout(out):
+                    runner.sample(os.getpid(), "tests", folder, started + seconds_left)
+            finally:
+                os.environ["PATH"] = path
+            return time.monotonic() - started, out.getvalue()
+
+    def test_sampling_stops_at_its_deadline(self):
+        took, text = self.sample_with_a_slow_tool(1)
+        self.assertLess(took, 10)
+        self.assertIn("Could not sample tests", text)
+
+    def test_nothing_is_sampled_after_the_deadline(self):
+        took, text = self.sample_with_a_slow_tool(-1)
+        self.assertLess(took, 1)
+        self.assertIn("No time left to sample tests", text)
+
+
 class RunTests(unittest.TestCase):
     def run_command(self, command, limit=30):
         out = io.StringIO()

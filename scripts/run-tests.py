@@ -33,6 +33,9 @@ EVENT = re.compile(
 # Processes worth sampling, by the start of their name. `ps` cuts long names short.
 TEST_PROCESSES = ("swiftpm-testing", "xctest", "ClipCutPackageTe")
 MAX_SAMPLE_LINES = 700
+# Sampling must leave the step time to kill the processes and exit before its own limit.
+SAMPLING_SECONDS = 120
+MAX_SAMPLED = 4
 MAX_LISTED = 300
 
 
@@ -74,8 +77,11 @@ def descendants(root):
     return found
 
 
-def sample(pid, name, keep):
-    """Print where each thread of a process is, from the macOS `sample` tool."""
+def sample(pid, name, keep, deadline):
+    """Print where each thread of a process is, from the macOS `sample` tool.
+
+    Gives up at `deadline`, a time on the monotonic clock.
+    """
     if not shutil.which("sample"):
         return
     report = pathlib.Path(keep) / f"sample-{pid}.txt"
@@ -83,12 +89,16 @@ def sample(pid, name, keep):
         report.parent.mkdir(parents=True, exist_ok=True)
         # A test process signed by Apple can only be sampled as root.
         for prefix in ([], ["sudo", "-n"]):
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                print(f"No time left to sample {name} ({pid}).", flush=True)
+                return
             subprocess.run(
                 [*prefix, "sample", str(pid), "2", "-mayDie", "-file", str(report)],
                 stdin=subprocess.DEVNULL,
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
-                timeout=60,
+                timeout=min(60, remaining),
                 check=False,
             )
             if report.is_file():
@@ -140,8 +150,9 @@ def report_hang(process, tracker, limit, keep, now):
     sys.stdout.flush()
     below = [(pid, os.path.basename(name)) for pid, _, name in descendants(process.pid)]
     chosen = [(pid, name) for pid, name in below if name.startswith(TEST_PROCESSES)]
-    for pid, name in chosen or below:
-        sample(pid, name, keep)
+    deadline = time.monotonic() + SAMPLING_SECONDS
+    for pid, name in (chosen or below)[:MAX_SAMPLED]:
+        sample(pid, name, keep, deadline)
 
 
 def run(command, limit, keep, out=sys.stdout):
