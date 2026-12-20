@@ -47,12 +47,14 @@ import Testing
     @Test func keysNothingElseTookMoveThePreview() throws {
         let controller = EditorWindowController(model: EditorModel(try EditorPackage.open(package)))
         let playback = try #require(controller.model.playback)
-        func press(_ code: UInt16, _ characters: String, _ modifiers: NSEvent.ModifierFlags = []) throws {
+        func press(
+            _ code: UInt16, _ characters: String, _ modifiers: NSEvent.ModifierFlags = [], isARepeat: Bool = false
+        ) throws {
             let event = try #require(
                 NSEvent.keyEvent(
                     with: .keyDown, location: .zero, modifierFlags: modifiers, timestamp: 0,
                     windowNumber: controller.window.windowNumber, context: nil, characters: characters,
-                    charactersIgnoringModifiers: characters, isARepeat: false, keyCode: code))
+                    charactersIgnoringModifiers: characters, isARepeat: isARepeat, keyCode: code))
             controller.window.keyDown(with: event)
         }
         try press(124, "\u{F703}", [.function, .numericPad])
@@ -65,6 +67,9 @@ import Testing
         try press(124, "\u{F703}", [.command, .function, .numericPad])
         #expect(playback.playhead == .zero)
         try press(49, " ")
+        #expect(playback.isPlaying)
+        // Holding Space down repeats the key: that neither pauses nor plays again.
+        try press(49, " ", isARepeat: true)
         #expect(playback.isPlaying)
         try press(49, " ")
         #expect(!playback.isPlaying)

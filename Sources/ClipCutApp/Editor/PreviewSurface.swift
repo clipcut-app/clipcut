@@ -150,7 +150,7 @@ final class PreviewLayerView: NSView {
             Exporter.loadPointerEvents(of: project, in: package)
         }.value
         planned = model.project
-        plan = CompositionPlan(project: planned, events: events)
+        plan = CompositionPlan(project: planned, events: PreviewMovieRules.pointerEvents(events, for: planned))
         redraw.invalidate()
         self.movie = movie
         model.setRecordingFramesPerSecond(movie.framesPerSecond)
@@ -181,7 +181,7 @@ final class PreviewLayerView: NSView {
     func changed() {
         if model.project != planned {
             planned = model.project
-            plan = CompositionPlan(project: planned, events: events)
+            plan = CompositionPlan(project: planned, events: PreviewMovieRules.pointerEvents(events, for: planned))
             redraw.invalidate()
             join()
             return

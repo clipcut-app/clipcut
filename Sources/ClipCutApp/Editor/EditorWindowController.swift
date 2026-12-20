@@ -68,6 +68,8 @@ final class EditorWindowController: NSObject, NSWindowDelegate {
         guard modifiers.isSubset(of: .shift), let key = PreviewKey(keyCode: event.keyCode),
             let playback = model.playback
         else { return false }
+        // A held Space would play and pause on every repeat: only the first press counts.
+        if key == .space, event.isARepeat { return true }
         return playback.press(key, shift: modifiers.contains(.shift), clock: CACurrentMediaTime())
     }
 

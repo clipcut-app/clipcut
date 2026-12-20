@@ -33,4 +33,12 @@ enum PreviewMovieRules {
         let sides = 1.0...Double(ProjectLimits.maxPixelDimension)
         return sides.contains(Double(size.width)) && sides.contains(Double(size.height))
     }
+
+    /// The events a plan needs: all of them while a zoom that follows the pointer is on,
+    /// otherwise none, as Save MP4 decides. A plan without events builds no pointer track,
+    /// so an edit stays cheap however long the recording.
+    static func pointerEvents(_ events: [InputEvent], for project: Project) -> [InputEvent] {
+        guard project.zoom.isEnabled, project.zoom.regions.contains(where: { $0.focus == nil }) else { return [] }
+        return events
+    }
 }
