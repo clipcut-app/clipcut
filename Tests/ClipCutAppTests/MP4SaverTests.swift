@@ -1,0 +1,213 @@
+import ClipCutCore
+import ClipCutExport
+import Foundation
+import Testing
+
+@testable import ClipCutApp
+
+/// Save MP4 without the encoder: a stand-in export that the test moves along by hand.
+@MainActor @Suite struct MP4SaverTests {
+    let folder = URL(fileURLWithPath: "/Users/someone/Movies/ClipCut")
+    let project = Project(
+        createdAt: Date(timeIntervalSince1970: 1_797_689_520),  // 2026-12-19 14:12 UTC
+        recording: Recording(video: "media/screen.mov", pixelWidth: 1920, pixelHeight: 1080),
+        duration: .milliseconds(31_000))
+    static let utc: Calendar = {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "UTC")!
+        return calendar
+    }()
+
+    /// Stands in for the export: records what it was asked, reports progress when told,
+    /// and ends when the test says how.
+    @MainActor final class FakeExport {
+        var asked: [(folder: URL, name: String)] = []
+        var progress: (@Sendable (ExportProgress) -> Void)?
+        private var ending: CheckedContinuation<Result<MP4Saver.Saved, ExportError>, Never>?
+        var free: Int64? = 1_000_000_000
+        var estimate = 9_000_000
+
+        func make() -> MP4Saver.Exporting {
+            MP4Saver.Exporting(
+                estimate: { [self] _ in estimate },
+                freeSpace: { [self] _ in free },
+                export: { [self] (_, folder, name, progress) async throws(ExportError) -> MP4Saver.Saved in
+                    asked.append((folder, name))
+                    self.progress = progress
+                    let result = await withCheckedContinuation { ending = $0 }
+                    return try result.get()
+                })
+        }
+
+        var isRunning: Bool { ending != nil }
+
+        func end(_ result: Result<MP4Saver.Saved, ExportError>) {
+            ending?.resume(returning: result)
+            ending = nil
+        }
+    }
+
+    func saved(_ name: String = "recording-2026-12-19-14-12.mp4") -> MP4Saver.Saved {
+        MP4Saver.Saved(
+            url: folder.appendingPathComponent(name), width: 1920, height: 1080, duration: .milliseconds(31_000),
+            bytes: 9_800_000)
+    }
+
+    /// Lets the saver's task and its hops to the main actor run.
+    func settle() async {
+        for _ in 0..<20 { await Task.yield() }
+    }
+
+    @Test func namesTheFileAfterWhenItWasRecorded() {
+        #expect(MP4Saver.fileName(recordedAt: project.createdAt, calendar: Self.utc) == "recording-2026-12-19-14-12")
+        let morning = Date(timeIntervalSince1970: 1_797_656_640)  // 2026-12-19 05:04 UTC
+        #expect(MP4Saver.fileName(recordedAt: morning, calendar: Self.utc) == "recording-2026-12-19-05-04")
+    }
+
+    @Test func sizesReadLikeFinders() {
+        #expect(MP4Saver.size(820_000) == "820 KB")
+        #expect(MP4Saver.size(9_800_000) == "9.8 MB")
+        #expect(MP4Saver.size(14_200_000) == "14 MB")
+        #expect(MP4Saver.size(999_400_000) == "999 MB")
+        #expect(MP4Saver.size(1_240_000_000) == "1.2 GB")
+        #expect(MP4Saver.size(0) == "0 KB")
+        // Rounded first, then named, so a size never reads 1000 of anything.
+        #expect(MP4Saver.size(999_700) == "1 MB")
+        #expect(MP4Saver.size(9_960_000) == "10 MB")
+        #expect(MP4Saver.size(9_000_000) == "9 MB")
+    }
+
+    @Test func needsTheEstimateAndATenthMoreFree() {
+        #expect(MP4Saver.needed(estimate: 10_000_000) == 11_000_000)
+        #expect(MP4Saver.hasRoom(estimate: 10_000_000, free: 11_000_000))
+        #expect(!MP4Saver.hasRoom(estimate: 10_000_000, free: 10_999_999))
+        #expect(MP4Saver.hasRoom(estimate: 10_000_000, free: nil))
+    }
+
+    @Test func savesUnderTheRecordingsNameAndSaysWhatItSaved() async throws {
+        let fake = FakeExport()
+        let saver = MP4Saver(exporting: fake.make(), calendar: Self.utc)
+        saver.save(project, to: folder, folderName: "~/Movies/ClipCut")
+        #expect(saver.state == .saving(file: "recording-2026-12-19-14-12.mp4", fraction: 0))
+        #expect(saver.status == .saving(file: "recording-2026-12-19-14-12.mp4", folder: "~/Movies/ClipCut"))
+        await settle()
+        #expect(fake.asked.map(\.name) == ["recording-2026-12-19-14-12"])
+        #expect(fake.asked.map(\.folder) == [folder])
+
+        fake.end(.success(saved()))
+        await settle()
+        #expect(saver.state == .idle)
+        #expect(saver.lastSaved == saved())
+        #expect(saver.status == .saved(length: "0:31", width: 1920, height: 1080, size: "9.8 MB"))
+        #expect(saver.status?.text == "Saved. 0:31, 1920 × 1080, 9.8 MB.")
+    }
+
+    @Test func theRulerFollowsTheFramesWrittenThenTheFileIsMovedIntoPlace() async throws {
+        let fake = FakeExport()
+        let saver = MP4Saver(exporting: fake.make(), calendar: Self.utc)
+        saver.save(project, to: folder, folderName: "~/Movies/ClipCut")
+        await settle()
+        let progress = try #require(fake.progress)
+        progress(ExportProgress(framesDone: 420, frameCount: 1_000))
+        await settle()
+        #expect(saver.state == .saving(file: "recording-2026-12-19-14-12.mp4", fraction: 0.42))
+        // Every frame written: the file is being moved into place, which can't be stopped.
+        progress(ExportProgress(framesDone: 1_000, frameCount: 1_000))
+        await settle()
+        #expect(saver.state == .finishing(file: "recording-2026-12-19-14-12.mp4"))
+        #expect(!saver.canStop)
+        saver.stop()
+        await settle()
+        #expect(fake.isRunning)
+        fake.end(.success(saved()))
+        await settle()
+        // A report that arrives after the save ended changes nothing.
+        progress(ExportProgress(framesDone: 10, frameCount: 1_000))
+        await settle()
+        #expect(saver.state == .idle)
+    }
+
+    @Test func stopEndsTheSaveAndSaysNothingWasSaved() async throws {
+        let fake = FakeExport()
+        let saver = MP4Saver(exporting: fake.make(), calendar: Self.utc)
+        saver.save(project, to: folder, folderName: "~/Movies/ClipCut")
+        await settle()
+        #expect(saver.canStop)
+        saver.stop()
+        // Exporter.export throws .cancelled once its task is cancelled.
+        fake.end(.failure(.cancelled))
+        await settle()
+        #expect(saver.state == .idle)
+        #expect(saver.lastSaved == nil)
+        #expect(saver.status?.text == "Stopped. No file was saved.")
+    }
+
+    @Test func aSecondSaveWhileOneRunsIsIgnored() async throws {
+        let fake = FakeExport()
+        let saver = MP4Saver(exporting: fake.make(), calendar: Self.utc)
+        saver.save(project, to: folder, folderName: "~/Movies/ClipCut")
+        await settle()
+        saver.save(project, to: folder, folderName: "~/Movies/ClipCut")
+        await settle()
+        #expect(fake.asked.count == 1)
+        fake.end(.success(saved()))
+        await settle()
+    }
+
+    @Test func doesNotStartWithoutRoomForTheFile() async throws {
+        let fake = FakeExport()
+        fake.estimate = 12_700_000
+        fake.free = 6_000_000
+        let saver = MP4Saver(exporting: fake.make(), calendar: Self.utc)
+        saver.save(project, to: folder, folderName: "~/Movies/ClipCut")
+        await settle()
+        #expect(fake.asked.isEmpty)
+        #expect(saver.state == .idle)
+        #expect(saver.status?.text == "Not enough space to save. Needs about 14 MB, 6 MB free.")
+    }
+
+    @Test(arguments: [
+        (ExportError.diskFull, "Save stopped: the disk is full. Free about 9.9 MB and try again."),
+        (.encodeFailed("x"), "Save stopped: the video could not be encoded. Try again."),
+        (.renderFailed("x"), "Save stopped: the video could not be encoded. Try again."),
+        (.destinationUnavailable("x"), "Could not write to ~/Movies/ClipCut. Nothing was saved."),
+        (.destinationChanged, "Could not write to ~/Movies/ClipCut. Nothing was saved."),
+        (.writeFailed("x"), "Could not write to ~/Movies/ClipCut. Nothing was saved."),
+        (.namesTaken, "Could not write to ~/Movies/ClipCut. Nothing was saved."),
+        (.unreadableRecording("x"), "Save stopped: the recording in this project can't be read."),
+        (.stalled, "Save stopped: no progress for a minute. Quit and reopen ClipCut, then try again."),
+    ])
+    func aFailedSaveSaysWhy(error: ExportError, message: String) async throws {
+        let fake = FakeExport()
+        let saver = MP4Saver(exporting: fake.make(), calendar: Self.utc)
+        saver.save(project, to: folder, folderName: "~/Movies/ClipCut")
+        await settle()
+        fake.end(.failure(error))
+        await settle()
+        #expect(saver.state == .idle)
+        #expect(saver.lastSaved == nil)
+        #expect(saver.status?.text == message)
+    }
+
+    @Test func onlyAFolderItCouldNotWriteOffersShowInFinder() {
+        #expect(EditorStatus.cantWrite(folder: "~/Movies/ClipCut").showsInFinder)
+        #expect(!EditorStatus.encoderFailed.showsInFinder)
+        #expect(!EditorStatus.stopped.showsInFinder)
+    }
+
+    @Test func aSaveAfterAFailedOneStartsAfresh() async throws {
+        let fake = FakeExport()
+        let saver = MP4Saver(exporting: fake.make(), calendar: Self.utc)
+        saver.save(project, to: folder, folderName: "~/Movies/ClipCut")
+        await settle()
+        fake.end(.failure(.encodeFailed("x")))
+        await settle()
+        saver.save(project, to: folder, folderName: "~/Movies/ClipCut")
+        await settle()
+        #expect(fake.asked.count == 2)
+        #expect(saver.status == .saving(file: "recording-2026-12-19-14-12.mp4", folder: "~/Movies/ClipCut"))
+        fake.end(.success(saved()))
+        await settle()
+        #expect(saver.status?.text == "Saved. 0:31, 1920 × 1080, 9.8 MB.")
+    }
+}
