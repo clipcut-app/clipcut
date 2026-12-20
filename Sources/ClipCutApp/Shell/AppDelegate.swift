@@ -54,6 +54,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         quitAnswered = false
         Task {
+            // A recording keeps what was filmed, as Stop would; a save or discard under way
+            // finishes first.
+            await engine.finish()
             await editors.saveAll()
             answerQuit(sender)
         }
@@ -71,6 +74,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard !quitAnswered else { return }
         quitAnswered = true
         sender.reply(toApplicationShouldTerminate: true)
+    }
+
+    /// Back from System Settings: Record turns on as soon as Screen Recording is allowed.
+    func applicationDidBecomeActive(_ notification: Notification) {
+        toolbar?.checkScreenAccess()
     }
 
     func applicationWillTerminate(_ notification: Notification) {

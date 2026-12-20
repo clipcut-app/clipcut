@@ -26,8 +26,6 @@ final class CaptureEngine: RecordingEngine {
     private(set) var package: URL?
     /// Why the last recording failed, if it did.
     private(set) var lastError: RecordingError?
-    /// The last discard could not delete what was filmed, so it is still on disk.
-    private(set) var discardFailed = false
 
     init(
         folder: URL = CaptureEngine.moviesFolder,
@@ -147,6 +145,7 @@ final class CaptureEngine: RecordingEngine {
     func stop() async -> Bool {
         guard let take, let source, !ending else { return false }
         ending = true
+        defer { endingDone() }
         await source.stop()
         let result = await take.value
         end(take)
@@ -159,11 +158,12 @@ final class CaptureEngine: RecordingEngine {
         }
     }
 
-    /// Ends the recording and removes its package, also while it is still starting.
-    func discard() async {
-        guard let take, let source else { return }
+    /// Ends the recording and removes its package, also while it is still starting. Returns
+    /// the package when it could not be deleted, so it is still on disk.
+    @discardableResult func discard() async -> URL? {
+        guard let take, let source else { return nil }
         ending = true
-        discardFailed = false
+        defer { endingDone() }
         // Cancelling ends a recording whose source has not started yet, which a stop alone
         // would miss.
         take.cancel()
@@ -172,14 +172,15 @@ final class CaptureEngine: RecordingEngine {
         end(take)
         defer { package = nil }
         // Only a package this take made: one already at the name is someone else's.
-        guard let package, Self.madePackage(result) else { return }
+        guard let package, Self.madePackage(result) else { return nil }
         do {
             try FileManager.default.removeItem(at: package)
         } catch CocoaError.fileNoSuchFile {
             // Recorder already removed a package with nothing in it.
         } catch {
-            discardFailed = true
+            return package
         }
+        return nil
     }
 
     /// Whether the package at the path is the one `Recorder` made: not when the name was taken,
@@ -191,6 +192,26 @@ final class CaptureEngine: RecordingEngine {
         case .failure(.destinationExists), .failure(.cannotCreatePackage), .failure(.packageMoved): false
         case .failure: true
         }
+    }
+
+    /// Waits until no recording is left running, for quitting: stops one that is running, or
+    /// waits for the stop or discard already under way, including its save or delete.
+    func finish() async {
+        guard take != nil else { return }
+        guard ending else {
+            _ = await stop()
+            return
+        }
+        await withCheckedContinuation { waitingForEnd.append($0) }
+    }
+
+    private var waitingForEnd: [CheckedContinuation<Void, Never>] = []
+
+    /// A stop or discard has done all it does.
+    private func endingDone() {
+        let waiting = waitingForEnd
+        waitingForEnd = []
+        for continuation in waiting { continuation.resume() }
     }
 
     private func end(_ ended: Task<Result<Recorder.Outcome, RecordingError>, Never>) {

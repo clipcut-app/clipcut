@@ -22,6 +22,17 @@ enum ToolbarPlacement {
         return CGRect(origin: CGPoint(x: x, y: y), size: barSize)
     }
 
+    static let slipHeight: CGFloat = 52
+    static let slipGap: CGFloat = 8
+
+    /// The StatusSlip: flush with the bar's left edge, 8 pt below it, or 8 pt above when
+    /// below would leave the visible part of the display. At most as wide as the bar.
+    static func slipFrame(width: CGFloat, bar: CGRect, visible: CGRect) -> CGRect {
+        let below = bar.minY - slipGap - slipHeight
+        let y = below >= visible.minY ? below : bar.maxY + slipGap
+        return CGRect(x: bar.minX, y: y, width: min(width, barSize.width), height: slipHeight)
+    }
+
     /// A frame's spot relative to its display, so it survives displays being rearranged.
     static func offset(of frame: CGRect, on display: CGRect) -> CGPoint {
         CGPoint(x: frame.minX - display.minX, y: frame.minY - display.minY)

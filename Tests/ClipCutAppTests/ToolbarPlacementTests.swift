@@ -64,4 +64,16 @@ import Testing
             #expect(positions.offset(forDisplay: display) == nil)
         }
     }
+
+    @Test func theStatusSlipSitsUnderTheBarOrAboveItNearTheBottom() {
+        let visible = CGRect(x: 0, y: 80, width: 1512, height: 870)
+        let bar = CGRect(x: 376, y: 200, width: 760, height: 92)
+        #expect(
+            ToolbarPlacement.slipFrame(width: 420, bar: bar, visible: visible)
+                == CGRect(x: 376, y: 140, width: 420, height: 52))
+        let low = CGRect(x: 376, y: 100, width: 760, height: 92)
+        #expect(
+            ToolbarPlacement.slipFrame(width: 900, bar: low, visible: visible)
+                == CGRect(x: 376, y: 200, width: 760, height: 52))
+    }
 }

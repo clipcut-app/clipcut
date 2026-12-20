@@ -7,7 +7,7 @@ import Testing
 
 // One at a time: each test writes a movie in real time, so the CI machine never runs many
 // movie writers for this suite at once.
-@Suite(.serialized, .timeLimit(.minutes(1))) @MainActor struct CaptureEngineTests {
+@Suite(.serialized, .timeLimit(.minutes(1)), .traced) @MainActor struct CaptureEngineTests {
     let folder = FileManager.default.temporaryDirectory
         .appending(path: "CaptureEngineTests-\(UUID().uuidString)", directoryHint: .isDirectory)
 
@@ -160,9 +160,8 @@ import Testing
         // The engine sets up the take right after making the source, before it first waits,
         // so once the source is made the take is there to discard.
         for await _ in made { break }
-        await engine.discard()
+        #expect(await engine.discard() == nil)
         #expect(await started.value == false)
-        #expect(!engine.discardFailed)
         for url in taken {
             #expect(FileManager.default.fileExists(atPath: url.appending(path: "project.json").path))
         }
@@ -174,6 +173,47 @@ import Testing
         #expect(!CaptureEngine.madePackage(.failure(.packageMoved)))
         #expect(CaptureEngine.madePackage(.failure(.noFrames)))
         #expect(CaptureEngine.madePackage(.failure(.writeFailed("disk full"))))
+    }
+
+    @Test func finishingDuringAStopWaitsForTheSave() async throws {
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let engine = engine()
+        #expect(await engine.start(mode: .display, display: 1, area: nil))
+        let package = try #require(engine.package)
+        try await Task.sleep(for: .milliseconds(200))
+        // Stop is under way when the app quits.
+        let stopping = Task { await engine.stop() }
+        let finishing = Task { await engine.finish() }
+        await finishing.value
+        #expect(FileManager.default.fileExists(atPath: package.appending(path: "project.json").path))
+        #expect(!engine.isRecording)
+        _ = await stopping.value
+    }
+
+    @Test func finishingDuringADiscardWaitsForTheDelete() async throws {
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let engine = engine()
+        #expect(await engine.start(mode: .display, display: 1, area: nil))
+        let package = try #require(engine.package)
+        try await Task.sleep(for: .milliseconds(200))
+        let discarding = Task { await engine.discard() }
+        let finishing = Task { await engine.finish() }
+        await finishing.value
+        #expect(!FileManager.default.fileExists(atPath: package.path))
+        #expect(!engine.isRecording)
+        _ = await discarding.value
+    }
+
+    @Test func finishingWhileRecordingStopsAndSaves() async throws {
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let engine = engine()
+        #expect(await engine.start(mode: .display, display: 1, area: nil))
+        let package = try #require(engine.package)
+        try await Task.sleep(for: .milliseconds(200))
+        await engine.finish()
+        #expect(FileManager.default.fileExists(atPath: package.appending(path: "project.json").path))
+        #expect(!engine.isRecording)
+        await engine.finish()  // Nothing left to finish.
     }
 
     @Test func windowAndAreaWaitForTheirSources() async {
