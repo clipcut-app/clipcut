@@ -374,7 +374,7 @@ import Testing
         try await withTemporaryFolder { folder in
             let recording = try await TestRecording.make(in: folder, frames: 6, rate: 30)
             let movies = try destination(in: folder)
-            let (answers, answer) = AsyncStream<Void>.makeStream()
+            let answered = Atomic(false)
 
             await #expect(throws: ExportError.stalled) {
                 try await Exporter.export(
@@ -385,13 +385,21 @@ import Testing
                         writer.finishWriting {
                             DispatchQueue.global().asyncAfter(deadline: .now() + 1.5) {
                                 done()
-                                answer.yield()
+                                answered.store(true, ordering: .relaxed)
                             }
                         }
                     })
             }
             #expect(try names(in: movies).isEmpty)
-            for await _ in answers { break }
+
+            // The late answer comes, unless the export was ended before it got that far.
+            let clock = ContinuousClock()
+            let latest = clock.now + .seconds(5)
+            while clock.now < latest {
+                let hasAnswered = answered.load(ordering: .relaxed)
+                if hasAnswered { break }
+                try await Task.sleep(for: .milliseconds(20))
+            }
             try await Task.sleep(for: .milliseconds(200))
             #expect(try names(in: movies).isEmpty)
         }
