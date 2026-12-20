@@ -289,6 +289,13 @@ private struct CloseWhileSavingRow: View {
             .buttonStyle(EditorButtonStyle(kind: .primary))
             .keyboardShortcut(.defaultAction)
         }
+        // Esc answers Keep saving too. A button can take only one key, so this one has no look.
+        .background {
+            Button("Keep saving", action: saver.keepSaving)
+                .keyboardShortcut(.cancelAction)
+                .opacity(0)
+                .accessibilityHidden(true)
+        }
         .onAppear { AccessibilityNotification.Announcement("Stop saving and close?").post() }
     }
 }

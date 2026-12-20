@@ -50,6 +50,10 @@ final class MP4Saver {
     /// Called once a save that was asked to stop and close has ended, saved or not.
     @ObservationIgnored var onClose: (() -> Void)?
     @ObservationIgnored private var closesWhenEnded = false
+    /// How long Stop and close waits for the save to end before closing anyway, so a disk
+    /// that stops answering can't hold up closing, quitting or logging out. The same as
+    /// the wait for edits to be written when ClipCut quits.
+    @ObservationIgnored var closeLimit = Duration.seconds(5)
 
     @ObservationIgnored private let exporting: Exporting
     @ObservationIgnored private let calendar: Calendar
@@ -129,12 +133,24 @@ final class MP4Saver {
     }
 
     /// Stop and close: stops the save, or lets the file finish moving into place, then
-    /// calls `onClose`.
+    /// calls `onClose` once it has ended, or after `closeLimit`, whichever comes first.
     func stopAndClose() {
         guard isAskingToClose else { return }
         isAskingToClose = false
         closesWhenEnded = true
         stop()
+        let number = saveNumber
+        Task { [weak self, closeLimit] in
+            try? await Task.sleep(for: closeLimit)
+            guard let self, number == saveNumber else { return }
+            close()
+        }
+    }
+
+    private func close() {
+        guard closesWhenEnded else { return }
+        closesWhenEnded = false
+        onClose?()
     }
 
     /// An edit makes the last line about saving out of date.
@@ -155,11 +171,13 @@ final class MP4Saver {
         task = nil
         state = .idle
         self.status = status
-        isAskingToClose = false
-        if closesWhenEnded {
-            closesWhenEnded = false
-            onClose?()
+        // A save that ends while the question is up has nothing left to stop, so the close
+        // or quit that was asked for goes ahead.
+        if isAskingToClose {
+            isAskingToClose = false
+            closesWhenEnded = true
         }
+        close()
     }
 
     /// The recording's name in lower case with hyphens: `Signup bug` saves as `signup-bug`.

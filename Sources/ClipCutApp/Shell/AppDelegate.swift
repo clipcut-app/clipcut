@@ -52,8 +52,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// A volume that stops answering mid-write cannot hold up quitting, logout or shutdown:
     /// ClipCut quits after `quitWaitLimit` whatever the writes are doing.
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        // An MP4 being saved asks in its window first. Stop and close quits once the save
-        // has ended, so no half-written file is left behind.
+        // An MP4 being saved asks in its window first, and this quit (or logout or restart)
+        // is cancelled, as document apps do. Stop and close quits again once the save has
+        // ended, or after the save's close limit if it doesn't end; Keep saving stays open.
         if editors.askToQuit(then: { NSApp.terminate(nil) }) { return .terminateCancel }
         quitAnswered = false
         Task {
