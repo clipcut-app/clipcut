@@ -43,6 +43,8 @@ enum ToolbarPart: CaseIterable, Sendable {
     case keep, confirmDiscard
     /// The StatusSlip's button, after Record.
     case statusButton
+    /// Show in Finder on the strip, when writing failed.
+    case noticeButton
 }
 
 /// What a key press on the toolbar comes to.
@@ -94,6 +96,10 @@ final class RecorderToolbarModel {
     var recordingStartedAt: Date?
     /// When Stop was pressed: the strip's time stops there while the last fragment is written.
     var recordingStoppedAt: Date?
+    /// Why capture stopped by itself, shown on the strip in place of its time and buttons.
+    var stopNotice: StopNotice? {
+        didSet { if !tabParts.contains(where: { $0 == keyFocus }) { keyFocus = defaultFocus } }
+    }
     /// The strip's lamp lights once the toolbar has folded into it.
     var lampLit = false
     /// Whether Record starts a countdown first. On by default.
@@ -148,6 +154,7 @@ final class RecorderToolbarModel {
         switch phase {
         case .recording: [.stop, .discard]
         case .confirmingDiscard: [.keep, .confirmDiscard]
+        case .stopNotice: stopNotice?.buttonTitle != nil ? [.noticeButton] : []
         case .starting, .stopping, .discarding, .countdown, .flash: []
         case .idle:
             [.close, .modes] + (canRecord ? [.record] : []) + (status.shown?.buttonTitle != nil ? [.statusButton] : [])

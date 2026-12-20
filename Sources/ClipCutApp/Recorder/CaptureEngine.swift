@@ -1,6 +1,7 @@
 import AppKit
 import ClipCutCapture
 import ClipCutCore
+import ScreenCaptureKit
 
 /// Records the display the toolbar is on into a new package in ~/Movies/ClipCut.
 @MainActor
@@ -21,11 +22,26 @@ final class CaptureEngine: RecordingEngine {
     private var started = false
     /// The take ended by itself before `start` had said it started.
     private var endedBeforeStartReturned = false
-    var onEnded: (@MainActor (_ saved: Bool) -> Void)?
+    var onEnded: (@MainActor (CaptureEnding) -> Void)?
     /// The package being recorded, then the last one saved.
     private(set) var package: URL?
     /// Why the last recording failed, if it did.
     private(set) var lastError: RecordingError?
+    /// The display being recorded.
+    private var display: CGDirectDisplayID?
+    /// Whether a display is still connected, and whether Screen Recording access is still
+    /// on. Asked when capture ends with an interruption, since ScreenCaptureKit names neither
+    /// an unplugged display nor access turned off. Tests replace them.
+    var displayIsOnline: @MainActor (CGDirectDisplayID) -> Bool = { CGDisplayIsOnline($0) != 0 }
+    var hasScreenAccess: @MainActor () async -> Bool = {
+        guard CGPreflightScreenCaptureAccess() else { return false }
+        // The preflight can keep its answer from launch. Asking for content fails once access
+        // is off; it shows no prompt, since ClipCut had access a moment ago.
+        return (try? await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)) != nil
+    }
+    /// How long to wait after an interruption before looking: the stream can stop before
+    /// macOS has finished taking an unplugged display away.
+    var interruptionSettle: Duration = .milliseconds(500)
 
     init(
         folder: URL = CaptureEngine.moviesFolder,
@@ -41,10 +57,23 @@ final class CaptureEngine: RecordingEngine {
 
     /// ~/Movies/ClipCut in the person's own home folder, not the sandbox container's.
     static var moviesFolder: URL {
-        let home = getpwuid(getuid()).flatMap { String(validatingCString: $0.pointee.pw_dir) } ?? NSHomeDirectory()
-        return URL(filePath: home, directoryHint: .isDirectory)
+        URL(filePath: home, directoryHint: .isDirectory)
             .appending(path: "Movies", directoryHint: .isDirectory)
             .appending(path: "ClipCut", directoryHint: .isDirectory)
+    }
+
+    /// The person's own home folder. In the sandbox `NSHomeDirectory()` is the container.
+    static var home: String {
+        getpwuid(getuid()).flatMap { String(validatingCString: $0.pointee.pw_dir) } ?? NSHomeDirectory()
+    }
+
+    /// A folder as a sentence writes it: ~/Movies/ClipCut rather than the full path.
+    static func displayPath(_ folder: URL, home: String = CaptureEngine.home) -> String {
+        let path = folder.path(percentEncoded: false)
+        let trimmed = path.count > 1 && path.hasSuffix("/") ? String(path.dropLast()) : path
+        guard !home.isEmpty, home != "/" else { return trimmed }
+        if trimmed == home { return "~" }
+        return trimmed.hasPrefix(home + "/") ? "~" + trimmed.dropFirst(home.count) : trimmed
     }
 
     /// "ClipCut 2026-12-19 at 17.21.04.clipcut", as macOS names screenshots.
@@ -75,6 +104,7 @@ final class CaptureEngine: RecordingEngine {
         let (started, report) = AsyncStream.makeStream(of: Bool.self)
         self.source = source
         self.package = package
+        self.display = display
         let take = Task.detached {
             let result = await Self.record(source, to: package) { report.yield($0) }
             // A recording that failed before its source started never reported.
@@ -87,7 +117,7 @@ final class CaptureEngine: RecordingEngine {
         self.take = take
         Task { [weak self] in
             let result = await take.value
-            self?.takeEnded(take, result)
+            await self?.takeEnded(take, result)
         }
         var didStart = false
         for await value in started {
@@ -111,20 +141,75 @@ final class CaptureEngine: RecordingEngine {
     private func takeEnded(
         _ ended: Task<Result<Recorder.Outcome, RecordingError>, Never>,
         _ result: Result<Recorder.Outcome, RecordingError>
-    ) {
+    ) async {
         guard take == ended, !ending else { return }
         guard started else {
             endedBeforeStartReturned = true
             return
         }
+        var reason = StopNotice.Reason.other
+        if case .success(let outcome) = result {
+            reason = await self.reason(for: outcome.captureError)
+            // A Stop or Discard pressed while looking ends the take as usual.
+            guard take == ended, !ending else { return }
+        }
         end(ended)
         switch result {
-        case .success:
-            onEnded?(true)
+        case .success(let outcome):
+            let length = Duration.nanoseconds(outcome.project.timeline.sourceDuration.nanoseconds)
+            onEnded?(.saved(reason, length: length))
         case .failure(let error):
             lastError = error
-            onEnded?(false)
+            // Recorder removes a package with no frame written, and a moved package's path
+            // leads somewhere else: Show in Finder then opens the folder.
+            let kept = package.map { FileManager.default.fileExists(atPath: $0.path) } ?? false
+            if error == .packageMoved || !kept { package = nil }
+            onEnded?(Self.ending(after: error, kept: kept, diskFull: Self.isNearlyFull(folder)))
         }
+    }
+
+    /// Why capture stopped. After an interruption, looks at the display and access first.
+    private func reason(for error: CaptureError?) async -> StopNotice.Reason {
+        guard case .interrupted? = error else { return Self.reason(for: error) }
+        try? await Task.sleep(for: interruptionSettle)
+        let accessAllowed = await hasScreenAccess()
+        let displayOnline = display.map(displayIsOnline) ?? true
+        return Self.reason(for: error, displayOnline: displayOnline, accessAllowed: accessAllowed)
+    }
+
+    /// Why capture stopped, from the error it ended with; none when it ran to the longest a
+    /// project allows.
+    ///
+    /// An interruption is named from what the engine finds afterwards: access turned off
+    /// first, since the display may still be there, then a display that is gone.
+    static func reason(
+        for error: CaptureError?, displayOnline: Bool = true, accessAllowed: Bool = true
+    ) -> StopNotice.Reason {
+        switch error {
+        case .interrupted where !accessAllowed: .accessTurnedOff
+        case .interrupted where !displayOnline: .displayGone
+        case .permissionDenied: .accessTurnedOff
+        case .sourceUnavailable: .displayGone
+        case .alreadyRunning, .invalidConfiguration, .resourceAllocation, .interrupted, .fellBehind: .other
+        case .ownWindowsNotHidden, nil: .other
+        }
+    }
+
+    /// How a take that failed by itself ended. `Recorder` keeps nothing when no frame was
+    /// written (`kept` is false); a write that failed later keeps the movie but not a project
+    /// to open.
+    static func ending(after error: RecordingError, kept: Bool, diskFull: Bool) -> CaptureEnding {
+        switch error {
+        case .noFrames, .capture, .destinationExists, .cannotCreatePackage: .nothingFilmed
+        case .writeFailed: kept ? .unsaved(diskFull ? .diskFull : .writeFailed) : .nothingFilmed
+        case .packageMoved: .unsaved(.writeFailed)
+        }
+    }
+
+    /// Whether the folder's volume has too little room left to write to.
+    static func isNearlyFull(_ folder: URL) -> Bool {
+        let free = try? folder.resourceValues(forKeys: [.volumeAvailableCapacityKey]).volumeAvailableCapacity
+        return free.map { $0 < 100_000_000 } ?? false
     }
 
     /// The package for a recording started at `date`, numbered " 2", " 3" and on, as Finder
