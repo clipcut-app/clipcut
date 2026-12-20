@@ -15,6 +15,7 @@ import Testing
         #expect(film.length == seconds(42))
         #expect(film.start == .zero)
         #expect(film.end == seconds(42))
+        #expect(film.window == range(0, 42))
         #expect(film.finished == seconds(42))
         #expect(film.splices.isEmpty)
         #expect(film.position(ofSource: seconds(12.4)) == seconds(12.4))
@@ -93,6 +94,27 @@ import Testing
         #expect(film.start == seconds(6))
         #expect(film.end == seconds(26))
         #expect(film.finished == timeline.outputDuration)
+    }
+
+    @Test func aSpliceLeavesOutACutInATrimmedEndThatTouchesIt() {
+        let film = TimelineFilm(
+            Timeline(sourceDuration: seconds(42), trim: range(8, 30), cuts: [cut("cut-1", 2, 8), cut("cut-2", 8, 12)]))
+        #expect(film.splices == [.init(id: "cut-2", position: seconds(2), removed: range(8, 12), cuts: ["cut-2"])])
+    }
+
+    @Test func aHandleInsideACutSitsAtItsSpliceAndKeepsItsOwnTime() {
+        // Set from outside the editor: both handles are inside a cut.
+        let timeline = Timeline(
+            sourceDuration: seconds(60), trim: range(8, 55), cuts: [cut("cut-1", 2, 10), cut("cut-2", 50, 58)])
+        let film = TimelineFilm(timeline)
+        #expect(film.window == range(8, 55))
+        #expect(film.start == seconds(2))
+        #expect(film.end == seconds(42))
+        #expect(film.finished == timeline.outputDuration)
+        #expect(film.splices.map(\.removed) == [range(8, 10), range(50, 55)])
+        // The film only knows the cut's edges there, not the trim's own time.
+        #expect(film.sourceTime(at: film.start, side: .earliest) == seconds(2))
+        #expect(film.sourceTime(at: film.start, side: .latest) == seconds(10))
     }
 
     @Test func cutsAtTheEdgesOfTheRecording() {

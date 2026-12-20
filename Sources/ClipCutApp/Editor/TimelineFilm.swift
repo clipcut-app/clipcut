@@ -14,6 +14,10 @@ struct TimelineFilm: Equatable, Sendable {
     let start: MediaTime
     /// Where the right trim handle is.
     let end: MediaTime
+    /// The trim in the recording's time. A handle set inside a cut from outside the editor
+    /// sits at that cut's splice, where `sourceTime(at:side:)` gives the cut's edges, so an
+    /// edit that leaves a handle where it is takes its time from here.
+    let window: TimeRange
     /// Each join between the handles, in order along the film.
     let splices: [Splice]
     /// The spans of the recording that are on the strip, in order.
@@ -27,7 +31,8 @@ struct TimelineFilm: Equatable, Sendable {
         let position: MediaTime
         /// The footage it takes out of the finished video, in the recording's time.
         let removed: TimeRange
-        /// The cuts behind it. A mark that ran across a splice added a cut over the old one.
+        /// The cuts behind it that reach between the handles. A mark that ran across a
+        /// splice added a cut over the old one. Removing them all puts the footage back.
         let cuts: [String]
     }
 
@@ -49,16 +54,16 @@ struct TimelineFilm: Equatable, Sendable {
         sourceDuration = whole.end
 
         // Every cut inside the recording, in order, with overlapping and touching ones joined.
-        var gaps: [(range: TimeRange, cuts: [String])] = []
+        var gaps: [(range: TimeRange, cuts: [Timeline.Cut])] = []
         let cuts = timeline.cuts
-            .compactMap { cut in cut.range.clamped(to: whole).map { (range: $0, id: cut.id) } }
+            .compactMap { cut in cut.range.clamped(to: whole).map { Timeline.Cut(id: cut.id, range: $0) } }
             .sorted { $0.range.start < $1.range.start }
         for cut in cuts {
             if let last = gaps.last, cut.range.start <= last.range.end {
                 gaps[gaps.count - 1].range.end = max(last.range.end, cut.range.end)
-                gaps[gaps.count - 1].cuts.append(cut.id)
+                gaps[gaps.count - 1].cuts.append(cut)
             } else {
-                gaps.append((cut.range, [cut.id]))
+                gaps.append((cut.range, [cut]))
             }
         }
 
@@ -80,13 +85,16 @@ struct TimelineFilm: Equatable, Sendable {
         length = position
 
         let window = TimeRange(start: max(timeline.trim.start, .zero), end: min(timeline.trim.end, whole.end))
+        self.window = window
         start = Self.position(ofSource: window.start, in: pieces)
         end = max(Self.position(ofSource: window.end, in: pieces), start)
         splices = gaps.compactMap { gap in
-            guard let removed = gap.range.clamped(to: window) else { return nil }
+            // A cut wholly in a trimmed end can touch one between the handles. It takes
+            // nothing out of the finished video, so it is not one of the splice's cuts.
+            let inside = gap.cuts.filter { $0.range.overlaps(window) }.map(\.id)
+            guard let removed = gap.range.clamped(to: window), let id = inside.first else { return nil }
             return Splice(
-                id: gap.cuts[0], position: Self.position(ofSource: removed.start, in: pieces), removed: removed,
-                cuts: gap.cuts)
+                id: id, position: Self.position(ofSource: removed.start, in: pieces), removed: removed, cuts: inside)
         }
     }
 
