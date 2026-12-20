@@ -353,6 +353,7 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
             model.recordingStartedAt = nil
             model.recordingStoppedAt = nil
             model.diskWarning = nil
+            widestWarningStrip = 0
             recordingScreen = nil
             frameWaiter?.cancel()
             frameWaiter = nil
@@ -390,6 +391,7 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
         model.lampLit = false
         model.stopNotice = nil
         model.diskWarning = nil
+        widestWarningStrip = 0
         model.showsStrip = true
         updateSlip()  // The slip goes with a cut; notices stay on the strip while recording.
         let width = stripWidth()
@@ -504,6 +506,7 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
         guard warning != model.diskWarning else { return }
         let appeared = model.diskWarning == nil
         model.diskWarning = warning
+        if warning == nil { widestWarningStrip = 0 }
         if appeared, let warning { announce(warning.sentence) }
         // The confirm row stands in for the time and the line, so its width does not change.
         if flow.phase == .recording, model.showsStrip { fitStrip() }
@@ -523,8 +526,16 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
     /// The width the strip, or its confirm row, needs now.
     private func stripWidth() -> CGFloat {
         let measure = NSHostingView(rootView: RecordingStripView(model: model, actions: StripActions(), onMoved: {}))
-        return ceil(measure.fittingSize.width)
+        let width = ceil(measure.fittingSize.width)
+        // While the low disk line shows, the strip only grows, so Stop and Discard stay put
+        // as its numbers change; the view keeps them at the right edge.
+        guard model.diskWarning != nil, model.phase == .recording, model.stopNotice == nil else { return width }
+        widestWarningStrip = max(widestWarningStrip, width)
+        return widestWarningStrip
     }
+
+    /// The widest the strip has been while the low disk line shows; zero without it.
+    private var widestWarningStrip: CGFloat = 0
 
     /// Changes only the bar's width, keeping its left edge where it is.
     private func setBarWidth(

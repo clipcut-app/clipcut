@@ -92,6 +92,9 @@ struct RecordingStripView: View {
                         .accessibilityHidden(true)
                 }
             }
+            // The strip only grows while the line shows: spare width goes after the time,
+            // so Stop and Discard stay where they are as the numbers change.
+            .frame(maxWidth: warning == nil ? nil : .infinity, alignment: .leading)
         }
     }
 
