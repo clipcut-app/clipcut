@@ -119,6 +119,19 @@ import Testing
         #expect(model.sourceReadout == "936 × 536")
     }
 
+    @Test func theBarDimsOverThePickerUntilThereIsAnArea() {
+        let model = RecorderToolbarModel(defaults: defaults)
+        model.mode = .area
+        model.area = nil
+        #expect(model.dimsBarWhilePicking)
+        model.area = AreaSize(width: 936, height: 536)
+        #expect(!model.dimsBarWhilePicking)
+        // Choosing a window closes its picker, so the bar stays dimmed there.
+        model.mode = .window
+        model.window = WindowChoice(id: 7, app: "Safari", title: "Release notes")
+        #expect(model.dimsBarWhilePicking)
+    }
+
     @Test func modesTheAppCannotRecordYetKeepRecordOff() {
         let model = RecorderToolbarModel(defaults: defaults)
         model.recordableModes = [.display]
