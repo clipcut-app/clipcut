@@ -179,3 +179,81 @@ jobs:
       - uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         with:
           category: /language:swift
+
+  # Temporary, removed before review: the same scan on both kinds of runner, compared in the logs.
+  codeql-trial:
+    name: CodeQL trial (${{ matrix.runner }})
+    if: github.event_name == 'pull_request' && github.event.pull_request.draft
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [macos-26-intel, macos-26]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Machine
+        run: |
+          uname -m
+          swift --version
+      - name: Add code with known problems, so that both scans have something to find
+        run: |
+          cat > Sources/ClipCutCore/ScanTrial.swift <<'SWIFT'
+          import CryptoKit
+          import Foundation
+
+          public func scanTrialHash(password: String) -> String {
+              Insecure.MD5.hash(data: Data(password.utf8)).description
+          }
+
+          public func scanTrialStore(password: String) {
+              UserDefaults.standard.set(password, forKey: "password")
+          }
+          SWIFT
+      - uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with:
+          languages: swift
+          build-mode: manual
+          queries: security-extended
+      - name: Build
+        run: swift build
+      - uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with:
+          category: /language:swift-trial
+          upload: never
+          output: scan-trial
+      - name: What the scan found
+        run: |
+          python3 - <<'PYTHON'
+          import collections, glob, hashlib, json
+          for path in sorted(glob.glob("scan-trial/*.sarif")):
+              run = json.load(open(path))["runs"][0]
+              tool = run["tool"]
+              rules = sum(len(t.get("rules", [])) for t in [tool["driver"], *tool.get("extensions", [])])
+              print("TRIAL", path, tool["driver"].get("semanticVersion"), "rules", rules)
+
+              def place(item):
+                  where = item["locations"][0]["physicalLocation"]
+                  return where["artifactLocation"]["uri"], where.get("region", {}).get("startLine")
+
+              for result in sorted(run["results"], key=lambda r: (r["ruleId"], str(place(r)))):
+                  print("TRIAL result", result["ruleId"], *place(result))
+              notes = collections.defaultdict(set)
+              for invocation in run.get("invocations", []):
+                  for note in invocation.get("toolExecutionNotifications", []):
+                      key = note.get("descriptor", {}).get("id")
+                      notes[key].add(place(note)[0] if note.get("locations") else note["message"].get("text"))
+              for key, values in sorted(notes.items(), key=str):
+                  listing = "\n".join(sorted(map(str, values)))
+                  print("TRIAL note", key, len(values), hashlib.sha256(listing.encode()).hexdigest()[:16])
+                  if len(values) < 5:
+                      print(listing)
+              for metric in run.get("properties", {}).get("metricResults", []):
+                  print("TRIAL metric", metric.get("ruleId"), metric.get("value"))
+          PYTHON
