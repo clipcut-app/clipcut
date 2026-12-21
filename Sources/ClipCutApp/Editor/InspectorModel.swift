@@ -29,6 +29,8 @@ final class InspectorModel {
     /// The text the field opened with.
     @ObservationIgnored private var typedFrom = ""
 
+    @ObservationIgnored private var film: (change: Int, film: TimelineFilm)?
+
     static let thumbWidth = 10.0
 
     init(editor: EditorModel) {
@@ -61,6 +63,36 @@ final class InspectorModel {
         let before = editor.edits
         try? editor.apply(command, mergingWithLast: isRepeat && lastEdit == before)
         lastEdit = editor.edits == before ? nil : editor.edits
+    }
+
+    // MARK: Zoom in on clicks
+
+    var isZoomOn: Bool { editor.project.zoom.isEnabled }
+
+    /// It needs the recording's pointer to be turned on. A project that has it on already
+    /// may still zoom without one, so it can always be turned off.
+    var canSetZoom: Bool { editor.hasPointerData || isZoomOn }
+
+    /// Turning it off keeps the zooms, so turning it on again brings back the same set.
+    func setZoom(_ isOn: Bool) {
+        guard canSetZoom, isOn != isZoomOn else { return }
+        try? editor.apply(.setZoomEnabled(isOn))
+    }
+
+    /// What it found, while it is on: `6 zooms · 1.6×`. Zooms in footage that is cut or
+    /// trimmed away are not counted.
+    var zoomLine: String? {
+        guard editor.hasPointerData, isZoomOn else { return nil }
+        guard editor.hasClicks else { return "No clicks in this recording, so nothing zooms." }
+        let change = editor.timelineChanges
+        if film?.change != change { film = (change, TimelineFilm(editor.project.timeline)) }
+        guard let film = film?.film else { return nil }
+        let scales = editor.project.zoom.regions.filter { film.stretch(ofSource: $0.range) != nil }.map(\.scale)
+        guard let least = scales.min(), let most = scales.max() else { return "No zooms" }
+        // The app makes them all one scale. A project edited elsewhere may mix them.
+        let ends = [least, most].map { "\(InspectorSlider.number($0))×" }
+        let scale = ends[0] == ends[1] ? ends[0] : "\(ends[0]) to \(ends[1])"
+        return "\(scales.count) zoom\(scales.count == 1 ? "" : "s") · \(scale)"
     }
 
     // MARK: Sliders

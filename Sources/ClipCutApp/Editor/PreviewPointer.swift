@@ -10,6 +10,8 @@ struct PreviewPointer: Sendable {
     /// The events file is missing or unreadable, or the pointer was never over what was
     /// recorded, so no cursor is drawn.
     let isEmpty: Bool
+    /// There are clicks that Zoom in on clicks can zoom in on.
+    let hasClicks: Bool
     /// Where zooms that follow the pointer look.
     let track: PointerTrack
     /// Where the cursor is drawn.
@@ -41,6 +43,7 @@ struct PreviewPointer: Sendable {
         }
         return PreviewPointer(
             isEmpty: !project.recording.showsPointer(in: events),
+            hasClicks: !ZoomPlanner.regions(for: events, in: project).isEmpty,
             track: PointerTrack(events: events, recording: project.recording),
             path: CursorPath(events: events, recording: project.recording), picture: picture)
     }
