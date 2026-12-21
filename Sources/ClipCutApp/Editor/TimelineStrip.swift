@@ -35,6 +35,8 @@ struct TimelineStrip: View {
     /// True while a trim handle is held. It falls back when the drag ends and also when it
     /// is cancelled, which `onEnded` is not told about.
     @GestureState private var isHandleHeld = false
+    /// True while the film is pressed, for the same reason.
+    @GestureState private var isFilmHeld = false
     /// The trim handle that has the keyboard, for its focus box.
     @FocusState private var focusedHandle: TimelineRules.End?
 
@@ -69,6 +71,7 @@ struct TimelineStrip: View {
                     }
                     .gesture(
                         DragGesture(minimumDistance: 0, coordinateSpace: .named(Self.space))
+                            .updating($isFilmHeld) { _, held, _ in held = true }
                             .onChanged { filmDragged($0, scale: scale) }
                             .onEnded { filmReleased($0, scale: scale) })
 
@@ -119,6 +122,9 @@ struct TimelineStrip: View {
         }
         .onChange(of: isHandleHeld) { _, held in
             if !held { timeline.endTrim() }
+        }
+        .onChange(of: isFilmHeld) { _, held in
+            if !held { timeline.markReleased() }
         }
         .padding(.horizontal, Spacing.s5)
     }
@@ -246,8 +252,6 @@ struct TimelineStrip: View {
     private static let labelsBottom = TimelineDrawing.labelsTop + 16
 }
 
-/// A part of the timeline that is pressed where it is drawn: no look of its own, apart
-/// from the focus box.
 /// A click or drag anywhere in the ruler moves the playhead. VoiceOver reads the ruler as
 /// the playhead's slider and moves it a second at a time. A view of its own, so that only
 /// it is redrawn as the playhead moves, not the whole strip.
@@ -277,6 +281,8 @@ private struct TimelineRuler: View {
     }
 }
 
+/// A part of the timeline that is pressed where it is drawn: no look of its own, apart
+/// from the focus box.
 private struct TimelinePartStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         Styled(configuration: configuration)

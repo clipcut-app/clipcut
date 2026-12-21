@@ -25,6 +25,15 @@ extension TimelineModelTests {
         #expect(TimelineKey(keyCode: 33, characters: "å") == .trimStart)
         #expect(TimelineKey(keyCode: 30, characters: "¨") == .trimEnd)
         #expect(TimelineKey(keyCode: 30, characters: "$") == .trimEnd)
+        // French: key 33 is the circumflex dead key, which may arrive as its accent.
+        #expect(TimelineKey(keyCode: 33, characters: "^") == .trimStart)
+        #expect(TimelineKey(keyCode: 30, characters: "`") == .trimEnd)
+        // Without Latin letters, I, O and C go by their US places.
+        #expect(TimelineKey(keyCode: 34, characters: "ш") == .markStart)
+        #expect(TimelineKey(keyCode: 31, characters: "щ") == .markEnd)
+        #expect(TimelineKey(keyCode: 8, characters: "ψ") == .cut)
+        // A key typing an ASCII letter there stays that letter.
+        #expect(TimelineKey(keyCode: 34, characters: "g") == nil)
         // Dvorak types / and = there, and has the brackets on other keys.
         #expect(TimelineKey(keyCode: 33, characters: "/") == nil)
         #expect(TimelineKey(keyCode: 30, characters: "=") == nil)

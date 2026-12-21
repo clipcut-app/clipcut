@@ -313,6 +313,88 @@ import Testing
         timeline.endTrim()
     }
 
+    @Test func thePictureShowsTheEdgeUnderAHeldHandleAndThenThePlayheadAgain() throws {
+        let timeline = try makeTimeline()
+        let playback = try #require(timeline.editor.playback)
+        timeline.movePlayhead(to: seconds(20))
+        #expect(playback.pictureTime == seconds(20))
+        // The left handle: the picture is the video's first frame, wherever the drag puts it.
+        timeline.beginTrim(.start)
+        #expect(playback.held == .firstFrame)
+        #expect(playback.pictureTime == .zero)
+        timeline.dragTrim(to: seconds(5))
+        #expect(playback.pictureTime == .zero)
+        #expect(playback.playhead == seconds(15))
+        timeline.endTrim()
+        #expect(playback.held == nil)
+        #expect(playback.pictureTime == seconds(15))
+        // The right handle: the last frame, which moves with the handle.
+        timeline.beginTrim(.end)
+        #expect(playback.pictureTime == playback.lastFrameTime)
+        timeline.dragTrim(to: seconds(30))
+        #expect(playback.lastFrameTime < seconds(25))
+        #expect(playback.pictureTime == playback.lastFrameTime)
+        #expect(playback.playhead == seconds(15))
+        // A second release and Play both give the playhead back.
+        timeline.endTrim()
+        timeline.endTrim()
+        #expect(playback.pictureTime == seconds(15))
+        timeline.beginTrim(.end)
+        playback.togglePlay(clock: 0)
+        #expect(playback.held == nil)
+        playback.pause()
+        timeline.endTrim()
+    }
+
+    @Test func thePictureShowsTheFrameUnderADraggedEndOfTheMark() throws {
+        let timeline = try makeTimeline()
+        let playback = try #require(timeline.editor.playback)
+        try timeline.editor.apply(.trim(range(2, 40)))
+        timeline.movePlayhead(to: seconds(20))
+        // A drag across the film: the picture follows the end that moves. Times in the
+        // picture count from the left handle, 2 s into the film.
+        timeline.markSpan(from: seconds(10), to: seconds(10.05))
+        #expect(playback.held == nil)
+        timeline.markSpan(from: seconds(10), to: seconds(14))
+        #expect(playback.pictureTime == seconds(12))
+        timeline.markSpan(from: seconds(10), to: seconds(6))
+        #expect(playback.pictureTime == seconds(4))
+        #expect(playback.playhead == seconds(18))
+        timeline.markReleased()
+        #expect(playback.held == nil)
+        #expect(playback.pictureTime == seconds(18))
+        // An edge of the mark: the frame under it, kept inside the video.
+        timeline.moveMark(.end, to: seconds(30))
+        #expect(playback.pictureTime == seconds(28))
+        timeline.moveMark(.end, to: seconds(41))
+        #expect(playback.pictureTime == playback.lastFrameTime)
+        timeline.moveMark(.start, to: seconds(1))
+        #expect(playback.pictureTime == .zero)
+        timeline.markReleased()
+        #expect(playback.pictureTime == seconds(18))
+        // While it plays the picture is the video's, and a held handle is not let go by this.
+        playback.togglePlay(clock: 0)
+        timeline.moveMark(.end, to: seconds(20))
+        #expect(playback.held == nil)
+        playback.pause()
+        timeline.beginTrim(.start)
+        timeline.markReleased()
+        #expect(playback.held == .firstFrame)
+        timeline.endTrim()
+    }
+
+    @Test func aHandleThatCannotBeHeldLeavesThePictureAlone() async throws {
+        let fake = MP4SaverTests.FakeExport()
+        let timeline = try makeTimeline(exporting: fake.make())
+        let playback = try #require(timeline.editor.playback)
+        timeline.editor.saveMP4()
+        timeline.beginTrim(.end)
+        #expect(playback.held == nil)
+        for _ in 0..<20 { await Task.yield() }
+        fake.end(.failure(.cancelled))
+        for _ in 0..<20 { await Task.yield() }
+    }
+
     @Test func aTrimTooSmallToReadAsATenthStillShowsTheHint() throws {
         let timeline = try makeTimeline()
         timeline.beginTrim(.start)

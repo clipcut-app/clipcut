@@ -49,6 +49,33 @@ final class PreviewPlayback {
     /// The saved frame under the playhead.
     var frameIndex: Int { Self.frameIndex(at: playhead, in: plan) }
 
+    /// What the picture shows in place of the playhead: an end of the video, or the frame
+    /// at a time in it.
+    enum HeldEnd: Equatable, Sendable {
+        case firstFrame
+        case lastFrame
+        case frame(MediaTime)
+    }
+
+    /// Set while a trim handle or an edge of the mark is held: the picture shows the frame
+    /// under that edge, and the playhead keeps its place for when it is let go.
+    private(set) var held: HeldEnd?
+
+    /// The time of the frame the paused picture shows.
+    var pictureTime: MediaTime {
+        switch held {
+        case nil: playhead
+        case .firstFrame: .zero
+        case .lastFrame: lastFrameTime
+        case .frame(let time): Self.frameTime(atOrBefore: min(max(time, .zero), lastFrameTime), in: plan)
+        }
+    }
+
+    /// Shows the frame under a held handle or mark edge, or the playhead again with nil.
+    func hold(_ end: HeldEnd?) {
+        held = end
+    }
+
     /// Plays from the playhead, or from the start when it is on the last frame. Pauses
     /// when playing. `clock` is the current time in seconds on the clock passed to `tick`.
     func togglePlay(clock: Double) {
@@ -58,6 +85,7 @@ final class PreviewPlayback {
         }
         if playhead >= lastFrameTime { playhead = .zero }
         guard plan.frameCount > 1 else { return }
+        held = nil
         isPlaying = true
         anchor = (clock, playhead)
     }

@@ -67,7 +67,7 @@ struct PreviewSurface: NSViewRepresentable {
 
     func updateNSView(_ view: PreviewLayerView, context: Context) {
         // Reading these here makes SwiftUI call again whenever one changes.
-        _ = (model.project, playback.playhead, playback.isPlaying, playback.plan)
+        _ = (model.project, playback.pictureTime, playback.isPlaying, playback.plan)
         view.changed()
     }
 
@@ -98,7 +98,8 @@ final class PreviewLayerView: NSView {
     /// The recording's pointer and the cursor's picture, read once in the background when
     /// the recording opens. Nil until then, so opening a project never waits for them.
     private var pointer: PreviewPointer?
-    /// The playhead the paused movie was last asked to show.
+    /// The time the paused movie was last asked to show: the playhead, or the edge under
+    /// a held trim handle.
     private var shown: MediaTime?
     /// A seek, or a start of play, the movie hasn't finished yet.
     private var waiting = false
@@ -186,12 +187,12 @@ final class PreviewLayerView: NSView {
     private func join() {
         guard let movie else { return }
         do {
-            let joined = try movie.show(planned.timeline, at: playback.playhead) { [weak self] in
+            let joined = try movie.show(planned.timeline, at: playback.pictureTime) { [weak self] in
                 self?.waiting = false
                 self?.changed()
             }
             if joined {
-                shown = playback.playhead
+                shown = playback.pictureTime
                 waiting = true
                 asked = false
                 started = false
@@ -286,10 +287,10 @@ final class PreviewLayerView: NSView {
                 started = false
                 movie.pause()
             }
-            if shown != playback.playhead {
-                shown = playback.playhead
+            if shown != playback.pictureTime {
+                shown = playback.pictureTime
                 waiting = true
-                movie.seek(to: playback.playhead) { [weak self] in
+                movie.seek(to: playback.pictureTime) { [weak self] in
                     self?.waiting = false
                     self?.changed()
                 }
