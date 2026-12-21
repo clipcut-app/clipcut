@@ -184,6 +184,9 @@ private enum PostedInput {
         process.executableURL = URL(fileURLWithPath: CommandLine.arguments[0])
         process.arguments = arguments + ["--filter", "postedClicksAndScrollsAreHeard"]
         process.environment = RealCapture.environment.merging([fileKey: file.path]) { $1 }
+        // Its lines would read as this run's own.
+        process.standardOutput = FileHandle.nullDevice
+        process.standardError = FileHandle.nullDevice
         try process.run()
         // It takes about two seconds. The test's own time limit is a minute.
         for _ in 0..<800 where process.isRunning { try await Task.sleep(for: .milliseconds(50)) }
