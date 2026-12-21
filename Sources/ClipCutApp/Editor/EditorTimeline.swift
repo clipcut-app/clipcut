@@ -26,7 +26,8 @@ struct EditorTimeline: View {
     }
 }
 
-/// Play, the timecode, one line about what is selected, then Put back and Cut.
+/// Play, the timecode, one line about what is selected, then Put back or Remove zoom, and
+/// Cut.
 private struct TimelineBar: View {
     let model: EditorModel
     let timeline: TimelineModel
@@ -75,15 +76,9 @@ private struct TimelineBar: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
 
             if timeline.canPutBack {
-                Button(action: timeline.putBack) {
-                    HStack(spacing: Spacing.s2) {
-                        Text("Put back").textStyle(Typography.label)
-                        ShortcutHint(key: "⌫")
-                    }
-                    .padding(.horizontal, Spacing.s3)
-                }
-                .buttonStyle(EditorButtonStyle(kind: .quiet, height: 30))
-                .help("Put back (⌫)")
+                deleteButton("Put back", action: timeline.putBack)
+            } else if timeline.canRemoveZoom {
+                deleteButton("Remove zoom", action: timeline.removeZoom)
             }
 
             Button(action: timeline.cut) {
@@ -99,6 +94,19 @@ private struct TimelineBar: View {
             .help(timeline.cutTip)
         }
         .padding(.horizontal, Spacing.s5)
+    }
+
+    /// What ⌫ does with the splice or the zoom that is selected.
+    private func deleteButton(_ title: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: Spacing.s2) {
+                Text(title).textStyle(Typography.label)
+                ShortcutHint(key: "⌫")
+            }
+            .padding(.horizontal, Spacing.s3)
+        }
+        .buttonStyle(EditorButtonStyle(kind: .quiet, height: 30))
+        .help("\(title) (⌫)")
     }
 }
 

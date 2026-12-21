@@ -66,6 +66,8 @@ final class EditorModel {
     /// made on the timeline holds only for the count it was made at. An edit to the look
     /// leaves the count, and so the selection, alone.
     private(set) var timelineChanges = 0
+    /// The same for the zooms: one removed or brought back, or all turned on or off.
+    private(set) var zoomChanges = 0
     /// Counts every change to the project, by an edit, Undo or Redo.
     @ObservationIgnored private(set) var edits = 0
     /// Save MP4, and what the status line says about it.
@@ -210,10 +212,12 @@ final class EditorModel {
         // stays on the moment of the recording it shows, also through Undo and Redo, and
         // playing stops: the film has moved under it.
         let timelineChanged = history.project.timeline != project.timeline
+        let zoomsChanged = history.project.zoom != project.zoom
         let shown = timelineChanged ? playback?.sourceTime : nil
         project = history.project
         edits += 1
         if timelineChanged { timelineChanges += 1 }
+        if zoomsChanged { zoomChanges += 1 }
         saver.clearStatus()
         autosave.edited(project)
         replan()
