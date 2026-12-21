@@ -69,7 +69,10 @@ struct RecordingStripView: View {
     /// time turns marker and says what is free in a line under it.
     @ViewBuilder private var time: some View {
         if model.phase == .stopping(showsSaving: true) {
-            Text(RecordingFlow.saving).textStyle(Typography.timecodeLarge).foregroundStyle(Color(Palette.text))
+            Text(RecordingFlow.saving)
+                .textStyle(Typography.timecodeLarge)
+                .foregroundStyle(Color(Palette.text))
+                .oneLine()
         } else {
             let warning = model.diskWarning
             VStack(alignment: .leading, spacing: 4) {
@@ -78,6 +81,7 @@ struct RecordingStripView: View {
                     Text(Timecode.strip(time))
                         .textStyle(Typography.timecodeLarge)
                         .foregroundStyle(Color(warning == nil ? Palette.text : Palette.marker))
+                        .oneLine()
                         // Read on focus only, not every second; the warning comes after the time.
                         .accessibilityLabel(
                             [Timecode.spoken(time), warning?.sentence].compactMap { $0 }.joined(separator: ". "))
@@ -86,8 +90,7 @@ struct RecordingStripView: View {
                     Text(warning.sentence)
                         .textStyle(Typography.label)
                         .foregroundStyle(Color(Palette.textSecondary))
-                        .lineLimit(1)
-                        .fixedSize()
+                        .oneLine()
                         // Read with the time, and announced once when it appears.
                         .accessibilityHidden(true)
                 }
@@ -104,8 +107,7 @@ struct RecordingStripView: View {
             Text(notice.sentence)
                 .textStyle(Typography.body)
                 .foregroundStyle(Color(Palette.text))
-                .lineLimit(1)
-                .fixedSize()
+                .oneLine()
             if let title = notice.buttonTitle {
                 Button(action: actions.showInFinder) {
                     Text(title).textStyle(QuietLabel.style).quietButton(height: 40, isDefault: true)
@@ -122,7 +124,7 @@ struct RecordingStripView: View {
                 Text(Timecode.discardQuestion(elapsed(at: context.date)))
                     .textStyle(Typography.label)
                     .foregroundStyle(Color(Palette.text))
-                    .fixedSize()
+                    .oneLine()
             }
             Button(action: actions.keep) {
                 Text("Keep").textStyle(QuietLabel.style).quietButton(height: 40, isDefault: true)
@@ -132,6 +134,7 @@ struct RecordingStripView: View {
                 Text("Discard")
                     .textStyle(QuietLabel.strong)
                     .foregroundStyle(Color(Palette.spliceInk))
+                    .oneLine()
                     .padding(.horizontal, 16)
                     .frame(height: 40)
                     .background(Color(Palette.splice))
@@ -186,6 +189,13 @@ extension View {
     fileprivate func quietButton(height: CGFloat, isDefault: Bool = false) -> some View {
         modifier(QuietButtonBody(height: height, isDefault: isDefault))
     }
+
+    /// Keeps every label at full size on its one line, whatever width it is offered. The
+    /// strip's width is measured before it is shown, and text laid out in exactly its
+    /// measured width can still wrap.
+    fileprivate func oneLine() -> some View {
+        lineLimit(1).fixedSize()
+    }
 }
 
 private struct QuietButtonBody: ViewModifier {
@@ -198,6 +208,7 @@ private struct QuietButtonBody: ViewModifier {
             .foregroundStyle(
                 Color(isEnabled ? (isDefault ? Palette.acetate800 : Palette.acetate600) : Palette.bench700)
             )
+            .oneLine()
             .padding(.horizontal, 16)
             .frame(height: height)
             .overlay {

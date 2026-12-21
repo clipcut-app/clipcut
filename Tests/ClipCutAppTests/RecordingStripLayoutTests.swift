@@ -51,7 +51,8 @@ import Testing
         #expect(ideal.height == ToolbarPlacement.barSize.height)
         for short in [CGFloat(1), 20, 100] {
             let given = Self.size(look, offered: ideal.width - short, scale: scale)
-            #expect(given.width == ideal.width, "\(look.rawValue) at \(scale)x, \(short) pt short")
+            // The measured width is rounded up to a whole point.
+            #expect(given.width.rounded(.up) == ideal.width, "\(look.rawValue) at \(scale)x, \(short) pt short")
         }
     }
 }
@@ -60,7 +61,7 @@ import Testing
 extension RecordingStripLayoutTests {
     @Test func printWhatTheStripLooksLike() throws {
         DesignFonts.useForTests(DesignFontsTests.fonts)
-        for look in [Look.recording, .lowDisk] {
+        for look in Look.allCases {
             let model = Self.model(look)
             for scale in [CGFloat(1), 2] {
                 let host = NSHostingView(
@@ -72,7 +73,7 @@ extension RecordingStripLayoutTests {
                 rootView: RecordingStripView(model: model, actions: StripActions(), onMoved: {}))
             let width = ceil(detached.fittingSize.width)
             print("QA strip \(look.rawValue) detached \(detached.fittingSize) used \(width)")
-            for given in [width, width - 1, width - 3] {
+            for given in [width, width - 3] {
                 let host = NSHostingView(
                     rootView: RecordingToolbarView(model: model, onClose: {}, onRecord: {}, onMoved: {}))
                 host.sizingOptions = []
