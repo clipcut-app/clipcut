@@ -102,62 +102,35 @@ import Testing
         #expect(heard.withLock { $0.count } == count)
     }
 
-    /// Clicks and scrolls posted to the system reach the recording, over a window of this
-    /// process and beside it, each click once. Posting needs a permission that CI has.
+    /// Clicks and scrolls posted to the system reach the recording, over a window of ClipCut's
+    /// own and beside it, each click once. Posting needs a permission that CI has.
+    ///
+    /// Monitors only hear events in a running app, and running one here would end the test
+    /// process when it stops. So this test runs itself again in a process of its own, which
+    /// is the app and leaves what it heard in a file.
     @Test(.enabled(if: RealCapture.isAskedFor && CGPreflightPostEventAccess()), .timeLimit(.minutes(1)))
     func postedClicksAndScrollsAreHeard() async throws {
-        let pad = await ClickPad()
-        let clock = RecordingClock()
-        _ = clock.frameTime(at: DisplayCaptureSource.StreamOutput.now())
-        let heard = Mutex<[InputEvent]>([])
-        let listener = PointerListener.start(
-            mapping: Self.everywhere, interval: MediaTime(nanoseconds: 16_666_666), clock: clock
-        ) { event in heard.withLock { $0.append(event) } }
-        await ClickPad.runEvents(for: .milliseconds(200))
-
-        for (place, point) in [("own window", await pad.inside), ("beside it", await pad.beside)] {
-            heard.withLock { $0 = [] }
-            // Held long enough to be read, then too short to be.
-            for held in [Duration.milliseconds(60), .zero] {
-                try Self.post(.mouseMoved, at: point)
-                await ClickPad.runEvents(for: .milliseconds(60))
-                try Self.post(.leftMouseDown, at: point)
-                if held > .zero { await ClickPad.runEvents(for: held) }
-                try Self.post(.leftMouseUp, at: point)
-                await ClickPad.runEvents(for: .milliseconds(150))
-            }
-            let scroll = try #require(
-                CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: -7, wheel2: 0, wheel3: 0))
-            scroll.location = point
-            scroll.post(tap: .cghidEventTap)
-            await ClickPad.runEvents(for: .milliseconds(200))
-
-            let events = heard.withLock { $0 }
-            print("QA pointer, \(place) at \(point): \(events.map { "\($0.time.nanoseconds / 1_000) us \($0.kind)" })")
+        if let path = RealCapture.environment[PostedInput.fileKey] {
+            try await PostedInput.run(savingTo: URL(fileURLWithPath: path))
+        }
+        for take in try await PostedInput.runInItsOwnProcess() {
+            print("QA pointer, \(take.place): \(take.events.map { "\($0.time.nanoseconds / 1_000) us \($0.kind)" })")
             var (presses, releases, scrolled) = (0, 0, 0.0)
-            for event in events {
+            for event in take.events {
                 switch event.kind {
                 case .press(.left, let x, let y):
                     presses += 1
-                    #expect(abs(x - point.x) <= 1 && abs(y - point.y) <= 1, "\(place)")
+                    #expect(abs(x - take.x) <= 1 && abs(y - take.y) <= 1, "\(take.place)")
                 case .release(.left, _, _): releases += 1
                 case .scroll(_, let dy): scrolled += dy
                 default: break
                 }
             }
-            #expect(presses == 2, "\(place)")
-            #expect(releases == 2, "\(place)")
-            #expect(scrolled == -7, "\(place)")
-            #expect(zip(events, events.dropFirst()).allSatisfy { $0.time <= $1.time })
+            #expect(presses == 2, "\(take.place)")
+            #expect(releases == 2, "\(take.place)")
+            #expect(scrolled == -7, "\(take.place)")
+            #expect(zip(take.events, take.events.dropFirst()).allSatisfy { $0.time <= $1.time })
         }
-        listener.stop()
-        await pad.close()
-    }
-
-    static func post(_ type: CGEventType, at point: CGPoint) throws {
-        let event = try #require(
-            CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: point, mouseButton: .left))
-        event.post(tap: .cghidEventTap)
     }
 
     /// Stops land at random points of a listener's life, some from two places at once.
@@ -185,47 +158,99 @@ import Testing
     }
 }
 
-/// A small window to click in, near the bottom left of the main display and above others,
-/// and a second one's worth of space beside it.
-@MainActor private final class ClickPad {
-    let window: NSWindow
-    /// Points on the system's global grid, from the main display's top left.
-    let inside: CGPoint
-    let beside: CGPoint
+/// An app of one small window that posts clicks and scrolls and listens for them.
+private enum PostedInput {
+    /// What was heard while one place was clicked and scrolled.
+    struct Take: Codable, Sendable {
+        var place: String
+        var x: Double
+        var y: Double
+        var events: [InputEvent]
+    }
 
-    init() {
+    /// Names the file the takes go to, in the process that posts.
+    static let fileKey = "CLIPCUT_POSTED_INPUT_FILE"
+
+    static func runInItsOwnProcess() async throws -> [Take] {
+        let file = FileManager.default.temporaryDirectory.appending(path: "posted-input-\(UUID().uuidString).json")
+        defer { try? FileManager.default.removeItem(at: file) }
+        // The same test run, with only this test in it.
+        var arguments: [String] = []
+        var rest = CommandLine.arguments.dropFirst()
+        while let argument = rest.popFirst() {
+            if argument == "--filter" { _ = rest.popFirst() } else { arguments.append(argument) }
+        }
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: CommandLine.arguments[0])
+        process.arguments = arguments + ["--filter", "postedClicksAndScrollsAreHeard"]
+        process.environment = RealCapture.environment.merging([fileKey: file.path]) { $1 }
+        try process.run()
+        // It takes about two seconds. The test's own time limit is a minute.
+        for _ in 0..<800 where process.isRunning { try await Task.sleep(for: .milliseconds(50)) }
+        if process.isRunning { kill(process.processIdentifier, SIGKILL) }
+        let takes = try JSONDecoder().decode([Take].self, from: Data(contentsOf: file))
+        #expect(takes.count == 2)
+        return takes
+    }
+
+    @MainActor static func run(savingTo file: URL) async throws -> Never {
         let app = NSApplication.shared
-        if app.activationPolicy() == .prohibited { app.setActivationPolicy(.accessory) }
-        app.finishLaunching()
+        app.setActivationPolicy(.accessory)
         let screen = NSScreen.screens[0].frame
         let frame = NSRect(x: 40, y: screen.midY, width: 80, height: 80)
-        window = NSWindow(contentRect: frame, styleMask: .borderless, backing: .buffered, defer: false)
+        let window = NSWindow(contentRect: frame, styleMask: .borderless, backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.backgroundColor = .gray
         window.level = .screenSaver
         window.orderFrontRegardless()
-        window.display()
-        CATransaction.flush()
-        inside = CGPoint(x: 80, y: screen.height - frame.midY)
-        beside = CGPoint(x: 200, y: screen.height - frame.midY)
-    }
 
-    func close() {
-        window.orderOut(nil)
-        window.close()
-    }
+        let clock = RecordingClock()
+        _ = clock.frameTime(at: DisplayCaptureSource.StreamOutput.now())
+        let heard = HeardEvents()
+        let listener = PointerListener.start(
+            mapping: PointerListenerTests.everywhere, interval: MediaTime(nanoseconds: 16_666_666), clock: clock
+        ) { event in heard.events.withLock { $0.append(event) } }
+        // Lets the listener add its monitors: the main queue stands still once the app runs.
+        try await Task.sleep(for: .milliseconds(200))
 
-    /// Hands out this process's events for a while, as a running app does all the time: a
-    /// test process does not, and monitors only hear events that are handed out.
-    static func runEvents(for duration: Duration) async {
-        let end = ContinuousClock.now + duration
-        while ContinuousClock.now < end {
-            while let event = NSApplication.shared.nextEvent(
-                matching: .any, until: Date(timeIntervalSinceNow: 0.002), inMode: .default, dequeue: true)
-            {
-                NSApplication.shared.sendEvent(event)
+        // On the system's global grid, from the main display's top left.
+        let y = screen.height - frame.midY
+        let places = [("own window", CGPoint(x: 80, y: y)), ("beside it", CGPoint(x: 200, y: y))]
+        Thread.detachNewThread {
+            Thread.sleep(forTimeInterval: 0.3)
+            let takes = places.map { place, point in
+                heard.events.withLock { $0 = [] }
+                post(at: point)
+                return Take(place: place, x: point.x, y: point.y, events: heard.events.withLock { $0 })
             }
-            try? await Task.sleep(for: .milliseconds(2))
+            listener.stop()
+            try? JSONEncoder().encode(takes).write(to: file)
+            exit(0)
         }
+        app.run()
+        exit(1)
+    }
+
+    private final class HeardEvents: Sendable {
+        let events = Mutex<[InputEvent]>([])
+    }
+
+    /// A click held long enough to be read, one too short to be, and a scroll.
+    private static func post(at point: CGPoint) {
+        func mouse(_ type: CGEventType) {
+            CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: point, mouseButton: .left)?
+                .post(tap: .cghidEventTap)
+        }
+        for held in [0.06, 0] {
+            mouse(.mouseMoved)
+            Thread.sleep(forTimeInterval: 0.06)
+            mouse(.leftMouseDown)
+            if held > 0 { Thread.sleep(forTimeInterval: held) }
+            mouse(.leftMouseUp)
+            Thread.sleep(forTimeInterval: 0.2)
+        }
+        CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: -7, wheel2: 0, wheel3: 0)?
+            .post(tap: .cghidEventTap)
+        Thread.sleep(forTimeInterval: 0.3)
     }
 }
