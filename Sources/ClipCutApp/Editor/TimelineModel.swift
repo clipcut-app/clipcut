@@ -23,6 +23,9 @@ final class TimelineModel {
     private var dragged: (end: TimelineRules.End, changes: Int, place: MediaTime)?
     /// The last thing VoiceOver was told, and its number: the same words twice are two.
     private(set) var said: (speech: TimelineSpeech, number: Int)?
+    /// The last cut or put back as a move of the film, its number, and the count of
+    /// timeline changes it left.
+    private var moved: (motion: TimelineMotion, number: Int, change: Int)?
     /// What the readout says for a few seconds after a cut.
     private var notice: (readout: TimelineReadout, number: Int, change: Int)?
     /// How far the film is zoomed in and where along it the strip is scrolled.
@@ -322,7 +325,9 @@ final class TimelineModel {
     func cut() {
         guard takesEdits, let mark else { return }
         let before = film
+        let was = editor.project.timeline
         guard let range = TimelineRules.cut(mark, on: before), apply(.cut(range)) else { return }
+        move(from: was)
         editor.playback?.seek(atOrAfter: mark.start - before.start)
         revealPlayhead()
         let after = film
@@ -355,14 +360,31 @@ final class TimelineModel {
     func putBack() {
         guard editor.takesEdits, let splice = selectedSplice else { return }
         var changed = false
+        let was = editor.project.timeline
         for cut in splice.cuts {
             if apply(.removeCut(id: cut), mergingWithLast: changed) { changed = true }
         }
         guard changed else { return }
+        move(from: was)
         say(.putBack(length: splice.removed.duration))
         let film = film
         editor.playback?.seek(to: film.outputTime(at: film.position(ofSource: splice.removed.start)))
         revealPlayhead()
+    }
+
+    /// The film slides from how it was to how it is, when footage went or came.
+    private func move(from old: Timeline) {
+        guard let motion = TimelineMotion(from: old, to: editor.project.timeline) else { return }
+        moved = (motion, (moved?.number ?? 0) + 1, editor.timelineChanges)
+    }
+
+    /// The film closing up after the last cut or opening after the last put back, with a
+    /// number: two moves the same are two. The strip slides the film once for each. Nil
+    /// once the timeline has changed again in another way, an Undo or a trim: the film is
+    /// then drawn where it is, also if it was still sliding.
+    var motion: (motion: TimelineMotion, number: Int)? {
+        guard let moved, moved.change == editor.timelineChanges else { return nil }
+        return (moved.motion, moved.number)
     }
 
     /// ⌫: cuts the marked span, or puts back the selected splice.
