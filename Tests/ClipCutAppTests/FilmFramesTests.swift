@@ -1,0 +1,151 @@
+import AVFoundation
+import ClipCutCore
+import Testing
+
+@testable import ClipCutApp
+
+/// Reads the film's frames from a real movie: 20 frames at 10 FPS, frame `i` a flat grey
+/// of `i × 12`.
+@MainActor @Suite(.movieTurn) struct FilmFramesTests {
+    let movieURL: URL
+
+    init() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(
+            "FilmFramesTests-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        movieURL = folder.appendingPathComponent("screen.mov")
+        try await PreviewMovieTests.writeMovie(to: movieURL)
+    }
+
+    /// Counts how often the movie's file is asked for.
+    @MainActor final class Asked {
+        var times = 0
+    }
+
+    func time(_ milliseconds: Int) -> MediaTime { .milliseconds(Int64(milliseconds)) }
+
+    func place(_ moment: Int, earliest: Int? = nil) -> FilmFramePlace {
+        let (moment, earliest) = (time(moment), time(earliest ?? moment))
+        return FilmFramePlace(x: 0, width: 68, moment: moment, earliest: earliest, near: moment...moment)
+    }
+
+    /// Tells `frames` of a view and waits until its frames are read.
+    func show(_ places: [FilmFramePlace], in frames: FilmFrames, asked: Asked? = nil, file: URL? = nil) async {
+        frames.show(places, pixelHeight: 84) { [movieURL] in
+            asked?.times += 1
+            return file ?? movieURL
+        }
+        await frames.reading?.value
+    }
+
+    /// The grey in the middle of a picture, in the picture's own colours: the movie's
+    /// greys are written as they are, and a turn into other colours would move them.
+    func grey(of image: CGImage) throws -> Int {
+        var pixel = [UInt8](repeating: 0, count: 4)
+        let own = image.colorSpace.flatMap { $0.model == .rgb ? $0 : nil }
+        let space = try #require(own ?? CGColorSpace(name: CGColorSpace.sRGB))
+        try pixel.withUnsafeMutableBytes { bytes in
+            let context = try #require(
+                CGContext(
+                    data: bytes.baseAddress, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4, space: space,
+                    bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+            // The whole picture is drawn around the one pixel, so its middle lands on it.
+            let (width, height) = (Double(image.width), Double(image.height))
+            context.draw(image, in: CGRect(x: 0.5 - width / 2, y: 0.5 - height / 2, width: width, height: height))
+        }
+        return Int(pixel[1])
+    }
+
+    @Test func eachPlaceGetsTheFrameOfItsMomentNoTallerThanItIsDrawn() async throws {
+        let frames = FilmFrames()
+        // Two places with one moment are one read.
+        await show([place(0), place(500), place(500), place(1500)], in: frames)
+        #expect(frames.images.count == 3)
+        #expect(frames.reading == nil)
+        for (moment, index) in [(0, 0), (500, 5), (1500, 15)] {
+            let image = try #require(frames.images[time(moment)])
+            let grey = try grey(of: image)
+            #expect(abs(grey - PreviewMovieTests.grey(ofFrame: index)) <= 6, "frame \(index) read as \(grey)")
+            #expect(image.height == 84)
+            #expect(image.width == 84)
+        }
+    }
+
+    @Test func aMomentBetweenTwoFramesShowsTheOneBeforeIt() async throws {
+        let frames = FilmFrames()
+        await show([place(1250)], in: frames)
+        let image = try #require(frames.images[time(1250)])
+        let grey = try grey(of: image)
+        #expect(abs(grey - PreviewMovieTests.grey(ofFrame: 12)) <= 6, "read as \(grey)")
+    }
+
+    @Test func aFrameIsReadAgainOnlyWhenALaterOneIsWanted() async throws {
+        let frames = FilmFrames()
+        let asked = Asked()
+        // Any frame of the second and a half before 1.5 s can stand for it.
+        await show([place(1500, earliest: 0)], in: frames, asked: asked)
+        let loose = try #require(frames.images[time(1500)])
+        // Asked for again in the same way, it is kept as it is.
+        await show([place(1500, earliest: 0)], in: frames, asked: asked)
+        #expect(frames.images[time(1500)] === loose)
+        // Zoomed in, only the frame of the moment will do.
+        await show([place(1500)], in: frames, asked: asked)
+        let exact = try #require(frames.images[time(1500)])
+        let grey = try grey(of: exact)
+        #expect(abs(grey - PreviewMovieTests.grey(ofFrame: 15)) <= 6, "read as \(grey)")
+        // Read for the moment itself, it serves every view after.
+        await show([place(1500, earliest: 700)], in: frames, asked: asked)
+        await show([place(1500)], in: frames, asked: asked)
+        #expect(frames.images[time(1500)] === exact)
+        // The movie is opened once.
+        #expect(asked.times == 1)
+    }
+
+    @Test func picturesOutOfViewGoWhenThereAreMoreThanTheBudgetHolds() async throws {
+        // An 84 × 84 picture is 28 KB or a little more: three fit, four do not.
+        let frames = FilmFrames(budget: 100_000)
+        await show([place(0), place(100), place(200)], in: frames)
+        #expect(frames.images.count == 3)
+        await show([place(200), place(300), place(400)], in: frames)
+        #expect(Set(frames.images.keys) == [time(200), time(300), time(400)])
+        // A view that is more than the budget by itself fills as far as it goes.
+        let small = FilmFrames(budget: 50_000)
+        await show([place(0), place(100), place(200), place(300)], in: small)
+        #expect(Set(small.images.keys) == [time(0), time(100)])
+    }
+
+    @Test func aFileThatIsNoMovieLeavesThePlacesEmptyAndIsTriedOnce() async throws {
+        let text = movieURL.deletingLastPathComponent().appendingPathComponent("notes.mov")
+        try Data("not a movie".utf8).write(to: text)
+        let frames = FilmFrames()
+        let asked = Asked()
+        for _ in 0..<2 {
+            await show([place(0)], in: frames, asked: asked, file: text)
+        }
+        #expect(frames.images.isEmpty)
+        #expect(frames.reading == nil)
+        #expect(asked.times == 1)
+    }
+
+    @Test func aMovieWhoseFramesAreInAnotherFileIsNotRead() async throws {
+        let outside = AVURLAsset(url: movieURL)
+        let whole = CMTimeRange(start: .zero, duration: try await outside.load(.duration))
+        let inside = movieURL.deletingLastPathComponent().appendingPathComponent("reference.mov")
+        let reference = try AVMutableMovie(settingsFrom: nil, options: nil)
+        try reference.insertTimeRange(whole, of: outside, at: .zero, copySampleData: false)
+        try reference.writeHeader(to: inside, fileType: .mov, options: .truncateDestinationToMovieHeaderOnly)
+        let frames = FilmFrames()
+        await show([place(0), place(500)], in: frames, file: inside)
+        #expect(frames.images.isEmpty)
+    }
+
+    @Test func theMoviesFileHasToBeAPlainFileInsideThePackage() throws {
+        let package = movieURL.deletingLastPathComponent()
+        #expect(try PreviewMovie.file("screen.mov", in: package).lastPathComponent == "screen.mov")
+        try FileManager.default.createDirectory(
+            at: package.appendingPathComponent("folder.mov"), withIntermediateDirectories: false)
+        #expect(throws: CocoaError(.fileReadNoSuchFile)) { try PreviewMovie.file("folder.mov", in: package) }
+        #expect(throws: CocoaError(.fileReadNoSuchFile)) { try PreviewMovie.file("gone.mov", in: package) }
+        #expect(throws: (any Error).self) { try PreviewMovie.file("../screen.mov", in: package) }
+    }
+}
