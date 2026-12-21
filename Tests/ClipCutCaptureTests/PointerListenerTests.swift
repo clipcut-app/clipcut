@@ -102,6 +102,19 @@ import Testing
         #expect(heard.withLock { $0.count } == count)
     }
 
+    /// The pointer is read about 170 times a second at 60 frames a second.
+    @Test(.enabled(if: RealCapture.isAskedFor)) func readingThePointerIsCheap() {
+        let clock = ContinuousClock()
+        let calls = 1_000
+        var each: [Duration] = []
+        for _ in 0..<calls { each.append(clock.measure { _ = PointerListener.read() }) }
+        each.sort()
+        let mean = each.reduce(.zero, +) / calls
+        print("QA pointer read: mean \(mean), median \(each[calls / 2]), 99th percentile \(each[calls * 99 / 100])")
+        // Loose, for a busy runner. The printed numbers are the ones to compare.
+        #expect(each[calls / 2] < .milliseconds(1))
+    }
+
     /// Clicks and scrolls posted to the system reach the recording, over a window of ClipCut's
     /// own and beside it, each click once. Posting needs a permission that CI has.
     ///

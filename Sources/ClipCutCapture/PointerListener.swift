@@ -96,8 +96,7 @@ final class PointerListener: Sendable {
             defer { heard = [] }
             return heard
         }
-        let pointer = CGEvent(source: nil).map { (x: Double($0.location.x), y: Double($0.location.y)) }
-        let buttons = Self.buttons(NSEvent.pressedMouseButtons)
+        let (pointer, buttons) = Self.read()
         let time = clock.time(at: DisplayCaptureSource.StreamOutput.now())
         let place = placement?()
         let events = feed.withLock { feed in
@@ -113,6 +112,14 @@ final class PointerListener: Sendable {
         }
         // Offered outside the lock: an offer can end the recording, which stops this listener.
         for event in events { offer(event) }
+    }
+
+    /// Where the pointer is on the system's global grid, and the buttons that are down.
+    static func read() -> (pointer: (x: Double, y: Double)?, buttons: Set<InputEvent.MouseButton>) {
+        (
+            CGEvent(source: nil).map { (x: Double($0.location.x), y: Double($0.location.y)) },
+            buttons(NSEvent.pressedMouseButtons)
+        )
     }
 
     @MainActor private func addMonitors() {
