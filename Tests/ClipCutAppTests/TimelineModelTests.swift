@@ -287,6 +287,32 @@ import Testing
         #expect(!timeline.editor.canUndo)
     }
 
+    @Test func aHandleThatCarriesThePlayheadStillFollowsThePointer() throws {
+        let timeline = try makeTimeline()
+        timeline.movePlayhead(to: seconds(20))
+        let within = seconds(0.2)
+        timeline.beginTrim(.start)
+        // Near where the playhead was at the press, the handle snaps there.
+        timeline.dragTrim(to: timeline.snapped(seconds(19.9), within: within))
+        #expect(timeline.editor.project.timeline.trim == range(20, 42))
+        // Past it, the handle carries the playhead and is not held on it.
+        timeline.dragTrim(to: timeline.snapped(seconds(25), within: within))
+        #expect(timeline.playhead == seconds(25))
+        timeline.dragTrim(to: timeline.snapped(seconds(25.1), within: within))
+        #expect(timeline.editor.project.timeline.trim == range(25.1, 42))
+        timeline.endTrim()
+        // With no handle held, the playhead where it is now is a place to snap to.
+        #expect(timeline.snapped(seconds(25.15), within: within) == seconds(25.1))
+        // The end handle the same way: dragged in past the playhead, it does not stick.
+        timeline.editor.undo()
+        timeline.movePlayhead(to: seconds(30))
+        timeline.beginTrim(.end)
+        timeline.dragTrim(to: timeline.snapped(seconds(28), within: within))
+        timeline.dragTrim(to: timeline.snapped(seconds(27.9), within: within))
+        #expect(timeline.editor.project.timeline.trim == range(0, 27.9))
+        timeline.endTrim()
+    }
+
     @Test func aTrimTooSmallToReadAsATenthStillShowsTheHint() throws {
         let timeline = try makeTimeline()
         timeline.beginTrim(.start)

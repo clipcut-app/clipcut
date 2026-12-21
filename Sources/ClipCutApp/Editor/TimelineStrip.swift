@@ -8,13 +8,23 @@ import SwiftUI
 struct TimelineStrip: View {
     let timeline: TimelineModel
 
-    /// What a press on the film turned into.
+    /// What a press on the film turned into. Until the pointer has moved far enough not
+    /// to be a click, nothing changes.
     private enum FilmDrag {
-        /// A new mark, once the pointer has moved far enough not to be a click.
+        /// A new mark.
         case mark(moved: Bool)
         /// An edge of the mark that is already there.
-        case edge(TimelineRules.End)
+        case edge(TimelineRules.End, moved: Bool)
+
+        var moved: Bool {
+            switch self {
+            case .mark(let moved), .edge(_, let moved): moved
+            }
+        }
     }
+
+    /// A click this close to a splice's line chooses it: half the 24 pt the line takes up.
+    private static let spliceReach = 12.0
 
     /// The press on the film in progress, with where it began. A gesture that is cancelled
     /// never ends, so the next press is told from a stale one by its starting point.
@@ -42,7 +52,8 @@ struct TimelineStrip: View {
                         DragGesture(minimumDistance: 0, coordinateSpace: .named(Self.space))
                             .onChanged { timeline.movePlayhead(to: scale.position(atX: $0.location.x)) })
 
-                // A drag across the film marks a span; a click moves the playhead.
+                // A drag across the film marks a span. A click chooses the splice it is on,
+                // or else moves the playhead.
                 Color.clear
                     .frame(height: TimelineDrawing.filmHeight)
                     .contentShape(Rectangle())
@@ -52,6 +63,21 @@ struct TimelineStrip: View {
                             .onChanged { filmDragged($0, scale: scale) }
                             .onEnded { filmReleased($0, scale: scale) })
 
+                // Under the film, a click on a splice's label chooses it too.
+                Color.clear
+                    .frame(height: Self.labelsBottom - Self.filmBottom)
+                    .contentShape(Rectangle())
+                    .offset(y: Self.filmBottom)
+                    .gesture(
+                        SpatialTapGesture(coordinateSpace: .named(Self.space))
+                            .onEnded { tap in
+                                if let splice = splice(nearX: tap.location.x, scale: scale) {
+                                    timeline.selectSplice(splice.id)
+                                }
+                            })
+
+                // Splices are chosen with the pointer through the film, so a drag that starts
+                // on one still marks. These are for the keyboard and VoiceOver.
                 ForEach(pressable(film.splices, scale: scale, width: geometry.size.width)) { splice in
                     Button {
                         timeline.selectSplice(splice.id)
@@ -61,6 +87,7 @@ struct TimelineStrip: View {
                     .buttonStyle(TimelinePartStyle())
                     .frame(width: 24, height: 108)
                     .position(x: scale.x(of: splice.position), y: 24 + 54)
+                    .allowsHitTesting(false)
                     .accessibilityLabel(spliceLabel(splice, in: film))
                 }
 
@@ -114,7 +141,7 @@ struct TimelineStrip: View {
     private func spliceLabel(_ splice: TimelineFilm.Splice, in film: TimelineFilm) -> String {
         let place = PreviewPlayback.spoken(film.outputTime(at: splice.position))
         let removed = PreviewPlayback.spoken(splice.removed.duration)
-        return "Splice at \(place), \(removed) removed. Press Delete to put it back."
+        return "Splice at \(place), \(removed) removed."
     }
 
     /// The splices that get a place to press: of several within 4 pt only the first, and
@@ -136,16 +163,18 @@ struct TimelineStrip: View {
 
     private func filmDragged(_ value: DragGesture.Value, scale: TimelineScale) {
         let drag = held(by: value) ?? pressed(atX: value.startLocation.x, scale: scale)
+        // A drag shorter than 3 pt is a click.
+        let moved = drag.moved || abs(value.translation.width) >= TimelineRules.clickDistance
         let position = snapped(scale.position(atX: value.location.x), scale: scale)
         switch drag {
-        case .mark(let moved):
-            // A drag shorter than 3 pt is a click.
-            let isDrag = moved || abs(value.translation.width) >= TimelineRules.clickDistance
-            filmDrag = (.mark(moved: isDrag), value.startLocation)
-            if isDrag { timeline.markSpan(from: scale.position(atX: value.startLocation.x), to: position) }
-        case .edge(let end):
-            filmDrag = (drag, value.startLocation)
-            timeline.moveMark(end, to: position)
+        case .mark:
+            filmDrag = (.mark(moved: moved), value.startLocation)
+            // Both edges of a new mark snap.
+            let start = snapped(scale.position(atX: value.startLocation.x), scale: scale)
+            if moved { timeline.markSpan(from: start, to: position) }
+        case .edge(let end, _):
+            filmDrag = (.edge(end, moved: moved), value.startLocation)
+            if moved { timeline.moveMark(end, to: position) }
         }
     }
 
@@ -155,8 +184,12 @@ struct TimelineStrip: View {
     }
 
     private func filmReleased(_ value: DragGesture.Value, scale: TimelineScale) {
-        if case .mark(moved: false) = held(by: value) ?? .mark(moved: false) {
-            timeline.clickFilm(at: scale.position(atX: value.startLocation.x))
+        if !(held(by: value)?.moved ?? false) {
+            if let splice = splice(nearX: value.startLocation.x, scale: scale) {
+                timeline.selectSplice(splice.id)
+            } else {
+                timeline.clickFilm(at: scale.position(atX: value.startLocation.x))
+            }
         }
         filmDrag = nil
     }
@@ -164,10 +197,22 @@ struct TimelineStrip: View {
     /// A press within 6 pt of an edge of the mark takes hold of that edge.
     private func pressed(atX x: Double, scale: TimelineScale) -> FilmDrag {
         guard let mark = timeline.mark else { return .mark(moved: false) }
-        if abs(x - scale.x(of: mark.start)) < TimelineRules.snapDistance { return .edge(.start) }
-        if abs(x - scale.x(of: mark.end)) < TimelineRules.snapDistance { return .edge(.end) }
+        if abs(x - scale.x(of: mark.start)) < TimelineRules.snapDistance { return .edge(.start, moved: false) }
+        if abs(x - scale.x(of: mark.end)) < TimelineRules.snapDistance { return .edge(.end, moved: false) }
         return .mark(moved: false)
     }
+
+    /// The splice whose line is nearest `x`, if it is within reach of a click.
+    private func splice(nearX x: Double, scale: TimelineScale) -> TimelineFilm.Splice? {
+        let film = timeline.film
+        let place = TimelineLayout.nearest(
+            film.splices.map { scale.x(of: $0.position) }, to: x, within: Self.spliceReach)
+        return place.map { film.splices[$0] }
+    }
+
+    private static let filmBottom = TimelineDrawing.filmTop + TimelineDrawing.filmHeight
+    /// The splice labels' row ends here.
+    private static let labelsBottom = TimelineDrawing.labelsTop + 16
 }
 
 /// A part of the timeline that is pressed where it is drawn: no look of its own, apart

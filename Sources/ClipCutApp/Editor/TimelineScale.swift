@@ -185,4 +185,17 @@ enum TimelineLayout {
         guard first <= last, first < 1e15 else { return 0..<0 }
         return Int(first)..<Int(last) + 1
     }
+
+    /// The index of the place in `places`, in order, nearest `x`, if it is closer than
+    /// `reach`. Of two as near, the first.
+    static func nearest(_ places: [Double], to x: Double, within reach: Double) -> Int? {
+        guard x.isFinite, reach > 0 else { return nil }
+        var (low, high) = (places.startIndex, places.endIndex)
+        while low < high {
+            let middle = low + (high - low) / 2
+            if places[middle] < x { low = middle + 1 } else { high = middle }
+        }
+        let near = [low - 1, low].filter { places.indices.contains($0) && abs(places[$0] - x) < reach }
+        return near.min { abs(places[$0] - x) < abs(places[$1] - x) }
+    }
 }

@@ -152,9 +152,12 @@ final class TimelineModel {
         if let stop { playback.seek(to: stop) }
     }
 
-    /// `position` moved onto the playhead or a splice closer than `distance`.
+    /// `position` moved onto the playhead or a splice closer than `distance`. While a
+    /// handle is dragged it is the playhead's place at the press: a handle that passes
+    /// the playhead carries it, and would otherwise snap to the playhead on itself.
     func snapped(_ position: MediaTime, within distance: MediaTime) -> MediaTime {
         let film = film
+        let playhead = dragged?.place ?? playhead
         return TimelineRules.snap(position, to: [playhead] + film.splices.map(\.position), within: distance)
     }
 
