@@ -21,10 +21,10 @@ import Testing
         let height: Int
         let bytes: [UInt8]
 
-        /// How many pixels are within a few steps of a colour.
-        func count(_ colour: DesignColor) -> Int {
+        /// How many pixels are within a few steps of a colour, from `left` on.
+        func count(_ colour: DesignColor, from left: Int = 0) -> Int {
             var count = 0
-            for pixel in stride(from: 0, to: bytes.count, by: 4) {
+            for pixel in stride(from: 0, to: bytes.count, by: 4) where pixel / 4 % width >= left {
                 let near =
                     abs(Int(bytes[pixel]) - Int(colour.red)) <= 8 && abs(Int(bytes[pixel + 1]) - Int(colour.green)) <= 8
                     && abs(Int(bytes[pixel + 2]) - Int(colour.blue)) <= 8
@@ -34,11 +34,14 @@ import Testing
         }
     }
 
-    func draw(_ film: TimelineFilm, mark: TimelineMark? = nil, chosen: String? = nil) throws -> Picture {
+    func draw(
+        _ film: TimelineFilm, mark: TimelineMark? = nil, chosen: String? = nil,
+        frames: [MediaTime: CGImage] = [:]
+    ) throws -> Picture {
         let strip = 1400.0
         let drawing = TimelineDrawing(
             film: film, scale: TimelineScale(fitting: film, in: strip), mark: mark, selectedSplice: chosen,
-            frameAspect: 16.0 / 9
+            frameAspect: 16.0 / 9, frames: frames
         )
         .padding(.horizontal, TimelineDrawing.bleed)
         .frame(width: strip + 2 * TimelineDrawing.bleed, height: 180)
@@ -114,6 +117,72 @@ import Testing
         print("TimelineDrawing: \(ProjectLimits.maxCuts) cuts drawn in \(time), none in \(plainTime)")
         #expect(try #require(picture).count(Palette.splice) > 1000)
         #expect(try #require(picture).count(Palette.marker) > 300)
+    }
+
+    /// A frame `width` pixels wide and 84 tall: marker yellow, with a quarter at each end
+    /// in the splice's red when `ends` is set.
+    func frame(width: Int, ends: Bool = false) throws -> CGImage {
+        let space = try #require(CGColorSpace(name: CGColorSpace.sRGB))
+        let context = try #require(
+            CGContext(
+                data: nil, width: width, height: 84, bitsPerComponent: 8, bytesPerRow: 0, space: space,
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        func fill(_ colour: DesignColor, from: Int, to: Int) {
+            context.setFillColor(
+                red: Double(colour.red) / 255, green: Double(colour.green) / 255, blue: Double(colour.blue) / 255,
+                alpha: 1)
+            context.fill(CGRect(x: from, y: 0, width: to - from, height: 84))
+        }
+        fill(Palette.marker, from: 0, to: width)
+        if ends {
+            fill(Palette.splice, from: 0, to: width / 4)
+            fill(Palette.splice, from: width - width / 4, to: width)
+        }
+        return try #require(context.makeImage())
+    }
+
+    @Test func framesFillTheirPlacesAndEndWhereAPieceOfFilmDoes() throws {
+        // 10 to 14 s is cut, so the first piece ends part of the way through a place.
+        let film = TimelineFilm(Timeline(sourceDuration: seconds(46), cuts: [cut("cut-1", 10, 14)]))
+        let places = FilmFrameLayout.places(
+            on: film, scale: TimelineScale(fitting: film, in: 1400), frameWidth: 42 * 16.0 / 9, from: -12, to: 1412)
+        #expect(places.count == 20)
+        let area = places.reduce(0) { $0 + $1.width * 42 }
+        let empty = try draw(film)
+        #expect(empty.count(Palette.marker) == 0)
+
+        // Every frame is read: each place is filled, to its edges and no further.
+        let whole = try frame(width: 149)
+        let read = try draw(film, frames: Dictionary(places.map { ($0.moment, whole) }) { first, _ in first })
+        let filled = Double(read.count(Palette.marker))
+        #expect(filled > area * 0.94 && filled < area * 1.01, "\(filled) of \(area)")
+        // As much of the empty tiles' colour goes as the frames cover.
+        let uncovered = Double(empty.count(Palette.bench500) - read.count(Palette.bench500))
+        #expect(uncovered > area * 0.94, "\(uncovered) of \(area)")
+
+        // Only the first is read: the other places stay empty.
+        let one = Double(try draw(film, frames: [places[0].moment: whole]).count(Palette.marker))
+        #expect(one > 72 * 42 * 0.94 && one < 73 * 42 * 1.01, "\(one)")
+
+        // A frame read for a moment between the second and third places stands in for both.
+        let between = places[1].moment + seconds(0.3)
+        #expect(between < places[2].moment)
+        let near = Double(try draw(film, frames: [between: whole]).count(Palette.marker))
+        #expect(near > 2 * 72 * 42 * 0.94 && near < 2 * 73 * 42 * 1.01, "\(near)")
+
+        // Only the last before the splice is read. It ends with its place, and the first
+        // place after the splice stays empty.
+        let last = try #require(places.lastIndex { $0.moment < seconds(10) })
+        #expect(places[last].width < 72 - 12)
+        let cut = try draw(film, frames: [places[last].moment: whole])
+        let splice = Int(TimelineDrawing.bleed + places[last].x + places[last].width) + 1
+        #expect(cut.count(Palette.marker) > 0)
+        #expect(cut.count(Palette.marker, from: splice) == 0)
+
+        // A frame far wider than its place shows its middle, not all of itself squeezed.
+        let wide = try draw(film, frames: [places[0].moment: try frame(width: 596, ends: true)])
+        #expect(wide.count(Palette.splice) == empty.count(Palette.splice))
+        #expect(wide.count(Palette.marker) > 72 * 42 * 94 / 100)
     }
 
     @Test func filmsWithNothingToShowDrawWithoutTrouble() throws {

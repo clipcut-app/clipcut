@@ -23,6 +23,8 @@ struct TimelineDrawing: View {
     let frameAspect: Double
     /// Splices whose lines and labels wait: the film there is still sliding.
     var movingSplices: Set<String> = []
+    /// The frames read from the recording so far, by the moment each shows.
+    var frames: [MediaTime: CGImage] = [:]
 
     static let rulerLabel = TypeStyle(family: .mono, size: 10, lineHeight: 12, weight: 400)
     static let removedLabel = TypeStyle(family: .mono, size: 10, lineHeight: 12, weight: 600)
@@ -138,9 +140,7 @@ struct TimelineDrawing: View {
         var edges = [film.start]
         edges += film.splices.map(\.position).filter { $0 > film.start && $0 < film.end }
         edges.append(film.end)
-        let tile = (width: 42 * frameAspect, height: 42.0, top: Self.filmTop + 17)
         var holes = Path()
-        var tiles = Path()
         for (start, end) in zip(edges, edges.dropFirst()) {
             let rect = CGRect(
                 x: scale.x(of: start), y: Self.filmTop, width: scale.x(of: end) - scale.x(of: start),
@@ -156,22 +156,48 @@ struct TimelineDrawing: View {
                 holes.addRect(CGRect(x: x, y: rect.minY + 4, width: width, height: 6))
                 holes.addRect(CGRect(x: x, y: rect.maxY - 10, width: width, height: 6))
             }
-            // The frames' places, empty until the frames are read from the recording. They
-            // keep 6 pt from each end of the piece.
-            let inner = (from: rect.minX + 6, to: rect.maxX - 6)
-            guard inner.to > inner.from else { continue }
-            let places = TimelineLayout.repeats(
-                from: inner.from, every: tile.width, reach: 0...(tile.width - 2), showingFrom: shown.minX,
-                to: min(shown.maxX, inner.to))
-            for number in places {
-                let x = inner.from + Double(number) * tile.width
-                let width = min(x + tile.width - 2, inner.to) - x
-                guard width > 0 else { continue }
-                tiles.addRect(CGRect(x: x, y: tile.top, width: width, height: tile.height))
-            }
         }
         context.fill(holes, with: .color(Color(Palette.bench100)))
+
+        // The frames' places, empty until the frames are read from the recording.
+        let tile = CGSize(width: FilmFrameLayout.height * frameAspect, height: FilmFrameLayout.height)
+        let top = Self.filmTop + 17
+        let places = FilmFrameLayout.places(
+            on: film, scale: scale, frameWidth: tile.width, from: view.from, to: view.to)
+        var tiles = Path()
+        for place in places {
+            tiles.addRect(CGRect(x: place.x, y: top, width: place.width, height: tile.height))
+        }
         context.fill(tiles, with: .color(Color(Palette.bench500)))
+        guard !frames.isEmpty else { return }
+        // A place whose own frame is not read shows one read for a moment nearby, so the
+        // frames stay while the film slides or is scrolled.
+        var inOrder: [MediaTime]?
+        let full = tile.width - FilmFrameLayout.gap
+        for place in places {
+            var image = frames[place.moment]
+            if image == nil {
+                let moments = inOrder ?? frames.keys.sorted()
+                inOrder = moments
+                image = FilmFrameLayout.standIn(for: place, among: moments).flatMap { frames[$0] }
+            }
+            guard let image else { continue }
+            // Each picture is cut to its own place: the last one of a piece would otherwise
+            // run on past the splice, into the next piece.
+            var part = context
+            part.clip(to: Path(CGRect(x: place.x, y: top, width: place.width, height: tile.height)))
+            let whole = CGRect(x: place.x, y: top, width: full, height: tile.height)
+            part.draw(Image(decorative: image, scale: 1), in: Self.covering(whole, image))
+        }
+    }
+
+    /// Where `image` is drawn to cover `place` without being squeezed: a recording far wider
+    /// or taller than a place shows the middle of its frame there.
+    private static func covering(_ place: CGRect, _ image: CGImage) -> CGRect {
+        guard image.width > 0, image.height > 0 else { return place }
+        let scale = max(place.width / Double(image.width), place.height / Double(image.height))
+        let (width, height) = (Double(image.width) * scale, Double(image.height) * scale)
+        return CGRect(x: place.midX - width / 2, y: place.midY - height / 2, width: width, height: height)
     }
 
     /// Where a label can go: the film that shows and the bleed either side of it.
