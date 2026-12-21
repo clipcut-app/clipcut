@@ -57,32 +57,51 @@ import Testing
     }
 }
 
-/// The panel can be narrower than what it holds, while it folds, unfolds or fits the strip.
-@MainActor @Suite(.timeLimit(.minutes(1))) struct RecordingToolbarEdgeTests {
-    /// Where the SOURCE readout starts when the toolbar is laid out in `width`.
-    static func sourceEdge(in width: CGFloat) async throws -> CGFloat {
-        let defaults = try #require(UserDefaults(suiteName: "RecordingToolbarEdgeTests-\(UUID().uuidString)"))
-        var edge: CGFloat?
-        var view = RecordingToolbarView(
-            model: RecorderToolbarModel(defaults: defaults), onClose: {}, onRecord: {}, onMoved: {})
-        view.onSourceFrame = { edge = $0.minX }
-        let host = NSHostingView(rootView: view)
+/// The panel is narrower than what it holds while it unfolds, and as the strip grows for the
+/// Discard question or the low disk line. Puts windows on screen, so it runs on the macOS CI
+/// jobs, as LaunchTests does.
+@MainActor @Suite(.serialized, .timeLimit(.minutes(1)), .enabled(if: LaunchTests.isAskedFor))
+struct RecordingBarLeftEdgeTests {
+    /// The bar as drawn in a panel of `width`.
+    static func picture(_ model: RecorderToolbarModel, width: CGFloat) async throws -> NSBitmapImageRep {
+        let host = NSHostingView(
+            rootView: RecordingToolbarView(model: model, onClose: {}, onRecord: {}, onMoved: {}))
         host.sizingOptions = []
         let window = NSWindow(
             contentRect: CGRect(x: 0, y: 0, width: width, height: ToolbarPlacement.barSize.height),
-            styleMask: [.borderless], backing: .buffered, defer: true)
+            styleMask: [.borderless], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.contentView = host
-        for _ in 0..<100 where edge == nil {
-            host.layoutSubtreeIfNeeded()
-            try await Task.sleep(for: .milliseconds(20))
-        }
-        return try #require(edge)
+        window.orderFrontRegardless()
+        defer { window.close() }
+        host.layoutSubtreeIfNeeded()
+        try await Task.sleep(for: .milliseconds(200))
+        let picture = try #require(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+        host.cacheDisplay(in: host.bounds, to: picture)
+        return picture
     }
 
-    @Test func theLeftEdgeStaysPutWhenThePanelIsNarrower() async throws {
-        let full = try await Self.sourceEdge(in: ToolbarPlacement.barSize.width)
-        #expect(full > 0)
-        #expect(try await Self.sourceEdge(in: 500) == full)
+    /// The colours of the grip and the lamp, 78 pt from the left edge, or of the toolbar's
+    /// grip and Close.
+    static func leftEnd(of picture: NSBitmapImageRep) -> [NSColor?] {
+        let scale = CGFloat(picture.pixelsWide) / picture.size.width
+        return (12..<picture.pixelsHigh - 12).flatMap { y in
+            (4..<Int(78 * scale)).map { x in picture.colorAt(x: x, y: y) }
+        }
+    }
+
+    @Test(arguments: [RecordingStripLayoutTests.Look.lowDisk, .confirming])
+    func gripAndLampStayPutAsTheStripGrows(look: RecordingStripLayoutTests.Look) async throws {
+        let model = RecordingStripLayoutTests.model(look)
+        let whole = Self.leftEnd(of: try await Self.picture(model, width: 760))
+        #expect(Set(whole).count > 2, "the grip and the lamp are drawn")
+        #expect(Self.leftEnd(of: try await Self.picture(model, width: 447)) == whole)
+    }
+
+    @Test func theToolbarsLeftEndStaysPutAsItUnfolds() async throws {
+        let model = RecorderToolbarModel()
+        let whole = Self.leftEnd(of: try await Self.picture(model, width: 760))
+        #expect(Set(whole).count > 2, "the grip and Close are drawn")
+        #expect(Self.leftEnd(of: try await Self.picture(model, width: 447)) == whole)
     }
 }
