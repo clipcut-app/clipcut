@@ -112,6 +112,52 @@ class TrackerTests(unittest.TestCase):
         self.assertEqual(tracker.unfinished(), [(2, "early()"), (9, "late()")])
 
 
+PASSED = "✔ Test run with 2 tests in 1 suite passed after 0.2 seconds."
+
+
+class CutShortTests(unittest.TestCase):
+    def run_main(self, *lines, status=0):
+        out = io.StringIO()
+        code = f"import sys\nfor line in {lines!r}: print(line)\nsys.exit({status})"
+        with tempfile.TemporaryDirectory() as keep, contextlib.redirect_stdout(out):
+            # `run` keeps the real stdout as its default, so its lines are not in `out`.
+            result = runner.main(["--limit", "30", "--keep", keep, "--", *python(code)])
+        return result, out.getvalue()
+
+    def test_a_run_that_reached_its_end_passes(self):
+        lines = ("◇ Test run started.", "◇ Test a() started.", "✔ Test a() passed after 0.1 seconds.")
+        for last in (
+            PASSED,
+            "\x1b[32m✔\x1b[0m Test run with 1 test passed after 0.1 seconds.",
+            "✔ Test run with 431 tests in 52 suites passed after 20.1 seconds with 1 known issue.",
+        ):
+            with self.subTest(last):
+                self.assertEqual(self.run_main(*lines, last), (0, ""))
+
+    def test_a_success_in_the_middle_of_a_run_fails_and_names_its_tests(self):
+        status, text = self.run_main(
+            "◇ Test run started.",
+            "◇ Test stopsTheLoop() started.",
+            "◇ Test fine() started.",
+            "✔ Test fine() passed after 0.1 seconds.",
+            "✔ Suite FineTests passed after 0.1 seconds.",
+        )
+        self.assertEqual(status, runner.CUT_SHORT)
+        self.assertIn("::error::The test command succeeded, but its test run did not reach the end.\n", text)
+        self.assertIn("Started and not finished (1):\n  stopsTheLoop() (started ", text)
+
+    def test_a_success_with_no_tests_at_all_fails(self):
+        self.assertEqual(self.run_main("Build complete!")[0], runner.CUT_SHORT)
+
+    def test_an_earlier_run_does_not_stand_for_one_cut_short(self):
+        status, _ = self.run_main("◇ Test run started.", PASSED, "◇ Test run started.", "◇ Test a() started.")
+        self.assertEqual(status, runner.CUT_SHORT)
+
+    def test_a_failure_keeps_its_status(self):
+        self.assertEqual(self.run_main("◇ Test a() started.", status=3), (3, ""))
+        self.assertEqual(self.run_main(PASSED, status=1), (1, ""))
+
+
 class SampleTests(unittest.TestCase):
     def sample_with_a_slow_tool(self, seconds_left):
         """Calls `sample` with a stand-in tool that takes 30 seconds, and times it."""

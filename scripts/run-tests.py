@@ -6,7 +6,9 @@ Usage: run-tests.py --limit SECONDS [--keep DIR] -- COMMAND [ARG...]
 The command writes to a pseudo-terminal, so it flushes every line and the log of a hung run
 ends where the run did. When the limit passes, the tests that had started and not finished
 are listed, each test process is sampled (macOS), the processes are killed and the exit
-status is 124. Otherwise the exit status is the command's own.
+status is 124. A command that succeeds without the line that ends a passing test run was cut
+short: the tests are listed the same way and the exit status is 125. Otherwise the exit
+status is the command's own.
 """
 
 import argparse
@@ -23,6 +25,7 @@ import sys
 import time
 
 TIMED_OUT = 124
+CUT_SHORT = 125
 ANSI = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]")
 # Swift Testing: "◇ Test name() started." and "✔ Test name() passed after 0.1 seconds.".
 # A test with arguments ends as "Test name(_:) with 3 test cases passed after ...".
@@ -31,6 +34,10 @@ EVENT = re.compile(
     r"(?<![\w.])Test (?!(?:[Cc]ase|run) )(.+?)(?: with \d+ test cases?)? "
     r"(started\.|passed after |failed after )"
 )
+# "✔ Test run with 40 tests in 3 suites passed after 11.6 seconds.", printed once every test
+# has finished.
+RUN_STARTED = re.compile(r"(?<![\w.])Test run started\.")
+RUN_PASSED = re.compile(r"(?<![\w.])Test run with \d+ tests? (?:in \d+ suites? )?passed after ")
 # Processes worth sampling, by the start of their name. `ps` cuts long names short.
 TEST_PROCESSES = ("swiftpm-testing", "xctest", "ClipCutPackageTe")
 MAX_SAMPLE_LINES = 700
@@ -41,13 +48,19 @@ MAX_LISTED = 300
 
 
 class Tracker:
-    """Which tests have started and not finished, read from the test output."""
+    """Which tests have started and not finished, and whether the run has, read from the output."""
 
     def __init__(self):
         self.running = {}
+        self.has_passed = False
 
     def feed(self, line, now):
-        for name, what in EVENT.findall(ANSI.sub("", line)):
+        line = ANSI.sub("", line)
+        if RUN_STARTED.search(line):
+            self.has_passed = False
+        if RUN_PASSED.search(line):
+            self.has_passed = True
+        for name, what in EVENT.findall(line):
             if what == "started.":
                 self.running.setdefault(name, []).append(now)
             elif self.running.get(name):
@@ -140,15 +153,19 @@ def kill_tree(process):
     process.wait()
 
 
-def report_hang(process, tracker, limit, keep, now):
+def list_unfinished(tracker, now):
     unfinished = tracker.unfinished()
-    print(f"::error::The tests did not finish within {limit} seconds.", flush=True)
     print(f"Started and not finished ({len(unfinished)}):")
     for start, name in unfinished[:MAX_LISTED]:
         print(f"  {name} (started {now - start:.0f} s ago)")
     if len(unfinished) > MAX_LISTED:
         print(f"  ... and {len(unfinished) - MAX_LISTED} more")
     sys.stdout.flush()
+
+
+def report_hang(process, tracker, limit, keep, now):
+    print(f"::error::The tests did not finish within {limit} seconds.", flush=True)
+    list_unfinished(tracker, now)
     below = [(pid, os.path.basename(name)) for pid, _, name in descendants(process.pid)]
     chosen = [(pid, name) for pid, name in below if name.startswith(TEST_PROCESSES)]
     deadline = time.monotonic() + SAMPLING_SECONDS
@@ -156,8 +173,22 @@ def report_hang(process, tracker, limit, keep, now):
         sample(pid, name, keep, deadline)
 
 
-def run(command, limit, keep, out=sys.stdout):
-    """Runs the command and returns the exit status to end with."""
+def checked(status, tracker):
+    """The exit status to end with, once the command has ended with `status`.
+
+    A test process can exit with 0 in the middle of a run, for example when a test stops its
+    main run loop. Only a success is looked at, so this never hides a failure.
+    """
+    if status != 0 or tracker.has_passed:
+        return status
+    print("::error::The test command succeeded, but its test run did not reach the end.", flush=True)
+    list_unfinished(tracker, time.monotonic())
+    return CUT_SHORT
+
+
+def run(command, limit, keep, out=sys.stdout, tracker=None):
+    """Runs the command and returns its exit status, or 124 if it was stopped at the limit."""
+    tracker = tracker or Tracker()
     primary, secondary = pty.openpty()
     # A terminal makes the command flush each line. These two keep colours and redrawn
     # progress lines out of the log all the same.
@@ -176,7 +207,6 @@ def run(command, limit, keep, out=sys.stdout):
         sys.exit(128 + number)
 
     previous = {number: signal.signal(number, stop) for number in (signal.SIGTERM, signal.SIGINT)}
-    tracker = Tracker()
     decoder = codecs.getincrementaldecoder("utf-8")("replace")
     pending = ""
     deadline = time.monotonic() + limit
@@ -222,6 +252,7 @@ def run(command, limit, keep, out=sys.stdout):
                 tracker.feed(line, time.monotonic())
                 out.write(line + "\n")
             out.flush()
+        tracker.feed(pending, time.monotonic())
         out.write(pending + ("\n" if pending else ""))
         out.flush()
         status = process.wait()
@@ -241,7 +272,8 @@ def main(argv):
     arguments = parser.parse_args(argv)
     if arguments.limit <= 0:
         parser.error("--limit must be more than 0")
-    return run(arguments.command, arguments.limit, arguments.keep)
+    tracker = Tracker()
+    return checked(run(arguments.command, arguments.limit, arguments.keep, tracker=tracker), tracker)
 
 
 if __name__ == "__main__":
