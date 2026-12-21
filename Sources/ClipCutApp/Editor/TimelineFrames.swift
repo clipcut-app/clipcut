@@ -1,0 +1,99 @@
+import ClipCutCore
+
+/// A frame's place on the film: where it is drawn, and the moment of the recording it shows.
+struct FilmFramePlace: Equatable, Sendable {
+    /// Its left edge, in the strip's points.
+    let x: Double
+    /// How much of its width shows. The last frame of a piece of film is cut off there.
+    let width: Double
+    /// The moment of the recording to show.
+    let moment: MediaTime
+    /// The earliest moment whose frame the reader may give for it: half a step of the
+    /// grid before, and never from before its own piece of film. With a key frame in
+    /// between there is less to decode.
+    let earliest: MediaTime
+    /// Until its own frame is read, one read for another moment in this range stands in:
+    /// no further off than the length of film a place covers, and from its own piece. So
+    /// the frames stay while the film slides, is scrolled or has an end dragged.
+    let near: ClosedRange<MediaTime>
+}
+
+/// Lays frames from the recording along the film: one after another in every piece between
+/// two splices, each showing a moment from the stretch of film it covers.
+enum FilmFrameLayout {
+    /// Frames keep this far from each end of a piece of film.
+    static let inset = 6.0
+    /// The room between two frames.
+    static let gap = 2.0
+    /// How tall a frame is on the film.
+    static let height = 42.0
+
+    /// The frames that show between `left` and `right`, from left to right. `frameWidth`
+    /// is from one frame's left edge to the next one's. Never more than `most`.
+    static func places(
+        on film: TimelineFilm, scale: TimelineScale, frameWidth: Double, from left: Double, to right: Double,
+        most: Int = 1000
+    ) -> [FilmFramePlace] {
+        guard frameWidth.isFinite, frameWidth > gap + 2 else { return [] }
+        let step = step(forSeconds: frameWidth / scale.pointsPerSecond).nanoseconds
+        let cover = scale.time(forPoints: frameWidth)
+        var edges = [film.start]
+        edges += film.splices.map(\.position).filter { $0 > film.start && $0 < film.end }
+        edges.append(film.end)
+        var places: [FilmFramePlace] = []
+        for (start, end) in zip(edges, edges.dropFirst()) {
+            let (from, to) = (scale.x(of: start) + inset, scale.x(of: end) - inset)
+            guard to > from, to >= left, from <= right else { continue }
+            // The first moment of this piece: after the footage a splice here took out.
+            let first = film.sourceTime(at: start, side: .latest)
+            let last = max(film.sourceTime(at: end, side: .earliest), first)
+            let numbers = TimelineLayout.repeats(
+                from: from, every: frameWidth, reach: 0...(frameWidth - gap), showingFrom: left, to: min(right, to))
+            for number in numbers {
+                let x = from + Double(number) * frameWidth
+                let width = min(x + frameWidth - gap, to) - x
+                guard width > 0 else { continue }
+                // Moments are kept to a grid, so the same frames serve while the film is
+                // scrolled, a little zoomed, or has an end dragged. Each is the first on
+                // the grid in the stretch its place covers, so no two places share one and
+                // none is from before its own piece. Where the piece ends before the grid
+                // comes round, the place shows the grid's moment before, or the piece's first.
+                let starts = first + scale.time(forPoints: x - from)
+                let before = MediaTime(nanoseconds: starts.nanoseconds / step * step)
+                let next = before == starts ? starts : before + MediaTime(nanoseconds: step)
+                let onGrid = next < last ? next : max(before, first)
+                let earliest = max(onGrid - MediaTime(nanoseconds: step / 2), first)
+                let near = max(onGrid - cover, first)...min(onGrid + cover, last)
+                places.append(FilmFramePlace(x: x, width: width, moment: onGrid, earliest: earliest, near: near))
+                if places.count >= most { return places }
+            }
+        }
+        return places
+    }
+
+    /// The moment, of those `read`, whose frame stands in for a place whose own is not
+    /// read: the nearest one in the place's range. `read` is in order.
+    static func standIn(for place: FilmFramePlace, among read: [MediaTime]) -> MediaTime? {
+        var (low, high) = (read.startIndex, read.endIndex)
+        while low < high {
+            let middle = low + (high - low) / 2
+            if read[middle] < place.moment { low = middle + 1 } else { high = middle }
+        }
+        let after = low < read.endIndex && place.near.contains(read[low]) ? read[low] : nil
+        let before = low > read.startIndex && place.near.contains(read[low - 1]) ? read[low - 1] : nil
+        guard let after, let before else { return after ?? before }
+        return after - place.moment < place.moment - before ? after : before
+    }
+
+    /// The grid for frames whose places each cover `seconds` of film: an eighth of a
+    /// second, doubled for as long as a place still covers it.
+    static func step(forSeconds seconds: Double) -> MediaTime {
+        var step: Int64 = 125_000_000
+        var doublings = 0
+        while seconds.isFinite, doublings < 20, Double(step * 2) <= seconds * 1e9 {
+            step *= 2
+            doublings += 1
+        }
+        return MediaTime(nanoseconds: step)
+    }
+}
