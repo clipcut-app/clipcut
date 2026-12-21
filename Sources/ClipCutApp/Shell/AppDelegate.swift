@@ -5,11 +5,24 @@ import ClipCutCore
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Shared with the menu bar menu.
-    let toolbarModel = RecorderToolbarModel()
-    private var toolbar: RecorderToolbarController?
+    let toolbarModel: RecorderToolbarModel
+    private(set) var toolbar: RecorderToolbarController?
     private var hotKeys: GlobalHotKeys?
     let editors = EditorWindows()
-    private let engine = CaptureEngine()
+    private let engine: CaptureEngine
+    private let defaults: UserDefaults
+
+    override convenience init() {
+        self.init(engine: CaptureEngine())
+    }
+
+    /// Tests pass an engine with a synthetic source and their own defaults.
+    init(engine: CaptureEngine, defaults: UserDefaults = .standard) {
+        self.engine = engine
+        self.defaults = defaults
+        toolbarModel = RecorderToolbarModel(defaults: defaults)
+        super.init()
+    }
 
     func applicationWillFinishLaunching(_ notification: Notification) {
         // ClipCut is dark in both system appearances, title bars and menus included.
@@ -18,12 +31,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         // The recording toolbar is the first thing ClipCut shows.
-        let toolbar = RecorderToolbarController(model: toolbarModel)
+        let toolbar = RecorderToolbarController(model: toolbarModel, defaults: defaults)
         toolbar.engine = engine
         // Stop opens the recording just saved.
         toolbar.onOpenEditor = { [weak self] in
             guard let self, let package = engine.package else { return }
-            Task { await self.editors.open(package) }
+            openInFront(package)
         }
         toolbar.show(takingFocus: false)
         self.toolbar = toolbar
@@ -43,7 +56,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// A `.clipcut` package opened from Finder opens in an editor window.
     func application(_ application: NSApplication, open urls: [URL]) {
         for url in urls where url.isFileURL && url.pathExtension.lowercased() == ProjectFile.packageExtension {
-            Task { await editors.open(url) }
+            openInFront(url)
+        }
+    }
+
+    /// Opens a recording and brings its window in front of every other app. The toolbar
+    /// never activates ClipCut, so at Stop the app that was being filmed is still in front.
+    private func openInFront(_ package: URL) {
+        // At once, while the press that asked for it is fresh, and so an alert about a
+        // project that can't be read is in front too. Plain `activate()` is only a request
+        // the app in front may leave unanswered.
+        NSApp.activate(ignoringOtherApps: true)
+        Task {
+            await editors.open(package)
+            // On top even if macOS kept the other app active.
+            editors.controller(for: package)?.window.orderFrontRegardless()
         }
     }
 
@@ -103,9 +130,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Closing the last editor window leaves ClipCut running with the toolbar.
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
 
-    /// Clicking ClipCut in the Dock brings the toolbar back after it was closed.
+    /// Clicking ClipCut in the Dock brings the toolbar back after it was closed. With an
+    /// editor open the click is for the editor, and the toolbar stays hidden.
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
-        if let toolbar, !toolbar.isVisible { toolbar.show(takingFocus: true) }
+        let hasEditor = sender.windows.contains { $0 is EditorWindow && ($0.isVisible || $0.isMiniaturized) }
+        if let toolbar, !toolbar.isVisible, !hasEditor { toolbar.show(takingFocus: true) }
         return true
     }
 }
