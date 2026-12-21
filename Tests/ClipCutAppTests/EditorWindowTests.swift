@@ -85,6 +85,37 @@ import Testing
         #expect(!playback.isPlaying)
     }
 
+    @Test func keysNothingElseTookWorkTheTimeline() throws {
+        let controller = EditorWindowController(model: EditorModel(try EditorPackage.open(package)))
+        let timeline = controller.timeline
+        func press(_ code: UInt16, _ characters: String, _ modifiers: NSEvent.ModifierFlags = []) throws {
+            let event = try #require(
+                NSEvent.keyEvent(
+                    with: .keyDown, location: .zero, modifierFlags: modifiers, timestamp: 0,
+                    windowNumber: controller.window.windowNumber, context: nil, characters: characters,
+                    charactersIgnoringModifiers: characters, isARepeat: false, keyCode: code))
+            controller.window.keyDown(with: event)
+        }
+        let span = TimeRange(start: .milliseconds(10_000), end: .milliseconds(14_000))
+        timeline.movePlayhead(to: span.start)
+        try press(34, "i")
+        timeline.movePlayhead(to: span.end)
+        try press(31, "o")
+        #expect(timeline.mark == TimelineMark(start: span.start, end: span.end))
+        // ⌘C belongs to the menus, not the timeline.
+        try press(8, "c", [.command])
+        #expect(controller.model.project.timeline.cuts.isEmpty)
+        try press(8, "c")
+        #expect(controller.model.project.timeline.cuts.map(\.range) == [span])
+
+        timeline.selectSplice(try #require(timeline.film.splices.first).id)
+        try press(53, "\u{1B}")
+        #expect(timeline.selection == nil)
+        timeline.selectSplice(try #require(timeline.film.splices.first).id)
+        try press(51, "\u{7F}")
+        #expect(controller.model.project.timeline.cuts.isEmpty)
+    }
+
     @Test func keysDoNothingWhileAnMP4Saves() async throws {
         let fake = MP4SaverTests.FakeExport()
         let model = EditorModel(
@@ -221,12 +252,15 @@ import Testing
         #expect(windows.focus.model == nil)
         controller.windowDidBecomeKey(Notification(name: NSWindow.didBecomeKeyNotification))
         #expect(windows.focus.model === controller.model)
+        #expect(windows.focus.timeline === controller.timeline)
         controller.windowDidResignKey(Notification(name: NSWindow.didResignKeyNotification))
         #expect(windows.focus.model == nil)
+        #expect(windows.focus.timeline == nil)
 
         controller.windowDidBecomeKey(Notification(name: NSWindow.didBecomeKeyNotification))
         controller.window.close()
         #expect(windows.focus.model == nil)
+        #expect(windows.focus.timeline == nil)
     }
 
     @Test func reopeningRightAfterClosingStartsFromTheLastEdit() async throws {

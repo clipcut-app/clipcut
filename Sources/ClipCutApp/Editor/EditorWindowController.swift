@@ -55,7 +55,10 @@ final class EditorWindowController: NSObject, NSWindowDelegate {
         window.isReleasedWhenClosed = false
         window.tabbingMode = .disallowed
         window.delegate = self
-        window.onUnhandledKey = { [weak self] event in self?.previewKey(event) ?? false }
+        window.onUnhandledKey = { [weak self] event in
+            guard let self else { return false }
+            return previewKey(event) || timelineKey(event)
+        }
         model.saver.onClose = { [weak self] in self?.saveEndedForClose() }
 
         let package = model.package
@@ -82,6 +85,14 @@ final class EditorWindowController: NSObject, NSWindowDelegate {
         // A held Space would play and pause on every repeat: only the first press counts.
         if key == .space, event.isARepeat { return true }
         return playback.press(key, shift: modifiers.contains(.shift), clock: CACurrentMediaTime())
+    }
+
+    /// ↑, ↓, I, O, C, ⌫, the brackets and Esc for the timeline, with no modifier held.
+    private func timelineKey(_ event: NSEvent) -> Bool {
+        guard event.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty,
+            let key = TimelineKey(keyCode: event.keyCode, characters: event.charactersIgnoringModifiers)
+        else { return false }
+        return timeline.press(key)
     }
 
     /// Asks in the header whether to stop saving and close, while an MP4 saves. `then`

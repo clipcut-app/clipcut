@@ -72,17 +72,21 @@ private struct TimelineBar: View {
 
             if timeline.canPutBack {
                 Button(action: timeline.putBack) {
-                    Text("Put back").textStyle(Typography.label)
-                        .padding(.horizontal, Spacing.s3)
+                    HStack(spacing: Spacing.s2) {
+                        Text("Put back").textStyle(Typography.label)
+                        ShortcutHint(key: "⌫")
+                    }
+                    .padding(.horizontal, Spacing.s3)
                 }
                 .buttonStyle(EditorButtonStyle(kind: .quiet, height: 30))
-                .help("Put back")
+                .help("Put back (⌫)")
             }
 
             Button(action: timeline.cut) {
                 HStack(spacing: Spacing.s2) {
                     CutIcon()
                     Text("Cut").textStyle(Typography.label)
+                    ShortcutHint(key: "C")
                 }
                 .padding(.horizontal, Spacing.s3)
             }
@@ -92,6 +96,21 @@ private struct TimelineBar: View {
         }
         .padding(.horizontal, Spacing.s5)
     }
+}
+
+/// The key after a Quiet button's label: mono, quieter than the label.
+private struct ShortcutHint: View {
+    let key: String
+    @Environment(\.isEnabled) private var isEnabled
+
+    var body: some View {
+        Text(key)
+            .textStyle(Self.style)
+            .foregroundStyle(Color(isEnabled ? Palette.textMuted : Palette.bench700))
+            .accessibilityHidden(true)
+    }
+
+    static let style = TypeStyle(family: .mono, size: 11, lineHeight: 14, weight: 400)
 }
 
 /// Play, or Pause while playing.

@@ -66,12 +66,14 @@ final class EditorWindows {
             let model = EditorModel(opened)
             let controller = EditorWindowController(model: model)
             controller.onClose = { [weak self] in self?.closed(identity, model) }
-            controller.onKeyChange = { [weak self, weak model] isKey in
+            controller.onKeyChange = { [weak self, weak model, weak timeline = controller.timeline] isKey in
                 guard let self, let model else { return }
                 if isKey {
                     focus.model = model
+                    focus.timeline = timeline
                 } else if focus.model === model {
                     focus.model = nil
+                    focus.timeline = nil
                 }
             }
             windows[identity] = controller
@@ -121,7 +123,10 @@ final class EditorWindows {
     /// Closing never asks a question: anything not yet written is written now.
     private func closed(_ identity: EditorPackage.Identity, _ model: EditorModel) {
         windows[identity] = nil
-        if focus.model === model { focus.model = nil }
+        if focus.model === model {
+            focus.model = nil
+            focus.timeline = nil
+        }
         closes += 1
         let number = closes
         let previous = closing[identity]?.task
