@@ -114,7 +114,9 @@ struct TimelineStrip: View {
                         timeline.putBack(splice: splice.id)
                         return .handled
                     }
-                    .position(x: scale.x(of: splice.position), y: 24 + 54)
+                    // One scrolled out of view waits at the edge it is past, still in reach of
+                    // Tab and VoiceOver; taking the keyboard brings it into view.
+                    .position(x: min(max(scale.x(of: splice.position), 0), geometry.size.width), y: 24 + 54)
                     .allowsHitTesting(false)
                     .accessibilityLabel(timeline.spokenSplice(splice))
                 }
@@ -206,16 +208,20 @@ struct TimelineStrip: View {
 
     /// The splices that get a place to press: of several within 4 pt only the first, and
     /// on a film with hundreds only those that show. The selected one and the one with the
-    /// keyboard are always among them.
+    /// keyboard are always among them. On a zoomed film, those that would be pressable at
+    /// the fit are too, so Tab and VoiceOver still reach splices scrolled out of view.
     private func pressable(_ splices: [TimelineFilm.Splice], scale: TimelineScale, width: Double)
         -> [TimelineFilm.Splice]
     {
-        TimelineLayout.pressable(
-            splices.map { scale.x(of: $0.position) }, from: -TimelineDrawing.bleed, to: width + TimelineDrawing.bleed,
-            apart: 4,
+        let (left, right) = (-TimelineDrawing.bleed, width + TimelineDrawing.bleed)
+        let near = TimelineLayout.pressable(
+            splices.map { scale.x(of: $0.position) }, from: left, to: right, apart: 4,
             keeping: Set(
-                [timeline.selectedSplice?.id, focusedSplice].compactMap { id in splices.firstIndex { $0.id == id } })
-        ).map { splices[$0] }
+                [timeline.selectedSplice?.id, focusedSplice].compactMap { id in splices.firstIndex { $0.id == id } }))
+        guard timeline.viewport.isZoomed else { return near.map { splices[$0] } }
+        let fit = TimelineScale(fitting: timeline.film, in: width)
+        let whole = TimelineLayout.pressable(splices.map { fit.x(of: $0.position) }, from: left, to: right, apart: 4)
+        return Set(near).union(whole).sorted().map { splices[$0] }
     }
 
     /// An edge snaps to the playhead and to splices within 6 pt, unless ⌘ is held.
@@ -356,6 +362,11 @@ private struct PlayheadFollower: View {
     var body: some View {
         Color.clear
             .onChange(of: timeline.playhead) { old, _ in timeline.playheadPlayed(from: old) }
+            // However playing starts (Space, the bar's Play, a click on the preview), the
+            // playhead comes into view.
+            .onChange(of: timeline.editor.playback?.isPlaying ?? false) { _, playing in
+                timeline.playingChanged(playing)
+            }
             .accessibilityHidden(true)
     }
 }

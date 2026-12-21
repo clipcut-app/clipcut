@@ -143,12 +143,30 @@ import Testing
         timeline.playheadPlayed(from: old)
         #expect(timeline.scale.origin == origin)
         timeline.isPlayheadHeld = false
-        // Paused, a move of the playhead is not followed this way at all.
+        // Paused, a move of the playhead is not followed this way at all, and pausing
+        // leaves the film where it is.
         playback.pause()
+        timeline.playingChanged(false)
+        #expect(timeline.scale.origin == origin)
         old = timeline.playhead
         timeline.movePlayhead(to: seconds(1))
         timeline.playheadPlayed(from: old)
         #expect(timeline.scale.origin == origin)
+    }
+
+    @Test func playingBringsThePlayheadIntoViewHoweverItStarts() throws {
+        let timeline = try makeTimeline(length: 40)
+        let playback = try #require(timeline.editor.playback)
+        timeline.stripResized(to: 1400)
+        #expect(timeline.scrolled(.zoom(by: 4), atX: 0))
+        timeline.movePlayhead(to: seconds(2))
+        #expect(timeline.scrolled(.move(by: -2800), atX: 700))
+        #expect(timeline.scale.x(of: timeline.playhead) < 0)
+        // The bar's Play or a click on the preview starts playing without a key.
+        playback.togglePlay(clock: 100)
+        timeline.playingChanged(playback.isPlaying)
+        let x = timeline.scale.x(of: timeline.playhead)
+        #expect(x >= 0 && x < 1400)
     }
 
     @Test func cuttingAMarkClosesTheFilmAndLandsThePlayheadOnTheSplice() throws {

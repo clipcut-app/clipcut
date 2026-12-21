@@ -185,6 +185,11 @@ final class TimelineModel {
         viewport.reveal(playhead, film: film, in: stripWidth, isPlaying: false)
     }
 
+    /// Playing started: the playhead is brought into view, wherever the film was scrolled.
+    func playingChanged(_ isPlaying: Bool) {
+        if isPlaying { revealPlayhead() }
+    }
+
     /// The playhead moved on from `old` while playing: the view turns a page when it runs
     /// off the right edge. A playhead that was already out of view is left there, since
     /// the film was scrolled away from it and stays where it was put.
