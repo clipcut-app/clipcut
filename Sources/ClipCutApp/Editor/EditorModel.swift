@@ -55,11 +55,16 @@ final class EditorModel {
     /// The movie is there but the preview could not open it: not a movie, refused, or
     /// unreadable. The preview says so, and nothing can be edited, as with a missing one.
     private(set) var isMovieUnreadable = false
+    /// The recording has pointer events, so there is a cursor to size and follow. The
+    /// project says so until the preview has read them.
+    private(set) var hasPointerData: Bool
     private(set) var status: EditorStatus?
     /// Counts each change to the trim or the cuts, by an edit, Undo or Redo. A selection
     /// made on the timeline holds only for the count it was made at. An edit to the look
     /// leaves the count, and so the selection, alone.
     private(set) var timelineChanges = 0
+    /// Counts every change to the project, by an edit, Undo or Redo.
+    @ObservationIgnored private(set) var edits = 0
     /// Save MP4, and what the status line says about it.
     let saver: MP4Saver
     /// Counts each time the status line has news to read out, including the same
@@ -92,6 +97,7 @@ final class EditorModel {
             PreviewPlayback(plan: $0, isRateKnown: false)
         }
         isMediaMissing = opened.isMediaMissing
+        hasPointerData = opened.project.recording.events != nil
         self.autosave = autosave ?? ProjectAutosave(write: { [package = opened.package] in try package.write($0) })
         self.folderName = folderName
         saver = MP4Saver(
@@ -108,6 +114,11 @@ final class EditorModel {
     /// The preview could not open the recording's movie.
     func movieCouldNotBeRead() {
         isMovieUnreadable = true
+    }
+
+    /// The preview read the recording's pointer events and found none it can use.
+    func pointerDataWasEmpty() {
+        hasPointerData = false
     }
 
     /// Edits are held while an MP4 saves, so the file matches what was on screen when
@@ -185,6 +196,7 @@ final class EditorModel {
         let timelineChanged = history.project.timeline != project.timeline
         let shown = timelineChanged ? playback?.sourceTime : nil
         project = history.project
+        edits += 1
         if timelineChanged { timelineChanges += 1 }
         saver.clearStatus()
         autosave.edited(project)

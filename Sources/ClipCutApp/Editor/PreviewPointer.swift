@@ -7,6 +7,9 @@ import OSLog
 /// What the preview keeps of a recording's pointer. It is read once when the recording
 /// opens and used for every plan after that, so an edit never reads the events again.
 struct PreviewPointer: Sendable {
+    /// The events file is missing or unreadable, or the pointer was never over what was
+    /// recorded, so no cursor is drawn.
+    let isEmpty: Bool
     /// Where zooms that follow the pointer look.
     let track: PointerTrack
     /// Where the cursor is drawn.
@@ -37,6 +40,7 @@ struct PreviewPointer: Sendable {
             }
         }
         return PreviewPointer(
+            isEmpty: !project.recording.showsPointer(in: events),
             track: PointerTrack(events: events, recording: project.recording),
             path: CursorPath(events: events, recording: project.recording), picture: picture)
     }
