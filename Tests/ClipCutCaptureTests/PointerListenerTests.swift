@@ -50,6 +50,15 @@ import Testing
         #expect(PointerListener.buttons(0b111) == [.left, .right, .other])
     }
 
+    @Test func anEventsOwnTimeIsUsedOnlyIfItCouldBeTrue() {
+        let now: Int64 = 100_000_000_000
+        #expect(PointerListener.time(of: 99.5, heardAt: now) == 99_500_000_000)
+        #expect(PointerListener.time(of: 100, heardAt: now) == now)
+        for unlikely in [100.001, 89, 0, -5, .infinity, -.infinity, .nan] as [TimeInterval] {
+            #expect(PointerListener.time(of: unlikely, heardAt: now) == nil, "\(unlikely)")
+        }
+    }
+
     @Test func theThirdReadIsJustPastTheInterval() {
         for rate in [24, 30, 60, 120, 240] as [Int64] {
             let interval = 1_000_000_000 / rate

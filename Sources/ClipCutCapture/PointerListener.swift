@@ -22,6 +22,10 @@ final class PointerListener: Sendable {
     /// apart. More than any device sends; past it they are dropped.
     static let mostHeard = 1_000
 
+    /// How long the main thread may take to hand over an event before the time it carries
+    /// is no longer believed.
+    static let longestDelay: Int64 = 10_000_000_000
+
     private let feed: Mutex<PointerFeed>
     private let heard = Mutex<[PointerFeed.Heard]>([])
     /// Where the recorded picture is now, to follow it if it moves or changes size while
@@ -124,15 +128,29 @@ final class PointerListener: Sendable {
 
     /// Keeps a click or scroll for the next read. Called on the main thread, so it does no more.
     private func hear(_ event: NSEvent) {
-        guard !isStopped.load(ordering: .sequentiallyConsistent), let event = event.cgEvent,
-            let input = Self.input(event.type, event)
+        let now = DisplayCaptureSource.StreamOutput.now()
+        guard !isStopped.load(ordering: .sequentiallyConsistent), let system = event.cgEvent,
+            let input = Self.input(system.type, system)
         else { return }
-        // Timed by its arrival on the frames' clock, not by the time the event carries.
-        let time = clock.time(at: DisplayCaptureSource.StreamOutput.now())
+        let happened = Self.time(of: event.timestamp, heardAt: now)
+        let item = PointerFeed.Heard(
+            input: input, time: clock.time(at: happened ?? now),
+            slack: happened == nil ? PointerFeed.untimedSlack : PointerFeed.clockSlack)
         heard.withLock { heard in
             guard heard.count < Self.mostHeard else { return }
-            heard.append(.init(input: input, time: time))
+            heard.append(item)
         }
+    }
+
+    /// When an event happened, in nanoseconds on the system clock, from the seconds since
+    /// startup it carries, which count the same clock. The main thread can be busy when a
+    /// click or scroll comes, so this is closer than the time it was heard at. The app that
+    /// posted an event can set its time to anything: `nil` for one later than `now`, or too
+    /// long before it.
+    static func time(of timestamp: TimeInterval, heardAt now: Int64) -> Int64? {
+        let nanoseconds = timestamp * 1e9
+        guard nanoseconds <= Double(now), nanoseconds >= Double(now) - Double(longestDelay) else { return nil }
+        return Int64(nanoseconds)
     }
 
     /// What a system event says about the pointer, or `nil` for any other event.

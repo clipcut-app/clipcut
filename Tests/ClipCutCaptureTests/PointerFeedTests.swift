@@ -69,11 +69,11 @@ import Testing
         #expect(feed.tick(heard: [], pointer: Self.rest, buttons: [.left], at: ms(12)).isEmpty)
         #expect(
             feed.tick(heard: [release(ms(17))], pointer: Self.rest, buttons: [], at: ms(18)) == [released(ms(17))])
-        // Read first, and heard at the next round.
+        // Read first, and heard by the next read.
         #expect(feed.tick(heard: [], pointer: Self.rest, buttons: [.left], at: ms(24)) == [pressed(ms(24))])
-        #expect(feed.tick(heard: [press(ms(25))], pointer: Self.rest, buttons: [.left], at: ms(30)).isEmpty)
+        #expect(feed.tick(heard: [press(ms(23))], pointer: Self.rest, buttons: [.left], at: ms(30)).isEmpty)
         #expect(feed.tick(heard: [], pointer: Self.rest, buttons: [], at: ms(36)) == [released(ms(36))])
-        #expect(feed.tick(heard: [release(ms(37))], pointer: Self.rest, buttons: [], at: ms(42)).isEmpty)
+        #expect(feed.tick(heard: [release(ms(35))], pointer: Self.rest, buttons: [], at: ms(42)).isEmpty)
     }
 
     /// The main thread was busy for the whole click, so both halves are heard after it is over.
@@ -82,12 +82,12 @@ import Testing
         #expect(feed.tick(heard: [], pointer: Self.rest, buttons: [.left], at: ms(6)).count == 1)
         #expect(feed.tick(heard: [], pointer: Self.rest, buttons: [], at: ms(90)).count == 1)
         #expect(
-            feed.tick(heard: [press(ms(300)), release(ms(301))], pointer: Self.rest, buttons: [], at: ms(306))
+            feed.tick(heard: [press(ms(4)), release(ms(88))], pointer: Self.rest, buttons: [], at: ms(2_000))
                 .isEmpty)
         // A click after it is a new one.
         #expect(
-            feed.tick(heard: [press(ms(400)), release(ms(403))], pointer: Self.rest, buttons: [], at: ms(406))
-                == [pressed(ms(400)), released(ms(403))])
+            feed.tick(heard: [press(ms(2_100)), release(ms(2_103))], pointer: Self.rest, buttons: [], at: ms(2_106))
+                == [pressed(ms(2_100)), released(ms(2_103))])
     }
 
     /// A click read but never heard, as while a menu is open, does not hide a later one.
@@ -96,8 +96,38 @@ import Testing
         #expect(feed.tick(heard: [], pointer: Self.rest, buttons: [.left], at: ms(6)).count == 1)
         #expect(feed.tick(heard: [], pointer: Self.rest, buttons: [], at: ms(12)).count == 1)
         #expect(
-            feed.tick(heard: [press(ms(1_100)), release(ms(1_103))], pointer: Self.rest, buttons: [], at: ms(1_106))
-                == [pressed(ms(1_100)), released(ms(1_103))])
+            feed.tick(heard: [press(ms(100)), release(ms(103))], pointer: Self.rest, buttons: [], at: ms(106))
+                == [pressed(ms(100)), released(ms(103))])
+    }
+
+    /// Input whose own time cannot be used is timed when it is heard, after it was read.
+    @Test func aClickWithNoTimeOfItsOwnIsRecordedOnce() {
+        var feed = resting()
+        #expect(feed.tick(heard: [], pointer: Self.rest, buttons: [.left], at: ms(6)) == [pressed(ms(6))])
+        var late = press(ms(9))
+        late.slack = PointerFeed.untimedSlack
+        #expect(feed.tick(heard: [late], pointer: Self.rest, buttons: [.left], at: ms(12)).isEmpty)
+    }
+
+    /// Scrolls heard all at once, after the main thread was busy, keep their own times.
+    @Test func scrollsHeardLateKeepTheirTimes() {
+        var feed = resting()
+        let late = (1...20).map { step in
+            Heard(input: .scroll(dx: 0, dy: -1, x: 10, y: 20), time: ms(Int64(step) * 20))
+        }
+        let out = feed.tick(heard: late, pointer: Self.rest, buttons: [], at: ms(500))
+        #expect(out == late.map { InputEvent(time: $0.time ?? .zero, kind: .scroll(dx: 0, dy: -1)) })
+    }
+
+    /// Clicked in one place before the first frame, and moved on from there.
+    @Test func theRecordingStartsWhereThePointerWasLastRead() {
+        var feed = feed()
+        #expect(feed.tick(heard: [press(nil), release(nil)], pointer: Self.rest, buttons: [], at: nil).isEmpty)
+        #expect(feed.tick(heard: [], pointer: (x: 70, y: 80), buttons: [], at: nil).isEmpty)
+        #expect(
+            feed.tick(heard: [], pointer: (x: 70, y: 80), buttons: [], at: ms(3)) == [
+                InputEvent(time: .zero, kind: .move(x: 70, y: 80))
+            ])
     }
 
     /// The button can change again between being heard and being read. The change waits to be

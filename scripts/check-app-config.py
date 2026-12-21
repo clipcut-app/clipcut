@@ -44,6 +44,7 @@ PERMISSION_APIS = re.compile(
 # it asks for no key events.
 GLOBAL_MONITOR = "addGlobalMonitorForEvents"
 GLOBAL_MONITOR_FILE = "ClipCutCapture/PointerListener.swift"
+GLOBAL_MONITOR_CALL = GLOBAL_MONITOR + "(matching: Self.eventsOfInterest)"
 CODE_SUFFIXES = {".swift", ".m", ".mm", ".c", ".cc", ".cpp", ".h", ".hpp"}
 
 BLOCK = re.compile(r"^```entitlements[ \t]*\n(.*?)^```", re.MULTILINE | re.DOTALL)
@@ -122,6 +123,8 @@ def permission_problems(sources: pathlib.Path) -> list[str]:
             found.append(f"{name}:{line}: {' '.join(api.split())} needs Input Monitoring or Accessibility")
         if GLOBAL_MONITOR in text and name != GLOBAL_MONITOR_FILE:
             found.append(f"{name}: {GLOBAL_MONITOR} belongs in {GLOBAL_MONITOR_FILE}")
+        elif text.count(GLOBAL_MONITOR) != text.count(GLOBAL_MONITOR_CALL):
+            found.append(f"{name}: every global monitor must be {GLOBAL_MONITOR_CALL}")
     return found
 
 

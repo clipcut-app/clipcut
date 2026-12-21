@@ -5,8 +5,8 @@ import ClipCutCore
 /// Positions come in display points on the system's global grid and leave in recording
 /// pixels from the top left of the recorded area, to a quarter of a pixel. Scroll amounts
 /// stay in points, as the events file has them. Times are
-/// recording times read from the clock the frames use when the input arrives, never from
-/// the system event, which the app that posted it can set to anything.
+/// recording times on the clock the frames use. The time a system event carries is set by
+/// the app that posted it, so `PointerListener` checks it against that clock first.
 ///
 /// Moves and scrolls are coalesced: at most one move and one scroll go out per `interval`,
 /// the newest position and the summed scroll, so a fast mouse does not fill the events

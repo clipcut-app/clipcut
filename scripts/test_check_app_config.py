@@ -133,7 +133,7 @@ class CheckPermissionApisTests(unittest.TestCase):
         self.assertEqual(
             self.run_check(
                 {
-                    "ClipCutCapture/PointerListener.swift": "NSEvent.addGlobalMonitorForEvents(matching: mask) {}",
+                    "ClipCutCapture/PointerListener.swift": "NSEvent.addGlobalMonitorForEvents(matching: Self.eventsOfInterest) {}",
                     "ClipCutApp/Keys.swift": "NSEvent.addLocalMonitorForEvents(matching: .keyDown) { $0 }",
                     "ClipCutApp/Post.swift": "NotificationCenter.default.post(name: .done, object: nil)",
                 }
@@ -166,6 +166,11 @@ class CheckPermissionApisTests(unittest.TestCase):
 
     def test_a_global_monitor_elsewhere_fails(self):
         self.assertTrue(self.run_check({"ClipCutApp/A.swift": "NSEvent.addGlobalMonitorForEvents(matching: .any) {}"}))
+
+    def test_a_global_monitor_with_another_mask_fails(self):
+        good = "NSEvent.addGlobalMonitorForEvents(matching: Self.eventsOfInterest) {}\n"
+        keys = "NSEvent.addGlobalMonitorForEvents(matching: .keyDown) {}\n"
+        self.assertTrue(self.run_check({"ClipCutCapture/PointerListener.swift": good + keys}))
 
     def test_no_sources_fails(self):
         self.assertTrue(self.run_check({}))
