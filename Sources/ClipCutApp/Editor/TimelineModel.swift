@@ -10,6 +10,17 @@ struct FilmZoom: Equatable, Identifiable, Sendable {
     let scale: Double
 }
 
+extension TimelineFilm {
+    /// The zooms that show on the film, in order. None while they are off.
+    func zooms(_ settings: ZoomSettings) -> [FilmZoom] {
+        guard settings.isEnabled else { return [] }
+        return settings.regions.compactMap { region in
+            stretch(ofSource: region.range).map { FilmZoom(id: region.id, span: $0, scale: region.scale) }
+        }
+        .sorted { ($0.span.start, $0.span.end, $0.id) < ($1.span.start, $1.span.end, $1.id) }
+    }
+}
+
 /// What the timeline shows and does in one editor window: the film, what is selected on
 /// it, and the trims, cuts and put backs. Every edit goes through the editor's model, so
 /// each is one step for Undo.
@@ -50,6 +61,7 @@ final class TimelineModel {
     @ObservationIgnored private var notices = 0
     @ObservationIgnored private var cache: (change: Int, film: TimelineFilm)?
     @ObservationIgnored private var zoomCache: (change: Int, zoomChange: Int, zooms: [FilmZoom])?
+    @ObservationIgnored private var zoomSettingsCache: (zoomChange: Int, settings: ZoomSettings)?
     @ObservationIgnored private let noticeTime: Duration
 
     /// Width over height of the recording, for the frames' places on the film. It is read
@@ -97,15 +109,19 @@ final class TimelineModel {
     var zooms: [FilmZoom] {
         let (change, zoomChange) = (editor.timelineChanges, editor.zoomChanges)
         if let zoomCache, zoomCache.change == change, zoomCache.zoomChange == zoomChange { return zoomCache.zooms }
-        let film = film
-        let settings = editor.project.zoom
-        let regions = settings.isEnabled ? settings.regions : []
-        let zooms = regions.compactMap { region in
-            film.stretch(ofSource: region.range).map { FilmZoom(id: region.id, span: $0, scale: region.scale) }
-        }
-        .sorted { ($0.span.start, $0.span.end, $0.id) < ($1.span.start, $1.span.end, $1.id) }
+        let zooms = film.zooms(zoomSettings)
         zoomCache = (change, zoomChange, zooms)
         return zooms
+    }
+
+    /// The project's zooms. Kept until they change, so the strip that draws them is not
+    /// drawn again for every edit to the look.
+    var zoomSettings: ZoomSettings {
+        let change = editor.zoomChanges
+        if let zoomSettingsCache, zoomSettingsCache.zoomChange == change { return zoomSettingsCache.settings }
+        let settings = editor.project.zoom
+        zoomSettingsCache = (change, settings)
+        return settings
     }
 
     var selectedZoom: FilmZoom? {

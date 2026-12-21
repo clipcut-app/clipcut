@@ -17,7 +17,8 @@ import Testing
 
     func draw(
         _ film: TimelineFilm, mark: TimelineMark? = nil, chosen: String? = nil,
-        frames: [MediaTime: CGImage] = [:], from: MediaTime? = nil
+        frames: [MediaTime: CGImage] = [:], from: MediaTime? = nil, zooms: [FilmZoom] = [],
+        chosenZoom: String? = nil
     ) throws -> Picture {
         let strip = 1400.0
         let drawing = TimelineDrawing(
@@ -26,7 +27,8 @@ import Testing
             frames: Dictionary(
                 uniqueKeysWithValues: frames.map {
                     ($0, FilmPicture(image: $1, from: from ?? $0, earliest: from ?? $0))
-                })
+                }),
+            zooms: zooms, selectedZoom: chosenZoom
         )
         .padding(.horizontal, TimelineDrawing.bleed)
         .frame(width: strip + 2 * TimelineDrawing.bleed, height: 180)
@@ -61,6 +63,29 @@ import Testing
         // The mark's box and tag, and the box round the chosen splice's label.
         #expect(marked.count(Palette.marker) > 300)
         #expect(marked.count(Palette.splice) > 100)
+    }
+
+    @Test func zoomsAreBoxesUnderTheFilmAndTheSelectedOneIsFilled() throws {
+        let film = TimelineFilm(Timeline(sourceDuration: seconds(42)))
+        // 100 pt and 33 pt wide: only the first has room for its label.
+        let zooms = [
+            FilmZoom(id: "zoom-1", span: range(6, 9), scale: 1.6),
+            FilmZoom(id: "zoom-2", span: range(20, 21), scale: 1.6),
+        ]
+        let plain = try draw(film, zooms: zooms)
+        // Two outlines 2.5 pt wide, of 256 and 122 pt, less the soft edges.
+        #expect((400...1000).contains(plain.count(Palette.marker)))
+        let chosen = try draw(film, zooms: [zooms[0]], chosenZoom: "zoom-1")
+        // 100 × 28 pt filled, less the label's ink, which is as dark as the ground.
+        #expect((2400..<2780).contains(chosen.count(Palette.marker)))
+
+        // Two seconds of an hour is under a point: a bar 5 pt wide.
+        let long = TimelineFilm(Timeline(sourceDuration: seconds(3600)))
+        let bar = try draw(long, zooms: [FilmZoom(id: "zoom-1", span: range(1800, 1802), scale: 1.6)])
+        #expect(bar.count(Palette.marker) >= 4 * 28)
+        // Selected, it has a box round it.
+        let zoom = FilmZoom(id: "zoom-1", span: range(1800, 1802), scale: 1.6)
+        #expect(try draw(long, zooms: [zoom], chosenZoom: "zoom-1").count(Palette.marker) > 2 * 4 * 28)
     }
 
     @Test func aMarkTooNarrowForABoxIsStillSeen() throws {

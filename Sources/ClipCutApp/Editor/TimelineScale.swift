@@ -186,6 +186,18 @@ enum TimelineLayout {
         return Int(first)..<Int(last) + 1
     }
 
+    /// The box at `x`, or the nearest one closer than `reach`. Of several there, the last,
+    /// which is drawn on top. The boxes are given by their left and right edges.
+    static func box(at x: Double, in boxes: [(left: Double, right: Double)], within reach: Double) -> Int? {
+        guard x.isFinite else { return nil }
+        var found: (index: Int, distance: Double)?
+        for (index, box) in boxes.enumerated() {
+            let distance = max(box.left - x, x - box.right, 0)
+            if distance < reach, distance <= found?.distance ?? .infinity { found = (index, distance) }
+        }
+        return found?.index
+    }
+
     /// The index of the place in `places`, in order, nearest `x`, if it is closer than
     /// `reach`. Of two as near, the first.
     static func nearest(_ places: [Double], to x: Double, within reach: Double) -> Int? {

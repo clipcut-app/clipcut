@@ -250,6 +250,18 @@ import Testing
         let most = TimelineLayout.repeats(from: 0, every: 1e-6, reach: 0...7, showingFrom: 0, to: 1400)
         #expect(most.count == 100_001)
     }
+
+    @Test func aClickFindsTheBoxUnderItOrTheNearestInReach() {
+        let boxes = [(left: 10.0, right: 50.0), (left: 40, right: 80), (left: 90, right: 95)]
+        #expect(TimelineLayout.box(at: 20, in: boxes, within: 4) == 0)
+        // Where two overlap it is the later one, which is on top.
+        #expect(TimelineLayout.box(at: 45, in: boxes, within: 4) == 1)
+        #expect(TimelineLayout.box(at: 83, in: boxes, within: 4) == 1)
+        #expect(TimelineLayout.box(at: 87, in: boxes, within: 4) == 2)
+        #expect(TimelineLayout.box(at: 85, in: boxes, within: 4) == nil)
+        #expect(TimelineLayout.box(at: .nan, in: boxes, within: 4) == nil)
+        #expect(TimelineLayout.box(at: 20, in: [], within: 4) == nil)
+    }
 }
 
 extension TimelineLayout {

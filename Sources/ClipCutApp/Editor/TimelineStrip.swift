@@ -4,7 +4,8 @@ import ClipCutDesign
 import SwiftUI
 
 /// The ruler, the film, and what sits on the film: the trimmed ends, splices, the mark,
-/// the trim handles and the playhead. Everything is placed from the top of the strip.
+/// the trim handles and the playhead. Under the film, the zooms while they are on.
+/// Everything is placed from the top of the strip.
 struct TimelineStrip: View {
     let timeline: TimelineModel
 
@@ -34,6 +35,8 @@ struct TimelineStrip: View {
 
     /// A click this close to a splice's line chooses it: half the 24 pt the line takes up.
     private static let spliceReach = 12.0
+    /// A click this close to a zoom's box still selects it, for one drawn as a bar.
+    private static let zoomReach = 4.0
 
     /// The press on the film in progress, with where it began in the strip and on the
     /// film. A gesture that is cancelled never ends, so the next press is told from a stale
@@ -58,6 +61,8 @@ struct TimelineStrip: View {
     /// The splice that has the keyboard: it keeps its place to press when it is scrolled
     /// out of view, and is brought into view when the keyboard reaches it.
     @FocusState private var focusedSplice: String?
+    /// The same for the zoom that has the keyboard.
+    @FocusState private var focusedZoom: String?
 
     private static let space = "timeline-strip"
 
@@ -70,6 +75,7 @@ struct TimelineStrip: View {
                     progress: timeline.motion.map { $0.number == setOff ? 1 : 0 } ?? 1,
                     motion: timeline.motion?.motion, film: film, scale: scale, viewport: timeline.viewport,
                     width: geometry.size.width, mark: timeline.mark, selectedSplice: timeline.selectedSplice?.id,
+                    zooms: timeline.zoomSettings, selectedZoom: timeline.selectedZoom?.id,
                     frameAspect: timeline.frameAspect, editor: timeline.editor, frames: frames
                 )
                 // After a cut the film closes up, and after a put back it opens, over the
@@ -142,6 +148,8 @@ struct TimelineStrip: View {
                 handle(.end, at: scale.x(of: film.end), scale: scale)
                     .zIndex(1)
 
+                if timeline.zoomSettings.isEnabled { zoomLane(scale: scale, width: geometry.size.width) }
+
                 TimelinePlayhead(timeline: timeline, scale: scale)
                     .allowsHitTesting(false)
                     .zIndex(2)
@@ -177,7 +185,59 @@ struct TimelineStrip: View {
         .onChange(of: focusedSplice) { _, id in
             if let splice = timeline.film.splices.first(where: { $0.id == id }) { timeline.reveal(splice.position) }
         }
+        // Something else is selected, with the pointer or by I and O: ⌫ is for that now, and
+        // no longer for the splice or the zoom that has the keyboard.
+        .onChange(of: timeline.selection) { _, selection in
+            guard let selection else { return }
+            if let id = focusedSplice, selection != .splice(id) { focusedSplice = nil }
+            if let id = focusedZoom, selection != .zoom(id) { focusedZoom = nil }
+        }
+        .onChange(of: focusedZoom) { _, id in
+            if let zoom = timeline.zooms.first(where: { $0.id == id }) { timeline.reveal(zoom.span.start) }
+        }
         .padding(.horizontal, Spacing.s5)
+    }
+
+    /// Where the zooms are pressed: a click on one selects it, and one beside them moves
+    /// the playhead, as on the film. Last in Tab order, in the order they play.
+    @ViewBuilder private func zoomLane(scale: TimelineScale, width: Double) -> some View {
+        Color.clear
+            .frame(height: TimelineDrawing.zoomHeight)
+            .contentShape(Rectangle())
+            .offset(y: TimelineDrawing.zoomsTop)
+            .gesture(
+                SpatialTapGesture(coordinateSpace: .named(Self.space))
+                    .onEnded { tap in
+                        let zooms = timeline.zooms
+                        let boxes = zooms.map { TimelineDrawing.zoomBox($0, scale: scale) }
+                        if let hit = TimelineLayout.box(at: tap.location.x, in: boxes, within: Self.zoomReach) {
+                            timeline.selectZoom(zooms[hit].id)
+                        } else {
+                            timeline.clickFilm(at: timeline.place(atX: tap.location.x))
+                        }
+                    })
+
+        ForEach(pressable(timeline.zooms, scale: scale, width: width)) { zoom in
+            // The part of its box that shows, or the edge of the strip it is past.
+            let box = TimelineDrawing.zoomBox(zoom, scale: scale)
+            let (left, right) = (min(max(box.left, 0), width), min(max(box.right, 0), width))
+            Button {
+                timeline.selectZoom(zoom.id)
+            } label: {
+                Color.clear
+            }
+            .buttonStyle(TimelinePartStyle())
+            .focused($focusedZoom, equals: zoom.id)
+            .frame(width: max(right - left, 2 * Strokes.mark), height: TimelineDrawing.zoomHeight)
+            .onKeyPress(keys: [.delete, .deleteForward]) { _ in
+                timeline.remove(zoom: zoom.id)
+                return .handled
+            }
+            .position(x: (left + right) / 2, y: TimelineDrawing.zoomsTop + TimelineDrawing.zoomHeight / 2)
+            .allowsHitTesting(false)
+            .accessibilityLabel(timeline.spokenZoom(zoom))
+            .accessibilityAddTraits(timeline.selectedZoom?.id == zoom.id ? .isSelected : [])
+        }
     }
 
     /// A trim handle: an 8 pt bar with a 20 pt wide place to press. Dragging trims,
@@ -237,15 +297,32 @@ struct TimelineStrip: View {
     private func pressable(_ splices: [TimelineFilm.Splice], scale: TimelineScale, width: Double)
         -> [TimelineFilm.Splice]
     {
+        let kept = [timeline.selectedSplice?.id, focusedSplice]
+        return pressable(
+            splices.map(\.position), scale: scale, width: width,
+            keeping: kept.compactMap { id in splices.firstIndex { $0.id == id } }
+        ).map { splices[$0] }
+    }
+
+    /// The same for the zooms, by where they start.
+    private func pressable(_ zooms: [FilmZoom], scale: TimelineScale, width: Double) -> [FilmZoom] {
+        let kept = [timeline.selectedZoom?.id, focusedZoom]
+        return pressable(
+            zooms.map(\.span.start), scale: scale, width: width,
+            keeping: kept.compactMap { id in zooms.firstIndex { $0.id == id } }
+        ).map { zooms[$0] }
+    }
+
+    private func pressable(
+        _ places: [MediaTime], scale: TimelineScale, width: Double, keeping kept: [Int]
+    ) -> [Int] {
         let (left, right) = (-TimelineDrawing.bleed, width + TimelineDrawing.bleed)
         let near = TimelineLayout.pressable(
-            splices.map { scale.x(of: $0.position) }, from: left, to: right, apart: 4,
-            keeping: Set(
-                [timeline.selectedSplice?.id, focusedSplice].compactMap { id in splices.firstIndex { $0.id == id } }))
-        guard timeline.viewport.isZoomed else { return near.map { splices[$0] } }
+            places.map { scale.x(of: $0) }, from: left, to: right, apart: 4, keeping: Set(kept))
+        guard timeline.viewport.isZoomed else { return near }
         let fit = TimelineScale(fitting: timeline.film, in: width)
-        let whole = TimelineLayout.pressable(splices.map { fit.x(of: $0.position) }, from: left, to: right, apart: 4)
-        return Set(near).union(whole).sorted().map { splices[$0] }
+        let whole = TimelineLayout.pressable(places.map { fit.x(of: $0) }, from: left, to: right, apart: 4)
+        return Set(near).union(whole).sorted()
     }
 
     /// An edge snaps to the playhead and to splices within 6 pt, unless ⌘ is held.
@@ -391,6 +468,8 @@ private struct FilmInMotion: View, Animatable {
     let width: Double
     let mark: TimelineMark?
     let selectedSplice: String?
+    let zooms: ZoomSettings
+    let selectedZoom: String?
     let frameAspect: Double
     let editor: EditorModel
     let frames: FilmFrames
@@ -413,11 +492,12 @@ private struct FilmInMotion: View, Animatable {
                 TimelineDrawing(
                     film: moving, scale: viewport.scale(for: moving, in: width), mark: mark,
                     selectedSplice: selectedSplice, frameAspect: frameAspect, movingSplices: motion.moving,
-                    movingRuns: motion.runs(of: moving), frames: frames.pictures)
+                    movingRuns: motion.runs(of: moving), frames: frames.pictures, zooms: moving.zooms(zooms),
+                    selectedZoom: selectedZoom)
             } else {
                 TimelineDrawing(
                     film: film, scale: scale, mark: mark, selectedSplice: selectedSplice, frameAspect: frameAspect,
-                    frames: frames.pictures)
+                    frames: frames.pictures, zooms: film.zooms(zooms), selectedZoom: selectedZoom)
             }
         }
         // Also when only the earliest moment allowed changes (a splice or a trim moved within

@@ -12,6 +12,8 @@ struct TimelineDrawing: View {
     static let handleTop = 30.0
     static let handleHeight = 84.0
     static let labelsTop = 116.0
+    static let zoomsTop = 138.0
+    static let zoomHeight = 28.0
     /// Room either side of the strip for the parts that reach past its ends: half a
     /// handle, a splice line, the playhead's head.
     static let bleed = 12.0
@@ -27,6 +29,10 @@ struct TimelineDrawing: View {
     var movingRuns: [TimelineFilm.Run]?
     /// The frames read from the recording so far, by the moment each shows.
     var frames: [MediaTime: FilmPicture] = [:]
+
+    /// The zooms on the lane under the film, in order.
+    var zooms: [FilmZoom] = []
+    var selectedZoom: String?
 
     static let rulerLabel = TypeStyle(family: .mono, size: 10, lineHeight: 12, weight: 400)
     static let removedLabel = TypeStyle(family: .mono, size: 10, lineHeight: 12, weight: 600)
@@ -62,6 +68,7 @@ struct TimelineDrawing: View {
             for (splice, x) in splices where labelled.contains(splice.id) {
                 drawSpliceLabel(&context, splice, at: x, labelRoom)
             }
+            drawZooms(&context, view)
             drawHandle(&context, at: scale.x(of: film.start))
             drawHandle(&context, at: scale.x(of: film.end))
         }
@@ -290,6 +297,58 @@ struct TimelineDrawing: View {
             let box = ground.insetBy(dx: -(1 + Strokes.mark / 2), dy: -(1 + Strokes.mark / 2))
             context.stroke(Path(box), with: .color(Color(Palette.marker)), lineWidth: Strokes.mark)
         }
+    }
+
+    /// The left and right edges of a zoom's box. On a long film a short zoom is a bar as
+    /// wide as the box's two lines.
+    static func zoomBox(_ zoom: FilmZoom, scale: TimelineScale) -> (left: Double, right: Double) {
+        let left = scale.x(of: zoom.span.start)
+        return (left, max(scale.x(of: zoom.span.end), left + 2 * Strokes.mark))
+    }
+
+    /// A marker box for each zoom with how close it goes, `1.6×`, where it fits. The
+    /// selected one is filled, and one too narrow for that to show has a second box round it.
+    private func drawZooms(_ context: inout GraphicsContext, _ view: Shown) {
+        var bars = Path()
+        var lastBar = -Double.infinity
+        // The selected one last, on top of its neighbours.
+        for zoom in zooms.filter({ $0.id != selectedZoom }) + zooms.filter({ $0.id == selectedZoom }) {
+            let (left, right) = Self.zoomBox(zoom, scale: scale)
+            let box = CGRect(x: left, y: Self.zoomsTop, width: right - left, height: Self.zoomHeight)
+            // An edge out of view stays out of view when the box is cut to what shows.
+            guard let shown = Shown(from: view.from - 4, to: view.to + 4).part(of: box) else { continue }
+            let isSelected = zoom.id == selectedZoom
+            guard right - left > 2 * Strokes.mark || isSelected else {
+                // A bar closer than a point to the last adds nothing to see.
+                if left - lastBar >= 1 {
+                    bars.addRect(shown)
+                    lastBar = left
+                }
+                continue
+            }
+            if isSelected {
+                context.fill(bars, with: .color(Color(Palette.marker)))
+                bars = Path()
+                if right - left < 12 {
+                    let round = shown.insetBy(dx: -(1 + Strokes.mark), dy: -(1 + Strokes.mark))
+                    context.fill(Path(round), with: .color(Color(Palette.marker)))
+                    context.fill(Path(shown.insetBy(dx: -1, dy: -1)), with: .color(Color(Palette.bench200)))
+                }
+                context.fill(Path(shown), with: .color(Color(Palette.marker)))
+            } else {
+                context.stroke(
+                    Path(shown.insetBy(dx: Strokes.mark / 2, dy: Strokes.mark / 2)),
+                    with: .color(Color(Palette.marker)), lineWidth: Strokes.mark)
+            }
+            // A box that starts out of view has its label where the strip starts.
+            let start = max(left, 0)
+            guard right - start >= 44 else { continue }
+            let label = text(
+                "\(InspectorSlider.number(zoom.scale))×", Self.removedLabel,
+                isSelected ? Palette.markerInk : Palette.marker)
+            context.draw(label, at: CGPoint(x: start + Strokes.mark + 6, y: box.midY), anchor: .leading)
+        }
+        context.fill(bars, with: .color(Color(Palette.marker)))
     }
 
     private func drawHandle(_ context: inout GraphicsContext, at x: Double) {
