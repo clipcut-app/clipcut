@@ -252,8 +252,6 @@ struct TimelineStrip: View {
     private static let labelsBottom = TimelineDrawing.labelsTop + 16
 }
 
-/// A part of the timeline that is pressed where it is drawn: no look of its own, apart
-/// from the focus box.
 /// A click or drag anywhere in the ruler moves the playhead. VoiceOver reads the ruler as
 /// the playhead's slider and moves it a second at a time. A view of its own, so that only
 /// it is redrawn as the playhead moves, not the whole strip.
@@ -283,6 +281,8 @@ private struct TimelineRuler: View {
     }
 }
 
+/// A part of the timeline that is pressed where it is drawn: no look of its own, apart
+/// from the focus box.
 private struct TimelinePartStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         Styled(configuration: configuration)

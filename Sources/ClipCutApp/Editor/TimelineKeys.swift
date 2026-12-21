@@ -7,9 +7,10 @@ enum TimelineKey: Equatable, Sendable {
     /// brackets go by what the key types, so they follow the keyboard layout. Where the
     /// brackets need ⌥ (German, Swiss, Nordic, French, Italian, Spanish layouts), the two
     /// keys right of P stand in for them, as on a US keyboard: there those keys type a
-    /// letter such as ü or å, a dead accent, + or $. Where they type ASCII marks of their
-    /// own, as / and = on Dvorak, the layout has the brackets elsewhere and they stay as
-    /// they are.
+    /// letter such as ü or å, an accent (^ or ` as a dead key), + or $. Where they type
+    /// ASCII marks of their own, as / and = on Dvorak, the layout has the brackets
+    /// elsewhere and they stay as they are. On layouts without Latin letters (Cyrillic,
+    /// Greek), I, O and C go by where they are on a US keyboard.
     init?(keyCode: UInt16, characters: String?) {
         switch keyCode {
         case 126: self = .up
@@ -24,8 +25,11 @@ enum TimelineKey: Equatable, Sendable {
             case "[": self = .trimStart
             case "]": self = .trimEnd
             default:
-                guard Self.standsInForBracket(characters) else { return nil }
+                guard Self.standsInForKey(characters) else { return nil }
                 switch keyCode {
+                case 34: self = .markStart
+                case 31: self = .markEnd
+                case 8: self = .cut
                 case 33: self = .trimStart
                 case 30: self = .trimEnd
                 default: return nil
@@ -34,11 +38,12 @@ enum TimelineKey: Equatable, Sendable {
         }
     }
 
-    /// Whether a key typing `characters` takes the place of a bracket the layout lacks:
-    /// a dead key types nothing, and the rest are letters or marks outside ASCII, + or $.
-    private static func standsInForBracket(_ characters: String?) -> Bool {
+    /// Whether a key typing `characters` takes the place of one the layout lacks: a dead
+    /// key types nothing or its accent, and the rest are letters or marks outside ASCII,
+    /// + or $.
+    private static func standsInForKey(_ characters: String?) -> Bool {
         guard let characters, !characters.isEmpty else { return true }
-        return characters == "+" || characters == "$" || !characters.unicodeScalars.allSatisfy(\.isASCII)
+        return ["+", "$", "^", "`"].contains(characters) || !characters.unicodeScalars.allSatisfy(\.isASCII)
     }
 }
 
