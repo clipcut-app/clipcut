@@ -49,7 +49,10 @@ struct RecordingStripView: View {
                 HStack(spacing: 10) {
                     ToolbarIcon(glyph: .stop, size: 16)
                     Text("Stop").textStyle(QuietLabel.style)
-                    Text(RecordingShortcut.label).textStyle(Typography.tag).foregroundStyle(Color(Palette.textMuted))
+                    Text(RecordingShortcut.label)
+                        .textStyle(Typography.tag)
+                        // Goes dark with the label when Stop is off.
+                        .foregroundStyle(Color(model.phase == .recording ? Palette.textMuted : Palette.bench700))
                 }
                 .quietButton(height: 56, isDefault: true)
             }

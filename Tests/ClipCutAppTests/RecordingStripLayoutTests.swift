@@ -56,3 +56,33 @@ import Testing
         }
     }
 }
+
+/// The panel can be narrower than what it holds, while it folds, unfolds or fits the strip.
+@MainActor @Suite(.timeLimit(.minutes(1))) struct RecordingToolbarEdgeTests {
+    /// Where the SOURCE readout starts when the toolbar is laid out in `width`.
+    static func sourceEdge(in width: CGFloat) async throws -> CGFloat {
+        let defaults = try #require(UserDefaults(suiteName: "RecordingToolbarEdgeTests-\(UUID().uuidString)"))
+        var edge: CGFloat?
+        var view = RecordingToolbarView(
+            model: RecorderToolbarModel(defaults: defaults), onClose: {}, onRecord: {}, onMoved: {})
+        view.onSourceFrame = { edge = $0.minX }
+        let host = NSHostingView(rootView: view)
+        host.sizingOptions = []
+        let window = NSWindow(
+            contentRect: CGRect(x: 0, y: 0, width: width, height: ToolbarPlacement.barSize.height),
+            styleMask: [.borderless], backing: .buffered, defer: true)
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        for _ in 0..<100 where edge == nil {
+            host.layoutSubtreeIfNeeded()
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        return try #require(edge)
+    }
+
+    @Test func theLeftEdgeStaysPutWhenThePanelIsNarrower() async throws {
+        let full = try await Self.sourceEdge(in: ToolbarPlacement.barSize.width)
+        #expect(full > 0)
+        #expect(try await Self.sourceEdge(in: 500) == full)
+    }
+}
