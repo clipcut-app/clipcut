@@ -30,7 +30,9 @@ struct RecordingToolbarView: View {
         }
         .frame(height: ToolbarPlacement.barSize.height)
         // While the bar folds into the strip, the panel narrows from the right over the parts.
-        .frame(maxWidth: .infinity, alignment: .leading)
+        // With no minimum the parts are held at the left edge, also when they are wider than
+        // the panel; without it they would be centred in it and slide as it changes width.
+        .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
         .background(alignment: .top) { Perforations().padding(.top, 5) }
         .background(alignment: .bottom) { Perforations().padding(.bottom, 5) }
         .background(Color(Palette.bench300))
