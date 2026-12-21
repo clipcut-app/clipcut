@@ -62,7 +62,7 @@ enum DesignFonts {
     /// The SwiftUI font for a style, built once per style from the bundled files.
     static func swiftUIFont(for style: TypeStyle) -> Font {
         if let font = cache.withLock({ $0[style] }) { return font }
-        let font = makeFont(style, in: testDirectory.withLock { $0 } ?? bundledDirectory)
+        let font = makeFont(style, in: bundledDirectory)
         cache.withLock { $0[style] = font }
         return font
     }
@@ -94,13 +94,6 @@ enum DesignFonts {
             ? .monospacedSystemFont(ofSize: style.size, weight: weight)
             : .systemFont(ofSize: style.size, weight: weight)
     }
-
-    // Temporary, for the strip pictures.
-    static func useForTests(_ directory: URL) {
-        testDirectory.withLock { $0 = directory }
-        cache.withLock { $0 = [:] }
-    }
-    private static let testDirectory = Mutex<URL?>(nil)
 
     private static let cache = Mutex<[TypeStyle: Font]>([:])
     private static let logger = Logger(subsystem: "io.github.clipcut-app.ClipCut", category: "fonts")
