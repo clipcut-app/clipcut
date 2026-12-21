@@ -34,3 +34,67 @@ enum PreviewMovieRules {
         return sides.contains(Double(size.width)) && sides.contains(Double(size.height))
     }
 }
+
+/// Frames the paused preview showed lately, so scrubbing back over them shows each at once
+/// with no seek. A frame shown for a time stands for every time from its own up to that
+/// one: nothing in the movie starts in between. Asked for again later in its stretch, it
+/// stretches to there.
+struct RecentFrames<Picture> {
+    private struct Kept {
+        let from: MediaTime
+        var upTo: MediaTime
+        let picture: Picture
+        let bytes: Int
+    }
+
+    /// The most bytes kept, and the most frames.
+    let budget: Int
+    let most: Int
+    /// Oldest first.
+    private var kept: [Kept] = []
+    private(set) var bytes = 0
+
+    init(budget: Int, most: Int) {
+        self.budget = max(budget, 0)
+        self.most = max(most, 0)
+    }
+
+    var count: Int { kept.count }
+
+    /// The frame kept for `time`, and the time it starts at. It becomes the newest.
+    mutating func frame(at time: MediaTime) -> (picture: Picture, time: MediaTime)? {
+        guard let index = kept.lastIndex(where: { $0.from <= time && time <= $0.upTo }) else { return nil }
+        let found = kept.remove(at: index)
+        kept.append(found)
+        return (found.picture, found.from)
+    }
+
+    /// Keeps `picture`, the frame starting at `shownAt` that the movie showed for `askedFor`.
+    /// A frame said to start after the time it was shown for is not kept, and a frame
+    /// larger than the whole budget is not either.
+    mutating func keep(_ picture: Picture, shownAt: MediaTime, askedFor: MediaTime, bytes: Int) {
+        guard shownAt <= askedFor, bytes >= 0, bytes <= budget, most > 0 else { return }
+        var upTo = askedFor
+        if let index = kept.firstIndex(where: { $0.from == shownAt }) {
+            upTo = max(upTo, kept[index].upTo)
+            self.bytes -= kept[index].bytes
+            kept.remove(at: index)
+        }
+        // A stretch that crosses another frame's start can't be right for both. The newer
+        // one is kept.
+        for index in kept.indices.reversed() where kept[index].from <= upTo && shownAt <= kept[index].upTo {
+            self.bytes -= kept[index].bytes
+            kept.remove(at: index)
+        }
+        kept.append(Kept(from: shownAt, upTo: upTo, picture: picture, bytes: bytes))
+        self.bytes += bytes
+        while self.bytes > budget || kept.count > most {
+            self.bytes -= kept.removeFirst().bytes
+        }
+    }
+
+    mutating func removeAll() {
+        kept.removeAll()
+        bytes = 0
+    }
+}

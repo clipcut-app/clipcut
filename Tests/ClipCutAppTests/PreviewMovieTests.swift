@@ -120,6 +120,30 @@ import Testing
         #expect(frame.time == .milliseconds(700))
     }
 
+    @Test func scrubbingBackOverAFrameShowsItAtOnce() async throws {
+        let movie = try await PreviewMovie(url: movieURL)
+        try show(Timeline(sourceDuration: .milliseconds(2_000)), in: movie)
+        let first = try await frame(of: movie, at: .milliseconds(1_250))
+        #expect(first.time == .milliseconds(1_200))
+        #expect(movie.keptFrames == 1)
+        _ = try await frame(of: movie, at: .milliseconds(1_550))
+        #expect(movie.keptFrames == 2)
+        // Back to a time the first frame was shown for, or one between it and its start.
+        let sought = Flag()
+        #expect(movie.seek(to: .milliseconds(1_220)) { sought.isSet = true })
+        let kept = try #require(movie.frame(forHostTime: CACurrentMediaTime()))
+        #expect(kept.buffer === first.buffer)
+        #expect(kept.time == .milliseconds(1_200))
+        // A time past what it was shown for is sought as before, and shows its own frame.
+        #expect(!movie.seek(to: .milliseconds(1_300)) {})
+        let next = try await frame(of: movie, at: .milliseconds(1_300))
+        #expect(abs(Self.centre(of: next.buffer) - Self.grey(ofFrame: 13)) <= 5)
+        // New spans put other frames at those times: nothing kept is shown for them.
+        try show(timeline(cutting: 500, 1_000), in: movie)
+        #expect(movie.keptFrames == 0)
+        #expect(!movie.seek(to: .milliseconds(1_220)) {})
+    }
+
     @Test func keptSpansPastTheEndOfTheMovieAreClipped() async throws {
         let movie = try await PreviewMovie(url: movieURL)
         try show(Timeline(sourceDuration: .milliseconds(2_500)), in: movie)
