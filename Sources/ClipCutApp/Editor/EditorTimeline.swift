@@ -19,6 +19,10 @@ struct EditorTimeline: View {
         .background(Color(Palette.bench200))
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Timeline")
+        // A mark, a cut, a put back and a finished trim are each read once.
+        .onChange(of: timeline.said?.number) {
+            if let said = timeline.said { AccessibilityNotification.Announcement(said.speech.text).post() }
+        }
     }
 }
 

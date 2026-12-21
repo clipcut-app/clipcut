@@ -31,10 +31,12 @@ struct TimelineStrip: View {
 
     /// The press on the film in progress, with where it began. A gesture that is cancelled
     /// never ends, so the next press is told from a stale one by its starting point.
-    @State private var filmDrag: (kind: FilmDrag, start: CGPoint)?
+    @State private var filmDrag: (kind: FilmDrag, start: CGPoint, markBefore: TimelineMark?)?
     /// True while a trim handle is held. It falls back when the drag ends and also when it
     /// is cancelled, which `onEnded` is not told about.
     @GestureState private var isHandleHeld = false
+    /// The trim handle that has the keyboard, for its focus box.
+    @FocusState private var focusedHandle: TimelineRules.End?
 
     private static let space = "timeline-strip"
 
@@ -47,13 +49,7 @@ struct TimelineStrip: View {
                     film: film, scale: scale, mark: timeline.mark, selectedSplice: timeline.selectedSplice?.id,
                     frameAspect: timeline.frameAspect)
 
-                // A click or drag anywhere in the ruler moves the playhead.
-                Color.clear
-                    .frame(height: TimelineDrawing.rulerHeight)
-                    .contentShape(Rectangle())
-                    .gesture(
-                        DragGesture(minimumDistance: 0, coordinateSpace: .named(Self.space))
-                            .onChanged { timeline.movePlayhead(to: scale.position(atX: $0.location.x)) })
+                TimelineRuler(timeline: timeline, scale: scale, space: Self.space)
 
                 // A drag across the film marks a span. A click chooses the splice it is on,
                 // or else moves the playhead.
@@ -89,6 +85,11 @@ struct TimelineStrip: View {
                                 }
                             })
 
+                // In Tab order: the left handle, the splices, the right handle. The handles
+                // stay on top, so one with a splice under it can still be dragged.
+                handle(.start, at: scale.x(of: film.start), scale: scale)
+                    .zIndex(1)
+
                 // Splices are chosen with the pointer through the film, so a drag that starts
                 // on one still marks. These are for the keyboard and VoiceOver.
                 ForEach(pressable(film.splices, scale: scale, width: geometry.size.width)) { splice in
@@ -99,16 +100,20 @@ struct TimelineStrip: View {
                     }
                     .buttonStyle(TimelinePartStyle())
                     .frame(width: 24, height: 108)
+                    .onKeyPress(keys: [.delete, .deleteForward]) { _ in
+                        timeline.putBack(splice: splice.id)
+                        return .handled
+                    }
                     .position(x: scale.x(of: splice.position), y: 24 + 54)
                     .allowsHitTesting(false)
-                    .accessibilityLabel(spliceLabel(splice, in: film))
+                    .accessibilityLabel(timeline.spokenSplice(splice))
                 }
-
-                handle(.start, at: scale.x(of: film.start), film: film, scale: scale)
-                handle(.end, at: scale.x(of: film.end), film: film, scale: scale)
+                handle(.end, at: scale.x(of: film.end), scale: scale)
+                    .zIndex(1)
 
                 TimelinePlayhead(timeline: timeline, scale: scale)
                     .allowsHitTesting(false)
+                    .zIndex(2)
             }
             .coordinateSpace(.named(Self.space))
         }
@@ -119,14 +124,28 @@ struct TimelineStrip: View {
     }
 
     /// A trim handle: an 8 pt bar with a 20 pt wide place to press. Dragging trims,
-    /// a double-click gives that end back.
-    private func handle(
-        _ end: TimelineRules.End, at x: Double, film: TimelineFilm, scale: TimelineScale
-    ) -> some View {
-        let removed = end == .start ? film.trimmedFromStart : film.trimmedFromEnd
-        return Color.clear
+    /// a double-click gives that end back, and with the keyboard on it ← and → move it a
+    /// frame, or a second with Shift.
+    private func handle(_ end: TimelineRules.End, at x: Double, scale: TimelineScale) -> some View {
+        Color.clear
             .frame(width: 20, height: TimelineDrawing.handleHeight)
             .contentShape(Rectangle())
+            .overlay {
+                if focusedHandle == end {
+                    Rectangle()
+                        .strokeBorder(Color(Palette.focus), lineWidth: Strokes.focus)
+                        .padding(.horizontal, 6 - (Strokes.focus + Strokes.focusOffset))
+                        .padding(.vertical, -(Strokes.focus + Strokes.focusOffset))
+                }
+            }
+            .focusable(interactions: .activate)
+            .focused($focusedHandle, equals: end)
+            .focusEffectDisabled()
+            .onKeyPress(keys: [.leftArrow, .rightArrow]) { press in
+                timeline.pressArrow(
+                    on: end, forward: press.key == .rightArrow, wholeSecond: press.modifiers.contains(.shift))
+                return .handled
+            }
             .pointerStyle(.columnResize)
             .onTapGesture(count: 2) { timeline.resetTrim(end) }
             .gesture(
@@ -141,7 +160,7 @@ struct TimelineStrip: View {
             .position(x: x, y: TimelineDrawing.handleTop + TimelineDrawing.handleHeight / 2)
             .accessibilityElement()
             .accessibilityLabel(end == .start ? "Trim start" : "Trim end")
-            .accessibilityValue("\(PreviewPlayback.spoken(removed)) removed")
+            .accessibilityValue(timeline.spokenTrim(end))
             .accessibilityAdjustableAction { direction in
                 switch direction {
                 case .increment: timeline.nudgeTrim(end, frames: 1)
@@ -149,12 +168,6 @@ struct TimelineStrip: View {
                 @unknown default: break
                 }
             }
-    }
-
-    private func spliceLabel(_ splice: TimelineFilm.Splice, in film: TimelineFilm) -> String {
-        let place = PreviewPlayback.spoken(film.outputTime(at: splice.position))
-        let removed = PreviewPlayback.spoken(splice.removed.duration)
-        return "Splice at \(place), \(removed) removed."
     }
 
     /// The splices that get a place to press: of several within 4 pt only the first, and
@@ -176,17 +189,18 @@ struct TimelineStrip: View {
 
     private func filmDragged(_ value: DragGesture.Value, scale: TimelineScale) {
         let drag = held(by: value) ?? pressed(atX: value.startLocation.x, scale: scale)
+        let markBefore = held(by: value) == nil ? timeline.mark : filmDrag?.markBefore
         // A drag shorter than 3 pt is a click.
         let moved = drag.moved || abs(value.translation.width) >= TimelineRules.clickDistance
         let position = snapped(scale.position(atX: value.location.x), scale: scale)
         switch drag {
         case .mark:
-            filmDrag = (.mark(moved: moved), value.startLocation)
+            filmDrag = (.mark(moved: moved), value.startLocation, markBefore)
             // Both edges of a new mark snap.
             let start = snapped(scale.position(atX: value.startLocation.x), scale: scale)
             if moved { timeline.markSpan(from: start, to: position) }
         case .edge(let end, _):
-            filmDrag = (.edge(end, moved: moved), value.startLocation)
+            filmDrag = (.edge(end, moved: moved), value.startLocation, markBefore)
             if moved { timeline.moveMark(end, to: position) }
         }
     }
@@ -203,6 +217,10 @@ struct TimelineStrip: View {
             } else {
                 timeline.clickFilm(at: scale.position(atX: value.startLocation.x))
             }
+        } else if timeline.mark != filmDrag?.markBefore {
+            // A drag that marked a span or moved an edge: VoiceOver hears where it ended.
+            // One that changed nothing, as while an MP4 saves, says nothing.
+            timeline.markSettled()
         }
         filmDrag = nil
     }
@@ -230,6 +248,35 @@ struct TimelineStrip: View {
 
 /// A part of the timeline that is pressed where it is drawn: no look of its own, apart
 /// from the focus box.
+/// A click or drag anywhere in the ruler moves the playhead. VoiceOver reads the ruler as
+/// the playhead's slider and moves it a second at a time. A view of its own, so that only
+/// it is redrawn as the playhead moves, not the whole strip.
+private struct TimelineRuler: View {
+    let timeline: TimelineModel
+    let scale: TimelineScale
+    let space: String
+
+    var body: some View {
+        Color.clear
+            .frame(height: TimelineDrawing.rulerHeight)
+            .contentShape(Rectangle())
+            .gesture(
+                DragGesture(minimumDistance: 0, coordinateSpace: .named(space))
+                    .onChanged { timeline.movePlayhead(to: scale.position(atX: $0.location.x)) }
+            )
+            .accessibilityElement()
+            .accessibilityLabel("Playhead")
+            .accessibilityValue(timeline.spokenPlayhead)
+            .accessibilityAdjustableAction { direction in
+                switch direction {
+                case .increment: timeline.stepPlayhead(seconds: 1)
+                case .decrement: timeline.stepPlayhead(seconds: -1)
+                @unknown default: break
+                }
+            }
+    }
+}
+
 private struct TimelinePartStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         Styled(configuration: configuration)
