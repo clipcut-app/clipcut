@@ -128,9 +128,16 @@ import Testing
         inspector.jump(.padding, toEnd: true)
         #expect(inspector.value(of: .padding) == 128)
         inspector.step(.padding, by: 1)
-        inspector.type("12", into: .padding)
+        inspector.beginTyping(.padding)
+        #expect(inspector.typing == .padding)
+        inspector.endTyping("12")
+        #expect(inspector.typing == nil)
         #expect(inspector.value(of: .padding) == 12)
-        inspector.type("soon", into: .padding)
+        inspector.beginTyping(.padding)
+        inspector.endTyping("soon")
+        inspector.beginTyping(.padding)
+        inspector.endTyping()
+        inspector.endTyping("90")
         #expect(inspector.value(of: .padding) == 12)
         inspector.editor.undo()
         inspector.editor.undo()
@@ -163,6 +170,8 @@ import Testing
         #expect(!without.isEnabled(.cursorSize))
         #expect(without.isEnabled(.padding))
         without.step(.cursorSize, by: 1)
+        without.beginTyping(.cursorSize)
+        #expect(without.typing == nil)
         without.drag(.cursorSize, toX: 200, width: width)
         #expect(without.value(of: .cursorSize) == 1)
 
@@ -232,9 +241,32 @@ import Testing
     @Test func returnOnTheValueAsItWasChangesNothing() throws {
         for scale in [1.1, 4] {
             let inspector = try makeInspector(cursor: CursorSettings(scale: scale))
-            inspector.type(InspectorSlider.number(scale), into: .cursorSize)
+            inspector.beginTyping(.cursorSize)
+            inspector.endTyping(InspectorSlider.number(scale))
             #expect(inspector.value(of: .cursorSize) == scale)
             #expect(!inspector.editor.canUndo)
         }
+    }
+
+    @Test func undoWhileTypingIsTheFieldsOwn() throws {
+        let inspector = try makeInspector()
+        inspector.choose(.rust)
+        let focus = EditorFocus()
+        (focus.model, focus.inspector) = (inspector.editor, inspector)
+        var sent: [Bool] = []
+        focus.undoTyping = { sent.append($0) }
+
+        inspector.beginTyping(.padding)
+        #expect(focus.canRedo)
+        focus.undo()
+        focus.redo()
+        #expect(sent == [false, true])
+        #expect(inspector.swatch == .rust)
+
+        inspector.endTyping()
+        #expect(!focus.canRedo)
+        focus.undo()
+        #expect(sent.count == 2)
+        #expect(inspector.swatch == .leader)
     }
 }

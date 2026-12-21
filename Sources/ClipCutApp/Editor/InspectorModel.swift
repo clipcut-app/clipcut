@@ -22,6 +22,9 @@ final class InspectorModel {
     }
     @ObservationIgnored private var drag: Drag?
 
+    /// The slider whose value is being typed.
+    private(set) var typing: InspectorSlider?
+
     static let thumbWidth = 10.0
 
     init(editor: EditorModel) {
@@ -117,10 +120,19 @@ final class InspectorModel {
         set(slider, to: toEnd ? slider.range.upperBound : slider.range.lowerBound)
     }
 
-    /// Return after typing a value. Text that is no number changes nothing, and neither
-    /// does the text it began with, which a slider can't always be set to: 1.1×.
-    func type(_ text: String, into slider: InspectorSlider) {
-        guard text != InspectorSlider.number(value(of: slider)) else { return }
+    /// A double-click on a slider's value puts a field in its place.
+    func beginTyping(_ slider: InspectorSlider) {
+        guard editor.takesEdits, isEnabled(slider) else { return }
+        typing = slider
+    }
+
+    /// Return applies `text`. Text that is no number changes nothing, and neither does the
+    /// text it began with, which a slider can't always be set to: 1.1×. Esc, or going
+    /// somewhere else, leaves the value as it was.
+    func endTyping(_ text: String? = nil) {
+        guard let slider = typing else { return }
+        typing = nil
+        guard let text, text != InspectorSlider.number(value(of: slider)) else { return }
         if let value = slider.value(typed: text) { set(slider, to: value) }
     }
 

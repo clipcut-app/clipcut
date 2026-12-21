@@ -33,6 +33,10 @@ struct InspectorView: View {
         .padding(Self.margin)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .background(Color(Palette.bench100))
+        // Edits are held while an MP4 saves, so a value half typed is left.
+        .onChange(of: inspector.editor.takesEdits) { _, takesEdits in
+            if !takesEdits { inspector.endTyping() }
+        }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Inspector")
     }
@@ -147,7 +151,16 @@ private struct RulerSlider: View {
             HStack {
                 Text(label).textStyle(Typography.label)
                 Spacer()
-                Text(slider.text(value)).textStyle(Self.valueStyle)
+                if inspector.typing == slider {
+                    ValueField(inspector: inspector, start: InspectorSlider.number(value))
+                        .transition(.identity)
+                } else {
+                    Text(slider.text(value))
+                        .textStyle(Self.valueStyle)
+                        .contentShape(Rectangle().inset(by: -3))
+                        .onTapGesture(count: 2) { inspector.beginTyping(slider) }
+                        .transition(.identity)
+                }
             }
             .foregroundStyle(Color(isEnabled ? Palette.text : Palette.bench700))
             .frame(height: Typography.label.lineHeight)
@@ -183,7 +196,7 @@ private struct RulerSlider: View {
         .onChange(of: isHeld) { _, held in
             if !held { inspector.endDrag() }
         }
-        .accessibilityElement()
+        .accessibilityElement(children: inspector.typing == slider ? .contain : .ignore)
         .accessibilityLabel(label)
         .accessibilityValue(slider.spoken(value))
         .accessibilityAdjustableAction { direction in
@@ -232,6 +245,44 @@ private struct RulerSlider: View {
     }
 
     static let valueStyle = TypeStyle(family: .mono, size: 12, lineHeight: 18, weight: 600)
+}
+
+/// Takes the place of a slider's value while one is typed. Return applies it and the thumb
+/// clamps to its new place; Esc, or a click somewhere else, leaves it.
+private struct ValueField: View {
+    let inspector: InspectorModel
+    @State private var text: String
+    @FocusState private var isFocused: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    init(inspector: InspectorModel, start: String) {
+        self.inspector = inspector
+        _text = State(initialValue: start)
+    }
+
+    var body: some View {
+        TextField("Value", text: $text)
+            .textFieldStyle(.plain)
+            .labelsHidden()
+            .textStyle(RulerSlider.valueStyle)
+            .multilineTextAlignment(.trailing)
+            .frame(width: 56)
+            .background {
+                Rectangle()
+                    .strokeBorder(Color(Palette.border), lineWidth: Strokes.hair)
+                    .padding(.horizontal, -Spacing.s1)
+                    .padding(.vertical, -2)
+            }
+            .focused($isFocused)
+            .onAppear { isFocused = true }
+            .onSubmit {
+                withAnimation(reduceMotion ? nil : .clamp()) { inspector.endTyping(text) }
+            }
+            .onExitCommand { inspector.endTyping() }
+            .onChange(of: isFocused) { _, focused in
+                if !focused { inspector.endTyping() }
+            }
+    }
 }
 
 /// The keyboard's box, 2 pt outside a part, or outside the marker box round it.

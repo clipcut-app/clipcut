@@ -9,6 +9,10 @@ final class EditorWindows {
 
     init(showsWindows: Bool = true) {
         self.showsWindows = showsWindows
+        // A field being typed in is the first responder, and its window undoes the typing.
+        focus.undoTyping = { redo in
+            NSApplication.shared.sendAction(Selector((redo ? "redo:" : "undo:")), to: nil, from: nil)
+        }
     }
 
     /// The editor in front, if an editor window is key.
@@ -66,14 +70,16 @@ final class EditorWindows {
             let model = EditorModel(opened)
             let controller = EditorWindowController(model: model)
             controller.onClose = { [weak self] in self?.closed(identity, model) }
-            controller.onKeyChange = { [weak self, weak model, weak timeline = controller.timeline] isKey in
+            controller.onKeyChange = { [weak self, weak model, weak controller] isKey in
                 guard let self, let model else { return }
                 if isKey {
                     focus.model = model
-                    focus.timeline = timeline
+                    focus.timeline = controller?.timeline
+                    focus.inspector = controller?.inspector
                 } else if focus.model === model {
                     focus.model = nil
                     focus.timeline = nil
+                    focus.inspector = nil
                 }
             }
             windows[identity] = controller
@@ -129,6 +135,7 @@ final class EditorWindows {
         if focus.model === model {
             focus.model = nil
             focus.timeline = nil
+            focus.inspector = nil
         }
         closes += 1
         let number = closes

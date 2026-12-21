@@ -62,6 +62,7 @@ final class EditorWindowController: NSObject, NSWindowDelegate {
             guard let self else { return false }
             return previewKey(event) || timelineKey(event)
         }
+        window.onPressOutsideField = { [weak self] in self?.inspector.endTyping() }
         model.saver.onClose = { [weak self] in self?.saveEndedForClose() }
 
         let package = model.package
@@ -174,6 +175,21 @@ final class EditorWindowController: NSObject, NSWindowDelegate {
 /// before the usual beep.
 final class EditorWindow: NSWindow {
     var onUnhandledKey: ((NSEvent) -> Bool)?
+    /// A press anywhere but in the field being typed in, before the press does its own work.
+    var onPressOutsideField: (() -> Void)?
+
+    /// Most of the editor takes no keyboard focus when it is clicked, so a field would go
+    /// on taking the keys after a click on the film or a swatch.
+    override func sendEvent(_ event: NSEvent) {
+        if event.type == .leftMouseDown, let text = firstResponder as? NSTextView, text.isFieldEditor {
+            let field = (text.delegate as? NSView) ?? text
+            if !field.convert(field.bounds, to: nil).contains(event.locationInWindow) {
+                onPressOutsideField?()
+                makeFirstResponder(nil)
+            }
+        }
+        super.sendEvent(event)
+    }
 
     override func keyDown(with event: NSEvent) {
         if onUnhandledKey?(event) != true { super.keyDown(with: event) }
