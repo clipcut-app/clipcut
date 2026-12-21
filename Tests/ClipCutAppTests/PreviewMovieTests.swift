@@ -70,11 +70,17 @@ import Testing
     }
 
     /// Seeks the paused movie to `time` and waits up to 10 s for it to hand over that frame.
+    /// The one from before can still be there for a moment after the seek has finished. A
+    /// frame of the recording lasts 100 ms.
     func frame(of movie: PreviewMovie, at time: MediaTime) async throws -> (buffer: CVPixelBuffer, time: MediaTime) {
         let sought = Flag()
         movie.seek(to: time) { sought.isSet = true }
         for _ in 0..<10_000 {
-            if sought.isSet, let frame = movie.frame(forHostTime: CACurrentMediaTime()) { return frame }
+            if sought.isSet, let frame = movie.frame(forHostTime: CACurrentMediaTime()), frame.time <= time,
+                time - frame.time < .milliseconds(100)
+            {
+                return frame
+            }
             try await Task.sleep(for: .milliseconds(1))
         }
         Issue.record("no frame after 10 s")
@@ -138,10 +144,29 @@ import Testing
         #expect(!movie.seek(to: .milliseconds(1_300)) {})
         let next = try await frame(of: movie, at: .milliseconds(1_300))
         #expect(abs(Self.centre(of: next.buffer) - Self.grey(ofFrame: 13)) <= 5)
+        // What was kept after a frame shown lately stood in is the sought frame, not one
+        // left waiting from before.
+        #expect(movie.seek(to: .milliseconds(1_300)) {})
+        let keptNext = try #require(movie.frame(forHostTime: CACurrentMediaTime()))
+        #expect(keptNext.time == .milliseconds(1_300))
+        #expect(abs(Self.centre(of: keptNext.buffer) - Self.grey(ofFrame: 13)) <= 5)
         // New spans put other frames at those times: nothing kept is shown for them.
         try show(timeline(cutting: 500, 1_000), in: movie)
         #expect(movie.keptFrames == 0)
         #expect(!movie.seek(to: .milliseconds(1_220)) {})
+    }
+
+    @Test func aFrameHeldInAnIOSurfaceIsCountedByItsRows() throws {
+        var made: CVPixelBuffer?
+        let attributes = [kCVPixelBufferIOSurfacePropertiesKey as String: [String: Any]()] as CFDictionary
+        let status = CVPixelBufferCreate(nil, 64, 32, kCVPixelFormatType_32BGRA, attributes, &made)
+        let buffer = try #require(status == kCVReturnSuccess ? made : nil)
+        #expect(PreviewMovie.bytes(of: buffer) >= 64 * 32 * 4)
+        var planar: CVPixelBuffer?
+        let planarStatus = CVPixelBufferCreate(
+            nil, 64, 32, kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange, attributes, &planar)
+        let twoPlanes = try #require(planarStatus == kCVReturnSuccess ? planar : nil)
+        #expect(PreviewMovie.bytes(of: twoPlanes) >= 64 * 32 * 3 / 2)
     }
 
     @Test func keptSpansPastTheEndOfTheMovieAreClipped() async throws {
