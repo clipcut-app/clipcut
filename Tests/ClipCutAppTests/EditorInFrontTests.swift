@@ -119,6 +119,8 @@ private enum RecordingApp {
         }
         let suite = "EditorInFrontTests-\(UUID().uuidString)"
         guard let defaults = UserDefaults(suiteName: suite) else { exit(2) }
+        // The sentence before macOS asks about the screen has been seen.
+        defaults.set(true, forKey: RecorderToolbarModel.screenAskSeenKey)
         let app = AppDelegate(engine: engine, defaults: defaults)
         app.toolbarModel.countdownOn = false
         NSApplication.shared.setActivationPolicy(.regular)
@@ -134,6 +136,7 @@ private enum RecordingApp {
         }
         await wait { app.toolbar != nil && toolbarIsOnScreen }
         guard let toolbar = app.toolbar else { exit(4) }
+        toolbar.readScreen = { .allowed }
 
         var seen = Seen()
         seen.toolbarAtLaunch = toolbarIsOnScreen
