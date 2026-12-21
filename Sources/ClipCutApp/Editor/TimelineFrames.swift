@@ -55,15 +55,19 @@ enum FilmFrameLayout {
                 guard width > 0 else { continue }
                 // Moments are kept to a grid, so the same frames serve while the film is
                 // scrolled, a little zoomed, or has an end dragged. Each is the first on
-                // the grid in the stretch its place covers, so no two places share one and
-                // none is from before its own piece. Where the piece ends before the grid
-                // comes round, the place shows the grid's moment before, or the piece's first.
+                // the grid from its place's left edge on, and none is from outside its own
+                // piece. Where the piece ends before the grid comes round, the place shows
+                // the grid's moment before, or the piece's first. Places can share a moment:
+                // the last two of a piece then do, and so do neighbours at a zoom so close
+                // that each covers less than a step.
                 let starts = first + scale.time(forPoints: x - from)
                 let before = MediaTime(nanoseconds: starts.nanoseconds / step * step)
                 let next = before == starts ? starts : before + MediaTime(nanoseconds: step)
                 let onGrid = next < last ? next : max(before, first)
                 let earliest = max(onGrid - MediaTime(nanoseconds: step / 2), first)
-                let near = max(onGrid - cover, first)...min(onGrid + cover, last)
+                // The piece's last moment is the first of the footage cut after it.
+                let latest = max(min(onGrid + cover, last - MediaTime(nanoseconds: 1)), onGrid)
+                let near = max(onGrid - cover, first)...latest
                 places.append(FilmFramePlace(x: x, width: width, moment: onGrid, earliest: earliest, near: near))
                 if places.count >= most { return places }
             }

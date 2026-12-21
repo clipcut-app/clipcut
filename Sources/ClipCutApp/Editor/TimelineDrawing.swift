@@ -173,7 +173,7 @@ struct TimelineDrawing: View {
         // A place whose own frame is not read shows one read for a moment nearby, so the
         // frames stay while the film slides or is scrolled.
         var inOrder: [MediaTime]?
-        var read: [(x: Double, image: CGImage)] = []
+        let full = tile.width - FilmFrameLayout.gap
         for place in places {
             var image = frames[place.moment]
             if image == nil {
@@ -181,35 +181,23 @@ struct TimelineDrawing: View {
                 inOrder = moments
                 image = FilmFrameLayout.standIn(for: place, among: moments).flatMap { frames[$0] }
             }
-            if let image { read.append((place.x, image)) }
-        }
-        guard !read.isEmpty else { return }
-        // One layer, cut to the places, so the last frame of a piece ends where its place does.
-        let full = CGSize(width: tile.width - FilmFrameLayout.gap, height: tile.height)
-        context.drawLayer { layer in
-            layer.clip(to: tiles)
-            for (x, image) in read {
-                let picture = Image(decorative: Self.middle(of: image, shaped: full), scale: 1)
-                layer.draw(picture, in: CGRect(origin: CGPoint(x: x, y: top), size: full))
-            }
+            guard let image else { continue }
+            // Each picture is cut to its own place: the last one of a piece would otherwise
+            // run on past the splice, into the next piece.
+            var part = context
+            part.clip(to: Path(CGRect(x: place.x, y: top, width: place.width, height: tile.height)))
+            let whole = CGRect(x: place.x, y: top, width: full, height: tile.height)
+            part.draw(Image(decorative: image, scale: 1), in: Self.covering(whole, image))
         }
     }
 
-    /// The middle of `image` in the shape of a frame's place. A recording over four times
-    /// as wide as it is tall, or as tall as it is wide, has places less long than its
-    /// frames, and loses the ends of each rather than being squeezed.
-    private static func middle(of image: CGImage, shaped place: CGSize) -> CGImage {
-        let (width, height) = (Double(image.width), Double(image.height))
-        let kept = CGSize(
-            width: min(width, (height * place.width / place.height).rounded()),
-            height: min(height, (width * place.height / place.width).rounded()))
-        guard kept.width >= 1, kept.height >= 1, width - kept.width >= 2 || height - kept.height >= 2 else {
-            return image
-        }
-        let part = CGRect(
-            x: ((width - kept.width) / 2).rounded(.down), y: ((height - kept.height) / 2).rounded(.down),
-            width: kept.width, height: kept.height)
-        return image.cropping(to: part) ?? image
+    /// Where `image` is drawn to cover `place` without being squeezed: a recording far wider
+    /// or taller than a place shows the middle of its frame there.
+    private static func covering(_ place: CGRect, _ image: CGImage) -> CGRect {
+        guard image.width > 0, image.height > 0 else { return place }
+        let scale = max(place.width / Double(image.width), place.height / Double(image.height))
+        let (width, height) = (Double(image.width) * scale, Double(image.height) * scale)
+        return CGRect(x: place.midX - width / 2, y: place.midY - height / 2, width: width, height: height)
     }
 
     /// Where a label can go: the film that shows and the bleed either side of it.

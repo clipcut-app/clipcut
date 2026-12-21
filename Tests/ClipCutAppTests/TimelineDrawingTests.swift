@@ -21,10 +21,10 @@ import Testing
         let height: Int
         let bytes: [UInt8]
 
-        /// How many pixels are within a few steps of a colour.
-        func count(_ colour: DesignColor) -> Int {
+        /// How many pixels are within a few steps of a colour, from `left` on.
+        func count(_ colour: DesignColor, from left: Int = 0) -> Int {
             var count = 0
-            for pixel in stride(from: 0, to: bytes.count, by: 4) {
+            for pixel in stride(from: 0, to: bytes.count, by: 4) where pixel / 4 % width >= left {
                 let near =
                     abs(Int(bytes[pixel]) - Int(colour.red)) <= 8 && abs(Int(bytes[pixel + 1]) - Int(colour.green)) <= 8
                     && abs(Int(bytes[pixel + 2]) - Int(colour.blue)) <= 8
@@ -169,6 +169,15 @@ import Testing
         #expect(between < places[2].moment)
         let near = Double(try draw(film, frames: [between: whole]).count(Palette.marker))
         #expect(near > 2 * 72 * 42 * 0.94 && near < 2 * 73 * 42 * 1.01, "\(near)")
+
+        // Only the last before the splice is read. It ends with its place, and the first
+        // place after the splice stays empty.
+        let last = try #require(places.lastIndex { $0.moment < seconds(10) })
+        #expect(places[last].width < 72 - 12)
+        let cut = try draw(film, frames: [places[last].moment: whole])
+        let splice = Int(TimelineDrawing.bleed + places[last].x + places[last].width) + 1
+        #expect(cut.count(Palette.marker) > 0)
+        #expect(cut.count(Palette.marker, from: splice) == 0)
 
         // A frame far wider than its place shows its middle, not all of itself squeezed.
         let wide = try draw(film, frames: [places[0].moment: try frame(width: 596, ends: true)])

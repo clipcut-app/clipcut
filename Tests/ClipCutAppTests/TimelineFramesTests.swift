@@ -5,6 +5,8 @@ import Testing
 
 @Suite struct TimelineFramesTests {
     func seconds(_ value: Double) -> MediaTime { MediaTime(nanoseconds: Int64((value * 1000).rounded()) * 1_000_000) }
+    /// The last moment of footage that ends at `value`, which itself is the next's first.
+    func justBefore(_ value: Double) -> MediaTime { seconds(value) - MediaTime(nanoseconds: 1) }
     func range(_ start: Double, _ end: Double) -> TimeRange { TimeRange(start: seconds(start), end: seconds(end)) }
     func film(cut: TimeRange? = nil, trim: TimeRange? = nil) -> TimelineFilm {
         let cuts = cut.map { [Timeline.Cut(id: "cut-1", range: $0)] } ?? []
@@ -30,7 +32,7 @@ import Testing
         // Until its own is read, a frame within one place's length of film stands in.
         #expect(places[0].near == seconds(0)...seconds(2))
         #expect(places[7].near == seconds(12)...seconds(16))
-        #expect(places[19].near == seconds(36)...seconds(40))
+        #expect(places[19].near == seconds(36)...justBefore(40))
     }
 
     @Test func eachPieceOfFilmStartsItsOwnRunAfterTheFootageTakenOut() {
@@ -49,7 +51,7 @@ import Testing
         let odd = FilmFrameLayout.places(
             on: film(cut: range(10, 15)), scale: scale, frameWidth: 70, from: -12, to: 1412)
         #expect(odd[4].moment == seconds(8))
-        #expect(odd[4].near == seconds(6)...seconds(10))
+        #expect(odd[4].near == seconds(6)...justBefore(10))
         #expect(odd[5].moment == seconds(16))
         #expect(odd[6].moment == seconds(18))
         #expect(odd[5].earliest == seconds(15))
