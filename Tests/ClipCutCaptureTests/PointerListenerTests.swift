@@ -183,14 +183,27 @@ private enum PostedInput {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: CommandLine.arguments[0])
         process.arguments = arguments + ["--filter", "postedClicksAndScrollsAreHeard"]
-        process.environment = RealCapture.environment.merging([fileKey: file.path]) { $1 }
-        // Its lines would read as this run's own.
-        process.standardOutput = FileHandle.nullDevice
-        process.standardError = FileHandle.nullDevice
+        var environment = RealCapture.environment.merging([fileKey: file.path]) { $1 }
+        // A sanitizer's library must be loaded before the tests that need it, and takes
+        // itself out of the environment once it is.
+        let images = (0..<_dyld_image_count()).compactMap { _dyld_get_image_name($0).map { String(cString: $0) } }
+        environment["DYLD_INSERT_LIBRARIES"] = images.first { $0.contains("/libclang_rt.") }
+        process.environment = environment
+        // Kept out of the log, where its lines would read as this run's own.
+        let log = file.appendingPathExtension("log")
+        try Data().write(to: log)
+        defer { try? FileManager.default.removeItem(at: log) }
+        let output = try FileHandle(forWritingTo: log)
+        process.standardOutput = output
+        process.standardError = output
         try process.run()
         // It takes about two seconds. The test's own time limit is a minute.
         for _ in 0..<800 where process.isRunning { try await Task.sleep(for: .milliseconds(50)) }
         if process.isRunning { kill(process.processIdentifier, SIGKILL) }
+        if !FileManager.default.fileExists(atPath: file.path) {
+            let lines = try String(contentsOf: log, encoding: .utf8).split(separator: "\n").suffix(30)
+            Issue.record("nothing was heard: \(lines.map { "| \($0)" }.joined(separator: "\n"))")
+        }
         let takes = try JSONDecoder().decode([Take].self, from: Data(contentsOf: file))
         #expect(takes.count == 2)
         return takes
