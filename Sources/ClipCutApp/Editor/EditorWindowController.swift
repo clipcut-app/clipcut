@@ -26,6 +26,7 @@ final class EditorWindowController: NSObject, NSWindowDelegate {
     let model: EditorModel
     /// What is selected on the timeline.
     let timeline: TimelineModel
+    let inspector: InspectorModel
     let window: NSWindow
     let chrome: EditorChrome
     /// The header's inset beside the window buttons, outside full screen.
@@ -38,6 +39,7 @@ final class EditorWindowController: NSObject, NSWindowDelegate {
     init(model: EditorModel) {
         self.model = model
         timeline = TimelineModel(editor: model)
+        inspector = InspectorModel(editor: model)
         let window = EditorWindow(
             contentRect: CGRect(origin: .zero, size: Self.defaultSize),
             styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
@@ -65,7 +67,7 @@ final class EditorWindowController: NSObject, NSWindowDelegate {
         let package = model.package
         let saveFolder = MP4Saver.Exporting.saveFolder.url
         let view = EditorView(
-            model: model, timeline: timeline, chrome: chrome,
+            model: model, timeline: timeline, inspector: inspector, chrome: chrome,
             onShowInFinder: { NSWorkspace.shared.activateFileViewerSelecting([package.currentURL]) },
             onShowFolder: {
                 NSWorkspace.shared.activateFileViewerSelecting([saveFolder])

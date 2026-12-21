@@ -1,0 +1,58 @@
+import ClipCutCore
+import ClipCutDesign
+import SwiftUI
+import Testing
+
+@testable import ClipCutApp
+
+/// Draws the inspector off screen and looks for its parts by their colours, in each state
+/// it has.
+@MainActor @Suite struct InspectorDrawingTests {
+    func draw(_ inspector: InspectorModel) throws -> Picture {
+        try Picture(of: InspectorView(inspector: inspector).frame(width: EditorView.inspectorWidth))
+    }
+
+    /// A thumb is 10 × 22 pt. The box round a swatch is 2.5 pt wide and about 48 pt square.
+    let thumb = 220
+    let box = 350
+
+    @Test func aNewRecordingShowsSixSwatchesOneBoxAndThreeThumbs() throws {
+        let picture = try draw(InspectorModelTests().makeInspector())
+        #expect(picture.width == 320)
+        for swatch in BackgroundSwatch.allCases {
+            let color = swatch.color
+            let hex = UInt32(color.red) << 16 | UInt32(color.green) << 8 | UInt32(color.blue)
+            #expect(picture.count(DesignColor(hex: hex)) > 1000, "\(swatch.name)")
+        }
+        #expect(picture.count(Palette.marker) > 3 * thumb - 60 + box)
+    }
+
+    @Test func aBackgroundFromOutsideTheAppHasNoBox() throws {
+        let style = Style(background: .solid(RGBAColor(red: 1, green: 2, blue: 3)))
+        let marker = try draw(InspectorModelTests().makeInspector(style: style)).count(Palette.marker)
+        #expect(marker > 3 * thumb - 60)
+        #expect(marker < 3 * thumb + 60)
+    }
+
+    @Test func withoutPointerDataTheCursorsThumbLosesItsFill() throws {
+        let with = try draw(InspectorModelTests().makeInspector())
+        let without = try draw(InspectorModelTests().makeInspector(events: nil))
+        #expect(with.count(Palette.marker) - without.count(Palette.marker) > thumb - 40)
+        // The line that says why.
+        #expect(without.height > with.height)
+    }
+
+    @Test func aThumbIsDrawnWholeAtEitherEnd() throws {
+        let start = Style(padding: 0, cornerRadius: 0)
+        let end = Style(padding: 128 / Style.referenceSize, cornerRadius: 32 / Style.referenceSize)
+        let atStart = try draw(InspectorModelTests().makeInspector(style: start)).count(Palette.marker)
+        let atEnd = try draw(InspectorModelTests().makeInspector(style: end)).count(Palette.marker)
+        #expect(abs(atStart - atEnd) < 40)
+        #expect(atStart > 3 * thumb - 60 + box)
+    }
+
+    @Test func everySectionFitsTheSmallestWindow() throws {
+        let room = EditorWindowController.minimumSize.height - EditorView.headerHeight - EditorView.timelineHeight
+        #expect(try Double(draw(InspectorModelTests().makeInspector(events: nil)).height) <= room)
+    }
+}
