@@ -1,13 +1,17 @@
 #!/usr/bin/env python3
-"""Fail if the app's entitlements or Info.plist ask for more than SECURITY.md says.
+"""Fail if the app's entitlements, Info.plist or code ask for more than SECURITY.md says.
 
 SECURITY.md holds the one list of entitlements in an ```entitlements block. The
 entitlements file must grant exactly those keys, each set to true, so an entitlement
 cannot be added or removed without changing SECURITY.md in the same pull request.
 
 The Info.plist must not carry any *UsageDescription key: ClipCut never asks for the
-microphone, camera or anything else that needs one. Screen Recording and Input
-Monitoring have no usage-description key on macOS.
+microphone, camera or anything else that needs one. Screen Recording has no
+usage-description key on macOS.
+
+No code under Sources may name an API that needs Input Monitoring or Accessibility.
+macOS asks for the first with a prompt about receiving keystrokes, even for an event
+tap that only hears the mouse.
 
 The app icon is App/AppIcon.icon, an Icon Composer file that build-app.sh compiles
 with actool. Every layer it names must be in its Assets folder, and nothing else may be.
@@ -29,6 +33,18 @@ REQUIRED_INFO = {
     "CFBundlePackageType": "APPL",
     "LSMinimumSystemVersion": "15.0",
 }
+
+# Event taps, HID access, posting events to other apps, and other apps' accessibility
+# elements. Matched anywhere in a line, comments included.
+PERMISSION_APIS = re.compile(
+    r"tapCreate|CGEventTap|(?:CG)?(?:Request|Preflight)(?:Listen|Post)EventAccess"
+    r"|IOHID\w*|AXIsProcessTrusted|AXUIElement|AXObserver|CGEventPost|\bpostToPid\b|\.post\(\s*tap:"
+)
+# A global monitor hears other apps, so it stays in the one file whose tests check that
+# it asks for no key events.
+GLOBAL_MONITOR = "addGlobalMonitorForEvents"
+GLOBAL_MONITOR_FILE = "ClipCutCapture/PointerListener.swift"
+CODE_SUFFIXES = {".swift", ".m", ".mm", ".c", ".cc", ".cpp", ".h", ".hpp"}
 
 BLOCK = re.compile(r"^```entitlements[ \t]*\n(.*?)^```", re.MULTILINE | re.DOTALL)
 
@@ -92,13 +108,34 @@ def icon_problems(bundle: pathlib.Path) -> list[str]:
     return found
 
 
+def permission_problems(sources: pathlib.Path) -> list[str]:
+    files = sorted(path for path in sources.rglob("*") if path.suffix in CODE_SUFFIXES)
+    if not files:
+        return [f"no source files found in {sources}"]
+    found = []
+    for path in files:
+        name = path.relative_to(sources).as_posix()
+        text = path.read_text()
+        # A call split over lines, as in .post(\n tap:, is found too.
+        lines = {text.count("\n", 0, match.start()) + 1: match.group() for match in PERMISSION_APIS.finditer(text)}
+        for line, api in lines.items():
+            found.append(f"{name}:{line}: {' '.join(api.split())} needs Input Monitoring or Accessibility")
+        if GLOBAL_MONITOR in text and name != GLOBAL_MONITOR_FILE:
+            found.append(f"{name}: {GLOBAL_MONITOR} belongs in {GLOBAL_MONITOR_FILE}")
+    return found
+
+
 def main() -> int:
     found = problems(ROOT / "SECURITY.md", ROOT / "App" / "ClipCut.entitlements", ROOT / "App" / "Info.plist")
     found += icon_problems(ROOT / "App" / "AppIcon.icon")
+    found += permission_problems(ROOT / "Sources")
     for problem in found:
         print(f"::error::{problem}")
     if not found:
-        print("Entitlements match SECURITY.md, Info.plist asks for nothing extra and the icon is complete.")
+        print(
+            "Entitlements match SECURITY.md, Info.plist and the code ask for nothing extra "
+            "and the icon is complete."
+        )
     return 1 if found else 0
 
 

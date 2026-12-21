@@ -46,18 +46,21 @@ version 1 is designed to ask for.
 | Permission or entitlement | Why | When |
 | --- | --- | --- |
 | Screen Recording | To record the screen | When you first record |
-| Input Monitoring | To record pointer position, clicks and scrolls, so the cursor can be drawn again. Keys are never read | When you first record, if macOS asks for it |
 | Movies folder, read and write | To save recordings in ~/Movies/ClipCut. macOS grants the whole Movies folder; ClipCut only uses ~/Movies/ClipCut | Always |
 | User-selected files, read and write | To open projects and save exports where you choose | Always |
 | Outgoing network | To check for updates | Only if you allow update checks |
 
 No microphone, camera, contacts, location or other access.
 
+While recording, ClipCut also records pointer position, clicks and scrolls, so the
+cursor can be drawn again. That needs no permission beyond Screen Recording. ClipCut
+never asks for key events, and does not use Input Monitoring or Accessibility: CI
+fails if the code calls anything that needs either.
+
 ### Entitlements
 
-The app runs in the App Sandbox with the Hardened Runtime. Screen Recording and
-Input Monitoring are permissions macOS asks you for, not entitlements. The
-entitlements file, `App/ClipCut.entitlements`, grants exactly the keys below,
+The app runs in the App Sandbox with the Hardened Runtime. Screen Recording is a
+permission macOS asks you for, not an entitlement. The entitlements file, `App/ClipCut.entitlements`, grants exactly the keys below,
 each set to true, and CI fails if the two differ. The network entitlement is
 added together with the update check; until then the app cannot reach the
 network at all.

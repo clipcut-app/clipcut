@@ -109,9 +109,6 @@ struct PointerTracker: Sendable {
         self.interval = max(interval, .zero)
     }
 
-    /// Whether the pointer's position is still wanted, because nothing has been delivered.
-    var needsPointer: Bool { !hasBegun }
-
     /// The events to deliver for `input`, which arrived at recording time `time`. A time
     /// that is `nil` or below zero is before the first frame.
     mutating func take(_ input: Input, at time: MediaTime?) -> [InputEvent] {
@@ -135,7 +132,12 @@ struct PointerTracker: Sendable {
                 heldScroll = nil
                 break
             }
-            if heldMove == nil, isAt(kept) { break }
+            // Still where it was last seen: a move held back keeps the time it was made at.
+            if case .move(let x, let y) = heldMove?.kind {
+                if (x, y) == kept { break }
+            } else if isAt(kept) {
+                break
+            }
             let event = InputEvent(time: time, kind: .move(x: kept.x, y: kept.y))
             if heldMove == nil, isDue(since: lastMove, at: time) {
                 deliver(event, into: &out)
@@ -183,12 +185,11 @@ struct PointerTracker: Sendable {
     }
 
     /// Delivers a held move or scroll once `interval` has passed since the last of its
-    /// kind, and where the pointer is if nothing has been delivered yet. Called a few times
-    /// an interval with the time now and, if known, the pointer's global position.
+    /// kind. Called a few times an interval with the time now and, if known, the pointer's
+    /// global position, which counts as a move if it is not where the pointer was last seen.
     mutating func tick(at time: MediaTime?, pointer: (x: Double, y: Double)?) -> [InputEvent] {
         guard let time, time >= .zero else { return [] }
-        let point = pointer.map { mapping.pixel($0.x, $0.y) }
-        var out = begin(at: point.map { mapping.contains($0) ? $0 : mapping.edge($0) })
+        var out = pointer.map { take(.move(x: $0.x, y: $0.y), at: time) } ?? begin(at: nil)
         let moveIsDue = heldMove != nil && isDue(since: lastMove, at: time)
         // Back inside, the scroll waits for the move to where the pointer came back.
         let scrollWaits = isOutside && heldMove != nil && !moveIsDue

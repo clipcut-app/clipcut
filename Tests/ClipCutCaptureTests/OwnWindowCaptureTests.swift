@@ -240,7 +240,7 @@ struct OwnWindowCaptureTests {
             for _ in 0..<calls { _ = DisplayCaptureSource.windowState(window) }
         }
         print("QA window state: \(took / calls) per window server read")
-        // The pointer thread asks every few milliseconds, but reads at most ten times a second.
+        // The pointer listener asks every few milliseconds, but reads at most ten times a second.
         let placement = WindowPlacement(window: window, width: 512, height: 512)
         let first = placement.current(now: 1_000_000_000)
         await marker.close()

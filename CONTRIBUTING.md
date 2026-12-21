@@ -49,7 +49,8 @@ script when you need the sandbox and entitlements to apply.
 The entitlements must match the list in [SECURITY.md](SECURITY.md), and the
 Info.plist may not ask for any extra permission. `scripts/check-app-config.py`
 checks both in CI, so changing an entitlement means changing SECURITY.md in the
-same pull request.
+same pull request. It also fails if code under `Sources` calls anything that needs
+Input Monitoring or Accessibility, such as an event tap.
 
 Read [ARCHITECTURE.md](ARCHITECTURE.md) before changing code. The short version:
 `ClipCutCore` must not import anything but Foundation, every edit goes through
