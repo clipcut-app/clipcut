@@ -484,6 +484,11 @@ private struct TimelineScrollCatcher: NSViewRepresentable {
             monitor = nil
         }
 
+        /// A view freed without being dismantled still stops watching.
+        isolated deinit {
+            stopWatching()
+        }
+
         private func take(_ scroll: TimelineScroll?, inWindow number: Int, at place: NSPoint) -> Bool {
             guard let scroll, isOver(number, place) else { return false }
             return onScroll?(scroll, convert(place, from: nil).x) ?? false
