@@ -101,6 +101,8 @@ final class FilmFrames {
             let only = movie.addMutableTrack(withMediaType: .video, preferredTrackID: kCMPersistentTrackID_Invalid)
         else { throw CocoaError(.fileReadUnknown) }
         // At the same times as in the movie, so a moment of the recording is a moment here.
+        // A track that starts late keeps its gap, as in the preview.
+        if range.start > .zero { only.insertEmptyTimeRange(CMTimeRange(start: .zero, end: range.start)) }
         try only.insertTimeRange(range, of: track, at: range.start)
         only.preferredTransform = transform
         let generator = AVAssetImageGenerator(asset: movie)

@@ -420,7 +420,9 @@ private struct FilmInMotion: View, Animatable {
                     frames: frames.images)
             }
         }
-        .onChange(of: places.map(\.moment), initial: true) {
+        // Also when only the earliest moment allowed changes (a splice or a trim moved within
+        // a grid step), so a frame from footage now cut is read again.
+        .onChange(of: places.map { [$0.moment, $0.earliest] }, initial: true) {
             frames.show(places, pixelHeight: FilmFrameLayout.height * displayScale) { [editor] in
                 try PreviewMovie.file(editor.project.recording.video, in: editor.package.currentURL)
             }

@@ -79,6 +79,24 @@ import Testing
         #expect(abs(grey - PreviewMovieTests.grey(ofFrame: 12)) <= 6, "read as \(grey)")
     }
 
+    @Test func aTrackThatStartsLateShowsTheFrameOfEachMomentOfTheRecording() async throws {
+        let outside = AVURLAsset(url: movieURL)
+        let whole = CMTimeRange(start: .zero, duration: try await outside.load(.duration))
+        let late = movieURL.deletingLastPathComponent().appendingPathComponent("late.mov")
+        let movie = try AVMutableMovie(settingsFrom: nil, options: nil)
+        movie.defaultMediaDataStorage = AVMediaDataStorage(url: late)
+        try movie.insertTimeRange(whole, of: outside, at: CMTime(value: 500, timescale: 1000), copySampleData: true)
+        try movie.writeHeader(to: late, fileType: .mov, options: .addMovieHeaderToDestination)
+        let frames = FilmFrames()
+        // Half a second in, the recording shows the movie's frame 2 at 0.7 s.
+        await show([place(700), place(1500)], in: frames, file: late)
+        for (moment, index) in [(700, 2), (1500, 10)] {
+            let image = try #require(frames.images[time(moment)])
+            let grey = try grey(of: image)
+            #expect(abs(grey - PreviewMovieTests.grey(ofFrame: index)) <= 6, "frame \(index) read as \(grey)")
+        }
+    }
+
     @Test func aFrameIsReadAgainOnlyWhenALaterOneIsWanted() async throws {
         let frames = FilmFrames()
         let asked = Asked()
