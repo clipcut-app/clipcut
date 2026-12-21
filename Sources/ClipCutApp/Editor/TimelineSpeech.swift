@@ -73,5 +73,6 @@ extension TimelineModel {
     func stepPlayhead(seconds: Int) {
         guard editor.canPlay else { return }
         editor.playback?.step(seconds: seconds)
+        revealPlayhead()
     }
 }

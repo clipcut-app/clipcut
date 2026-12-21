@@ -84,7 +84,11 @@ final class EditorWindowController: NSObject, NSWindowDelegate {
         else { return false }
         // A held Space would play and pause on every repeat: only the first press counts.
         if key == .space, event.isARepeat { return true }
-        return playback.press(key, shift: modifiers.contains(.shift), clock: CACurrentMediaTime())
+        let taken = playback.press(key, shift: modifiers.contains(.shift), clock: CACurrentMediaTime())
+        // A step or a jump brings the playhead into view on a zoomed timeline. Play does
+        // too, from the timeline itself; Pause leaves the film where it was scrolled to.
+        if taken, key != .space { timeline.revealPlayhead() }
+        return taken
     }
 
     /// ↑, ↓, I, O, C, ⌫, the brackets and Esc for the timeline, with no modifier held.

@@ -109,4 +109,32 @@ extension TimelineModelTests {
         focus.trimToPlayhead(.end)
         #expect(timeline.editor.project.timeline.trim == range(0, 30))
     }
+
+    @Test func theViewMenuZoomsTheTimelineInFrontAndIsOffWithoutOne() throws {
+        let focus = EditorFocus()
+        #expect(!focus.canZoomIn)
+        #expect(!focus.canZoomOut)
+        focus.zoomIn()
+        focus.zoomOut()
+        focus.fitTimeline()
+
+        let timeline = try makeTimeline()
+        timeline.stripResized(to: 1400)
+        focus.model = timeline.editor
+        focus.timeline = timeline
+        let fitted = timeline.scale.pointsPerSecond
+        #expect(focus.canZoomIn)
+        #expect(!focus.canZoomOut)
+        focus.zoomIn()
+        #expect(timeline.scale.pointsPerSecond == fitted * 2)
+        #expect(focus.canZoomOut)
+        focus.zoomOut()
+        #expect(timeline.scale.pointsPerSecond == fitted)
+        #expect(!focus.canZoomOut)
+        focus.zoomIn()
+        focus.zoomIn()
+        focus.fitTimeline()
+        #expect(timeline.scale.pointsPerSecond == fitted)
+        #expect(!focus.canZoomOut)
+    }
 }

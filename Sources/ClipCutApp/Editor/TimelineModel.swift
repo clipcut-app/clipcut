@@ -25,6 +25,13 @@ final class TimelineModel {
     private(set) var said: (speech: TimelineSpeech, number: Int)?
     /// What the readout says for a few seconds after a cut.
     private var notice: (readout: TimelineReadout, number: Int, change: Int)?
+    /// How far the film is zoomed in and where along it the strip is scrolled.
+    private(set) var viewport = TimelineViewport()
+    /// How wide the strip is on screen, in points. Zero until it is.
+    private(set) var stripWidth = 0.0
+    /// True while the pointer holds the playhead in the ruler. A playing playhead is not
+    /// followed then: the pointer says where it is.
+    @ObservationIgnored var isPlayheadHeld = false
     @ObservationIgnored private var notices = 0
     @ObservationIgnored private var cache: (change: Int, film: TimelineFilm)?
     @ObservationIgnored private let noticeTime: Duration
@@ -129,6 +136,78 @@ final class TimelineModel {
     /// Put back is there: a splice is selected.
     var canPutBack: Bool { editor.takesEdits && selectedSplice != nil }
 
+    // MARK: Zoom
+
+    /// The scale the strip is drawn with: the whole film, or closer once it is zoomed.
+    var scale: TimelineScale { viewport.scale(for: film, in: stripWidth) }
+
+    /// Zoom In is on until the film is as close as it gets.
+    var canZoomIn: Bool { stripWidth > 0 && scale.pointsPerSecond < TimelineScale.mostPointsPerSecond }
+
+    /// Zoom Out and Fit Timeline are on while the film is closer than the fit.
+    var canZoomOut: Bool {
+        stripWidth > 0 && scale.pointsPerSecond > TimelineScale(fitting: film, in: stripWidth).pointsPerSecond
+    }
+
+    /// The strip was laid out `width` points wide.
+    func stripResized(to width: Double) {
+        stripWidth = width.isFinite ? max(width, 0) : 0
+    }
+
+    /// ⌘= and ⌘−: twice or half as close, around the playhead.
+    func zoomIn() { viewport.zoomIn(around: playhead, film: film, in: stripWidth) }
+    func zoomOut() { viewport.zoomOut(around: playhead, film: film, in: stripWidth) }
+
+    /// ⌘0: the whole film again.
+    func fitTimeline() { viewport.fit() }
+
+    /// A scroll or a pinch with the pointer `x` points across the strip. A pinch, or a
+    /// scroll with ⌘, zooms around the pointer; a plain scroll moves along a zoomed film.
+    /// False when the film had nowhere to go, so the event can carry on.
+    func scrolled(_ scroll: TimelineScroll, atX x: Double) -> Bool {
+        let before = viewport
+        switch scroll {
+        case .zoom(let factor): viewport.zoom(by: factor, around: x, film: film, in: stripWidth)
+        case .move(let points): viewport.scroll(by: points, film: film, in: stripWidth)
+        }
+        return viewport != before
+    }
+
+    /// Brings a place on the film into view, as when the keyboard goes to a handle.
+    func reveal(_ place: MediaTime) {
+        viewport.reveal(place, film: film, in: stripWidth, isPlaying: false)
+    }
+
+    /// The playhead jumped by a key, a cut or a put back: if that took it out of view, it
+    /// is brought to the middle. A pointer in the strip moves the playhead without this,
+    /// and so does an edit that only shifts it by part of a frame.
+    func revealPlayhead() {
+        viewport.reveal(playhead, film: film, in: stripWidth, isPlaying: false)
+    }
+
+    /// Playing started: the playhead is brought into view, wherever the film was scrolled.
+    func playingChanged(_ isPlaying: Bool) {
+        if isPlaying { revealPlayhead() }
+    }
+
+    /// The playhead moved on from `old` while playing: the view turns a page when it runs
+    /// off the right edge. A playhead that was already out of view is left there, since
+    /// the film was scrolled away from it and stays where it was put.
+    /// Nor is one the pointer moves, in the ruler or with a trim handle that carries it.
+    func playheadPlayed(from old: MediaTime) {
+        guard editor.playback?.isPlaying == true, !isPlayheadHeld, trimming == nil else { return }
+        let x = scale.x(of: old)
+        guard x >= -0.5, x < stripWidth else { return }
+        viewport.reveal(playhead, film: film, in: stripWidth, isPlaying: true)
+    }
+
+    /// The place on the film under a pointer `x` points across the strip. A pointer past
+    /// either end of the strip counts as on that end, so a drag never asks for film that
+    /// is out of view.
+    func place(atX x: Double) -> MediaTime {
+        scale.position(atX: min(max(x, 0), stripWidth))
+    }
+
     // MARK: Playhead
 
     /// Moves the playhead to a place on the film, as a click or drag in the ruler does.
@@ -152,6 +231,7 @@ final class TimelineModel {
             ? TimelineRules.stop(after: playback.playhead, frame: frame, on: film)
             : TimelineRules.stop(before: playback.playhead, on: film)
         if let stop { playback.seek(to: stop) }
+        revealPlayhead()
     }
 
     /// `position` moved onto the playhead or a splice closer than `distance`. While a
@@ -244,6 +324,7 @@ final class TimelineModel {
         let before = film
         guard let range = TimelineRules.cut(mark, on: before), apply(.cut(range)) else { return }
         editor.playback?.seek(atOrAfter: mark.start - before.start)
+        revealPlayhead()
         let after = film
         notices += 1
         let number = notices
@@ -281,6 +362,7 @@ final class TimelineModel {
         say(.putBack(length: splice.removed.duration))
         let film = film
         editor.playback?.seek(to: film.outputTime(at: film.position(ofSource: splice.removed.start)))
+        revealPlayhead()
     }
 
     /// ⌫: cuts the marked span, or puts back the selected splice.
@@ -342,6 +424,8 @@ final class TimelineModel {
         let step = MediaTime(nanoseconds: frames * 1_000_000_000 / Int64(rate))
         let film = film
         trim(TimelineRules.trim(end, movedTo: (end == .start ? film.start : film.end) + step, on: film))
+        // A handle moved by the keyboard stays in sight.
+        reveal(end == .start ? self.film.start : self.film.end)
     }
 
     /// Applies a trim. The editor keeps the playhead on its frame of the recording; when

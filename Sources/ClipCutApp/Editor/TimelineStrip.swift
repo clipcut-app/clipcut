@@ -29,9 +29,12 @@ struct TimelineStrip: View {
     /// A click this close to a splice's line chooses it: half the 24 pt the line takes up.
     private static let spliceReach = 12.0
 
-    /// The press on the film in progress, with where it began. A gesture that is cancelled
-    /// never ends, so the next press is told from a stale one by its starting point.
-    @State private var filmDrag: (kind: FilmDrag, start: CGPoint, markBefore: TimelineMark?)?
+    /// The press on the film in progress, with where it began in the strip and on the
+    /// film. A gesture that is cancelled never ends, so the next press is told from a stale
+    /// one by its starting point. The place on the film is kept from the press: the film
+    /// can move under a drag, when it plays on a page or is scrolled. The mark from before
+    /// the press tells whether the drag changed it.
+    @State private var filmDrag: (kind: FilmDrag, start: CGPoint, place: MediaTime, markBefore: TimelineMark?)?
     /// True while a trim handle is held. It falls back when the drag ends and also when it
     /// is cancelled, which `onEnded` is not told about.
     @GestureState private var isHandleHeld = false
@@ -39,19 +42,22 @@ struct TimelineStrip: View {
     @GestureState private var isFilmHeld = false
     /// The trim handle that has the keyboard, for its focus box.
     @FocusState private var focusedHandle: TimelineRules.End?
+    /// The splice that has the keyboard: it keeps its place to press when it is scrolled
+    /// out of view, and is brought into view when the keyboard reaches it.
+    @FocusState private var focusedSplice: String?
 
     private static let space = "timeline-strip"
 
     var body: some View {
         GeometryReader { geometry in
             let film = timeline.film
-            let scale = TimelineScale(fitting: film, in: geometry.size.width)
+            let scale = timeline.viewport.scale(for: film, in: geometry.size.width)
             ZStack(alignment: .topLeading) {
                 TimelineDrawing(
                     film: film, scale: scale, mark: timeline.mark, selectedSplice: timeline.selectedSplice?.id,
                     frameAspect: timeline.frameAspect)
 
-                TimelineRuler(timeline: timeline, scale: scale, space: Self.space)
+                TimelineRuler(timeline: timeline, space: Self.space)
 
                 // A drag across the film marks a span. A click chooses the splice it is on,
                 // or else moves the playhead.
@@ -102,12 +108,15 @@ struct TimelineStrip: View {
                         Color.clear
                     }
                     .buttonStyle(TimelinePartStyle())
+                    .focused($focusedSplice, equals: splice.id)
                     .frame(width: 24, height: 108)
                     .onKeyPress(keys: [.delete, .deleteForward]) { _ in
                         timeline.putBack(splice: splice.id)
                         return .handled
                     }
-                    .position(x: scale.x(of: splice.position), y: 24 + 54)
+                    // One scrolled out of view waits at the edge it is past, still in reach of
+                    // Tab and VoiceOver; taking the keyboard brings it into view.
+                    .position(x: min(max(scale.x(of: splice.position), 0), geometry.size.width), y: 24 + 54)
                     .allowsHitTesting(false)
                     .accessibilityLabel(timeline.spokenSplice(splice))
                 }
@@ -119,12 +128,31 @@ struct TimelineStrip: View {
                     .zIndex(2)
             }
             .coordinateSpace(.named(Self.space))
+            // Scrolls and pinches are taken anywhere across the timeline, also in the
+            // margins either side of the strip.
+            .background {
+                TimelineScrollCatcher { timeline.scrolled($0, atX: $1 - Spacing.s5) }
+                    .padding(.horizontal, -Spacing.s5)
+            }
+            .background { PlayheadFollower(timeline: timeline) }
+        }
+        .onGeometryChange(for: Double.self) { geometry in
+            geometry.size.width
+        } action: { width in
+            timeline.stripResized(to: width)
         }
         .onChange(of: isHandleHeld) { _, held in
             if !held { timeline.endTrim() }
         }
         .onChange(of: isFilmHeld) { _, held in
             if !held { timeline.markReleased() }
+        }
+        // The keyboard on a handle or a splice that is scrolled out of view brings it in.
+        .onChange(of: focusedHandle) { _, end in
+            if let end { timeline.reveal(end == .start ? timeline.film.start : timeline.film.end) }
+        }
+        .onChange(of: focusedSplice) { _, id in
+            if let splice = timeline.film.splices.first(where: { $0.id == id }) { timeline.reveal(splice.position) }
         }
         .padding(.horizontal, Spacing.s5)
     }
@@ -153,13 +181,15 @@ struct TimelineStrip: View {
                 return .handled
             }
             .pointerStyle(.columnResize)
+            // Scrolled out of view, a handle is not pressed in the margin beside the strip.
+            .allowsHitTesting(x >= -TimelineDrawing.bleed && x <= timeline.stripWidth + TimelineDrawing.bleed)
             .onTapGesture(count: 2) { timeline.resetTrim(end) }
             .gesture(
                 DragGesture(minimumDistance: 1, coordinateSpace: .named(Self.space))
                     .updating($isHandleHeld) { _, held, _ in held = true }
                     .onChanged {
                         if timeline.trimming != end { timeline.beginTrim(end) }
-                        timeline.dragTrim(to: snapped(scale.position(atX: $0.location.x), scale: scale))
+                        timeline.dragTrim(to: snapped(timeline.place(atX: $0.location.x), scale: scale))
                     }
                     .onEnded { _ in timeline.endTrim() }
             )
@@ -177,14 +207,21 @@ struct TimelineStrip: View {
     }
 
     /// The splices that get a place to press: of several within 4 pt only the first, and
-    /// on a film with hundreds only those that show. The selected one is always among them.
+    /// on a film with hundreds only those that show. The selected one and the one with the
+    /// keyboard are always among them. On a zoomed film, those that would be pressable at
+    /// the fit are too, so Tab and VoiceOver still reach splices scrolled out of view.
     private func pressable(_ splices: [TimelineFilm.Splice], scale: TimelineScale, width: Double)
         -> [TimelineFilm.Splice]
     {
-        TimelineLayout.pressable(
-            splices.map { scale.x(of: $0.position) }, from: -TimelineDrawing.bleed, to: width + TimelineDrawing.bleed,
-            apart: 4, keeping: Set([splices.firstIndex { $0.id == timeline.selectedSplice?.id }].compactMap { $0 })
-        ).map { splices[$0] }
+        let (left, right) = (-TimelineDrawing.bleed, width + TimelineDrawing.bleed)
+        let near = TimelineLayout.pressable(
+            splices.map { scale.x(of: $0.position) }, from: left, to: right, apart: 4,
+            keeping: Set(
+                [timeline.selectedSplice?.id, focusedSplice].compactMap { id in splices.firstIndex { $0.id == id } }))
+        guard timeline.viewport.isZoomed else { return near.map { splices[$0] } }
+        let fit = TimelineScale(fitting: timeline.film, in: width)
+        let whole = TimelineLayout.pressable(splices.map { fit.x(of: $0.position) }, from: left, to: right, apart: 4)
+        return Set(near).union(whole).sorted().map { splices[$0] }
     }
 
     /// An edge snaps to the playhead and to splices within 6 pt, unless ⌘ is held.
@@ -194,36 +231,44 @@ struct TimelineStrip: View {
     }
 
     private func filmDragged(_ value: DragGesture.Value, scale: TimelineScale) {
-        let drag = held(by: value) ?? pressed(atX: value.startLocation.x, scale: scale)
-        let markBefore = held(by: value) == nil ? timeline.mark : filmDrag?.markBefore
+        let press = held(by: value, scale: scale)
         // A drag shorter than 3 pt is a click.
-        let moved = drag.moved || abs(value.translation.width) >= TimelineRules.clickDistance
-        let position = snapped(scale.position(atX: value.location.x), scale: scale)
-        switch drag {
+        let moved = press.kind.moved || abs(value.translation.width) >= TimelineRules.clickDistance
+        let position = snapped(timeline.place(atX: value.location.x), scale: scale)
+        switch press.kind {
         case .mark:
-            filmDrag = (.mark(moved: moved), value.startLocation, markBefore)
+            filmDrag = (.mark(moved: moved), value.startLocation, press.place, press.markBefore)
             // Both edges of a new mark snap.
-            let start = snapped(scale.position(atX: value.startLocation.x), scale: scale)
-            if moved { timeline.markSpan(from: start, to: position) }
+            if moved { timeline.markSpan(from: snapped(press.place, scale: scale), to: position) }
         case .edge(let end, _):
-            filmDrag = (.edge(end, moved: moved), value.startLocation, markBefore)
+            filmDrag = (.edge(end, moved: moved), value.startLocation, press.place, press.markBefore)
             if moved { timeline.moveMark(end, to: position) }
         }
     }
 
-    /// What this press has turned into so far, or nil for a press that has just begun.
-    private func held(by value: DragGesture.Value) -> FilmDrag? {
-        filmDrag?.start == value.startLocation ? filmDrag?.kind : nil
+    /// What this press has turned into so far and where on the film it began. For a press
+    /// that has just begun, what it is on.
+    private func held(
+        by value: DragGesture.Value, scale: TimelineScale
+    ) -> (kind: FilmDrag, place: MediaTime, markBefore: TimelineMark?) {
+        if let filmDrag, filmDrag.start == value.startLocation {
+            return (filmDrag.kind, filmDrag.place, filmDrag.markBefore)
+        }
+        let x = value.startLocation.x
+        return (pressed(atX: x, scale: scale), timeline.place(atX: x), timeline.mark)
     }
 
     private func filmReleased(_ value: DragGesture.Value, scale: TimelineScale) {
-        if !(held(by: value)?.moved ?? false) {
-            if let splice = splice(nearX: value.startLocation.x, scale: scale) {
+        let press = held(by: value, scale: scale)
+        if !press.kind.moved {
+            // The film may have moved under a press that did not: the splice is looked for
+            // where the press began on the film, not on the screen.
+            if let splice = splice(nearX: scale.x(of: press.place), scale: scale) {
                 timeline.selectSplice(splice.id)
             } else {
-                timeline.clickFilm(at: scale.position(atX: value.startLocation.x))
+                timeline.clickFilm(at: press.place)
             }
-        } else if timeline.mark != filmDrag?.markBefore {
+        } else if timeline.mark != press.markBefore {
             // A drag that marked a span or moved an edge: VoiceOver hears where it ended.
             // One that changed nothing, as while an MP4 saves, says nothing.
             timeline.markSettled()
@@ -257,8 +302,9 @@ struct TimelineStrip: View {
 /// it is redrawn as the playhead moves, not the whole strip.
 private struct TimelineRuler: View {
     let timeline: TimelineModel
-    let scale: TimelineScale
     let space: String
+    /// True while the pointer holds the playhead. It falls back on a cancelled drag too.
+    @GestureState private var isHeld = false
 
     var body: some View {
         Color.clear
@@ -266,8 +312,10 @@ private struct TimelineRuler: View {
             .contentShape(Rectangle())
             .gesture(
                 DragGesture(minimumDistance: 0, coordinateSpace: .named(space))
-                    .onChanged { timeline.movePlayhead(to: scale.position(atX: $0.location.x)) }
+                    .updating($isHeld) { _, held, _ in held = true }
+                    .onChanged { timeline.movePlayhead(to: timeline.place(atX: $0.location.x)) }
             )
+            .onChange(of: isHeld) { _, held in timeline.isPlayheadHeld = held }
             .accessibilityElement()
             .accessibilityLabel("Playhead")
             .accessibilityValue(timeline.spokenPlayhead)
@@ -302,6 +350,94 @@ private struct TimelinePartStyle: ButtonStyle {
                             .padding(-(Strokes.focus + Strokes.focusOffset))
                     }
                 }
+        }
+    }
+}
+
+/// Keeps a playing playhead in view on a zoomed film. It is a view of its own, like the
+/// playhead, so the strip is not laid out again for every frame of playback.
+private struct PlayheadFollower: View {
+    let timeline: TimelineModel
+
+    var body: some View {
+        Color.clear
+            .onChange(of: timeline.playhead) { old, _ in timeline.playheadPlayed(from: old) }
+            // However playing starts (Space, the bar's Play, a click on the preview), the
+            // playhead comes into view.
+            .onChange(of: timeline.editor.playback?.isPlaying ?? false) { _, playing in
+                timeline.playingChanged(playing)
+            }
+            .accessibilityHidden(true)
+    }
+}
+
+/// Hears scrolls and pinches over the timeline. SwiftUI has no gesture for a scroll on
+/// macOS, so a view behind the strip watches the scroll and magnify events that come to
+/// ClipCut's own windows and takes those over its frame.
+private struct TimelineScrollCatcher: NSViewRepresentable {
+    /// What was asked for, and how far across the view the pointer is. False hands the
+    /// event on, as when the film has nowhere further to go.
+    let onScroll: (TimelineScroll, Double) -> Bool
+
+    func makeNSView(context: Context) -> Catcher { Catcher() }
+
+    func updateNSView(_ view: Catcher, context: Context) {
+        view.onScroll = onScroll
+    }
+
+    static func dismantleNSView(_ view: Catcher, coordinator: ()) {
+        view.stopWatching()
+    }
+
+    final class Catcher: NSView {
+        var onScroll: ((TimelineScroll, Double) -> Bool)?
+        private var monitor: Any?
+        /// Whether the trackpad gesture under way began with ⌘ held, as a zoom. Its
+        /// momentum after the fingers lift neither zooms nor moves the film.
+        private var isZoomGesture = false
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            stopWatching()
+            guard window != nil else { return }
+            monitor = NSEvent.addLocalMonitorForEvents(matching: [.scrollWheel, .magnify]) { [weak self] event in
+                let (window, place) = (event.windowNumber, event.locationInWindow)
+                if event.type == .scrollWheel, !event.momentumPhase.isEmpty {
+                    // AppKit calls a local monitor on the main thread.
+                    let isZoom = MainActor.assumeIsolated { self?.isZoomGesture ?? false }
+                    if isZoom { return MainActor.assumeIsolated { self?.isOver(window, place) ?? false } ? nil : event }
+                } else if event.type == .scrollWheel, event.phase.contains(.began) {
+                    let command = event.modifierFlags.contains(.command)
+                    MainActor.assumeIsolated { self?.isZoomGesture = command }
+                }
+                let scroll =
+                    event.type == .magnify
+                    ? TimelineScroll(magnification: event.magnification)
+                    : TimelineScroll(
+                        deltaX: event.scrollingDeltaX, deltaY: event.scrollingDeltaY,
+                        isPrecise: event.hasPreciseScrollingDeltas, command: event.modifierFlags.contains(.command))
+                let taken = MainActor.assumeIsolated { self?.take(scroll, inWindow: window, at: place) ?? false }
+                return taken ? nil : event
+            }
+        }
+
+        /// Never the target of a click: the strip's own parts are in front.
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+        func stopWatching() {
+            if let monitor { NSEvent.removeMonitor(monitor) }
+            monitor = nil
+        }
+
+        private func take(_ scroll: TimelineScroll?, inWindow number: Int, at place: NSPoint) -> Bool {
+            guard let scroll, isOver(number, place) else { return false }
+            return onScroll?(scroll, convert(place, from: nil).x) ?? false
+        }
+
+        /// Whether a point in the window numbered `number` is over this view.
+        private func isOver(_ number: Int, _ place: NSPoint) -> Bool {
+            guard let window, window.windowNumber == number else { return false }
+            return bounds.contains(convert(place, from: nil))
         }
     }
 }

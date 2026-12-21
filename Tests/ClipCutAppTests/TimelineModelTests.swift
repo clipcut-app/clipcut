@@ -51,6 +51,124 @@ import Testing
         #expect(try makeTimeline(pixels: (200, 4000)).frameAspect == 0.25)
     }
 
+    @Test func theTimelineZoomsScrollsAndFitsAgain() throws {
+        let timeline = try makeTimeline(length: 40)
+        // Until the strip is on screen there is no width to zoom in.
+        #expect(!timeline.canZoomIn)
+        timeline.zoomIn()
+        #expect(!timeline.canZoomOut)
+        timeline.stripResized(to: 1400)
+        #expect(timeline.scale == TimelineScale(pointsPerSecond: 35, origin: 0))
+        #expect(timeline.canZoomIn)
+        #expect(!timeline.canZoomOut)
+        // The menu zooms around the playhead.
+        timeline.movePlayhead(to: seconds(20))
+        timeline.zoomIn()
+        #expect(timeline.scale == TimelineScale(pointsPerSecond: 70, origin: -700))
+        #expect(timeline.canZoomOut)
+        // A pinch or a ⌘-scroll zooms around the pointer: 10 s of film is at the left edge.
+        #expect(timeline.scrolled(.zoom(by: 2), atX: 0))
+        #expect(timeline.scale == TimelineScale(pointsPerSecond: 140, origin: -1400))
+        // A scroll moves along the film until its end, and then is not taken.
+        #expect(timeline.scrolled(.move(by: 400), atX: 700))
+        #expect(timeline.scale.origin == -1000)
+        #expect(timeline.scrolled(.move(by: 5000), atX: 700))
+        #expect(timeline.scale.origin == 0)
+        #expect(!timeline.scrolled(.move(by: 5000), atX: 700))
+        // A pointer past the strip's end counts as on it.
+        #expect(timeline.place(atX: 2000) == seconds(10))
+        #expect(timeline.place(atX: -50) == .zero)
+        for _ in 0..<4 { timeline.zoomIn() }
+        #expect(timeline.scale.pointsPerSecond == 600)
+        #expect(!timeline.canZoomIn)
+        timeline.fitTimeline()
+        #expect(!timeline.canZoomOut)
+        #expect(!timeline.scrolled(.move(by: -100), atX: 700))
+        #expect(timeline.scale == TimelineScale(pointsPerSecond: 35, origin: 0))
+    }
+
+    @Test func aJumpOfThePlayheadOutOfViewBringsItToTheMiddleAndAPointerDoesNot() throws {
+        let timeline = try makeTimeline(length: 40)
+        timeline.stripResized(to: 1400)
+        // 140 pt a second: the first 10 s show.
+        #expect(timeline.scrolled(.zoom(by: 4), atX: 0))
+        // A click in the ruler or on the film never moves the film under the pointer.
+        timeline.movePlayhead(to: seconds(35))
+        #expect(timeline.scale.origin == 0)
+        // ↑ goes to the left handle, which shows: nothing moves. A cut out of view does.
+        timeline.stepToStop(forward: false)
+        #expect(timeline.scale.origin == 0)
+        timeline.markSpan(from: seconds(30), to: seconds(32))
+        timeline.cut()
+        #expect(try playhead(timeline) == seconds(30))
+        #expect(timeline.scale.x(of: timeline.playhead) == 700)
+        // The keyboard moves the right handle, which is out of view: it is brought in, with
+        // the second it trimmed between it and the right edge.
+        timeline.nudgeTrim(.end, frames: -60)
+        #expect(timeline.film.end == seconds(37))
+        #expect(timeline.scale.x(of: timeline.film.end) == 1260)
+        timeline.reveal(.zero)
+        #expect(timeline.scale.origin == 0)
+    }
+
+    @Test func aPlayingPlayheadTurnsThePageUnlessTheFilmWasScrolledAwayFromIt() throws {
+        let timeline = try makeTimeline(length: 40)
+        let playback = try #require(timeline.editor.playback)
+        timeline.stripResized(to: 1400)
+        #expect(timeline.scrolled(.zoom(by: 4), atX: 0))
+        // Playing from 9.5 s, half a second from the right edge of the first page.
+        timeline.movePlayhead(to: seconds(9.5))
+        playback.togglePlay(clock: 100)
+        var old = timeline.playhead
+        playback.tick(clock: 100.25)
+        timeline.playheadPlayed(from: old)
+        #expect(timeline.scale.origin == 0)
+        old = timeline.playhead
+        playback.tick(clock: 100.5)
+        timeline.playheadPlayed(from: old)
+        #expect(timeline.scale.origin == -1400)
+        #expect(timeline.scale.x(of: timeline.playhead) == 0)
+        // Two fingers move the film away to look at something else: it stays there.
+        #expect(timeline.scrolled(.move(by: -2000), atX: 700))
+        old = timeline.playhead
+        playback.tick(clock: 101)
+        timeline.playheadPlayed(from: old)
+        #expect(timeline.scale.origin == -3400)
+        // Nor is one the pointer holds in the ruler, or carries with a trim handle.
+        timeline.reveal(timeline.playhead)
+        let origin = timeline.scale.origin
+        timeline.isPlayheadHeld = true
+        old = timeline.playhead
+        timeline.movePlayhead(to: timeline.place(atX: 1400))
+        timeline.playheadPlayed(from: old)
+        #expect(timeline.scale.origin == origin)
+        timeline.isPlayheadHeld = false
+        // Paused, a move of the playhead is not followed this way at all, and pausing
+        // leaves the film where it is.
+        playback.pause()
+        timeline.playingChanged(false)
+        #expect(timeline.scale.origin == origin)
+        old = timeline.playhead
+        timeline.movePlayhead(to: seconds(1))
+        timeline.playheadPlayed(from: old)
+        #expect(timeline.scale.origin == origin)
+    }
+
+    @Test func playingBringsThePlayheadIntoViewHoweverItStarts() throws {
+        let timeline = try makeTimeline(length: 40)
+        let playback = try #require(timeline.editor.playback)
+        timeline.stripResized(to: 1400)
+        #expect(timeline.scrolled(.zoom(by: 4), atX: 0))
+        timeline.movePlayhead(to: seconds(2))
+        #expect(timeline.scrolled(.move(by: -2800), atX: 700))
+        #expect(timeline.scale.x(of: timeline.playhead) < 0)
+        // The bar's Play or a click on the preview starts playing without a key.
+        playback.togglePlay(clock: 100)
+        timeline.playingChanged(playback.isPlaying)
+        let x = timeline.scale.x(of: timeline.playhead)
+        #expect(x >= 0 && x < 1400)
+    }
+
     @Test func cuttingAMarkClosesTheFilmAndLandsThePlayheadOnTheSplice() throws {
         let timeline = try makeTimeline()
         timeline.markSpan(from: seconds(16.2), to: seconds(12))
