@@ -29,6 +29,9 @@ final class TimelineModel {
     private(set) var viewport = TimelineViewport()
     /// How wide the strip is on screen, in points. Zero until it is.
     private(set) var stripWidth = 0.0
+    /// True while the pointer holds the playhead in the ruler. A playing playhead is not
+    /// followed then: the pointer says where it is.
+    @ObservationIgnored var isPlayheadHeld = false
     @ObservationIgnored private var notices = 0
     @ObservationIgnored private var cache: (change: Int, film: TimelineFilm)?
     @ObservationIgnored private let noticeTime: Duration
@@ -185,8 +188,9 @@ final class TimelineModel {
     /// The playhead moved on from `old` while playing: the view turns a page when it runs
     /// off the right edge. A playhead that was already out of view is left there, since
     /// the film was scrolled away from it and stays where it was put.
+    /// Nor is one the pointer moves, in the ruler or with a trim handle that carries it.
     func playheadPlayed(from old: MediaTime) {
-        guard editor.playback?.isPlaying == true else { return }
+        guard editor.playback?.isPlaying == true, !isPlayheadHeld, trimming == nil else { return }
         let x = scale.x(of: old)
         guard x >= -0.5, x < stripWidth else { return }
         viewport.reveal(playhead, film: film, in: stripWidth, isPlaying: true)

@@ -255,7 +255,9 @@ struct TimelineStrip: View {
     private func filmReleased(_ value: DragGesture.Value, scale: TimelineScale) {
         let press = held(by: value, scale: scale)
         if !press.kind.moved {
-            if let splice = splice(nearX: value.startLocation.x, scale: scale) {
+            // The film may have moved under a press that did not: the splice is looked for
+            // where the press began on the film, not on the screen.
+            if let splice = splice(nearX: scale.x(of: press.place), scale: scale) {
                 timeline.selectSplice(splice.id)
             } else {
                 timeline.clickFilm(at: press.place)
@@ -295,6 +297,8 @@ struct TimelineStrip: View {
 private struct TimelineRuler: View {
     let timeline: TimelineModel
     let space: String
+    /// True while the pointer holds the playhead. It falls back on a cancelled drag too.
+    @GestureState private var isHeld = false
 
     var body: some View {
         Color.clear
@@ -302,8 +306,10 @@ private struct TimelineRuler: View {
             .contentShape(Rectangle())
             .gesture(
                 DragGesture(minimumDistance: 0, coordinateSpace: .named(space))
+                    .updating($isHeld) { _, held, _ in held = true }
                     .onChanged { timeline.movePlayhead(to: timeline.place(atX: $0.location.x)) }
             )
+            .onChange(of: isHeld) { _, held in timeline.isPlayheadHeld = held }
             .accessibilityElement()
             .accessibilityLabel("Playhead")
             .accessibilityValue(timeline.spokenPlayhead)
@@ -375,20 +381,30 @@ private struct TimelineScrollCatcher: NSViewRepresentable {
     final class Catcher: NSView {
         var onScroll: ((TimelineScroll, Double) -> Bool)?
         private var monitor: Any?
+        /// Whether the trackpad gesture under way began with ⌘ held, as a zoom. Its
+        /// momentum after the fingers lift neither zooms nor moves the film.
+        private var isZoomGesture = false
 
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
             stopWatching()
             guard window != nil else { return }
             monitor = NSEvent.addLocalMonitorForEvents(matching: [.scrollWheel, .magnify]) { [weak self] event in
+                let (window, place) = (event.windowNumber, event.locationInWindow)
+                if event.type == .scrollWheel, !event.momentumPhase.isEmpty {
+                    // AppKit calls a local monitor on the main thread.
+                    let isZoom = MainActor.assumeIsolated { self?.isZoomGesture ?? false }
+                    if isZoom { return MainActor.assumeIsolated { self?.isOver(window, place) ?? false } ? nil : event }
+                } else if event.type == .scrollWheel, event.phase.contains(.began) {
+                    let command = event.modifierFlags.contains(.command)
+                    MainActor.assumeIsolated { self?.isZoomGesture = command }
+                }
                 let scroll =
                     event.type == .magnify
                     ? TimelineScroll(magnification: event.magnification)
                     : TimelineScroll(
                         deltaX: event.scrollingDeltaX, deltaY: event.scrollingDeltaY,
                         isPrecise: event.hasPreciseScrollingDeltas, command: event.modifierFlags.contains(.command))
-                let (window, place) = (event.windowNumber, event.locationInWindow)
-                // AppKit calls a local monitor on the main thread.
                 let taken = MainActor.assumeIsolated { self?.take(scroll, inWindow: window, at: place) ?? false }
                 return taken ? nil : event
             }
@@ -403,10 +419,14 @@ private struct TimelineScrollCatcher: NSViewRepresentable {
         }
 
         private func take(_ scroll: TimelineScroll?, inWindow number: Int, at place: NSPoint) -> Bool {
-            guard let scroll, let window, window.windowNumber == number else { return false }
-            let point = convert(place, from: nil)
-            guard bounds.contains(point) else { return false }
-            return onScroll?(scroll, point.x) ?? false
+            guard let scroll, isOver(number, place) else { return false }
+            return onScroll?(scroll, convert(place, from: nil).x) ?? false
+        }
+
+        /// Whether a point in the window numbered `number` is over this view.
+        private func isOver(_ number: Int, _ place: NSPoint) -> Bool {
+            guard let window, window.windowNumber == number else { return false }
+            return bounds.contains(convert(place, from: nil))
         }
     }
 }

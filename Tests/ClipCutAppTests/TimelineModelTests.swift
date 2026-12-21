@@ -134,12 +134,21 @@ import Testing
         playback.tick(clock: 101)
         timeline.playheadPlayed(from: old)
         #expect(timeline.scale.origin == -3400)
+        // Nor is one the pointer holds in the ruler, or carries with a trim handle.
+        timeline.reveal(timeline.playhead)
+        let origin = timeline.scale.origin
+        timeline.isPlayheadHeld = true
+        old = timeline.playhead
+        timeline.movePlayhead(to: timeline.place(atX: 1400))
+        timeline.playheadPlayed(from: old)
+        #expect(timeline.scale.origin == origin)
+        timeline.isPlayheadHeld = false
         // Paused, a move of the playhead is not followed this way at all.
         playback.pause()
         old = timeline.playhead
         timeline.movePlayhead(to: seconds(1))
         timeline.playheadPlayed(from: old)
-        #expect(timeline.scale.origin == -3400)
+        #expect(timeline.scale.origin == origin)
     }
 
     @Test func cuttingAMarkClosesTheFilmAndLandsThePlayheadOnTheSplice() throws {
