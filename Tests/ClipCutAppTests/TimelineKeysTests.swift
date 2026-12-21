@@ -17,6 +17,17 @@ extension TimelineModelTests {
         #expect(TimelineKey(keyCode: 31, characters: "o") == .markEnd)
         #expect(TimelineKey(keyCode: 33, characters: "[") == .trimStart)
         #expect(TimelineKey(keyCode: 30, characters: "]") == .trimEnd)
+        // Where the brackets need ⌥, the keys that have them on a US keyboard stand in.
+        #expect(TimelineKey(keyCode: 33, characters: "ü") == .trimStart)
+        #expect(TimelineKey(keyCode: 30, characters: "+") == .trimEnd)
+        #expect(TimelineKey(keyCode: 33, characters: nil) == .trimStart)
+        #expect(TimelineKey(keyCode: 30, characters: "o") == .markEnd)
+        #expect(TimelineKey(keyCode: 33, characters: "å") == .trimStart)
+        #expect(TimelineKey(keyCode: 30, characters: "¨") == .trimEnd)
+        #expect(TimelineKey(keyCode: 30, characters: "$") == .trimEnd)
+        // Dvorak types / and = there, and has the brackets on other keys.
+        #expect(TimelineKey(keyCode: 33, characters: "/") == nil)
+        #expect(TimelineKey(keyCode: 30, characters: "=") == nil)
         #expect(TimelineKey(keyCode: 0, characters: "a") == nil)
         #expect(TimelineKey(keyCode: 0, characters: nil) == nil)
     }

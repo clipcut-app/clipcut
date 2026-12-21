@@ -31,7 +31,7 @@ struct TimelineStrip: View {
 
     /// The press on the film in progress, with where it began. A gesture that is cancelled
     /// never ends, so the next press is told from a stale one by its starting point.
-    @State private var filmDrag: (kind: FilmDrag, start: CGPoint)?
+    @State private var filmDrag: (kind: FilmDrag, start: CGPoint, markBefore: TimelineMark?)?
     /// True while a trim handle is held. It falls back when the drag ends and also when it
     /// is cancelled, which `onEnded` is not told about.
     @GestureState private var isHandleHeld = false
@@ -49,25 +49,7 @@ struct TimelineStrip: View {
                     film: film, scale: scale, mark: timeline.mark, selectedSplice: timeline.selectedSplice?.id,
                     frameAspect: timeline.frameAspect)
 
-                // A click or drag anywhere in the ruler moves the playhead. VoiceOver reads
-                // the ruler as the playhead's slider and moves it a second at a time.
-                Color.clear
-                    .frame(height: TimelineDrawing.rulerHeight)
-                    .contentShape(Rectangle())
-                    .gesture(
-                        DragGesture(minimumDistance: 0, coordinateSpace: .named(Self.space))
-                            .onChanged { timeline.movePlayhead(to: scale.position(atX: $0.location.x)) }
-                    )
-                    .accessibilityElement()
-                    .accessibilityLabel("Playhead")
-                    .accessibilityValue(timeline.spokenPlayhead)
-                    .accessibilityAdjustableAction { direction in
-                        switch direction {
-                        case .increment: timeline.stepPlayhead(seconds: 1)
-                        case .decrement: timeline.stepPlayhead(seconds: -1)
-                        @unknown default: break
-                        }
-                    }
+                TimelineRuler(timeline: timeline, scale: scale, space: Self.space)
 
                 // A drag across the film marks a span. A click chooses the splice it is on,
                 // or else moves the playhead.
@@ -207,17 +189,18 @@ struct TimelineStrip: View {
 
     private func filmDragged(_ value: DragGesture.Value, scale: TimelineScale) {
         let drag = held(by: value) ?? pressed(atX: value.startLocation.x, scale: scale)
+        let markBefore = held(by: value) == nil ? timeline.mark : filmDrag?.markBefore
         // A drag shorter than 3 pt is a click.
         let moved = drag.moved || abs(value.translation.width) >= TimelineRules.clickDistance
         let position = snapped(scale.position(atX: value.location.x), scale: scale)
         switch drag {
         case .mark:
-            filmDrag = (.mark(moved: moved), value.startLocation)
+            filmDrag = (.mark(moved: moved), value.startLocation, markBefore)
             // Both edges of a new mark snap.
             let start = snapped(scale.position(atX: value.startLocation.x), scale: scale)
             if moved { timeline.markSpan(from: start, to: position) }
         case .edge(let end, _):
-            filmDrag = (.edge(end, moved: moved), value.startLocation)
+            filmDrag = (.edge(end, moved: moved), value.startLocation, markBefore)
             if moved { timeline.moveMark(end, to: position) }
         }
     }
@@ -234,8 +217,9 @@ struct TimelineStrip: View {
             } else {
                 timeline.clickFilm(at: scale.position(atX: value.startLocation.x))
             }
-        } else {
+        } else if timeline.mark != filmDrag?.markBefore {
             // A drag that marked a span or moved an edge: VoiceOver hears where it ended.
+            // One that changed nothing, as while an MP4 saves, says nothing.
             timeline.markSettled()
         }
         filmDrag = nil
@@ -264,6 +248,35 @@ struct TimelineStrip: View {
 
 /// A part of the timeline that is pressed where it is drawn: no look of its own, apart
 /// from the focus box.
+/// A click or drag anywhere in the ruler moves the playhead. VoiceOver reads the ruler as
+/// the playhead's slider and moves it a second at a time. A view of its own, so that only
+/// it is redrawn as the playhead moves, not the whole strip.
+private struct TimelineRuler: View {
+    let timeline: TimelineModel
+    let scale: TimelineScale
+    let space: String
+
+    var body: some View {
+        Color.clear
+            .frame(height: TimelineDrawing.rulerHeight)
+            .contentShape(Rectangle())
+            .gesture(
+                DragGesture(minimumDistance: 0, coordinateSpace: .named(space))
+                    .onChanged { timeline.movePlayhead(to: scale.position(atX: $0.location.x)) }
+            )
+            .accessibilityElement()
+            .accessibilityLabel("Playhead")
+            .accessibilityValue(timeline.spokenPlayhead)
+            .accessibilityAdjustableAction { direction in
+                switch direction {
+                case .increment: timeline.stepPlayhead(seconds: 1)
+                case .decrement: timeline.stepPlayhead(seconds: -1)
+                @unknown default: break
+                }
+            }
+    }
+}
+
 private struct TimelinePartStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         Styled(configuration: configuration)

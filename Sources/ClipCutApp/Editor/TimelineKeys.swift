@@ -4,7 +4,12 @@ enum TimelineKey: Equatable, Sendable {
     case up, down, markStart, markEnd, cut, delete, trimStart, trimEnd, escape
 
     /// The arrows, ⌫ and Esc go by where the key is on a Mac keyboard. I, O, C and the
-    /// brackets go by what the key types, so they follow the keyboard layout.
+    /// brackets go by what the key types, so they follow the keyboard layout. Where the
+    /// brackets need ⌥ (German, Swiss, Nordic, French, Italian, Spanish layouts), the two
+    /// keys right of P stand in for them, as on a US keyboard: there those keys type a
+    /// letter such as ü or å, a dead accent, + or $. Where they type ASCII marks of their
+    /// own, as / and = on Dvorak, the layout has the brackets elsewhere and they stay as
+    /// they are.
     init?(keyCode: UInt16, characters: String?) {
         switch keyCode {
         case 126: self = .up
@@ -18,9 +23,22 @@ enum TimelineKey: Equatable, Sendable {
             case "c": self = .cut
             case "[": self = .trimStart
             case "]": self = .trimEnd
-            default: return nil
+            default:
+                guard Self.standsInForBracket(characters) else { return nil }
+                switch keyCode {
+                case 33: self = .trimStart
+                case 30: self = .trimEnd
+                default: return nil
+                }
             }
         }
+    }
+
+    /// Whether a key typing `characters` takes the place of a bracket the layout lacks:
+    /// a dead key types nothing, and the rest are letters or marks outside ASCII, + or $.
+    private static func standsInForBracket(_ characters: String?) -> Bool {
+        guard let characters, !characters.isEmpty else { return true }
+        return characters == "+" || characters == "$" || !characters.unicodeScalars.allSatisfy(\.isASCII)
     }
 }
 
