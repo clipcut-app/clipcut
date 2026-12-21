@@ -1,0 +1,285 @@
+import AppKit
+import ClipCutCore
+import CoreGraphics
+import CoreMedia
+import Foundation
+import Synchronization
+import Testing
+
+@testable import ClipCutCapture
+
+@Suite(.serialized) struct PointerListenerTests {
+    static let everywhere = PointerTracker.Mapping(originX: 0, originY: 0, scale: 1, width: 1e5, height: 1e5)
+
+    @Test func listensForNoKeys() throws {
+        #expect(
+            PointerListener.eventsOfInterest.isDisjoint(with: [.keyDown, .keyUp, .flagsChanged, .systemDefined]))
+        let key = try #require(CGEvent(keyboardEventSource: nil, virtualKey: 0, keyDown: true))
+        for type in [CGEventType.keyDown, .keyUp, .flagsChanged] { #expect(PointerListener.input(type, key) == nil) }
+    }
+
+    @Test func readsButtonsAndScrolls() throws {
+        func mouse(_ type: CGEventType, _ button: CGMouseButton) throws -> PointerTracker.Input? {
+            let event = try #require(
+                CGEvent(
+                    mouseEventSource: nil, mouseType: type, mouseCursorPosition: CGPoint(x: 10.5, y: -20),
+                    mouseButton: button))
+            return PointerListener.input(type, event)
+        }
+        #expect(try mouse(.leftMouseDown, .left) == .press(.left, x: 10.5, y: -20))
+        #expect(try mouse(.rightMouseUp, .right) == .release(.right, x: 10.5, y: -20))
+        #expect(try mouse(.otherMouseDown, .center) == .press(.other, x: 10.5, y: -20))
+        // Where the pointer goes is read, not heard.
+        #expect(try mouse(.mouseMoved, .left) == nil)
+        let scroll = try #require(
+            CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 2, wheel1: -3, wheel2: 4, wheel3: 0))
+        let input = PointerListener.input(.scrollWheel, scroll)
+        guard case .scroll(let dx, let dy, _, _) = input else {
+            Issue.record("\(String(describing: input))")
+            return
+        }
+        #expect(dx == 4)
+        #expect(dy == -3)
+    }
+
+    @Test func readsTheButtonsThatAreDown() {
+        #expect(PointerListener.buttons(0).isEmpty)
+        #expect(PointerListener.buttons(1) == [.left])
+        #expect(PointerListener.buttons(2) == [.right])
+        #expect(PointerListener.buttons(1 << 2 | 1 << 4) == [.other])
+        #expect(PointerListener.buttons(0b111) == [.left, .right, .other])
+    }
+
+    @Test func anEventsOwnTimeIsUsedOnlyIfItCouldBeTrue() {
+        let now: Int64 = 100_000_000_000
+        #expect(PointerListener.time(of: 99.5, heardAt: now) == 99_500_000_000)
+        #expect(PointerListener.time(of: 100, heardAt: now) == now)
+        for unlikely in [100.001, 89, 0, -5, .infinity, -.infinity, .nan] as [TimeInterval] {
+            #expect(PointerListener.time(of: unlikely, heardAt: now) == nil, "\(unlikely)")
+        }
+    }
+
+    @Test func theThirdReadIsJustPastTheInterval() {
+        for rate in [24, 30, 60, 120, 240] as [Int64] {
+            let interval = 1_000_000_000 / rate
+            let period = PointerListener.period(for: MediaTime(nanoseconds: interval)).nanoseconds
+            #expect(period * 3 > interval && period * 2 < interval, "at \(rate) frames a second")
+        }
+        #expect(PointerListener.period(for: .zero) == .milliseconds(1))
+        #expect(PointerListener.period(for: .milliseconds(1_000)) == .milliseconds(50))
+    }
+
+    @Test func anEndedRecordingStartsNoListener() {
+        let slot = PointerSlot()
+        slot.end()
+        slot.start {
+            Issue.record("a listener was made")
+            return PointerListener.start(
+                mapping: Self.everywhere, interval: .milliseconds(16), clock: RecordingClock(), offer: { _ in })
+        }
+        #expect(!slot.isListening)
+    }
+
+    /// Needs a session with a pointer, so it runs with the real-screen tests.
+    @Test(.enabled(if: RealCapture.isAskedFor), .timeLimit(.minutes(1)))
+    func aListenerPlacesTheStillPointerAndStops() async throws {
+        let clock = RecordingClock()
+        _ = clock.frameTime(at: DisplayCaptureSource.StreamOutput.now())
+        let heard = Mutex<[InputEvent]>([])
+        let listener = PointerListener.start(mapping: Self.everywhere, interval: .milliseconds(16), clock: clock) {
+            event in heard.withLock { $0.append(event) }
+        }
+        try await Task.sleep(for: .milliseconds(300))
+        listener.stop()
+        let first = try #require(heard.withLock { $0.first })
+        #expect(first.time == .zero)
+        if case .move = first.kind {} else { Issue.record("the first event is \(first)") }
+        #expect(first.isValid)
+        // A read under way at the stop may still finish; after it, nothing comes.
+        try await Task.sleep(for: .milliseconds(50))
+        let count = heard.withLock { $0.count }
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(heard.withLock { $0.count } == count)
+    }
+
+    /// The pointer is read about 170 times a second at 60 frames a second.
+    @Test(.enabled(if: RealCapture.isAskedFor)) func readingThePointerIsCheap() {
+        let clock = ContinuousClock()
+        let calls = 1_000
+        var each: [Duration] = []
+        for _ in 0..<calls { each.append(clock.measure { _ = PointerListener.read() }) }
+        each.sort()
+        let mean = each.reduce(.zero, +) / calls
+        print("QA pointer read: mean \(mean), median \(each[calls / 2]), 99th percentile \(each[calls * 99 / 100])")
+        // Loose, for a busy runner. The printed numbers are the ones to compare.
+        #expect(each[calls / 2] < .milliseconds(1))
+    }
+
+    /// Clicks and scrolls posted to the system reach the recording, over a window of ClipCut's
+    /// own and beside it, each click once. Posting needs a permission that CI has.
+    ///
+    /// Monitors only hear events in a running app, and running one here would end the test
+    /// process when it stops. So this test runs itself again in a process of its own, which
+    /// is the app and leaves what it heard in a file.
+    @Test(.enabled(if: RealCapture.isAskedFor && CGPreflightPostEventAccess()), .timeLimit(.minutes(1)))
+    func postedClicksAndScrollsAreHeard() async throws {
+        if let path = RealCapture.environment[PostedInput.fileKey] {
+            try await PostedInput.run(savingTo: URL(fileURLWithPath: path))
+        }
+        for take in try await PostedInput.runInItsOwnProcess() {
+            print("QA pointer, \(take.place): \(take.events.map { "\($0.time.nanoseconds / 1_000) us \($0.kind)" })")
+            var (presses, releases, scrolled) = (0, 0, 0.0)
+            for event in take.events {
+                switch event.kind {
+                case .press(.left, let x, let y):
+                    presses += 1
+                    #expect(abs(x - take.x) <= 1 && abs(y - take.y) <= 1, "\(take.place)")
+                case .release(.left, _, _): releases += 1
+                case .scroll(_, let dy): scrolled += dy
+                default: break
+                }
+            }
+            #expect(presses == 2, "\(take.place)")
+            #expect(releases == 2, "\(take.place)")
+            #expect(scrolled == -7, "\(take.place)")
+            #expect(zip(take.events, take.events.dropFirst()).allSatisfy { $0.time <= $1.time })
+        }
+    }
+
+    /// Stops land at random points of a listener's life, some from two places at once.
+    @Test(.enabled(if: RealCapture.isAskedFor), .timeLimit(.minutes(1)))
+    func listenersStoppedAtAnyMomentEndCleanly() async throws {
+        let clock = RecordingClock()
+        _ = clock.frameTime(at: DisplayCaptureSource.StreamOutput.now())
+        weak var last: PointerListener?
+        for round in 0..<150 {
+            let listener = PointerListener.start(
+                mapping: Self.everywhere, interval: .milliseconds(1), clock: clock, offer: { _ in })
+            last = listener
+            try await Task.sleep(for: .microseconds(Int.random(in: 0...3_000)))
+            if round.isMultiple(of: 3) {
+                async let other: Void = Task.detached { listener.stop() }.value
+                listener.stop()
+                await other
+            } else {
+                listener.stop()
+            }
+        }
+        // Nothing holds a stopped listener: its timer and its monitors have let it go.
+        for _ in 0..<40 where last != nil { try await Task.sleep(for: .milliseconds(50)) }
+        #expect(last == nil)
+    }
+}
+
+/// An app of one small window that posts clicks and scrolls and listens for them.
+private enum PostedInput {
+    /// What was heard while one place was clicked and scrolled.
+    struct Take: Codable, Sendable {
+        var place: String
+        var x: Double
+        var y: Double
+        var events: [InputEvent]
+    }
+
+    /// Names the file the takes go to, in the process that posts.
+    static let fileKey = "CLIPCUT_POSTED_INPUT_FILE"
+
+    static func runInItsOwnProcess() async throws -> [Take] {
+        let file = FileManager.default.temporaryDirectory.appending(path: "posted-input-\(UUID().uuidString).json")
+        defer { try? FileManager.default.removeItem(at: file) }
+        // The same test run, with only this test in it.
+        var arguments: [String] = []
+        var rest = CommandLine.arguments.dropFirst()
+        while let argument = rest.popFirst() {
+            if argument == "--filter" { _ = rest.popFirst() } else { arguments.append(argument) }
+        }
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: CommandLine.arguments[0])
+        process.arguments = arguments + ["--filter", "postedClicksAndScrollsAreHeard"]
+        var environment = RealCapture.environment.merging([fileKey: file.path]) { $1 }
+        // A sanitizer's library must be loaded before the tests that need it, and takes
+        // itself out of the environment once it is.
+        let images = (0..<_dyld_image_count()).compactMap { _dyld_get_image_name($0).map { String(cString: $0) } }
+        environment["DYLD_INSERT_LIBRARIES"] = images.first { $0.contains("/libclang_rt.") }
+        process.environment = environment
+        // Kept out of the log, where its lines would read as this run's own.
+        let log = file.appendingPathExtension("log")
+        try Data().write(to: log)
+        defer { try? FileManager.default.removeItem(at: log) }
+        let output = try FileHandle(forWritingTo: log)
+        process.standardOutput = output
+        process.standardError = output
+        try process.run()
+        // It takes about two seconds. The test's own time limit is a minute.
+        for _ in 0..<800 where process.isRunning { try await Task.sleep(for: .milliseconds(50)) }
+        if process.isRunning { kill(process.processIdentifier, SIGKILL) }
+        if !FileManager.default.fileExists(atPath: file.path) {
+            let lines = try String(contentsOf: log, encoding: .utf8).split(separator: "\n").suffix(30)
+            Issue.record("nothing was heard: \(lines.map { "| \($0)" }.joined(separator: "\n"))")
+        }
+        let takes = try JSONDecoder().decode([Take].self, from: Data(contentsOf: file))
+        #expect(takes.count == 2)
+        return takes
+    }
+
+    @MainActor static func run(savingTo file: URL) async throws -> Never {
+        let app = NSApplication.shared
+        app.setActivationPolicy(.accessory)
+        let screen = NSScreen.screens[0].frame
+        let frame = NSRect(x: 40, y: screen.midY, width: 80, height: 80)
+        let window = NSWindow(contentRect: frame, styleMask: .borderless, backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.backgroundColor = .gray
+        window.level = .screenSaver
+        window.orderFrontRegardless()
+
+        let clock = RecordingClock()
+        _ = clock.frameTime(at: DisplayCaptureSource.StreamOutput.now())
+        let heard = HeardEvents()
+        let listener = PointerListener.start(
+            mapping: PointerListenerTests.everywhere, interval: MediaTime(nanoseconds: 16_666_666), clock: clock
+        ) { event in heard.events.withLock { $0.append(event) } }
+        // Lets the listener add its monitors: the main queue stands still once the app runs.
+        try await Task.sleep(for: .milliseconds(200))
+
+        // On the system's global grid, from the main display's top left.
+        let y = screen.height - frame.midY
+        let places = [("own window", CGPoint(x: 80, y: y)), ("beside it", CGPoint(x: 200, y: y))]
+        Thread.detachNewThread {
+            Thread.sleep(forTimeInterval: 0.3)
+            let takes = places.map { place, point in
+                heard.events.withLock { $0 = [] }
+                post(at: point)
+                return Take(place: place, x: point.x, y: point.y, events: heard.events.withLock { $0 })
+            }
+            listener.stop()
+            try? JSONEncoder().encode(takes).write(to: file)
+            exit(0)
+        }
+        app.run()
+        exit(1)
+    }
+
+    private final class HeardEvents: Sendable {
+        let events = Mutex<[InputEvent]>([])
+    }
+
+    /// A click held long enough to be read, one too short to be, and a scroll.
+    private static func post(at point: CGPoint) {
+        func mouse(_ type: CGEventType) {
+            CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: point, mouseButton: .left)?
+                .post(tap: .cghidEventTap)
+        }
+        for held in [0.06, 0] {
+            mouse(.mouseMoved)
+            Thread.sleep(forTimeInterval: 0.06)
+            mouse(.leftMouseDown)
+            if held > 0 { Thread.sleep(forTimeInterval: held) }
+            mouse(.leftMouseUp)
+            Thread.sleep(forTimeInterval: 0.2)
+        }
+        CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: -7, wheel2: 0, wheel3: 0)?
+            .post(tap: .cghidEventTap)
+        Thread.sleep(forTimeInterval: 0.3)
+    }
+}

@@ -120,5 +120,61 @@ class CheckIconTests(unittest.TestCase):
         self.assertTrue(self.run_check(icon=icon, assets=()))
 
 
+class CheckPermissionApisTests(unittest.TestCase):
+    def run_check(self, files):
+        with tempfile.TemporaryDirectory() as tmp:
+            sources = pathlib.Path(tmp)
+            for name, text in files.items():
+                (sources / name).parent.mkdir(parents=True, exist_ok=True)
+                (sources / name).write_text(text)
+            return check.permission_problems(sources)
+
+    def test_code_without_them_passes(self):
+        self.assertEqual(
+            self.run_check(
+                {
+                    "ClipCutCapture/PointerListener.swift": "NSEvent.addGlobalMonitorForEvents(matching: Self.eventsOfInterest) {}",
+                    "ClipCutApp/Keys.swift": "NSEvent.addLocalMonitorForEvents(matching: .keyDown) { $0 }",
+                    "ClipCutApp/Post.swift": "NotificationCenter.default.post(name: .done, object: nil)",
+                }
+            ),
+            [],
+        )
+
+    def test_each_api_fails_with_its_line(self):
+        for call in (
+            "CGEvent.tapCreate(tap: .cgSessionEventTap)",
+            "CGEvent.tapCreateForPid(pid: 1)",
+            "CGEventTapCreate(kCGSessionEventTap)",
+            "CGRequestListenEventAccess()",
+            "CGPreflightListenEventAccess()",
+            "CGRequestPostEventAccess()",
+            "IOHIDRequestAccess(kIOHIDRequestTypeListenEvent)",
+            "IOHIDManagerCreate(nil, 0)",
+            "AXIsProcessTrustedWithOptions(nil)",
+            "AXUIElementCreateSystemWide()",
+            "event.post(tap: .cghidEventTap)",
+            "event.postToPid(1)",
+        ):
+            with self.subTest(call):
+                found = self.run_check({"ClipCutApp/A.swift": f"import AppKit\nlet a = {call}\n"})
+                self.assertEqual(len(found), 1, found)
+                self.assertIn("ClipCutApp/A.swift:2:", found[0])
+
+    def test_other_languages_are_read(self):
+        self.assertTrue(self.run_check({"Shim/tap.m": "CGEventTapCreate();"}))
+
+    def test_a_global_monitor_elsewhere_fails(self):
+        self.assertTrue(self.run_check({"ClipCutApp/A.swift": "NSEvent.addGlobalMonitorForEvents(matching: .any) {}"}))
+
+    def test_a_global_monitor_with_another_mask_fails(self):
+        good = "NSEvent.addGlobalMonitorForEvents(matching: Self.eventsOfInterest) {}\n"
+        keys = "NSEvent.addGlobalMonitorForEvents(matching: .keyDown) {}\n"
+        self.assertTrue(self.run_check({"ClipCutCapture/PointerListener.swift": good + keys}))
+
+    def test_no_sources_fails(self):
+        self.assertTrue(self.run_check({}))
+
+
 if __name__ == "__main__":
     unittest.main()
