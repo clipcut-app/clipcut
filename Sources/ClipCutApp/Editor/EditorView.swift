@@ -17,8 +17,9 @@ struct EditorView: View {
 
     var body: some View {
         // While an MP4 saves the timeline and inspector dim and take no input, so the file
-        // matches what was on screen when Save was pressed.
-        let saving = model.saver.isSaving
+        // matches what was on screen when Save was pressed. They do the same for a
+        // recording whose movie is missing or can't be read.
+        let held = !model.takesEdits
         VStack(spacing: 0) {
             EditorHeader(model: model, leadingInset: chrome.leadingInset)
                 .frame(height: Self.headerHeight)
@@ -27,14 +28,14 @@ struct EditorView: View {
                 PreviewStage(
                     model: model, timeline: timeline, onShowInFinder: onShowInFinder, onShowFolder: onShowFolder)
                 EditorRegion(label: "Inspector", ground: Palette.bench100)
-                    .opacity(saving ? 0.4 : 1)
-                    .allowsHitTesting(!saving)
+                    .opacity(held ? 0.4 : 1)
+                    .allowsHitTesting(!held)
                     .frame(width: Self.inspectorWidth)
                     .overlay(alignment: .leading) { rule(.vertical) }
             }
             EditorTimeline(model: model, timeline: timeline)
-                .opacity(saving ? 0.4 : 1)
-                .allowsHitTesting(!saving)
+                .opacity(held ? 0.4 : 1)
+                .allowsHitTesting(!held)
                 .frame(height: Self.timelineHeight)
                 .overlay(alignment: .top) { rule(.horizontal) }
         }

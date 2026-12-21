@@ -30,33 +30,38 @@ private struct TimelineBar: View {
     var body: some View {
         let readout = timeline.readout
         HStack(spacing: 14) {
-            if let playback = model.playback {
-                Button {
-                    playback.togglePlay(clock: CACurrentMediaTime())
-                } label: {
-                    PlayIcon(isPlaying: playback.isPlaying)
-                }
-                .buttonStyle(PlayButtonStyle())
-                .disabled(!model.canPlay)
-                .help(playback.isPlaying ? "Pause (Space)" : "Play (Space)")
-                .accessibilityLabel(playback.isPlaying ? "Pause" : "Play")
-
-                // Not read as it runs: VoiceOver gets the time when it asks.
-                HStack(alignment: .firstTextBaseline, spacing: Spacing.s2) {
-                    Text(timeline.timecode)
-                        .textStyle(Typography.timecode)
-                        .foregroundStyle(Color(Palette.text))
-                        .frame(minWidth: 76, alignment: .leading)
-                    Text("/ \(timeline.total)")
-                        .textStyle(Typography.mono)
-                        .foregroundStyle(Color(Palette.textMuted))
-                }
-                .fixedSize()
-                .accessibilityElement()
-                .accessibilityLabel("Time")
-                .accessibilityValue(
-                    "\(PreviewPlayback.spoken(playback.playhead)) of \(PreviewPlayback.spoken(playback.plan.duration))")
+            // Play and the time keep their places when there is nothing to play, so the bar
+            // does not change shape for a recording whose movie is missing.
+            let playback = model.playback
+            let isPlaying = playback?.isPlaying ?? false
+            let spoken = (
+                at: PreviewPlayback.spoken(playback?.playhead ?? .zero),
+                of: PreviewPlayback.spoken(timeline.film.finished)
+            )
+            Button {
+                playback?.togglePlay(clock: CACurrentMediaTime())
+            } label: {
+                PlayIcon(isPlaying: isPlaying)
             }
+            .buttonStyle(PlayButtonStyle())
+            .disabled(playback == nil || !model.canPlay)
+            .help(isPlaying ? "Pause (Space)" : "Play (Space)")
+            .accessibilityLabel(isPlaying ? "Pause" : "Play")
+
+            // Not read as it runs: VoiceOver gets the time when it asks.
+            HStack(alignment: .firstTextBaseline, spacing: Spacing.s2) {
+                Text(timeline.timecode)
+                    .textStyle(Typography.timecode)
+                    .foregroundStyle(Color(Palette.text))
+                    .frame(minWidth: 76, alignment: .leading)
+                Text("/ \(timeline.total)")
+                    .textStyle(Typography.mono)
+                    .foregroundStyle(Color(Palette.textMuted))
+            }
+            .fixedSize()
+            .accessibilityElement()
+            .accessibilityLabel("Time")
+            .accessibilityValue("\(spoken.at) of \(spoken.of)")
 
             Text(readout.text)
                 .textStyle(Typography.label)
