@@ -274,8 +274,9 @@ private enum PostedInput {
         let listener = PointerListener.start(
             mapping: PointerListenerTests.everywhere, interval: MediaTime(nanoseconds: 16_666_666), clock: clock
         ) { event in heard.events.withLock { $0.append(event) } }
-        // Lets the listener add its monitors: the main queue stands still once the app runs.
-        try await Task.sleep(for: .milliseconds(200))
+        // The listener adds its monitors on the main queue, which stands still once the app
+        // runs. This comes after them in it.
+        await Task { @MainActor in }.value
 
         // On the system's global grid, from the main display's top left.
         let y = NSScreen.screens[0].frame.height - window.frame.midY
@@ -285,6 +286,12 @@ private enum PostedInput {
             let takes = places.map { place, point in
                 heard.events.withLock { $0 = [] }
                 post(at: point)
+                // The main thread hands events over late on a busy machine, and what is heard
+                // here must not count for the next place. Waits 15 s at most, well within the
+                // time this process is given, so that what was heard is reported if some never come.
+                for _ in 0..<750 where !heard.hasBothClicksAndTheScroll { Thread.sleep(forTimeInterval: 0.02) }
+                // Time for a click that is heard twice.
+                Thread.sleep(forTimeInterval: 0.3)
                 return Take(place: place, x: point.x, y: point.y, events: heard.events.withLock { $0 })
             }
             listener.stop()
@@ -297,6 +304,13 @@ private enum PostedInput {
 
     private final class HeardEvents: Sendable {
         let events = Mutex<[InputEvent]>([])
+
+        var hasBothClicksAndTheScroll: Bool {
+            events.withLock { events in
+                let releases = events.count { if case .release = $0.kind { true } else { false } }
+                return releases >= 2 && events.contains { if case .scroll = $0.kind { true } else { false } }
+            }
+        }
     }
 
     /// A click held long enough to be read, one too short to be, and a scroll.
@@ -315,6 +329,5 @@ private enum PostedInput {
         }
         CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: -7, wheel2: 0, wheel3: 0)?
             .post(tap: .cghidEventTap)
-        Thread.sleep(forTimeInterval: 0.3)
     }
 }
