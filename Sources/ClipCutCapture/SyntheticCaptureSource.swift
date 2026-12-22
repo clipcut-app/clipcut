@@ -22,10 +22,13 @@ public final class SyntheticCaptureSource: CaptureSource {
         /// consumer holds this many, the next frames are dropped until it releases one, like a
         /// real source with a slow consumer. Pointer events are never dropped.
         public var maxBuffersInFlight: Int?
+        /// Given with every frame, as a display's own value is.
+        public var pixelsPerPoint: Double?
 
         public init(
             width: Int, height: Int, framesPerSecond: Int, frameCount: Int? = nil, pointerEvents: [InputEvent] = [],
-            pacing: Pacing = .immediate, failure: Failure? = nil, maxBuffersInFlight: Int? = nil
+            pacing: Pacing = .immediate, failure: Failure? = nil, maxBuffersInFlight: Int? = nil,
+            pixelsPerPoint: Double? = nil
         ) {
             self.width = width
             self.height = height
@@ -35,6 +38,7 @@ public final class SyntheticCaptureSource: CaptureSource {
             self.pacing = pacing
             self.failure = failure
             self.maxBuffersInFlight = maxBuffersInFlight
+            self.pixelsPerPoint = pixelsPerPoint
         }
     }
 
@@ -227,7 +231,11 @@ public final class SyntheticCaptureSource: CaptureSource {
                 guard await wait(until: frameTime) else { return end() }
                 let buffer = try makeFrame(number: UInt32(frameIndex))
                 frameIndex += 1
-                if let buffer { return .frame(CaptureFrame(time: frameTime, pixelBuffer: buffer)) }
+                if let buffer {
+                    return .frame(
+                        CaptureFrame(
+                            time: frameTime, pixelBuffer: buffer, pixelsPerPoint: configuration.pixelsPerPoint))
+                }
                 // Without a wait between frames, let other tasks run before trying the next one.
                 if configuration.pacing == .immediate { await Task.yield() }
             }
