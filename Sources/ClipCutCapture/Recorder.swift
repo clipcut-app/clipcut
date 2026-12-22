@@ -105,10 +105,13 @@ public enum Recorder {
     /// with `RecordingError.writeFailed`. Its movie is kept as far as it was written, in a
     /// package without a `project.json`. If the encoder stopped answering before the first
     /// frame, the package's empty folders are left as well.
+    ///
+    /// Pass `recorded` to be able to throw the recording away after it has ended.
     public static func record<Source: CaptureSource>(
-        _ source: Source, to package: URL, settings: Settings = Settings()
+        _ source: Source, to package: URL, settings: Settings = Settings(), recorded: RecordedPackage? = nil
     ) async throws(RecordingError) -> Outcome {
         let folder = try PackageFolder(creatingAt: package)
+        recorded?.hold(folder)
         let samples: Source.Samples
         do throws(CaptureError) {
             samples = try await source.start()
@@ -146,6 +149,7 @@ public enum Recorder {
             return outcome
         } catch {
             if !take.sourceEnded { await source.stop() }
+            defer { if take.writerIsStuck { recorded?.leaveToItsWriter() } }
             // Kept on disk with a movie that is kept, for recovery.
             _ = take.events?.finish()
             if take.written == 0 {
