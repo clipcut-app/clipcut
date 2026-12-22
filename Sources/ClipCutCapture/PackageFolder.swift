@@ -71,10 +71,34 @@ final class PackageFolder: Sendable {
     /// Whether the package's path still leads to the folders this recording made.
     var isAtItsPath: Bool {
         var info = stat()
-        guard let atPath = Identity(lstat(url.path, &info), info), atPath == Identity(fstat(root, &info), info),
+        guard Self.isAt(url.path, root),
             let inPackage = Identity(fstatat(root, Self.mediaName, &info, AT_SYMLINK_NOFOLLOW), info)
         else { return false }
         return inPackage == Identity(fstat(media, &info), info)
+    }
+
+    /// Whether `path` leads to the folder held as `root`, and not through a link.
+    private static func isAt(_ path: String, _ root: Int32) -> Bool {
+        var info = stat()
+        guard let atPath = Identity(lstat(path, &info), info) else { return false }
+        return atPath == Identity(fstat(root, &info), info)
+    }
+
+    /// Where the package is now, also after it was moved or renamed. `nil` once it is gone.
+    var currentURL: URL? {
+        if Self.isAt(url.path, root) { return url }
+        #if canImport(Darwin)
+            var buffer = [CChar](repeating: 0, count: Int(MAXPATHLEN))
+            guard fcntl(root, F_GETPATH, &buffer) == 0 else { return errno == ENOENT ? nil : url }
+            let path = String(decoding: buffer.prefix { $0 != 0 }.map(UInt8.init(bitPattern:)), as: UTF8.self)
+            // For a folder that has been removed the system can still give its last path, which
+            // then leads nowhere or to something else. One that cannot be looked at is there.
+            var info = stat()
+            let exists = lstat(path, &info) == 0 ? Self.isAt(path, root) : errno != ENOENT && errno != ENOTDIR
+            return exists ? URL(filePath: path, directoryHint: .isDirectory) : nil
+        #else
+            return nil
+        #endif
     }
 
     /// What is in the movie's place in the media folder. A link counts as something else.
@@ -143,6 +167,19 @@ final class PackageFolder: Sendable {
         unlinkat(media, Self.movieName, 0)
     }
 
+    /// Removes the files a recording writes, then the folders, and returns where the package
+    /// is if any of it is left. Anything else in the package is not this recording's, so it
+    /// stays, and the package with it.
+    ///
+    /// Removes nothing from a package that is no longer at its path: whoever moved it may
+    /// want it. The movie goes first, so one that cannot be removed leaves a whole recording.
+    func removeRecording() -> URL? {
+        guard isAtItsPath, unlinkat(media, Self.movieName, 0) == 0 || errno == ENOENT else { return currentURL }
+        for name in [ProjectFile.fileName, Self.eventsName] { unlinkat(root, name, 0) }
+        removeFolders()
+        return currentURL
+    }
+
     /// Removes the two folders if they are empty.
     func removeFolders() {
         Self.removeFolders(root: root, path: url.path)
@@ -152,10 +189,7 @@ final class PackageFolder: Sendable {
         unlinkat(root, mediaName, AT_REMOVEDIR)
         // A folder can only be removed through the folder it is in, so this one goes by
         // path, and only while the path still means the folder made here.
-        var info = stat()
-        if let atPath = Identity(lstat(path, &info), info), atPath == Identity(fstat(root, &info), info) {
-            rmdir(path)
-        }
+        if isAt(path, root) { rmdir(path) }
     }
 
     /// Opens a folder without following a link, and keeps it only if it is this user's and
