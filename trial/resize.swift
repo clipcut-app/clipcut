@@ -27,6 +27,7 @@ final class Taker: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Sendab
         lock.lock(); events.append(e); lock.unlock()
     }
     func stream(_ s: SCStream, didStopWithError e: any Error) { print("  stopped:", e) }
+    func trim() { lock.lock(); if events.count > 400 { events.removeFirst(events.count - 10) }; lock.unlock() }
     func all() -> [Event] { lock.lock(); defer { lock.unlock() }; return events }
 }
 func bounds(_ id: CGWindowID) -> CGRect? {
@@ -46,122 +47,136 @@ func tell(_ events: [Event], from asked: Double) {
     print("    status:image:box at ms (shown at): " + events.prefix(30).map { "\(Int($0.at - asked)):\($0.status)\($0.hasImage ? "i" : "-")\($0.box.map { "\(Int($0.width))x\(Int($0.height))" } ?? "")(\(Int($0.shown - asked)))" }.joined(separator: " ") + " ... \(events.count) in all")
     for e in events.prefix(3) { print("      keys at \(Int(e.at - asked)): \(e.keys.prefix(700))") }
 }
-/// Tries, one after another, what might make the system send the picture.
-@MainActor func rescue(_ stream: SCStream, _ taker: Taker, _ s: SCStreamConfiguration, _ filter: SCContentFilter, _ good: @escaping (Event) -> Bool, _ touch: () -> Void) async {
-    func came(_ since: Double, _ ms: Int) async -> Double? {
-        for _ in 0..<ms / 10 { if let e = taker.all().first(where: { $0.at > since && good($0) }) { return e.at - since }; await nap(10) }
-        return nil
-    }
-    var t = now()
-    do { try await stream.updateConfiguration(s) } catch { print("    update failed", error) }
-    print("    same configuration again: \(await came(t, 4000).map { "\(Int($0)) ms" } ?? "no")")
-    t = now()
-    do { try await stream.updateContentFilter(filter) } catch { print("    filter failed", error) }
-    print("    same filter again: \(await came(t, 4000).map { "\(Int($0)) ms" } ?? "no")")
-    t = now(); touch()
-    print("    a change on screen: \(await came(t, 4000).map { "\(Int($0)) ms" } ?? "no")")
+
+func plane(_ p: CVPixelBuffer) -> [UInt8] {
+    CVPixelBufferLockBaseAddress(p, .readOnly); defer { CVPixelBufferUnlockBaseAddress(p, .readOnly) }
+    var out: [UInt8] = []
+    for k in 0..<CVPixelBufferGetPlaneCount(p) { let b = CVPixelBufferGetBaseAddressOfPlane(p, k)!, r = CVPixelBufferGetBytesPerRowOfPlane(p, k), w = CVPixelBufferGetWidthOfPlane(p, k) * (k + 1)
+        for y in 0..<CVPixelBufferGetHeightOfPlane(p, k) { out.append(contentsOf: UnsafeRawBufferPointer(start: b + y * r, count: w)) } }
+    return out
 }
-@MainActor func round(_ n: Int, _ wide: Bool, _ busyMain: Bool) async throws -> Double? {
-    let screen = NSScreen.screens[0].frame
-    let w = NSWindow(contentRect: NSRect(x: screen.midX - 160, y: screen.midY - 160, width: 320, height: 320), styleMask: .borderless, backing: .buffered, defer: false)
-    w.isReleasedWhenClosed = false; w.backgroundColor = NSColor(srgbRed: 0, green: 1, blue: 0, alpha: 1); w.level = .screenSaver
-    w.orderFrontRegardless(); w.display(); CATransaction.flush()
-    defer { w.orderOut(nil); w.close() }
-    let id = CGWindowID(w.windowNumber)
-    var found: SCWindow?
-    let listed = now()
-    while found == nil { if now() - listed > 20_000 { print("  round \(n): the window was never listed"); return nil }; found = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false).windows.first { $0.windowID == id }; await nap(20) }
-    let s = SCStreamConfiguration()
-    let scale = NSScreen.screens[0].backingScaleFactor
-    let side = Int(320 * scale)
-    s.width = side; s.height = side; s.scalesToFit = true; s.minimumFrameInterval = CMTime(value: 1, timescale: 30); s.showsCursor = false
-    s.pixelFormat = kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange; s.colorMatrix = CGDisplayStream.yCbCrMatrix_ITU_R_709_2; s.colorSpaceName = CGColorSpace.sRGB
-    let taker = Taker()
-    let filter = SCContentFilter(desktopIndependentWindow: found!)
-    let stream = SCStream(filter: filter, configuration: s, delegate: taker)
-    try stream.addStreamOutput(taker, type: .screen, sampleHandlerQueue: DispatchQueue(label: "taker", qos: .userInteractive))
-    try await stream.startCapture()
-    let begun = now()
-    for _ in 0..<800 where !taker.all().contains(where: { near($0.box, Double(side), Double(side)) }) { await nap(10) }
-    if !taker.all().contains(where: { near($0.box, Double(side), Double(side)) }) {
-        print("  round \(n): NO FIRST picture of the window in 8 s"); tell(taker.all(), from: begun)
-        await rescue(stream, taker, s, filter, { near($0.box, Double(side), Double(side)) }) { w.alphaValue = 0.99; w.display(); CATransaction.flush() }
-        firstMissing += 1; try? await stream.stopCapture(); return nil
-    }
-    await nap(Int.random(in: 0...700))
-    let asked = now()
-    var f = w.frame
-    if wide { f.origin.x -= f.width / 2; f.size.width *= 2 } else { f.origin.y -= f.height / 2; f.size.height *= 2 }
-    w.setFrame(f, display: true); CATransaction.flush()
-    if busyMain { let until = now() + 700; while now() < until {} }
-    let goal = wide ? (Double(side), Double(side) / 2) : (Double(side) / 2, Double(side))
-    var server: Double?, came: Double?
-    for _ in 0..<800 where came == nil {
-        if server == nil, let b = bounds(id), b.width == f.width, b.height == f.height { server = now() - asked }
-        came = taker.all().first { $0.at > asked && near($0.box, goal.0, goal.1) }.map { $0.at - asked }
-        await nap(10)
-    }
-    let after = taker.all().filter { $0.at > asked - 100 }
-    if came == nil || came! > 400 {
-        print("  round \(n) wide \(wide): picture \(came.map { "\(Int($0)) ms" } ?? "NEVER"), window server \(server.map { "\(Int($0)) ms" } ?? "never")")
-tell(after, from: asked)
-    }
-    // Pictures between the old size and the new one.
-    let odd = after.filter { $0.at > asked && $0.box != nil && !near($0.box, goal.0, goal.1) && !near($0.box, Double(side), Double(side)) }
-    if !odd.isEmpty { print("  round \(n): in between: \(odd.map { "\(Int($0.at - asked)) \($0.box!)" })") }
-    if came == nil {
-        await rescue(stream, taker, s, filter, { near($0.box, goal.0, goal.1) }) { w.alphaValue = 0.99; w.display(); CATransaction.flush() }
-    }
-    try? await stream.stopCapture()
-    return came
-}
-var firstMissing = 0
-/// Starts a recording of an area of the still display and waits for its first picture.
-@MainActor func start(_ n: Int, _ keeper: NSWindow) async throws -> Double? {
-    let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
-    let display = content.displays.first { $0.displayID == CGMainDisplayID() }!
-    let own = content.applications.filter { $0.processID == getpid() }
-    let filter = SCContentFilter(display: display, excludingApplications: own, exceptingWindows: [])
+func settings() -> SCStreamConfiguration {
     let s = SCStreamConfiguration()
     s.width = 400; s.height = 300; s.sourceRect = CGRect(x: 100, y: 300, width: 400, height: 300)
     s.minimumFrameInterval = CMTime(value: 1, timescale: 30); s.showsCursor = false; s.queueDepth = 6
     s.pixelFormat = kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange; s.colorMatrix = CGDisplayStream.yCbCrMatrix_ITU_R_709_2; s.colorSpaceName = CGColorSpace.sRGB
-    let taker = Taker()
-    let stream = SCStream(filter: filter, configuration: s, delegate: taker)
+    return s
+}
+@MainActor func filter() async throws -> SCContentFilter {
+    let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
+    let own = content.applications.filter { $0.processID == getpid() }
+    return SCContentFilter(display: content.displays.first { $0.displayID == CGMainDisplayID() }!, excludingApplications: own, exceptingWindows: [])
+}
+@MainActor func flash(_ x: Double, _ top: Double) {
+    let w = NSWindow(contentRect: NSRect(x: x, y: NSScreen.screens[0].frame.height - top, width: 20, height: 20), styleMask: .borderless, backing: .buffered, defer: false)
+    w.isReleasedWhenClosed = false; w.level = .screenSaver; w.orderFrontRegardless(); w.display(); CATransaction.flush(); w.close()
+}
+var tally: [String: (yes: Int, no: Int, times: [Int])] = [:]
+/// Starts a recording of an area of the still display. With no picture in 1.5 s, tries the ways to get one, in an order that rotates.
+@MainActor func start(_ n: Int, _ lost: Int) async throws -> Double? {
+    let f = try await filter(), s = settings(), taker = Taker()
+    let stream = SCStream(filter: f, configuration: s, delegate: taker)
     try stream.addStreamOutput(taker, type: .screen, sampleHandlerQueue: DispatchQueue(label: "taker", qos: .userInteractive))
-    let asked = now()
     try await stream.startCapture()
     let started = now()
+    func picture(_ since: Double) -> Event? { taker.all().first { $0.at > since && $0.status == 0 && $0.hasImage } }
     var came: Double?
-    for _ in 0..<800 where came == nil { came = taker.all().first { $0.status == 0 && $0.hasImage }.map { $0.at - started }; await nap(10) }
+    for _ in 0..<150 where came == nil { came = picture(0).map { $0.at - started }; if came == nil { await nap(10) } }
     if came == nil {
-        print("  start \(n): NO picture in 8 s, startCapture took \(Int(started - asked)) ms"); tell(taker.all(), from: started)
-        await rescue(stream, taker, s, filter, { $0.status == 0 && $0.hasImage }) {
-            let w = NSWindow(contentRect: NSRect(x: 150, y: NSScreen.screens[0].frame.height - 500, width: 50, height: 50), styleMask: .borderless, backing: .buffered, defer: false)
-            w.isReleasedWhenClosed = false; w.orderFrontRegardless(); w.display(); CATransaction.flush(); w.close()
+        let kinds = Dictionary(grouping: taker.all(), by: { "\($0.status)\($0.hasImage ? "i" : "-")" }).mapValues(\.count)
+        print("  start \(n): no picture in 1.5 s, frames by status \(kinds)")
+        // A picture by itself does not end the loss, so this can come before the others.
+        let t = now()
+        do {
+            let shot = try await SCScreenshotManager.captureSampleBuffer(contentFilter: f, configuration: s)
+            if let p = shot.imageBuffer {
+                print("    screenshot: \(Int(now() - t)) ms, \(CVPixelBufferGetWidth(p))x\(CVPixelBufferGetHeight(p)) format \(CVPixelBufferGetPixelFormatType(p)) curve \(CVBufferCopyAttachment(p, kCVImageBufferTransferFunctionKey, nil) as Any? ?? "none"), luma \(plane(p).prefix(120_000).reduce(0) { $0 + Int($1) } / 120_000)")
+                shots.append(plane(p))
+            } else { print("    screenshot: no picture") }
+        } catch { print("    screenshot failed", error) }
+        await nap(300)
+        print("    a picture in the stream after the screenshot: \(picture(t) != nil)")
+        let ways: [(String, () async throws -> Void)] = [
+            ("29.9 frames a second", { let c = settings(); c.minimumFrameInterval = CMTime(value: 100, timescale: 2990); try await stream.updateConfiguration(c) }),
+            ("area half a point over", { let c = settings(); c.sourceRect = CGRect(x: 100.5, y: 300, width: 400, height: 300); try await stream.updateConfiguration(c) }),
+            ("with the pointer", { let c = settings(); c.showsCursor = true; try await stream.updateConfiguration(c) }),
+            ("another background colour", { let c = settings(); c.backgroundColor = CGColor(gray: 0.5, alpha: 1); try await stream.updateConfiguration(c) }),
+            ("a window outside the area", { flash(900, 100) }),
+            ("stop and start the stream", { try await stream.stopCapture(); try await stream.startCapture() }),
+            ("a window in the area", { flash(250, 450) }),
+        ]
+        for k in 0..<ways.count {
+            let (name, act) = ways[(k + lost) % ways.count]
+            if picture(t) != nil { break }
+            let u = now()
+            do { try await act() } catch { print("    \(name) failed", error) }
+            var back: Double?
+            for _ in 0..<100 where back == nil { back = picture(u).map { $0.at - u }; if back == nil { await nap(10) } }
+            var entry = tally[name] ?? (0, 0, [])
+            if let back { entry.yes += 1; entry.times.append(Int(back)) } else { entry.no += 1 }
+            tally[name] = entry
+            print("    \(name): \(back.map { "\(Int($0)) ms" } ?? "no")")
         }
     }
     try? await stream.stopCapture()
     return came
 }
+var shots: [[UInt8]] = []
+/// Changes a filmed window's size or colour many times in one recording, and counts the changes never shown within 1.5 s.
+@MainActor func changes(_ tries: Int, until: Double) async throws {
+    let screen = NSScreen.screens[0].frame
+    let w = NSWindow(contentRect: NSRect(x: screen.midX - 160, y: screen.midY - 160, width: 320, height: 320), styleMask: .borderless, backing: .buffered, defer: false)
+    w.isReleasedWhenClosed = false; w.backgroundColor = NSColor(srgbRed: 0, green: 1, blue: 0, alpha: 1); w.level = .screenSaver
+    w.orderFrontRegardless(); w.display(); CATransaction.flush()
+    defer { w.orderOut(nil); w.close() }
+    let id = CGWindowID(w.windowNumber); let listed = now(); var found: SCWindow?
+    while found == nil, now() - listed < 20_000 { found = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false).windows.first { $0.windowID == id }; await nap(20) }
+    guard let found else { print("  the window was never listed"); return }
+    let s = settings(); let side = Int(320 * NSScreen.screens[0].backingScaleFactor)
+    s.sourceRect = .zero; s.width = side; s.height = side; s.scalesToFit = true
+    let f = SCContentFilter(desktopIndependentWindow: found), taker = Taker()
+    let stream = SCStream(filter: f, configuration: s, delegate: taker)
+    try stream.addStreamOutput(taker, type: .screen, sampleHandlerQueue: DispatchQueue(label: "taker", qos: .userInteractive))
+    try await stream.startCapture()
+    await nap(1500)
+    var times: [Double] = [], lost = 0
+    let full = Double(side)
+    for n in 0..<tries where now() < until {
+        let step = n % 4   // wide, square, tall, square
+        var fr = NSRect(x: screen.midX - 160, y: screen.midY - 160, width: 320, height: 320)
+        if step == 0 { fr.origin.x -= 160; fr.size.width = 640 }; if step == 2 { fr.origin.y -= 160; fr.size.height = 640 }
+        let goal = step == 0 ? (full, full / 2) : step == 2 ? (full / 2, full) : (full, full)
+        let asked = now(); taker.trim()
+        w.setFrame(fr, display: true); CATransaction.flush()
+        var came: Double?
+        for _ in 0..<150 where came == nil { came = taker.all().last { $0.at > asked && near($0.box, goal.0, goal.1) }.map { $0.at - asked }; if came == nil { await nap(10) } }
+        if let came { times.append(came) } else {
+            lost += 1
+            let ev = taker.all().filter { $0.at > asked }
+            print("  change \(n) (step \(step)): not shown in 1.5 s, window server says \(bounds(id).map { "\(Int($0.width))x\(Int($0.height))" } ?? "none")"); tell(ev, from: asked)
+            let t = now()
+            if let p = try? await SCScreenshotManager.captureSampleBuffer(contentFilter: f, configuration: s).imageBuffer { print("    screenshot \(Int(now() - t)) ms: \(box(p).map { "\($0)" } ?? "no green"), right: \(near(box(p), goal.0, goal.1))") }
+        }
+        await nap(Int.random(in: 0...120))
+    }
+    try? await stream.stopCapture()
+    times.sort()
+    print("=== changes: \(times.count) shown, median \(times.isEmpty ? -1 : Int(times[times.count / 2])) ms, slowest \(times.suffix(8).map { Int($0) }), lost \(lost)")
+}
 @MainActor func run() async throws {
-    let cores = ProcessInfo.processInfo.activeProcessorCount
-    print("macOS", ProcessInfo.processInfo.operatingSystemVersionString, "cores", cores, "may record:", CGPreflightScreenCaptureAccess())
+    print("macOS", ProcessInfo.processInfo.operatingSystemVersionString, "may record:", CGPreflightScreenCaptureAccess())
     let keeper = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 24, height: 24), styleMask: .borderless, backing: .buffered, defer: false)
     keeper.isReleasedWhenClosed = false; keeper.orderFrontRegardless(); keeper.display(); CATransaction.flush(); await nap(1000)
-    for (name, processes, tries) in [("quiet", 0, 15), ("24 busy processes", 24, 90)] {
-        let until = now() + 600_000
-        setHogs(processes); await nap(1000)
-        var times: [Double] = [], never = 0
-        for n in 0..<tries where now() < until - 300_000 { if let t = try await start(n, keeper) { times.append(t) } else { never += 1 } }
-        times.sort()
-        print("=== start, \(name): \(times.count) came, median \(times.isEmpty ? -1 : Int(times[times.count / 2])) ms, slowest \(times.suffix(5).map { Int($0) }), never \(never)")
-        times = []; never = 0
-        for n in 0..<tries where now() < until { if let t = try await round(n, n % 2 == 0, false) { times.append(t) } else { never += 1 } }
-        times.sort()
-        print("=== resize, \(name): \(times.count) came, median \(times.isEmpty ? -1 : Int(times[times.count / 2])) ms, slowest \(times.suffix(5).map { Int($0) }), never \(never) (\(firstMissing) without a first picture so far)")
-        setHogs(0); await nap(500)
-    }
+    setHogs(24); await nap(1000)
+    let begun = now()
+    var times: [Double] = [], lost = 0
+    for n in 0..<1500 where now() - begun < 480_000 && lost < 30 { if let t = try await start(n, lost) { times.append(t) } else { lost += 1 } }
+    times.sort()
+    print("=== starts: \(times.count) came, median \(times.isEmpty ? -1 : Int(times[times.count / 2])) ms, slowest \(times.suffix(8).map { Int($0) }), lost \(lost)")
+    for (name, e) in tally.sorted(by: { $0.key < $1.key }) { print("=== \(name): brought it back \(e.yes) of \(e.yes + e.no), ms \(e.times)") }
+    if let one = shots.first { print("=== screenshots that differ from the first: \(shots.filter { zip($0, one).contains { abs(Int($0) - Int($1)) > 2 } }.count) of \(shots.count)") }
+    try await changes(4000, until: now() + 420_000)
+    setHogs(0)
 }
 setbuf(stdout, nil)
 let app = NSApplication.shared
