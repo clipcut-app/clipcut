@@ -529,6 +529,12 @@ import Testing
             let limited = try await Recorder.record(
                 ScriptedSource(frames: frames), to: folder.appendingPathComponent("full.clipcut"), settings: settings)
             #expect(limited.writtenFrames == 2)
+
+            // Nor is one with a time that nothing can be added to.
+            frames[2].time = MediaTime(nanoseconds: .max)
+            let endless = try await Recorder.record(
+                ScriptedSource(frames: frames), to: folder.appendingPathComponent("endless.clipcut"), settings: patient)
+            #expect(endless.writtenFrames == 2)
         }
     }
 }
