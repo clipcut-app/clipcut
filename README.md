@@ -22,7 +22,7 @@ Editing, with Undo for every change:
 
 - Trim the ends and cut out sections on a single timeline
 - Put the recording on one of six backgrounds, and set its padding and rounded corners
-- Make the cursor smaller or larger after recording
+- Make the cursor larger after recording
 - Zoom in on clicks. This is off until you turn it on, and you can remove single zooms
 
 Saving:
@@ -75,7 +75,8 @@ recording in it.
 ## How it is built
 
 ClipCut is a native Swift app: ScreenCaptureKit for capture, Metal for drawing
-the preview and the export with the same code, and VideoToolbox for encoding.
+the preview and the export with the same code, and AVFoundation for reading and
+writing video.
 [ARCHITECTURE.md](ARCHITECTURE.md) explains the modules, and
 [docs/project-format.md](docs/project-format.md) describes the project files.
 
