@@ -15,6 +15,10 @@ import ClipCutCore
 /// - Once the events let through fill `moveShare` of a file, by count or by size, moves and
 ///   scrolls are left out, so the presses, releases and cursor changes of the rest of the
 ///   recording still fit. When the file is full, every event is left out.
+/// - The first move left out for want of room after a position let through is replaced by
+///   one to `unknownPosition`, so the cursor is hidden and not drawn where the pointer no
+///   longer is. There is always room for it. A press or release after that puts the cursor
+///   where it happened, until the pointer moves again.
 ///
 /// Only the number of events left out is kept; nothing about them is.
 struct PointerEventGate: Sendable {
@@ -22,6 +26,8 @@ struct PointerEventGate: Sendable {
     static let moveShare = 0.95
     /// Room for the header line and the last line break of an events file.
     static let fileOverhead = 64
+    /// Outside a recorded area of any size, where a cursor is not drawn.
+    static let unknownPosition = InputEvent.Kind.move(x: -1, y: -1)
 
     let maxEvents: Int
     let maxSize: Int
@@ -30,6 +36,8 @@ struct PointerEventGate: Sendable {
     private(set) var size = PointerEventGate.fileOverhead
     private(set) var leftOut = 0
     private var lastTime = MediaTime.zero
+    /// Whether the last position let through is one the pointer had.
+    private var isPositionKnown = false
 
     /// Limits above an events file's own are lowered to them.
     init(maxEvents: Int = InputEventLog.maxEvents, maxSize: Int = InputEventLog.maxSize) {
@@ -37,39 +45,58 @@ struct PointerEventGate: Sendable {
         self.maxSize = min(maxSize, InputEventLog.maxSize)
     }
 
-    /// Returns the event as it may be delivered, or `nil` if it is left out.
+    /// Returns the event to deliver, or `nil` if there is none.
     mutating func admit(_ event: InputEvent) -> InputEvent? {
-        guard let (fitted, lineSize) = fit(event) else {
+        guard let event = storable(event) else {
             leftOut += 1
             return nil
         }
-        admitted += 1
-        size += lineSize
-        lastTime = fitted.time
-        return fitted
+        if hasRoom(for: event) {
+            take(event)
+            return event
+        }
+        leftOut += 1
+        guard case .move = event.kind, isPositionKnown else { return nil }
+        let unknown = InputEvent(time: event.time, kind: Self.unknownPosition)
+        take(unknown)
+        isPositionKnown = false
+        return unknown
     }
 
-    /// The event as it may be delivered, with the size counted for its line.
-    private func fit(_ event: InputEvent) -> (InputEvent, lineSize: Int)? {
+    private mutating func take(_ event: InputEvent) {
+        admitted += 1
+        size += Self.lineSize(of: event)
+        lastTime = event.time
+        switch event.kind {
+        case .move, .press, .release: isPositionKnown = true
+        case .scroll, .cursorShape: break
+        }
+    }
+
+    /// The event as an events file can store it, or `nil` if it cannot.
+    private func storable(_ event: InputEvent) -> InputEvent? {
         var event = event
         guard event.time >= .zero, event.time <= ProjectLimits.maxDuration else { return nil }
         event.time = max(event.time, lastTime)
-        var share = 1.0
-        switch event.kind {
-        case .move:
-            share = Self.moveShare
-        case .scroll(let dx, let dy):
+        if case .scroll(let dx, let dy) = event.kind {
             guard !dx.isNaN, !dy.isNaN else { return nil }
             let most = InputEvent.maxMagnitude
             event.kind = .scroll(dx: min(max(dx, -most), most), dy: min(max(dy, -most), most))
-            share = Self.moveShare
-        case .press, .release, .cursorShape:
-            break
         }
-        guard event.isValid, Double(admitted) < Double(maxEvents) * share else { return nil }
-        let lineSize = Self.lineSize(of: event)
-        guard Double(size + lineSize) < Double(maxSize) * share else { return nil }
-        return (event, lineSize)
+        return event.isValid ? event : nil
+    }
+
+    /// Whether the event fits, with room left after it for a move to `unknownPosition`.
+    private func hasRoom(for event: InputEvent) -> Bool {
+        let share =
+            switch event.kind {
+            case .move, .scroll: Self.moveShare
+            case .press, .release, .cursorShape: 1.0
+            }
+        let newSize = size + Self.lineSize(of: event)
+        let unknownSize = Self.lineSize(of: InputEvent(time: .zero, kind: Self.unknownPosition))
+        return Double(admitted) < Double(maxEvents) * share && admitted + 1 < maxEvents
+            && Double(newSize) < Double(maxSize) * share && newSize + unknownSize < maxSize
     }
 
     /// An upper limit on the bytes the event's line takes in an events file: the longest

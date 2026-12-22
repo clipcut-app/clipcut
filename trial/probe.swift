@@ -4,7 +4,7 @@ import ScreenCaptureKit
 
 typealias RGB = (Int, Int, Int)
 let patches: [RGB] = [(255, 255, 255), (0, 0, 0), (128, 128, 128), (255, 0, 0), (0, 255, 0), (0, 0, 255), (239, 56, 100), (30, 144, 200)]
-let sizes = [(320, 180), (1000, 600), (1280, 720)]
+let sizes = [(320, 180), (1280, 720)]
 
 func center(_ i: Int, _ w: Int, _ h: Int) -> (Int, Int) { ((2 * (i % 4) + 1) * w / 8, (2 * (i / 4) + 1) * h / 4) }
 func short(_ value: Any?) -> String { value.map { "\($0)" } ?? "none" }
@@ -165,29 +165,82 @@ srgb[AVVideoTransferFunctionKey] = AVVideoTransferFunction_IEC_sRGB
         if let real = taker.first {
             print("  buffer labels:", labels(real)); print("  buffer " + stored(ycc(real)))
             await movie("real, as the recorder writes it now", real, nil)
-            await movie("real, all 709 named", real, all709)
-            await movie("real, sRGB transfer named", real, srgb)
-            CVBufferRemoveAllAttachments(real); print("  stripped:", labels(real))
-            await movie("real without labels, as now", real, nil)
-            await movie("real without labels, all 709 named", real, all709)
-            await movie("real without labels, sRGB transfer named", real, srgb)
+            name(real, kCVImageBufferTransferFunction_sRGB); print("  relabelled:", labels(real))
+            await movie("real, frame and movie sRGB", real, srgb)
         } else { print("  no frame") }
-        print("=== \(w)x\(h), drawn BGRA")
-        let made = drawn(w, h)
-        await movie("BGRA, as now", made, nil)
-        await movie("BGRA, all 709 named", made, all709)
-        await movie("BGRA, sRGB transfer named", made, srgb)
-        CVBufferSetAttachment(made, kCVImageBufferColorPrimariesKey, kCVImageBufferColorPrimaries_ITU_R_709_2, .shouldPropagate)
-        CVBufferSetAttachment(made, kCVImageBufferTransferFunctionKey, kCVImageBufferTransferFunction_sRGB, .shouldPropagate)
-        CVBufferSetAttachment(made, kCVImageBufferYCbCrMatrixKey, kCVImageBufferYCbCrMatrix_ITU_R_709_2, .shouldPropagate)
-        await movie("BGRA with sRGB labels on the buffer, as now", made, nil)
+    }
+}
+
+func planes(_ url: URL) async throws -> [[UInt8]] {
+    let asset = AVURLAsset(url: url); let track = try await asset.loadTracks(withMediaType: .video)[0]
+    let reader = try AVAssetReader(asset: asset)
+    let output = AVAssetReaderTrackOutput(track: track, outputSettings: [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange])
+    reader.add(output); reader.startReading()
+    var all: [[UInt8]] = []
+    while let s = output.copyNextSampleBuffer() { if let b = CMSampleBufferGetImageBuffer(s) { all.append(bytes(b)) } }
+    return all
+}
+func bytes(_ b: CVPixelBuffer) -> [UInt8] {
+    CVPixelBufferLockBaseAddress(b, .readOnly); defer { CVPixelBufferUnlockBaseAddress(b, .readOnly) }
+    var out: [UInt8] = []
+    for p in 0..<2 { let base = CVPixelBufferGetBaseAddressOfPlane(b, p)!, row = CVPixelBufferGetBytesPerRowOfPlane(b, p), w = CVPixelBufferGetWidthOfPlane(b, p) * (p + 1)
+        for y in 0..<CVPixelBufferGetHeightOfPlane(b, p) { out.append(contentsOf: UnsafeRawBufferPointer(start: base + y * row, count: w)) } }
+    return out
+}
+func packets(_ url: URL) async throws -> Int {
+    let asset = AVURLAsset(url: url); let track = try await asset.loadTracks(withMediaType: .video)[0]
+    let reader = try AVAssetReader(asset: asset); let output = AVAssetReaderTrackOutput(track: track, outputSettings: nil)
+    reader.add(output); reader.startReading()
+    var hash = 5381
+    while let s = output.copyNextSampleBuffer() { if let d = CMSampleBufferGetDataBuffer(s), let data = try? d.dataBytes() { for b in data { hash = hash &* 33 &+ Int(b) } } }
+    return hash
+}
+func ramps(_ w: Int, _ h: Int) -> CVPixelBuffer {
+    var made: CVPixelBuffer?
+    CVPixelBufferCreate(nil, w, h, kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange, [kCVPixelBufferIOSurfacePropertiesKey: [:] as CFDictionary] as CFDictionary, &made)
+    let b = made!; CVPixelBufferLockBaseAddress(b, []); defer { CVPixelBufferUnlockBaseAddress(b, []) }
+    let a = CVPixelBufferGetBaseAddressOfPlane(b, 0)!.assumingMemoryBound(to: UInt8.self), ar = CVPixelBufferGetBytesPerRowOfPlane(b, 0)
+    let c = CVPixelBufferGetBaseAddressOfPlane(b, 1)!.assumingMemoryBound(to: UInt8.self), cr = CVPixelBufferGetBytesPerRowOfPlane(b, 1)
+    for y in 0..<h { for x in 0..<w { a[y * ar + x] = UInt8(16 + (x * 219 / w + y * 40 / h) % 220) } }
+    for y in 0..<h / 2 { for x in 0..<w / 2 { c[y * cr + x * 2] = UInt8(80 + x * 200 / w); c[y * cr + x * 2 + 1] = UInt8(80 + y * 200 / h) } }
+    return b
+}
+func name(_ b: CVPixelBuffer, _ curve: CFString) {
+    CVBufferSetAttachment(b, kCVImageBufferColorPrimariesKey, kCVImageBufferColorPrimaries_ITU_R_709_2, .shouldPropagate)
+    CVBufferSetAttachment(b, kCVImageBufferTransferFunctionKey, curve, .shouldPropagate)
+    CVBufferSetAttachment(b, kCVImageBufferYCbCrMatrixKey, kCVImageBufferYCbCrMatrix_ITU_R_709_2, .shouldPropagate)
+}
+@MainActor func compare() async throws {
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    for (w, h) in [(320, 180), (1280, 720), (2560, 1440)] {
+        for round in 0..<2 {
+            print("=== stored values, \(w)x\(h), round \(round)")
+            var first: ([[UInt8]], Int)?
+            for (title, curve, color) in [("frames 709, movie not named (now)", kCVImageBufferTransferFunction_ITU_R_709_2, nil), ("frames 709, movie sRGB", kCVImageBufferTransferFunction_ITU_R_709_2, srgb), ("frames sRGB, movie sRGB", kCVImageBufferTransferFunction_sRGB, srgb), ("frames sRGB, movie not named", kCVImageBufferTransferFunction_sRGB, nil)] as [(String, CFString, [String: String]?)] {
+                let buffer = ramps(w, h); name(buffer, curve)
+                let url = folder.appendingPathComponent("\(UUID().uuidString).mov")
+                let clock = ContinuousClock.now
+                try await write(buffer, color, url)
+                let took = ContinuousClock.now - clock
+                let got = (try await planes(url), try await packets(url))
+                let source = bytes(buffer)
+                let worst = zip(got.0[0], source).map { abs(Int($0) - Int($1)) }.max()!
+                var against = "the first"
+                if let first {
+                    let d = zip(first.0, got.0).map { a, b in zip(a, b).map { abs(Int($0) - Int($1)) }.max()! }.max()!
+                    against = "off the first by \(d), packets \(first.1 == got.1 ? "identical" : "differ")"
+                } else { first = got }
+                print("  \(title): \(got.0.count) frames in \(took), off the source by \(worst); \(against)")
+            }
+        }
     }
 }
 setvbuf(stdout, nil, _IOLBF, 0)
 let app = NSApplication.shared
 app.setActivationPolicy(.accessory)
 Task { @MainActor in
-    do { try await run() } catch { print("FAILED:", error); exit(1) }
+    do { try await compare(); try await run() } catch { print("FAILED:", error); exit(1) }
     exit(0)
 }
 app.run()
