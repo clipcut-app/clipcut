@@ -119,6 +119,26 @@ func onItsOwnThread<T: Sendable>(_ body: @escaping @Sendable () throws -> T) asy
         }
     }
 
+    @Test func aFrameIsDecodedAgainAndReadingGoesOnFromIt() async throws {
+        try await withTemporaryFolder { folder in
+            let recording = try await TestRecording.make(in: folder, frames: 12, rate: 30)
+            let movie = try await RecordingMovie.open(recording.project, in: recording.package)
+            let numbers = try await onItsOwnThread { () throws -> [Int?] in
+                guard let device = MTLCreateSystemDefaultDevice() else { throw ExportError.renderFailed("no GPU") }
+                let reader = try FrameReader(
+                    movie: movie, keptSegments: recording.project.timeline.keptSegments, device: device)
+                func number(_ frame: FrameReader.Frame) -> Int? {
+                    SyntheticPattern.frameNumber(in: frame.pixelBuffer)
+                }
+                return [
+                    number(try reader.frame(at: self.ms(210))), number(try reader.frameDecodedAgain(at: self.ms(210))),
+                    number(try reader.frameDecodedAgain(at: self.ms(210))), number(try reader.frame(at: self.ms(240))),
+                ]
+            }
+            #expect(numbers == [6, 6, 6, 7])
+        }
+    }
+
     @Test func givesTheFrameShowingAtATime() async throws {
         try await withTemporaryFolder { folder in
             let recording = try await TestRecording.make(in: folder, frames: 45, rate: 30)

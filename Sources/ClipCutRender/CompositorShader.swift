@@ -141,6 +141,7 @@ extension Compositor {
                                             constant Uniforms &u [[buffer(0)]],
                                             texture2d<float> source [[texture(0)]],
                                             sampler source_sampler [[sampler(0)]],
+                                            device atomic_uint &found_empty [[buffer(1)]],
                                             texture2d<float> cursor_picture [[texture(1)]],
                                             sampler cursor_sampler [[sampler(1)]]) {
             float2 p = in.position.xy;
@@ -180,6 +181,10 @@ extension Compositor {
                     pixel_uv *= u.crop.zw;
                 }
                 float4 s = read_source(source, source_sampler, uv, pixel_uv, u.sampling.xy, u.sampling.z > 0.5);
+                // Recordings are opaque. See EmptyPixelCheck.
+                if (s.a < 0.99) {
+                    atomic_store_explicit(&found_empty, 1, memory_order_relaxed);
+                }
                 s.rgb *= s.a;
                 // The cursor lies on the recording and is clipped with it. A pixel the
                 // picture's rectangle covers in part gets that part of the picture.
