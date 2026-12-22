@@ -12,6 +12,8 @@ import Synchronization
 enum DeviceAllocationCounter {
     @TaskLocal private static var isCounting = false
     private static let count = Mutex(0)
+    /// The part of `count` that compiles: shader libraries and pipelines.
+    private static let compiled = Mutex(0)
     private static let installed = Mutex<Set<ObjectIdentifier>>([])
 
     /// Runs `body` and returns how many textures, buffers, heaps, samplers, libraries and
@@ -23,11 +25,20 @@ enum DeviceAllocationCounter {
         return count.withLock { $0 } - before
     }
 
+    /// Runs `body` and returns how many libraries and pipelines it asked `device` to compile.
+    static func compiling(on device: any MTLDevice, _ body: () throws -> Void) rethrows -> Int {
+        let before = compiled.withLock { $0 }
+        _ = try counting(on: device, body)
+        return compiled.withLock { $0 } - before
+    }
+
     /// Every call counted so far, across all counting scopes.
     static var total: Int { count.withLock { $0 } }
 
-    fileprivate static func record() {
-        if isCounting { count.withLock { $0 += 1 } }
+    fileprivate static func record(compiles: Bool = false) {
+        guard isCounting else { return }
+        count.withLock { $0 += 1 }
+        if compiles { compiled.withLock { $0 += 1 } }
     }
 
     /// Replaces each creation method on the device's class with one that records the call
@@ -71,14 +82,14 @@ enum DeviceAllocationCounter {
         hook(deviceClass, "newRenderPipelineStateWithDescriptor:error:", as: OneObjectError.self) {
             original, selector in
             let block: OneObjectErrorBlock = {
-                record()
+                record(compiles: true)
                 return original($0, selector, $1, $2)
             }
             return block
         }
         hook(deviceClass, "newLibraryWithSource:options:error:", as: SourceOptionsError.self) { original, selector in
             let block: SourceOptionsErrorBlock = {
-                record()
+                record(compiles: true)
                 return original($0, selector, $1, $2, $3)
             }
             return block

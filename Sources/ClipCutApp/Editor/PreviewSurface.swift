@@ -13,6 +13,17 @@ final class PreviewRenderer {
     let compositor: Compositor
     private let textures: CVMetalTextureCache
 
+    /// Makes a renderer once the shader is compiled, which happens off the main actor: the
+    /// first editor window since launch would stall for it.
+    static func make() async throws -> PreviewRenderer {
+        try await compileShader()
+        return try PreviewRenderer()
+    }
+
+    @concurrent nonisolated private static func compileShader() async throws {
+        try Compositor.prepare(for: RenderDevice(), pixelFormat: .bgra8Unorm)
+    }
+
     init() throws {
         let device = try RenderDevice()
         compositor = try Compositor(device: device, pixelFormat: .bgra8Unorm)
@@ -90,7 +101,10 @@ final class PreviewLayerView: NSView {
     private let model: EditorModel
     private let playback: PreviewPlayback
     private let metalLayer = CAMetalLayer()
-    private let renderer: PreviewRenderer?
+    /// Nil until its shader is compiled, and for good on a Mac where that fails.
+    private(set) var renderer: PreviewRenderer?
+    /// Whether `renderer` is as it will stay. Nothing is drawn or played before.
+    private var isPrepared = false
     private(set) var movie: PreviewMovie?
     private var link: CADisplayLink?
     private var plan: CompositionPlan
@@ -111,7 +125,6 @@ final class PreviewLayerView: NSView {
     init(model: EditorModel, playback: PreviewPlayback) {
         self.model = model
         self.playback = playback
-        renderer = try? PreviewRenderer()
         planned = model.project
         plan = CompositionPlan(project: model.project)
         super.init(frame: .zero)
@@ -119,15 +132,28 @@ final class PreviewLayerView: NSView {
         metalLayer.pixelFormat = .bgra8Unorm
         metalLayer.colorspace = CGColorSpace(name: CGColorSpace.sRGB)
         metalLayer.framebufferOnly = true
-        metalLayer.device = renderer?.compositor.renderDevice.device
         layer = metalLayer
         setAccessibilityElement(false)
-        loadPointer()
+        Task { await prepareRenderer() }
         Task { await openMovie() }
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("not used") }
+
+    private func prepareRenderer() async {
+        do {
+            let made = try await PreviewRenderer.make()
+            metalLayer.device = made.compositor.renderDevice.device
+            renderer = made
+        } catch {
+            Self.log.error("Could not make the preview's renderer: \(String(describing: error), privacy: .public)")
+        }
+        isPrepared = true
+        loadPointer()
+        redraw.invalidate()
+        changed()
+    }
 
     private func openMovie() async {
         let movie: PreviewMovie
@@ -209,6 +235,7 @@ final class PreviewLayerView: NSView {
             return
         }
         redraw.wake()
+        guard isPrepared else { return }
         if link == nil, window != nil {
             let link = displayLink(target: self, selector: #selector(refresh(_:)))
             link.add(to: .main, forMode: .common)
