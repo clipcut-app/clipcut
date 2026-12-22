@@ -172,7 +172,7 @@ import Testing
 }
 
 /// An app of one small window that posts clicks and scrolls and listens for them.
-private enum PostedInput {
+enum PostedInput {
     /// What was heard while one place was clicked and scrolled.
     struct Take: Codable, Sendable {
         var place: String

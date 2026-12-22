@@ -1,0 +1,72 @@
+# Temporary, for #264: removed before review.
+name: Own window probe
+
+on:
+  pull_request:
+
+permissions: {}
+
+concurrency:
+  group: probe-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  probe:
+    name: Probe (${{ matrix.runner }} ${{ matrix.flags }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-26-intel
+            flags: ""
+          - runner: macos-26-intel
+            flags: "--sanitize=thread"
+          - runner: macos-26
+            flags: "--sanitize=thread"
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
+      CLIPCUT_REAL_CAPTURE: "1"
+      FLAGS: ${{ matrix.flags }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build
+        shell: bash
+        run: |
+          swift build --build-tests ${FLAGS:+"$FLAGS"}
+          cat > "$RUNNER_TEMP/helper.swift" <<'SWIFT'
+          import AppKit
+
+          let mode = CommandLine.arguments[1]
+          let app = NSApplication.shared
+          app.setActivationPolicy(mode == "flash-regular" ? .regular : .accessory)
+          let place = mode == "animate" ? NSRect(x: 20, y: 20, width: 160, height: 160)
+              : NSRect(x: 820, y: 100, width: 120, height: 120)
+          let window = NSWindow(contentRect: place, styleMask: .borderless, backing: .buffered, defer: false)
+          window.isReleasedWhenClosed = false
+          window.backgroundColor = .gray
+          window.orderFrontRegardless()
+          if mode == "flash-regular" { app.activate() }
+          if mode == "animate" {
+              var count = 0
+              Timer.scheduledTimer(withTimeInterval: 1.0 / 30, repeats: true) { _ in
+                  count += 1
+                  window.backgroundColor = count % 2 == 0 ? .gray : .darkGray
+              }
+          } else {
+              Timer.scheduledTimer(withTimeInterval: 0.3, repeats: false) { _ in exit(0) }
+          }
+          app.run()
+          SWIFT
+          xcrun swiftc -swift-version 5 "$RUNNER_TEMP/helper.swift" -o "$RUNNER_TEMP/helper"
+      - name: Probe
+        shell: bash
+        timeout-minutes: 12
+        run: |
+          export CLIPCUT_PROBE_HELPER="$RUNNER_TEMP/helper"
+          swift test --skip-build ${FLAGS:+"$FLAGS"} --filter OwnWindowProbe
