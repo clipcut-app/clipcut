@@ -16,9 +16,9 @@ import ClipCutCore
 ///   scrolls are left out, so the presses, releases and cursor changes of the rest of the
 ///   recording still fit. When the file is full, every event is left out.
 /// - The first move, press or release left out for want of room after a position let through
-///   is replaced by a move to `unknownPosition`, so the cursor is hidden and not drawn where the pointer no
-///   longer is. There is always room for it. A press or release after that puts the cursor
-///   where it happened, until the pointer moves again.
+///   is replaced by a move to `unknownPosition`, so the cursor is hidden and not drawn where
+///   the pointer no longer is. There is always room for it. A press or release after that puts
+///   the cursor where it happened, until the pointer moves again.
 ///
 /// Only the number of events left out is kept; nothing about them is.
 struct PointerEventGate: Sendable {

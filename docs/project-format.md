@@ -192,10 +192,10 @@ recording moves and scrolls and keeps presses, releases and cursor changes. In
 place of the first move it leaves out it records one to -1, -1, so the cursor is
 not shown where the pointer no longer is. A press or release after that shows the
 cursor where it happened, until the pointer moves again and another move to -1, -1
-follows. When the file is full, one last move to -1, -1 stands for the next event with a
-position, and ClipCut records no more pointer events. The video goes on either way. The file is written as the recording
-runs, so a recording that is cut short keeps the pointer data up to its last whole
-line.
+follows. When the file is full, one last move to -1, -1 stands for the next event
+with a position, and ClipCut records no more pointer events. The video goes on
+either way. The file is written as the recording runs, so a recording that is cut
+short keeps the pointer data up to its last whole line.
 
 ## Versions and migration
 
