@@ -150,6 +150,13 @@ struct TimelineFilm: Equatable, Sendable {
         }
     }
 
+    /// The start of the footage at a place on the film, back to the cut before it, if any. A
+    /// trim is no cut: before the left handle the footage goes on.
+    func uncutStart(at position: MediaTime) -> MediaTime {
+        let index = Self.firstIndex(in: pieces) { $0.position > position } - 1
+        return index >= 0 ? pieces[index].source.start : .zero
+    }
+
     /// Where a time of the finished video is on the film, kept between the handles.
     func position(ofOutput time: MediaTime) -> MediaTime {
         start + min(max(time, .zero), finished)

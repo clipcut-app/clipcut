@@ -50,6 +50,8 @@ struct TimelineStrip: View {
     /// from its start, as the film was, and slides once this takes its number. Each move
     /// starts from its own beginning, also when the one before has not landed.
     @State private var setOff: Int
+    /// The frames read from the recording for the film. They are kept while the window is open.
+    @State private var frames = FilmFrames()
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// The trim handle that has the keyboard, for its focus box.
     @FocusState private var focusedHandle: TimelineRules.End?
@@ -68,7 +70,7 @@ struct TimelineStrip: View {
                     progress: timeline.motion.map { $0.number == setOff ? 1 : 0 } ?? 1,
                     motion: timeline.motion?.motion, film: film, scale: scale, viewport: timeline.viewport,
                     width: geometry.size.width, mark: timeline.mark, selectedSplice: timeline.selectedSplice?.id,
-                    frameAspect: timeline.frameAspect
+                    frameAspect: timeline.frameAspect, editor: timeline.editor, frames: frames
                 )
                 // After a cut the film closes up, and after a put back it opens, over the
                 // clamp's time. With Reduce Motion it is there at once.
@@ -389,6 +391,8 @@ private struct FilmInMotion: View, Animatable {
     let mark: TimelineMark?
     let selectedSplice: String?
     let frameAspect: Double
+    let editor: EditorModel
+    let frames: FilmFrames
 
     // SwiftUI may read and set this off the main actor.
     nonisolated var animatableData: Double {
@@ -397,15 +401,31 @@ private struct FilmInMotion: View, Animatable {
     }
 
     var body: some View {
-        if let motion, progress < 1 {
-            let moving = TimelineFilm(motion.timeline(at: progress))
-            TimelineDrawing(
-                film: moving, scale: viewport.scale(for: moving, in: width), mark: mark,
-                selectedSplice: selectedSplice, frameAspect: frameAspect, movingSplices: motion.moving,
-                movingRuns: motion.runs(of: moving))
-        } else {
-            TimelineDrawing(
-                film: film, scale: scale, mark: mark, selectedSplice: selectedSplice, frameAspect: frameAspect)
+        // The frames for the film where it lands, read from left to right as they come
+        // into view. Each one read draws this again, and not the rest of the strip.
+        let places = FilmFrameLayout.places(
+            on: film, scale: scale, frameWidth: FilmFrameLayout.height * frameAspect, from: -TimelineDrawing.bleed,
+            to: width + TimelineDrawing.bleed, isPlaying: editor.playback?.isPlaying ?? false)
+        Group {
+            if let motion, progress < 1 {
+                let moving = TimelineFilm(motion.timeline(at: progress))
+                TimelineDrawing(
+                    film: moving, scale: viewport.scale(for: moving, in: width), mark: mark,
+                    selectedSplice: selectedSplice, frameAspect: frameAspect, movingSplices: motion.moving,
+                    movingRuns: motion.runs(of: moving), frames: frames.pictures)
+            } else {
+                TimelineDrawing(
+                    film: film, scale: scale, mark: mark, selectedSplice: selectedSplice, frameAspect: frameAspect,
+                    frames: frames.pictures)
+            }
+        }
+        // Also when only the earliest moment allowed changes (a splice or a trim moved within
+        // a grid step), so a frame from footage now cut is read again. So is one from a while
+        // before its moment, read while the video played, once it is paused.
+        .onChange(of: places.map { [$0.moment, $0.earliest] }, initial: true) {
+            frames.show(places) { [editor] in
+                try PreviewMovie.file(editor.project.recording.video, in: editor.package.currentURL)
+            }
         }
     }
 }
