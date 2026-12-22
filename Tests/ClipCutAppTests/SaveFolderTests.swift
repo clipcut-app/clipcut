@@ -1,7 +1,15 @@
 import Foundation
+import Synchronization
 import Testing
 
 @testable import ClipCutApp
+
+/// What the bookmark calls were given, from whichever thread they ran on.
+private final class Log: Sendable {
+    private let entries = Mutex<[String]>([])
+    var paths: [String] { entries.withLock { $0 } }
+    func add(_ path: String) { entries.withLock { $0.append(path) } }
+}
 
 /// The save folder on the real file system. Bookmarks are plain ones, since a test process
 /// has no sandbox to be let out of.
@@ -12,8 +20,6 @@ import Testing
     let defaults: UserDefaults
     let suite = "SaveFolderTests-\(UUID().uuidString)"
     var bookmarks = SaveFolderBookmarks.files(creating: [], resolving: [])
-    var started: [URL] = []
-    var stopped: [URL] = []
 
     init() throws {
         // Without links in the path, as a resolved bookmark gives it.
@@ -32,28 +38,38 @@ import Testing
     }
 
     /// A new one reads the setting again, as after a relaunch.
-    func saveFolder() -> SaveFolder {
-        SaveFolder(standard: standard, defaults: defaults, bookmarks: bookmarks)
+    func saveFolder(patience: Duration = .seconds(20)) -> SaveFolder {
+        SaveFolder(standard: standard, defaults: defaults, bookmarks: bookmarks, patience: patience)
     }
 
-    @Test func isTheStandardFolderUntilOneIsChosen() {
+    private func logAccess() -> (started: Log, stopped: Log) {
+        let (started, stopped) = (Log(), Log())
+        bookmarks.startAccess = {
+            started.add($0.path)
+            return true
+        }
+        bookmarks.stopAccess = { stopped.add($0.path) }
+        return (started, stopped)
+    }
+
+    @Test func isTheStandardFolderUntilOneIsChosen() async {
         let folder = saveFolder()
         #expect(!folder.isChosen)
         #expect(folder.name == standard.path)
-        #expect(folder.place() == .init(url: standard, skipped: nil))
+        #expect(await folder.place() == .init(url: standard, skipped: nil))
     }
 
-    @Test func aChosenFolderLastsAcrossLaunchesUntilReset() throws {
+    @Test func aChosenFolderLastsAcrossLaunchesUntilReset() async throws {
         try saveFolder().choose(clips)
         let relaunched = saveFolder()
         #expect(relaunched.isChosen)
         #expect(relaunched.name == clips.path)
-        #expect(relaunched.place().url.path == clips.path)
-        #expect(relaunched.place().skipped == nil)
+        #expect(await relaunched.place().url.path == clips.path)
+        #expect(await relaunched.place().skipped == nil)
 
         relaunched.reset()
         #expect(defaults.object(forKey: SaveFolder.key) == nil)
-        #expect(saveFolder().place().url == standard)
+        #expect(await saveFolder().place().url == standard)
     }
 
     @Test func choosingTheStandardFolderIsAReset() throws {
@@ -63,87 +79,84 @@ import Testing
         #expect(!folder.isChosen)
     }
 
-    @Test func aMissingFolderIsSkippedAndTriedAgainNextTime() throws {
+    @Test func aMissingFolderIsSkippedAndTriedAgainNextTime() async throws {
         try saveFolder().choose(clips)
         let away = root.appending(path: "away", directoryHint: .isDirectory)
         // Gone, not moved: a bookmark would follow a folder that was moved.
         try FileManager.default.removeItem(at: clips)
         let folder = saveFolder()
         let missing = SaveFolder.Place(url: standard, skipped: clips)
-        #expect(folder.place() == missing)
+        #expect(await folder.place() == missing)
         #expect(folder.isChosen)
 
         // A file in its place is no folder.
         try Data().write(to: clips)
-        #expect(folder.place() == missing)
+        #expect(await folder.place() == missing)
         try FileManager.default.moveItem(at: clips, to: away)
 
         try FileManager.default.createDirectory(at: clips, withIntermediateDirectories: true)
-        #expect(folder.place().url.path == clips.path)
-        #expect(folder.place().skipped == nil)
+        #expect(await folder.place().url.path == clips.path)
+        #expect(await folder.place().skipped == nil)
     }
 
-    @Test func aRenamedFolderIsFollowed() throws {
+    @Test func aRenamedFolderIsFollowed() async throws {
         try saveFolder().choose(clips)
         let renamed = root.appending(path: "Work clips", directoryHint: .isDirectory)
         try FileManager.default.moveItem(at: clips, to: renamed)
         let folder = saveFolder()
-        #expect(folder.place().url.path == renamed.path)
+        #expect(await folder.place().url.path == renamed.path)
         #expect(folder.name == renamed.path)
     }
 
-    @Test func aFolderInTheTrashIsMissing() throws {
+    @Test func aFolderInTheTrashIsMissing() async throws {
         try saveFolder().choose(clips)
         let trash = root.appending(path: ".Trash", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: trash, withIntermediateDirectories: true)
         try FileManager.default.moveItem(at: clips, to: trash.appending(path: "Clips"))
         // Named as it was in the setting, not by its place in the Trash.
-        #expect(saveFolder().place() == .init(url: standard, skipped: clips))
-        #expect(SaveFolder.isInTrash(URL(filePath: "/Volumes/Spare/.Trashes/501/Clips")))
-        #expect(!SaveFolder.isInTrash(URL(filePath: "/Users/someone/Trash/Clips")))
+        #expect(await saveFolder().place() == .init(url: standard, skipped: clips))
+        #expect(SaveFolderBookmarks.isInTrash(URL(filePath: "/Volumes/Spare/.Trashes/501/Clips")))
+        #expect(!SaveFolderBookmarks.isInTrash(URL(filePath: "/Users/someone/Trash/Clips")))
     }
 
-    @Test func aFolderThatCannotBeWrittenToIsSkipped() throws {
+    @Test func aFolderThatCannotBeWrittenToIsSkipped() async throws {
         try saveFolder().choose(clips)
         try FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: clips.path)
         defer { try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: clips.path) }
-        #expect(saveFolder().place() == .init(url: standard, skipped: clips))
+        #expect(await saveFolder().place() == .init(url: standard, skipped: clips))
     }
 
-    @Test func aStaleBookmarkIsMadeAgain() throws {
+    @Test func aStaleBookmarkIsMadeAgain() async throws {
         try saveFolder().choose(clips)
         let resolve = bookmarks.resolve
         bookmarks.resolve = { (try resolve($0).folder, true) }
         bookmarks.make = { _ in Data("again".utf8) }
-        #expect(saveFolder().place().skipped == nil)
+        #expect(await saveFolder().place().skipped == nil)
         #expect(defaults.dictionary(forKey: SaveFolder.key)?["bookmark"] as? Data == Data("again".utf8))
 
         // One that can't be made again still leads to the folder this time.
         bookmarks.resolve = { [clips] _ in (clips, true) }
         bookmarks.make = { _ in throw CocoaError(.fileReadUnknown) }
-        #expect(saveFolder().place().skipped == nil)
+        #expect(await saveFolder().place().skipped == nil)
         #expect(defaults.dictionary(forKey: SaveFolder.key)?["bookmark"] as? Data == Data("again".utf8))
     }
 
-    @Test func accessToAFolderIsKeptWhileAnotherIsChosen() throws {
-        bookmarks.startAccess = { [unowned self] in
-            started.append($0); return true
-        }
-        bookmarks.stopAccess = { [unowned self] in stopped.append($0) }
+    @Test func accessToAFolderIsKeptWhileAnotherIsChosen() async throws {
+        let (started, stopped) = logAccess()
         let other = root.appending(path: "Other", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: other, withIntermediateDirectories: true)
         let folder = saveFolder()
         try folder.choose(clips)
-        _ = folder.place()
-        #expect(started.map(\.path) == [clips.path])
+        _ = await folder.place()
+        #expect(started.paths == [clips.path])
         try folder.choose(other)
-        _ = folder.place()
-        #expect(started.map(\.path) == [clips.path, other.path])
-        #expect(stopped.isEmpty)
+        _ = await folder.place()
+        #expect(started.paths == [clips.path, other.path])
+        #expect(stopped.paths.isEmpty)
         // Started again for the next recording, then the earlier one ends.
-        _ = folder.place()
-        #expect(started.count == 3)
-        #expect(stopped.map(\.path) == [other.path])
+        _ = await folder.place()
+        #expect(started.paths.count == 3)
+        #expect(stopped.paths == [other.path])
     }
 
     @Test func aChoiceThatFailsLeavesTheSettingAsItWas() throws {
@@ -154,38 +167,64 @@ import Testing
         #expect(folder.name == clips.path)
     }
 
-    @Test func aDamagedSettingCountsAsNone() {
+    @Test func aDamagedSettingCountsAsNone() async {
         defaults.set(["path": "/Volumes/Spare"], forKey: SaveFolder.key)
-        #expect(saveFolder().place() == .init(url: standard, skipped: nil))
+        #expect(await saveFolder().place() == .init(url: standard, skipped: nil))
         defaults.set("nonsense", forKey: SaveFolder.key)
         #expect(!saveFolder().isChosen)
     }
 
-    @Test func aBookmarkThatLeadsToTheWholeDiskIsMissing() throws {
+    @Test func aFolderThatDoesNotAnswerIsSkippedUntilItDoes() async throws {
         try saveFolder().choose(clips)
-        bookmarks.resolve = { _ in (URL(filePath: "/"), false) }
-        bookmarks.startAccess = { [unowned self] in
-            started.append($0); return true
+        let asked = Log()
+        let answers = DispatchSemaphore(value: 0)
+        let resolve = bookmarks.resolve
+        bookmarks.resolve = {
+            asked.add("")
+            answers.wait()
+            return try resolve($0)
         }
-        #expect(saveFolder().place() == .init(url: standard, skipped: clips))
-        #expect(started.isEmpty)
+        let folder = saveFolder(patience: .milliseconds(50))
+        #expect(await folder.place() == .init(url: standard, skipped: clips))
+        // The second recording waits for the same answer and holds up no other thread.
+        #expect(await folder.place() == .init(url: standard, skipped: clips))
+        #expect(asked.paths.count == 1)
+        #expect(folder.isChosen)
+
+        // Awake again: the look that was still going ends, or a new one is made.
+        for _ in 0..<400 { answers.signal() }
+        var place = await folder.place()
+        for _ in 0..<200 where place.skipped != nil { place = await folder.place() }
+        #expect(place.url.path == clips.path)
     }
 
-    @Test func aLinkInTheFoldersPlaceIsMissing() throws {
+    @Test func aBookmarkThatLeadsToTheWholeDiskIsMissing() async throws {
+        try saveFolder().choose(clips)
+        let (started, _) = logAccess()
+        bookmarks.resolve = { _ in (URL(filePath: "/"), false) }
+        #expect(await saveFolder().place() == .init(url: standard, skipped: clips))
+        #expect(started.paths.isEmpty)
+    }
+
+    @Test func aLinkInTheFoldersPlaceIsMissing() async throws {
         try saveFolder().choose(clips)
         let other = root.appending(path: "Other", directoryHint: .isDirectory)
         try FileManager.default.moveItem(at: clips, to: other)
         try FileManager.default.createSymbolicLink(at: clips, withDestinationURL: other)
+        let (started, stopped) = logAccess()
         bookmarks.resolve = { [clips] _ in (clips, false) }
-        #expect(saveFolder().place() == .init(url: standard, skipped: clips))
+        #expect(await saveFolder().place() == .init(url: standard, skipped: clips))
+        // Access to what can't be used ends at once.
+        #expect(started.paths == stopped.paths)
     }
 
-    @Test func aFolderPickedThroughALinkIsKeptAsWhatItLeadsTo() throws {
+    @Test func aFolderPickedThroughALinkIsKeptAsWhatItLeadsTo() async throws {
         let link = root.appending(path: "Link", directoryHint: .isDirectory)
         try FileManager.default.createSymbolicLink(at: link, withDestinationURL: clips)
         let folder = saveFolder()
         try folder.choose(link)
-        #expect(folder.place().skipped == nil)
-        #expect(folder.place().url.lastPathComponent == "Clips")
+        let place = await folder.place()
+        #expect(place.skipped == nil)
+        #expect(place.url.lastPathComponent == "Clips")
     }
 }

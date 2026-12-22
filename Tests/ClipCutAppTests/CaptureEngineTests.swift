@@ -90,6 +90,83 @@ import Testing
         #expect(try await recordedIn() == folder.lastPathComponent)
     }
 
+    @Test func aFolderThatRefusesTheRecordingGivesWayToTheStandardOne() async throws {
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let (saveFolder, clips, forget) = try chosenFolder { made in
+            // Asked for again once the folder has passed every check, so it turns read-only
+            // just before the recording is made in it.
+            try FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: made.path)
+        }
+        defer { forget() }
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: clips.path) }
+        let engine = CaptureEngine(folder: folder, saveFolder: saveFolder, ownWindows: ownWindows) {
+            _ throws(CaptureError) in
+            try SyntheticCaptureSource(.init(width: 320, height: 200, framesPerSecond: 30, pacing: .realTime))
+        }
+        #expect(await engine.start(.display(1)))
+        #expect(engine.folder == folder)
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(await engine.stop()?.isSaved == true)
+        let package = try #require(engine.package)
+        #expect(package.deletingLastPathComponent().lastPathComponent == folder.lastPathComponent)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: clips.path).isEmpty)
+        #expect(saveFolder.isChosen)
+    }
+
+    @Test(arguments: [false, true])
+    func calledOffWhileLookingForTheFolderKeepsTheLastRecording(_ quitting: Bool) async throws {
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let answers = DispatchSemaphore(value: 0)
+        let (saveFolder, _, forget) = try chosenFolder(resolving: { answers.wait() })
+        defer { forget() }
+        defer { answers.signal() }
+        let engine = CaptureEngine(folder: folder, saveFolder: saveFolder, ownWindows: ownWindows) {
+            _ throws(CaptureError) in
+            try SyntheticCaptureSource(.init(width: 320, height: 200, framesPerSecond: 30, pacing: .realTime))
+        }
+        answers.signal()
+        #expect(await engine.start(.display(1)))
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(await engine.stop()?.isSaved == true)
+        let last = try #require(engine.package)
+
+        // The folder doesn't answer this time.
+        let started = Task { await engine.start(.display(1)) }
+        while !engine.isRecording { await Task.yield() }
+        if quitting { await engine.finish() } else { #expect(await engine.discard() == nil) }
+        #expect(await started.value == false)
+        #expect(!engine.isRecording)
+        #expect(FileManager.default.fileExists(atPath: last.appending(path: "project.json").path))
+        #expect(
+            try FileManager.default.contentsOfDirectory(atPath: last.deletingLastPathComponent().path)
+                == [last.lastPathComponent])
+    }
+
+    /// A save folder set to a new "Clips" in `folder`, and what removes its setting again.
+    private func chosenFolder(
+        resolving: @escaping @Sendable () -> Void = {}, remaking: (@Sendable (URL) throws -> Void)? = nil
+    ) throws -> (SaveFolder, clips: URL, forget: () -> Void) {
+        let suite = "CaptureEngineTests-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        let clips = folder.appending(path: "Clips", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: clips, withIntermediateDirectories: true)
+        let plain = SaveFolderBookmarks.files(creating: [], resolving: [])
+        try SaveFolder(standard: folder, defaults: defaults, bookmarks: plain).choose(clips)
+        var bookmarks = plain
+        bookmarks.resolve = {
+            resolving()
+            return (try plain.resolve($0).folder, remaking != nil)
+        }
+        bookmarks.make = {
+            let bookmark = try plain.make($0)
+            try remaking?($0)
+            return bookmark
+        }
+        let saveFolder = SaveFolder(
+            standard: folder, defaults: defaults, bookmarks: bookmarks, patience: .seconds(20))
+        return (saveFolder, clips, { defaults.removePersistentDomain(forName: suite) })
+    }
+
     @Test func measuresDiskSpaceOnlyWhileRecording() async throws {
         defer { try? FileManager.default.removeItem(at: folder) }
         let engine = engine()
@@ -118,7 +195,8 @@ import Testing
         #expect(!engine.isRecording)
     }
 
-    @Test func aDiscardWhileStartingEndsTheRecordingAndLeavesNothing() async throws {
+    @Test(arguments: [false, true])
+    func aDiscardWhileStartingEndsTheRecordingAndLeavesNothing(_ hasPackage: Bool) async throws {
         defer { try? FileManager.default.removeItem(at: folder) }
         let inner = try SyntheticCaptureSource(.init(width: 320, height: 200, framesPerSecond: 30, pacing: .realTime))
         let (made, sourceMade) = AsyncStream.makeStream(of: Void.self)
@@ -131,6 +209,8 @@ import Testing
         // so once the source is made the take is there to discard.
         for await _ in made { break }
         #expect(engine.isRecording)
+        // Before the take has its package, and once the source is starting in it.
+        while hasPackage, !FileManager.default.fileExists(atPath: engine.package?.path ?? "") { await Task.yield() }
         await engine.discard()
         #expect(await started.value == false)
         #expect(!engine.isRecording)
@@ -318,6 +398,8 @@ import Testing
         // The engine sets up the take right after making the source, before it first waits,
         // so once the source is made the take is there to discard.
         for await _ in made { break }
+        // Known once the take has found that every name is taken.
+        while engine.package == nil { await Task.yield() }
         #expect(await engine.discard() == nil)
         #expect(await started.value == false)
         for url in taken {
