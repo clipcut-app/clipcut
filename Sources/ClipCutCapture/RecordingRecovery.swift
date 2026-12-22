@@ -31,9 +31,10 @@ public enum RecoveryError: Error, Equatable, Sendable, CustomStringConvertible {
 /// an encoder that stopped answering.
 ///
 /// Such a package holds a movie that plays up to its last whole fragment, mostly pointer
-/// events as well, and no `project.json`. The movie and the events are never changed.
+/// events as well, and no `project.json`. The movie is never changed. Part of a line at the
+/// end of the events file is cut off, so that the rest of it loads.
 public enum RecordingRecovery {
-    /// Makes a project for the movie in `package` and writes it there. Nothing is written
+    /// Makes a project for the movie in `package` and writes it there. No project is written
     /// when this throws.
     @discardableResult
     public static func recover(_ package: URL) async throws(RecoveryError) -> Project {
@@ -41,7 +42,7 @@ public enum RecordingRecovery {
         let project = try await project(in: folder)
         guard let data = try? ProjectFile.encode(project) else { throw .writeFailed("the project cannot be stored") }
         do {
-            try folder.writeProject(data)
+            try folder.writeProject(data, replacing: false)
         } catch {
             if folder.hasProject { throw .hasProject }
             throw .writeFailed(error.description)
@@ -71,13 +72,16 @@ public enum RecordingRecovery {
         let movie = try await Movie(in: folder)
         // As a recording does, only names an events file that has events. One that does not
         // load is left where it is, and the recording opens without a pointer.
-        let events = (try? InputEventLog.load(folder.url.appendingPathComponent(Recorder.eventsPath))) ?? []
+        let file = folder.url.appendingPathComponent(Recorder.eventsPath)
+        var events = try? InputEventLog.load(file)
+        if events == nil, folder.cutEventsToWholeLines() { events = try? InputEventLog.load(file) }
+        let pointer = events ?? []
         var project = Project(
             recording: Recording(
-                video: Recorder.videoPath, events: events.isEmpty ? nil : Recorder.eventsPath, pixelWidth: movie.width,
+                video: Recorder.videoPath, events: pointer.isEmpty ? nil : Recorder.eventsPath, pixelWidth: movie.width,
                 pixelHeight: movie.height),
             duration: movie.duration)
-        project.zoom.regions = ZoomPlanner.regions(for: events, in: project)
+        project.zoom.regions = ZoomPlanner.regions(for: pointer, in: project)
         // Both files were read by path, so the path must have led to this package throughout.
         guard folder.isAtItsPath, folder.movie == .file else {
             throw .unreadableMovie("the recording was moved while it was being read")
