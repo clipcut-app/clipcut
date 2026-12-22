@@ -69,7 +69,7 @@ jobs:
         timeout-minutes: 16
         run: |
           export CLIPCUT_PROBE_HELPER="$RUNNER_TEMP/helper"
-          for scenario in click click-unshared click-floating click-floating-unshared posted posted-unshared; do
+          for scenario in click click-unshared click-floating posted posted-unshared copylist copylist-unshared; do
             echo "== $scenario"
             CLIPCUT_PROBE="$scenario" python3 scripts/run-tests.py --limit 75 --keep "$RUNNER_TEMP/reports" -- \
               swift test --skip-build ${FLAGS:+"$FLAGS"} --filter lookForOwnWindows > "$RUNNER_TEMP/log" 2>&1 || true
