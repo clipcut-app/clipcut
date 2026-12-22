@@ -24,12 +24,12 @@ import Testing
     ) throws -> SyntheticCaptureSource {
         try SyntheticCaptureSource(
             .init(
-                width: 320, height: 180, framesPerSecond: 30, frameCount: frames, pacing: pacing,
+                width: 320, height: 180, framesPerSecond: 30, frameCount: frames,
                 pointerEvents: [
                     InputEvent(time: .milliseconds(100), kind: .press(.left, x: 10, y: 10)),
                     InputEvent(time: .milliseconds(160), kind: .release(.left, x: 10, y: 10)),
                     InputEvent(time: .milliseconds(4_000), kind: .press(.left, x: 50, y: 10)),
-                ]))
+                ], pacing: pacing))
     }
 
     /// A package with a whole movie and events file, and no project. Returns the project it had.
@@ -121,7 +121,7 @@ import Testing
             #expect(try Data(contentsOf: file) == Data("newer".utf8))
 
             let held = try #require(PackageFolder(opening: package))
-            #expect(throws: RecordingError.self) { try held.writeProject(Data("{}".utf8)) }
+            #expect(throws: RecordingError.self) { try held.writeProject(Data("{}".utf8), replacing: false) }
             #expect(try Data(contentsOf: file) == Data("newer".utf8))
             #expect(try contents(package) == ["events.jsonl", "media", videoPath, "project.json"])
 
@@ -185,6 +185,22 @@ import Testing
             #expect(project.recording.events == nil)
             #expect(project.zoom.regions.isEmpty)
             #expect(try Data(contentsOf: events) == Data("not events".utf8))
+        }
+    }
+
+    @Test func eventsThatEndInTheMiddleOfALineAreKeptUpToIt() async throws {
+        try await withFolder { folder in
+            let package = folder.appendingPathComponent("cut.clipcut")
+            let lost = try await cutShort(package)
+            let events = package.appendingPathComponent("events.jsonl")
+            let whole = try Data(contentsOf: events)
+            for torn in ["{\"t\":123,\"ty", String(repeating: "x", count: InputEventLog.maxLineLength)] {
+                try (whole + Data(torn.utf8)).write(to: events)
+                let project = try await RecordingRecovery.project(for: package)
+                #expect(project.recording.events == "events.jsonl")
+                #expect(project.zoom.regions.count == lost.zoom.regions.count)
+                #expect(try Data(contentsOf: events) == whole)
+            }
         }
     }
 

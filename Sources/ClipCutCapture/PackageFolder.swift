@@ -167,11 +167,12 @@ final class PackageFolder: Sendable {
     }
 
     /// Writes `project.json` into the package: a new file under another name first, then a
-    /// rename, so a reader never finds half a project. Fails if there is a project already.
+    /// rename, so a reader never finds half a project. Fails if there is a project already, unless
+    /// it is `replacing` one: a recording's own project is the right one for its movie.
     ///
     /// The other name is a new one each time, so a file that a crash left half-written is
     /// never in the way. It is one that the editor clears up.
-    func writeProject(_ data: Data) throws(RecordingError) {
+    func writeProject(_ data: Data, replacing: Bool) throws(RecordingError) {
         let partialName = bug == "partial" ? ".project.json.partial" : ".\(ProjectFile.fileName).\(UUID().uuidString).partial"
         let flags = O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC
         let descriptor = openat(root, partialName, flags, 0o600)
@@ -179,23 +180,26 @@ final class PackageFolder: Sendable {
         var failure = Self.writeAll(data, to: descriptor)
         if failure == nil, fsync(descriptor) != 0 { failure = errno }
         close(descriptor)
-        if failure == nil { failure = putInPlace(partialName) }
+        if failure == nil { failure = putInPlace(partialName, replacing: replacing) }
         if let failure {
             unlinkat(root, partialName, 0)
             throw .writeFailed(String(cString: strerror(failure)))
         }
     }
 
-    /// Renames a file to `project.json` unless something has that name. Returns the error
-    /// number if that fails.
-    private func putInPlace(_ name: String) -> Int32? {
-        #if canImport(Darwin)
-            if renameatx_np(root, name, root, ProjectFile.fileName, bug == "replace" ? 0 : UInt32(RENAME_EXCL)) == 0 { return nil }
-            // Some volumes, such as exFAT drives, cannot check and rename in one step.
-            guard errno == ENOTSUP || errno == EINVAL else { return errno }
-        #endif
-        print("FALLBACK RENAME")
-        if hasProject { return EEXIST }
+    /// Renames a file to `project.json`. Returns the error number if that fails, or if
+    /// something has that name and is not to be replaced.
+    private func putInPlace(_ name: String, replacing: Bool) -> Int32? {
+        if !replacing, bug != "replace" {
+            #if canImport(Darwin)
+                let flags = UInt32(RENAME_EXCL)
+                if renameatx_np(root, name, root, ProjectFile.fileName, flags) == 0 { return nil }
+                // Some volumes, such as exFAT drives, cannot check and rename in one step.
+                guard errno == ENOTSUP || errno == EINVAL else { return errno }
+            #endif
+            print("FALLBACK RENAME")
+            if hasProject { return EEXIST }
+        }
         return renameat(root, name, root, ProjectFile.fileName) == 0 ? nil : errno
     }
 
@@ -219,6 +223,24 @@ final class PackageFolder: Sendable {
         let flags = O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC
         let descriptor = openat(root, Self.eventsName, flags, 0o600)
         return descriptor >= 0 ? EventsFile(descriptor: descriptor) : nil
+    }
+
+    /// Cuts off the end of an events file that stops in the middle of a line, as one does when
+    /// the power goes during a write. `false` if it does not, or cannot be cut.
+    func cutEventsToWholeLines() -> Bool {
+        let descriptor = openat(root, Self.eventsName, O_RDWR | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
+        guard descriptor >= 0 else { return false }
+        defer { close(descriptor) }
+        var info = stat()
+        guard fstat(descriptor, &info) == 0, info.st_mode & mode_t(S_IFMT) == mode_t(S_IFREG) else { return false }
+        // No line is longer than this, so the break before the last one is in here.
+        var end = [UInt8](repeating: 0, count: InputEventLog.maxLineLength + 1)
+        let start = max(0, info.st_size - off_t(end.count))
+        let count = pread(descriptor, &end, end.count, start)
+        guard count > 0, off_t(count) == info.st_size - start,
+            let lineBreak = end[..<count].lastIndex(of: 0x0A), lineBreak < count - 1
+        else { return false }
+        return ftruncate(descriptor, start + off_t(lineBreak) + 1) == 0
     }
 
     /// Removes the events file. Only for a recording that made one.

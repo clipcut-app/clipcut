@@ -21,27 +21,28 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - run: swift build --build-tests -Xswiftc -warnings-as-errors
+      - id: build
+        run: swift build --build-tests -Xswiftc -warnings-as-errors
       - name: Recovery tests
         run: python3 scripts/run-tests.py --limit 200 -- swift test --skip-build --filter "RecordingRecoveryTests|RecordedPackageTests|RecorderTests"
       - name: On an exFAT volume
-        if: always()
+        if: always() && steps.build.outcome == 'success'
         run: |
           hdiutil create -size 300m -fs ExFAT -volname CLIPEX /tmp/ex.dmg
           hdiutil attach /tmp/ex.dmg
           TMPDIR=/Volumes/CLIPEX/ python3 scripts/run-tests.py --limit 200 -- swift test --skip-build --filter "RecordingRecoveryTests|RecordedPackageTests|RecorderTests" || true
       - name: With each bug
-        if: always()
+        if: always() && steps.build.outcome == 'success'
         shell: bash
         run: |
-          for b in writing reference events replace partial; do
+          for b in writing reference events replace partial torn; do
             echo "=== BUG $b"
             BUG=$b python3 scripts/run-tests.py --limit 100 -- swift test --skip-build --filter "RecordingRecoveryTests" || true
           done
-          for b in length first gap short; do
+          for b in length first gap short long cancel; do
             echo "=== BUG $b"
             BUG=$b python3 scripts/run-tests.py --limit 100 -- swift test --skip-build --filter "RecorderTests" || true
           done
       - name: Whole suite
-        if: always()
+        if: always() && steps.build.outcome == 'success'
         run: python3 scripts/run-tests.py --limit 360 -- swift test --skip-build

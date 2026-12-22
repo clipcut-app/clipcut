@@ -52,6 +52,12 @@ public enum Recorder {
     static let shortestFrameGap = MediaTime.milliseconds(1)
     /// The least time the last frame is shown: one frame at the fastest rate a source may use.
     static let shortestLastFrame = MediaTime(nanoseconds: 1_000_000_000 / 240)
+    /// The longest: one frame at 24 a second. The time between two frames of a screen that
+    /// did not change can be the whole recording, and says nothing about the last one.
+    static let longestLastFrame = MediaTime(nanoseconds: 1_000_000_000 / 24)
+    /// How long a recording that is being cancelled may have waited for the encoder to take
+    /// its first frame.
+    static let cancelledFirstFrameLimit = Duration.seconds(1)
     /// The most that the time between two frames the encoder was too busy for adds to the
     /// time it has taken none. A screen that does not change sends no frames, and that
     /// time says nothing about the encoder.
@@ -187,7 +193,7 @@ public enum Recorder {
         guard project.validate().isEmpty, let data = try? ProjectFile.encode(project) else {
             throw .writeFailed("the recording does not make a valid project")
         }
-        try folder.writeProject(data)
+        try folder.writeProject(data, replacing: true)
     }
 
     /// One recording's progress.
@@ -206,7 +212,9 @@ public enum Recorder {
         /// changing leave longer gaps.
         var frameInterval = MediaTime(nanoseconds: 1_000_000_000 / 60)
         /// How long the last frame is shown.
-        var lastFrameLength: MediaTime { bug == "short" ? frameInterval : max(frameInterval, Recorder.shortestLastFrame) }
+        var lastFrameLength: MediaTime {
+            bug == "short" ? frameInterval : bug == "long" ? max(frameInterval, Recorder.shortestLastFrame) : min(max(frameInterval, Recorder.shortestLastFrame), Recorder.longestLastFrame)
+        }
         var written = 0
         var dropped = 0
         /// Whether the samples ended or the recorder stopped the source. The source is stopped
@@ -291,10 +299,11 @@ public enum Recorder {
                 let clock = ContinuousClock()
                 let start = clock.now
                 while try await !hand(first, to: movie) {
-                    guard clock.now - start < callLimit else {
+                    let limit = Task.isCancelled && bug != "cancel" ? min(callLimit, Recorder.cancelledFirstFrameLimit) : callLimit
+                    guard clock.now - start < limit else {
                         throw .writeFailed("the encoder stopped taking frames")
                     }
-                    // Not cut short by a cancelled task, which ends a recording and keeps it.
+                    // Not cut short by a cancelled task: a recording that is cancelled is kept.
                     await Task.detached { try? await Task.sleep(for: .milliseconds(1)) }.value
                 }
                 return true
