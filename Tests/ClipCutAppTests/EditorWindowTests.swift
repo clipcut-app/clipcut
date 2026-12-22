@@ -205,7 +205,8 @@ import Testing
         #expect(controller.window.contentView != nil)
     }
 
-    @Test func aValueTypedInTheInspectorTakesReturnEscAndUndo() throws {
+    /// Return and every other way out of the field apply the number. Only Esc drops it.
+    @Test func aValueTypedInTheInspectorIsAppliedUnlessEscDropsIt() throws {
         let controller = EditorWindowController(model: EditorModel(try EditorPackage.open(package)))
         let (window, inspector) = (controller.window, controller.inspector)
         defer { window.close() }
@@ -215,7 +216,7 @@ import Testing
                     with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber,
                     context: nil, characters: characters, charactersIgnoringModifiers: characters, isARepeat: false,
                     keyCode: code))
-            window.firstResponder?.keyDown(with: event)
+            window.sendEvent(event)
             turnRunLoop()
         }
         func field() throws -> NSTextView {
@@ -232,7 +233,13 @@ import Testing
         try press(29, "0")
         #expect(first.string == "0")
         #expect(inspector.value(of: .padding) == 56)
-        #expect(first.undoManager?.canUndo == true)
+        // As the Edit menu sends it.
+        window.firstResponder?.tryToPerform(Selector(("undo:")), with: nil)
+        turnRunLoop()
+        #expect(first.string == "56")
+        #expect(inspector.typed == "56")
+        first.selectAll(nil)
+        try press(29, "0")
         try press(36, "\r")
         #expect(inspector.typing == nil)
         #expect(inspector.value(of: .padding) == 0)
@@ -261,6 +268,27 @@ import Testing
         turnRunLoop()
         #expect(inspector.typing == nil)
         #expect(!(window.firstResponder is NSTextView))
+        #expect(inspector.value(of: .padding) == 8)
+
+        inspector.beginTyping(.corners)
+        _ = try field()
+        try press(23, "5")
+        try press(48, "\t")
+        #expect(inspector.typing == nil)
+        #expect(inspector.value(of: .corners) == 5)
+        // One step each: the field losing the keyboard after the number is applied adds none.
+        controller.model.undo()
+        #expect(inspector.value(of: .corners) == 10)
+        controller.model.undo()
+        #expect(inspector.value(of: .padding) == 56)
+
+        inspector.beginTyping(.padding)
+        _ = try field()
+        try press(28, "8")
+        controller.windowWillClose(Notification(name: NSWindow.willCloseNotification))
+        #expect(inspector.value(of: .padding) == 8)
+        turnRunLoop()
+        controller.model.undo()
         #expect(inspector.value(of: .padding) == 56)
     }
 

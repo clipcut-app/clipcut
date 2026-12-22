@@ -62,7 +62,7 @@ final class EditorWindowController: NSObject, NSWindowDelegate {
             guard let self else { return false }
             return previewKey(event) || timelineKey(event)
         }
-        window.onPressOutsideField = { [weak self] in self?.inspector.endTyping() }
+        window.onLeavingField = { [weak self] in self?.leftField() }
         model.saver.onClose = { [weak self] in self?.saveEndedForClose() }
 
         let package = model.package
@@ -132,7 +132,15 @@ final class EditorWindowController: NSObject, NSWindowDelegate {
         window.makeKeyAndOrderFront(nil)
     }
 
+    /// The typed value is applied, and the slider's thumb clamps to its new place.
+    private func leftField() {
+        let isStill = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        withAnimation(isStill ? nil : .clamp()) { inspector.endTyping() }
+    }
+
     func windowWillClose(_ notification: Notification) {
+        // Before its field goes with the views.
+        inspector.endTyping()
         // A closed window keeps its views; take them down so the preview's display link,
         // player and GPU objects stop with the window.
         window.contentView = nil
@@ -175,17 +183,23 @@ final class EditorWindowController: NSObject, NSWindowDelegate {
 /// before the usual beep.
 final class EditorWindow: NSWindow {
     var onUnhandledKey: ((NSEvent) -> Bool)?
-    /// A press anywhere but in the field being typed in, before the press does its own work.
-    var onPressOutsideField: (() -> Void)?
+    /// A press anywhere but in the field being typed in, or Tab in it, before either does
+    /// its own work.
+    var onLeavingField: (() -> Void)?
 
     /// Most of the editor takes no keyboard focus when it is clicked, so a field would go
-    /// on taking the keys after a click on the film or a swatch.
+    /// on taking the keys after a click on the film or a swatch. Tab has nowhere to go from
+    /// it without Keyboard navigation.
     override func sendEvent(_ event: NSEvent) {
-        if event.type == .leftMouseDown, let text = firstResponder as? NSTextView, text.isFieldEditor {
+        if let text = firstResponder as? NSTextView, text.isFieldEditor {
             let field = (text.delegate as? NSView) ?? text
-            if !field.convert(field.bounds, to: nil).contains(event.locationInWindow) {
-                onPressOutsideField?()
+            switch event.type {
+            case .leftMouseDown where !field.convert(field.bounds, to: nil).contains(event.locationInWindow):
+                onLeavingField?()
                 makeFirstResponder(nil)
+            case .keyDown where event.keyCode == 48:  // Tab, also with Shift
+                onLeavingField?()
+            default: break
             }
         }
         super.sendEvent(event)

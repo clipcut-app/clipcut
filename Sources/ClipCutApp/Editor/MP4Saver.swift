@@ -155,9 +155,11 @@ final class MP4Saver {
         onClose?()
     }
 
-    /// An edit makes the last line about saving out of date.
+    /// An edit makes the last line about saving out of date. One with Show in Finder stays
+    /// until the next save: pressing that button may be what applies a value being typed,
+    /// and the button must not go from under the press.
     func clearStatus() {
-        guard !isSaving else { return }
+        guard !isSaving, status?.showsInFinder != true else { return }
         status = nil
     }
 

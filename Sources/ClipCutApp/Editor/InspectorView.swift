@@ -33,9 +33,9 @@ struct InspectorView: View {
         .padding(Self.margin)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .background(Color(Palette.bench100))
-        // Edits are held while an MP4 saves, so a value half typed is left.
+        // Nothing can be typed once the movie turns out to be unreadable.
         .onChange(of: inspector.editor.takesEdits) { _, takesEdits in
-            if !takesEdits { inspector.endTyping() }
+            if !takesEdits { inspector.cancelTyping() }
         }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Inspector")
@@ -152,12 +152,12 @@ private struct RulerSlider: View {
                 Text(label).textStyle(Typography.label)
                 Spacer()
                 if inspector.typing == slider {
-                    ValueField(inspector: inspector, start: InspectorSlider.number(value))
+                    ValueField(inspector: inspector)
                         .transition(.identity)
                 } else {
                     Text(slider.text(value))
                         .textStyle(Self.valueStyle)
-                        .contentShape(Rectangle().inset(by: -3))
+                        .contentShape(Rectangle().inset(by: -4))
                         .onTapGesture(count: 2) { inspector.beginTyping(slider) }
                         .transition(.identity)
                 }
@@ -247,21 +247,15 @@ private struct RulerSlider: View {
     static let valueStyle = TypeStyle(family: .mono, size: 12, lineHeight: 18, weight: 600)
 }
 
-/// Takes the place of a slider's value while one is typed. Return applies it and the thumb
-/// clamps to its new place; Esc, or a click somewhere else, leaves it.
+/// Takes the place of a slider's value while one is typed. Return, or going somewhere else,
+/// applies it and the thumb clamps to its new place. Esc drops it.
 private struct ValueField: View {
-    let inspector: InspectorModel
-    @State private var text: String
+    @Bindable var inspector: InspectorModel
     @FocusState private var isFocused: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    init(inspector: InspectorModel, start: String) {
-        self.inspector = inspector
-        _text = State(initialValue: start)
-    }
-
     var body: some View {
-        TextField("Value", text: $text)
+        TextField("Value", text: $inspector.typed)
             .textFieldStyle(.plain)
             .labelsHidden()
             .textStyle(RulerSlider.valueStyle)
@@ -275,13 +269,15 @@ private struct ValueField: View {
             }
             .focused($isFocused)
             .onAppear { isFocused = true }
-            .onSubmit {
-                withAnimation(reduceMotion ? nil : .clamp()) { inspector.endTyping(text) }
-            }
-            .onExitCommand { inspector.endTyping() }
+            .onSubmit(apply)
+            .onExitCommand { inspector.cancelTyping() }
             .onChange(of: isFocused) { _, focused in
-                if !focused { inspector.endTyping() }
+                if !focused { apply() }
             }
+    }
+
+    private func apply() {
+        withAnimation(reduceMotion ? nil : .clamp()) { inspector.endTyping() }
     }
 }
 

@@ -299,6 +299,23 @@ import Testing
         #expect(line(model) == nil)
     }
 
+    /// Its button is still there for the press that applied a typed value.
+    @Test func theLineWithShowInFinderStaysThroughAnEdit() async throws {
+        let fake = MP4SaverTests.FakeExport()
+        let model = makeSavingModel(fake)
+        model.saveMP4()
+        await settle()
+        fake.end(.failure(.destinationUnavailable("gone")))
+        await settle()
+        try model.apply(.setPadding(0))
+        #expect(line(model) == .cantWrite(folder: "~/Movies/ClipCut"))
+        model.saveMP4()
+        #expect(line(model) != .cantWrite(folder: "~/Movies/ClipCut"))
+        await settle()
+        fake.end(.failure(.cancelled))
+        await settle()
+    }
+
     @Test func editsThatCouldNotBeKeptOutrankTheSaveLine() async throws {
         let fake = MP4SaverTests.FakeExport()
         let model = makeSavingModel(fake)

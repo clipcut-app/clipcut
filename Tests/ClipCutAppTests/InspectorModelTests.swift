@@ -130,14 +130,19 @@ import Testing
         inspector.step(.padding, by: 1)
         inspector.beginTyping(.padding)
         #expect(inspector.typing == .padding)
-        inspector.endTyping("12")
+        #expect(inspector.typed == "128")
+        inspector.typed = "12"
+        inspector.endTyping()
         #expect(inspector.typing == nil)
         #expect(inspector.value(of: .padding) == 12)
         inspector.beginTyping(.padding)
-        inspector.endTyping("soon")
-        inspector.beginTyping(.padding)
+        inspector.typed = "soon"
         inspector.endTyping()
-        inspector.endTyping("90")
+        // Esc drops the number, and it does not come back with the focus that leaves next.
+        inspector.beginTyping(.padding)
+        inspector.typed = "90"
+        inspector.cancelTyping()
+        inspector.endTyping()
         #expect(inspector.value(of: .padding) == 12)
         inspector.editor.undo()
         inspector.editor.undo()
@@ -242,10 +247,52 @@ import Testing
         for scale in [1.1, 4] {
             let inspector = try makeInspector(cursor: CursorSettings(scale: scale))
             inspector.beginTyping(.cursorSize)
-            inspector.endTyping(InspectorSlider.number(scale))
+            inspector.endTyping()
             #expect(inspector.value(of: .cursorSize) == scale)
             #expect(!inspector.editor.canUndo)
         }
+    }
+
+    @Test func aFieldNobodyTypedInDoesNotBringBackAnUndoneValue() throws {
+        let inspector = try makeInspector()
+        inspector.jump(.padding, toEnd: true)
+        inspector.beginTyping(.padding)
+        // The header's Undo, pressed through VoiceOver, leaves the field open.
+        inspector.editor.undo()
+        inspector.endTyping()
+        #expect(inspector.value(of: .padding) == 56)
+        #expect(inspector.editor.canRedo)
+    }
+
+    @Test func aSaveHasTheValueStillBeingTyped() async throws {
+        let fake = MP4SaverTests.FakeExport()
+        let editor = try TimelineModelTests().makeTimeline(exporting: fake.make()).editor
+        let inspector = InspectorModel(editor: editor)
+        inspector.beginTyping(.padding)
+        inspector.typed = "80"
+        editor.saveMP4()
+        #expect(editor.saver.isSaving)
+        #expect(inspector.typing == nil)
+        #expect(inspector.value(of: .padding) == 80)
+        while !fake.isRunning { await Task.yield() }
+        #expect(fake.projects == [editor.project])
+
+        // Applied once: the field losing its focus afterwards adds no step.
+        inspector.endTyping()
+        fake.end(.failure(.cancelled))
+        while editor.saver.isSaving { await Task.yield() }
+        editor.undo()
+        #expect(inspector.value(of: .padding) == 56)
+        #expect(!editor.canUndo)
+    }
+
+    @Test func closingKeepsTheValueStillBeingTyped() async throws {
+        let inspector = try makeInspector()
+        inspector.beginTyping(.corners)
+        inspector.typed = "20"
+        await inspector.editor.close()
+        #expect(inspector.typing == nil)
+        #expect(inspector.value(of: .corners) == 20)
     }
 
     @Test func undoWhileTypingIsTheFieldsOwn() throws {
