@@ -17,7 +17,9 @@ struct RecorderMenu: View {
             Text("Off").tag(false)
             Text("3 s").tag(true)
         }
+        // A recording that runs keeps to the setting it started with.
         Toggle("Hide Desktop Icons", isOn: $model.hidesDesktopIcons)
+            .disabled(model.showsStrip)
         Toggle(
             "Open at Login",
             isOn: Binding(get: { loginItem.state == .on }, set: { loginItem.set($0) }))
