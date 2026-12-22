@@ -166,17 +166,27 @@ enum TimelineLayout {
     }
 
     /// Which of `numbers`, marks in order, get a view when there are many: those that show
-    /// and the next few past either end, for Tab and VoiceOver to go on to. Views cost far
-    /// more than drawing, and a film scrolls with all of them.
+    /// and the next few past either end, for Tab and VoiceOver to go on to. So do the next
+    /// few around those in `near`, where the keyboard or VoiceOver is, and the first and the
+    /// last, where they come in. Views cost far more than drawing, and a film scrolls with
+    /// all of them.
     static func inReach(
         _ numbers: [Int], at places: [Double], from left: Double, to right: Double, most: Int = 60, beyond: Int = 10,
-        keeping: Set<Int> = []
+        keeping: Set<Int> = [], near: Set<Int> = []
     ) -> [Int] {
         guard numbers.count > most else { return numbers }
         let first = numbers.firstIndex { places[$0] >= left } ?? numbers.count
         let end = numbers.lastIndex { places[$0] <= right }.map { $0 + 1 } ?? 0
-        let reach = max(first - beyond, 0)..<min(max(first, end) + beyond, numbers.count)
-        return numbers.indices.filter { reach.contains($0) || keeping.contains(numbers[$0]) }.map { numbers[$0] }
+        var reach = Set(max(first - beyond, 0)..<min(max(first, end) + beyond, numbers.count))
+        reach.formUnion([0, numbers.count - 1])
+        for (index, number) in numbers.enumerated() {
+            if near.contains(number) {
+                reach.formUnion(max(index - beyond, 0)...min(index + beyond, numbers.count - 1))
+            } else if keeping.contains(number) {
+                reach.insert(index)
+            }
+        }
+        return reach.sorted().map { numbers[$0] }
     }
 
     /// Which repeats of a pattern show. The pattern is one mark every `period` points,
