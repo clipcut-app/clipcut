@@ -55,15 +55,14 @@ import Testing
         #expect(gate.admit(event(0, .move(x: 1, y: 1))) != nil)
         for index in 1..<21 { #expect(gate.admit(event(Int64(index), .scroll(dx: 1, dy: 1))) != nil) }
         #expect(gate.admit(event(21, .scroll(dx: 1, dy: 1))) == nil)
-        // One place is left, and only a move that is left out may take it.
-        #expect(gate.admit(event(22, .press(.left, x: 2, y: 2))) == nil)
+        // One place is left, and only a position that is left out may take it.
         #expect(gate.admit(event(23, .cursorShape("text"))) == nil)
-        #expect(gate.admit(event(24, .move(x: 2, y: 2))) == event(24, .move(x: -1, y: -1)))
+        #expect(gate.admit(event(24, .press(.left, x: 2, y: 2))) == event(24, .move(x: -1, y: -1)))
         // The file is full.
         #expect(gate.admit(event(25, .move(x: 3, y: 3))) == nil)
         #expect(gate.admit(event(26, .press(.left, x: 3, y: 3))) == nil)
         #expect(gate.admitted == 22)
-        #expect(gate.leftOut == 6)
+        #expect(gate.leftOut == 5)
     }
 
     @Test func nearTheSizeLimitOnlyPressesReleasesAndCursorChangesAreKept() throws {
@@ -77,10 +76,10 @@ import Testing
         #expect(gate.admit(event(60, .scroll(dx: 1, dy: 1))) == nil)
         admitted += [gate.admit(event(61, .press(.left, x: 1, y: 1)))].compactMap { $0 }
         #expect(admitted.count == 56)
-        #expect(gate.admit(event(62, .release(.left, x: 1, y: 1))) == nil)
         #expect(gate.admit(event(63, .cursorShape("text"))) == nil)
-        admitted += [gate.admit(event(64, .move(x: 2, y: 1)))].compactMap { $0 }
+        admitted += [gate.admit(event(64, .release(.left, x: 2, y: 1)))].compactMap { $0 }
         #expect(admitted.last == event(64, .move(x: -1, y: -1)))
+        #expect(gate.admit(event(65, .move(x: 3, y: 1))) == nil)
         let file = try InputEventLog.encode(admitted)
         #expect(file.count <= gate.size)
         #expect(gate.size < 3000)
@@ -128,7 +127,9 @@ import Testing
                         case .scroll, .cursorShape: break
                         }
                     }
-                    if case .move = kind {
+                    switch kind {
+                    case .scroll, .cursorShape: break
+                    case .move, .press, .release:
                         #expect(last == nil || last == kind || last == PointerEventGate.unknownPosition)
                     }
                 }

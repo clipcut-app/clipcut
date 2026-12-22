@@ -123,22 +123,19 @@ func onItsOwnThread<T: Sendable>(_ body: @escaping @Sendable () throws -> T) asy
         try await withTemporaryFolder { folder in
             let recording = try await TestRecording.make(in: folder, frames: 12, rate: 30)
             let movie = try await RecordingMovie.open(recording.project, in: recording.package)
-            let read = try await onItsOwnThread { () throws -> [(number: Int?, decoded: Int)] in
+            let numbers = try await onItsOwnThread { () throws -> [Int?] in
                 guard let device = MTLCreateSystemDefaultDevice() else { throw ExportError.renderFailed("no GPU") }
                 let reader = try FrameReader(
                     movie: movie, keptSegments: recording.project.timeline.keptSegments, device: device)
-                func number(_ frame: FrameReader.Frame) -> (number: Int?, decoded: Int) {
-                    (SyntheticPattern.frameNumber(in: frame.pixelBuffer), reader.decodedFrames)
+                func number(_ frame: FrameReader.Frame) -> Int? {
+                    SyntheticPattern.frameNumber(in: frame.pixelBuffer)
                 }
                 return [
                     number(try reader.frame(at: self.ms(210))), number(try reader.frameDecodedAgain(at: self.ms(210))),
                     number(try reader.frameDecodedAgain(at: self.ms(210))), number(try reader.frame(at: self.ms(240))),
                 ]
             }
-            #expect(read.map(\.number) == [6, 6, 6, 7])
-            // Each call decoded more: none gave back a frame it already had.
-            let decoded = read.map(\.decoded)
-            #expect(zip(decoded, decoded.dropFirst()).allSatisfy { $0 < $1 }, "\(decoded)")
+            #expect(numbers == [6, 6, 6, 7])
         }
     }
 

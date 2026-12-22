@@ -15,10 +15,10 @@ import ClipCutCore
 /// - Once the events let through fill `moveShare` of a file, by count or by size, moves and
 ///   scrolls are left out, so the presses, releases and cursor changes of the rest of the
 ///   recording still fit. When the file is full, every event is left out.
-/// - The first move left out for want of room after a position let through is replaced by
-///   one to `unknownPosition`, so the cursor is hidden and not drawn where the pointer no
-///   longer is. There is always room for it. A press or release after that puts the cursor
-///   where it happened, until the pointer moves again.
+/// - The first move, press or release left out for want of room after a position let through
+///   is replaced by a move to `unknownPosition`, so the cursor is hidden and not drawn where
+///   the pointer no longer is. There is always room for it. A press or release after that puts
+///   the cursor where it happened, until the pointer moves again.
 ///
 /// Only the number of events left out is kept; nothing about them is.
 struct PointerEventGate: Sendable {
@@ -56,7 +56,7 @@ struct PointerEventGate: Sendable {
             return event
         }
         leftOut += 1
-        guard case .move = event.kind, isPositionKnown else { return nil }
+        guard isPositionKnown, Self.hasPosition(event) else { return nil }
         let unknown = InputEvent(time: event.time, kind: Self.unknownPosition)
         take(unknown)
         isPositionKnown = false
@@ -67,9 +67,13 @@ struct PointerEventGate: Sendable {
         admitted += 1
         size += Self.lineSize(of: event)
         lastTime = event.time
+        if Self.hasPosition(event) { isPositionKnown = true }
+    }
+
+    private static func hasPosition(_ event: InputEvent) -> Bool {
         switch event.kind {
-        case .move, .press, .release: isPositionKnown = true
-        case .scroll, .cursorShape: break
+        case .move, .press, .release: true
+        case .scroll, .cursorShape: false
         }
     }
 

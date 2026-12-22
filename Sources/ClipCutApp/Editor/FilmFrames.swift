@@ -119,7 +119,7 @@ final class FilmFrames {
         }
         generator.requestedTimeToleranceBefore = PreviewMovie.cmTime(place.moment - place.earliest)
         let got = await read(PreviewMovie.cmTime(place.moment), generator)
-        guard let got, !Self.isEmpty(got.image) else {
+        guard let got else {
             // The picture it had stays. It shows only where it can't be of cut footage.
             tries.failed(Self.key(place))
             return true
@@ -140,23 +140,6 @@ final class FilmFrames {
         pictures = pictures.filter { shown.contains($0.key) }
         bytes = pictures.values.reduce(0) { $0 + Self.bytes(of: $1.image) }
         return bytes < budget
-    }
-
-    /// Whether every pixel is see-through: a frame the system's decoder gave without its
-    /// picture, which it does now and then with no error. A recording has no transparency.
-    static func isEmpty(_ image: CGImage) -> Bool {
-        guard image.bitsPerPixel == 32, let pixels = image.dataProvider?.data as Data? else { return false }
-        let alpha: Int
-        let isLittle = image.bitmapInfo.contains(.byteOrder32Little)
-        switch image.alphaInfo {
-        case .premultipliedFirst, .first: alpha = isLittle ? 3 : 0
-        case .premultipliedLast, .last: alpha = isLittle ? 0 : 3
-        default: return false
-        }
-        guard pixels.count >= image.bytesPerRow * (image.height - 1) + image.width * 4 else { return false }
-        return (0..<image.height).allSatisfy { y in
-            (0..<image.width).allSatisfy { pixels[y * image.bytesPerRow + $0 * 4 + alpha] == 0 }
-        }
     }
 
     private static func bytes(of image: CGImage) -> Int { image.bytesPerRow * image.height }

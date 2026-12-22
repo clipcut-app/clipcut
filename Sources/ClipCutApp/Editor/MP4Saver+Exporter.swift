@@ -16,6 +16,7 @@ extension MP4Saver.Exporting {
                 try await Exporter.plan(project, in: package()).estimatedFileSize
             },
             freeSpace: { FreeSpace.bytes(at: $0) },
+            clearLeftovers: { await Exporter.removeLeftovers(in: $0) },
             export: {
                 @MainActor
                 (project: Project, folder: URL, name: String, progress: @escaping @Sendable (ExportProgress) -> Void)

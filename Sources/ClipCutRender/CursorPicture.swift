@@ -157,9 +157,7 @@ public struct CursorBitmap: Sendable {
         let cursor = NSCursor.arrow
         let size = cursor.image.size
         guard size.width >= 1, size.height >= 1, size.width <= 256, size.height <= 256 else {
-            throw RenderError.invalidCursor(
-                "the system's arrow is \(size.width) x \(size.height) points, \(NSApp == nil ? "no app yet" : "in an app")"
-            )
+            throw RenderError.invalidCursor("the system's arrow is \(size.width) x \(size.height) points")
         }
         // Fewer pixels to a point for an arrow too large to store at ten.
         let scale = min(10, 1024 / Double(max(size.width, size.height)))
@@ -185,25 +183,11 @@ public struct CursorBitmap: Sendable {
             context.draw(image, in: CGRect(x: 0, y: 0, width: Double(width), height: Double(height)))
             return true
         }
-        // What was there instead, for the log: this has been seen to fail now and then.
-        func detail() -> String {
-            let sizes = cursor.image.representations.map { "\($0.pixelsWide)x\($0.pixelsHigh)" }
-            return "\(size.width) x \(size.height) points, stored as [\(sizes.joined(separator: ", "))], "
-                + "\(NSApp == nil ? "no app yet" : "in an app")"
-        }
-        guard isDrawn else { throw RenderError.invalidCursor("no picture of the system's arrow: \(detail())") }
-        guard !isBlank(pixels) else {
-            throw RenderError.invalidCursor("the system's arrow has nothing in it: \(detail())")
-        }
+        guard isDrawn else { throw RenderError.resourceAllocation("a picture of the system's arrow") }
         // A cursor's hot spot is measured from the top left of its image, as the rows here are.
         let metrics = CursorMetrics(
             width: Double(width) / scale, height: Double(height) / scale, hotSpotX: cursor.hotSpot.x,
             hotSpotY: cursor.hotSpot.y)
         return CursorBitmap(pixels: pixels, width: width, height: height, metrics: metrics)
-    }
-
-    /// Whether RGBA bytes are see-through everywhere, so nobody would see the cursor.
-    static func isBlank(_ pixels: [UInt8]) -> Bool {
-        stride(from: 3, to: pixels.count, by: 4).allSatisfy { pixels[$0] == 0 }
     }
 }

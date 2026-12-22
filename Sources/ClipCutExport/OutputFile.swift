@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 
 #if canImport(Darwin)
     import Darwin
@@ -40,15 +41,21 @@ final class OutputFile: Sendable {
     let temporaryName: String
     private let name: String
     private let openedAt: URL
-    private let folder: Int32
+    let folder: Int32
     private let usesExclusiveRename: Bool
+    private let highestNumber: Int
+    /// The unfinished file, open to hold the lock on it. See `lockAndMark(_:in:)`.
+    private let locked = Mutex<Int32?>(nil)
 
     /// - Parameters:
     ///   - folder: An existing folder. A link to one is followed.
     ///   - name: The file's name without its extension.
+    ///   - numbersTakenNames: Whether a name that is taken gets a number. If not, the move fails.
     ///   - usesExclusiveRename: `false` in tests, to move the file the way it is moved on
     ///     a volume that cannot rename without replacing.
-    init(in folder: URL, name: String, usesExclusiveRename: Bool = true) throws(ExportError) {
+    init(
+        in folder: URL, name: String, numbersTakenNames: Bool = true, usesExclusiveRename: Bool = true
+    ) throws(ExportError) {
         guard Self.isValid(name) else { throw .invalidFileName }
         guard folder.isFileURL else { throw .destinationUnavailable("it is not a file location") }
         // O_NONBLOCK keeps a FIFO at the path from blocking the open; it then fails O_DIRECTORY.
@@ -71,9 +78,11 @@ final class OutputFile: Sendable {
         self.name = name
         self.temporaryName = temporaryName
         self.usesExclusiveRename = usesExclusiveRename
+        highestNumber = numbersTakenNames ? 10_000 : 1
     }
 
     deinit {
+        unlock()
         close(folder)
     }
 
@@ -89,6 +98,22 @@ final class OutputFile: Sendable {
         return info.st_mode & mode_t(S_IFMT) == mode_t(S_IFREG) ? .file : .somethingElse
     }
 
+    /// Marks the unfinished file as ClipCut's, for a later export to remove if this one never
+    /// gets to. Call it once the encoder has made the file.
+    func markAsUnfinished() {
+        locked.withLock { file in
+            if file == nil { file = Self.lockAndMark(temporaryName, in: folder) }
+        }
+    }
+
+    /// Closes the file, which gives back the lock and, once the file is removed, its space.
+    private func unlock() {
+        locked.withLock { file in
+            if let file { close(file) }
+            file = nil
+        }
+    }
+
     /// Moves the finished file to its name, or to the first numbered name that is free.
     ///
     /// Throws `destinationChanged` if the encoder's file is not in the folder, which means
@@ -97,7 +122,7 @@ final class OutputFile: Sendable {
     ///
     /// - Parameter whenChecked: Called in tests after the file is checked and before it is
     ///   renamed, to change what is in the folder in between.
-    func moveIntoPlace(highestNumber: Int = 10_000, whenChecked: (() -> Void)? = nil) throws(ExportError) -> Saved {
+    func moveIntoPlace(highestNumber: Int? = nil, whenChecked: (() -> Void)? = nil) throws(ExportError) -> Saved {
         // Opened without following a link, so what is flushed and measured is a file in this folder.
         let descriptor = openat(folder, temporaryName, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
         guard descriptor >= 0 else { throw errno == ENOENT || errno == ELOOP ? .destinationChanged : .writing(errno) }
@@ -110,7 +135,7 @@ final class OutputFile: Sendable {
         guard Self.flushToDisk(descriptor) else { throw .writing(errno) }
         whenChecked?()
 
-        for number in 1...max(1, highestNumber) {
+        for number in 1...max(1, highestNumber ?? self.highestNumber) {
             let candidate = (number == 1 ? name : "\(name)-\(number)") + "." + Self.fileExtension
             let failure = usesExclusiveRename ? renameExclusively(to: candidate) : renameOverPlaceholder(to: candidate)
             switch failure {
@@ -121,6 +146,8 @@ final class OutputFile: Sendable {
                 guard fstatat(folder, candidate, &moved, AT_SYMLINK_NOFOLLOW) == 0, moved.st_dev == info.st_dev,
                     moved.st_ino == info.st_ino
                 else { throw .destinationChanged }
+                Self.removeMark(from: descriptor)
+                unlock()
                 // Best effort: the new name reaches the drive too. Not every volume can do this.
                 fsync(folder)
                 let url = folderURL.appendingPathComponent(candidate)
@@ -139,6 +166,7 @@ final class OutputFile: Sendable {
     /// Removes the unfinished file. Does nothing once it has been moved into place.
     func discard() {
         unlinkat(folder, temporaryName, 0)
+        unlock()
     }
 
     /// One plain file name: not empty, not hidden, no path separator, control character or

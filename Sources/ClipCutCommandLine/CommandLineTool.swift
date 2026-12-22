@@ -1,17 +1,22 @@
 import ClipCutCore
 import Foundation
 
-/// The `clipcut` command: create, inspect and edit projects without the app.
+/// The `clipcut` command: create, inspect, edit and export projects without the app.
 ///
-/// Recording, preview and export need the macOS app's capture and render modules
-/// and will be added here as those land.
+/// Export needs macOS. Everything else also runs where only the project model does.
 public struct CommandLineTool {
     public var standardOutput = ""
     public var standardError = ""
     let workingDirectory: URL
+    /// Called with each line about how far a long command is, while it runs.
+    let progress: @Sendable (String) -> Void
 
-    public init(workingDirectory: URL = URL(fileURLWithPath: FileManager.default.currentDirectoryPath)) {
+    public init(
+        workingDirectory: URL = URL(fileURLWithPath: FileManager.default.currentDirectoryPath),
+        progress: @escaping @Sendable (String) -> Void = { _ in }
+    ) {
         self.workingDirectory = workingDirectory
+        self.progress = progress
     }
 
     public enum ExitCode: Int32 {
@@ -38,16 +43,23 @@ public struct CommandLineTool {
                 cursor-scale <0.5-4>          cursor-smoothing <0-1>     cursor-hide-idle on|off
                 zoom on|off                   zoom-add <start> <end> <scale> [<x> <y>]
                 zoom-remove <zoom-id>
+          export <project> --out <video.mp4> [--size <width>x<height>]
+              Save the project as an MP4 that fits inside the size, 1920x1080 without one,
+              and is never larger than the recording. Progress goes to standard error.
+              Never replaces a file. Needs macOS.
           events check <file>
               Validate a cursor events file.
           version
               Print the version.
 
-        Exit status: 0 on success, 1 when a project or file is invalid, 64 on a usage error.
+        Exit status: 0 on success, 1 when a project or file is invalid or an
+        export fails, 64 on a usage error.
         """
 
-    /// Runs one command. Output is collected in `standardOutput` and `standardError`.
-    public mutating func run(_ arguments: [String]) -> ExitCode {
+    /// Runs one command. Output is collected in `standardOutput` and `standardError`, and
+    /// `progress` is told how far an export is. Cancelling the task stops an export, which
+    /// then leaves no file, unless it was complete and only being moved to its name.
+    public mutating func run(_ arguments: [String]) async -> ExitCode {
         var args = arguments[...]
         guard let command = args.popFirst() else {
             writeError(Self.usage)
@@ -59,6 +71,7 @@ public struct CommandLineTool {
             case "check": return try check(args)
             case "info": return try info(args)
             case "edit": return try edit(args)
+            case "export": return try await export(args)
             case "events": return try events(args)
             case "version", "--version":
                 print("clipcut \(ClipCutVersion.current)")
@@ -188,7 +201,7 @@ public struct CommandLineTool {
 
     // MARK: Helpers
 
-    private mutating func print(_ line: String) {
+    mutating func print(_ line: String) {
         standardOutput += Self.escapingControlCharacters(line) + "\n"
     }
 
@@ -211,12 +224,12 @@ public struct CommandLineTool {
         return result
     }
 
-    private func url(for path: String) -> URL {
+    func url(for path: String) -> URL {
         let url = path.hasPrefix("/") ? URL(fileURLWithPath: path) : workingDirectory.appendingPathComponent(path)
         return url.standardizedFileURL
     }
 
-    private func parseSize(_ text: String) -> (Int, Int)? {
+    func parseSize(_ text: String) -> (Int, Int)? {
         let parts = text.split(separator: "x")
         guard parts.count == 2, let width = Int(parts[0]), let height = Int(parts[1]) else { return nil }
         return (width, height)

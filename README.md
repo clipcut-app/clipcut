@@ -53,10 +53,11 @@ swift run clipcut edit demo.clipcut trim 1.2 40
 swift run clipcut edit demo.clipcut cut 12 18.5
 swift run clipcut edit demo.clipcut padding 0.1
 swift run clipcut info demo.clipcut --json
+swift run clipcut export demo.clipcut --out demo.mp4 --size 1280x720
 ```
 
-Run `clipcut help` for every command. Recording and export will be added to the
-tool as those parts of the app land.
+Run `clipcut help` for every command. `export` needs macOS and a project with a
+recording in it.
 
 ## How it is built
 

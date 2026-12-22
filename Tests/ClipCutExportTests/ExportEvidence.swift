@@ -1,7 +1,6 @@
 import ClipCutCapture
 import ClipCutCore
 import Foundation
-import OSLog
 import Testing
 
 extension ExporterTests {
@@ -30,23 +29,6 @@ extension ExporterTests {
                 print("EVIDENCE \(name), read again: \(error)")
             }
             printFile(url, as: name)
-        }
-    }
-
-    /// Prints what the exports of this test run logged in the last minutes. Several run at the
-    /// same time, so a line can be another test's.
-    func printExportLog() {
-        do {
-            let store = try OSLogStore(scope: .currentProcessIdentifier)
-            let entries = try store.getEntries(
-                at: store.position(date: Date(timeIntervalSinceNow: -180)),
-                matching: NSPredicate(format: "subsystem == %@", "io.github.clipcut-app.ClipCut"))
-            for case let entry as OSLogEntryLog in entries where entry.category == "export" {
-                print("EVIDENCE logged at \(entry.date): \(entry.composedMessage)")
-            }
-            print("EVIDENCE end of the export log")
-        } catch {
-            print("EVIDENCE no export log: \(error)")
         }
     }
 
