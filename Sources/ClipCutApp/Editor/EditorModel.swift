@@ -141,6 +141,12 @@ final class EditorModel {
         saver.save(project, named: name, to: saveFolder.url, folderName: saveFolder.name)
     }
 
+    /// The last MP4 saved, for the header. An edit marks it as out of date, and undoing
+    /// that edit clears the mark: the file is what the window shows again.
+    var fileChip: FileChip? {
+        saver.lastSaved.map { FileChip(file: $0, isBeforeLastEdit: saver.savedProject != project) }
+    }
+
     /// Stops a save, unless the file is already being moved into place.
     func stopSaving() {
         saver.stop()
