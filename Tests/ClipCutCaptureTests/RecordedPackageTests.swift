@@ -56,17 +56,18 @@ import Testing
                 if case .frame(let frame) = sample { frames.append(frame) }
             }
             // From the last frame on the encoder is too busy, and the recording is unwanted.
-            let isBusy = Atomic(false)
+            let encoder = BusyEncoder()
             let timesAsked = Atomic(0)
             var scripted = ScriptedSource(frames: frames, hookBeforeFrame: frames.count - 1)
+            scripted.isReadyForHook = { encoder.hasTakenFirst }
             scripted.hook = { [recorded] in
                 recorded.willBeRemoved()
-                isBusy.store(true, ordering: .relaxed)
+                encoder.isBusy.store(true, ordering: .relaxed)
             }
             let source = scripted
             var live = Recorder.Settings()
             live.holdsEncoderBusy = {
-                guard isBusy.load(ordering: .relaxed) else { return false }
+                guard encoder.isHeld() else { return false }
                 timesAsked.add(1, ordering: .relaxed)
                 return true
             }
