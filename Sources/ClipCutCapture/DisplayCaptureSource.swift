@@ -68,9 +68,9 @@ public final class DisplayCaptureSource: CaptureSource {
 
     public static let framesPerSecondRange = 1...240
     /// Frames the system may have out at once: the first until it is read, one waiting to
-    /// be read, the newest one kept to repeat, and those the encoder holds. With all of them
-    /// out, the system sends no more frames until one comes back, so this is also the limit
-    /// on frames in flight.
+    /// be read, the newest one kept to repeat, the last one the encoder was too busy for, and
+    /// those the encoder holds. With all of them out, the system sends no more frames until
+    /// one comes back, so this is also the limit on frames in flight.
     static let framesInFlight = 6
 
     typealias StreamMaker = @Sendable (Configuration, StreamOutput) async throws(CaptureError) -> any CaptureStream
