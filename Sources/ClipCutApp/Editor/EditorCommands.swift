@@ -9,6 +9,9 @@ struct EditorCommands: Commands {
             Button("Save MP4") { focus.save() }
                 .keyboardShortcut("s")
                 .disabled(!focus.canSave)
+            Button("Show MP4 in Finder") { focus.showMP4() }
+                .keyboardShortcut("r", modifiers: [.shift, .command])
+                .disabled(!focus.canShowMP4)
         }
 
         CommandGroup(replacing: .undoRedo) {

@@ -344,6 +344,61 @@ import Testing
         await settle()
     }
 
+    @Test func theChipShowsTheLastSavedFileUntilTheNextOneReplacesIt() async throws {
+        let fake = MP4SaverTests.FakeExport()
+        let model = makeSavingModel(fake)
+        #expect(model.fileChip == nil)
+        model.saveMP4()
+        await settle()
+        #expect(model.fileChip == nil)
+        fake.end(.success(saved()))
+        await settle()
+        #expect(model.fileChip == FileChip(file: saved(), isBeforeLastEdit: false))
+
+        // An edit makes the file out of date. Undo puts back what is in it.
+        try model.apply(.setPadding(0))
+        #expect(model.fileChip == FileChip(file: saved(), isBeforeLastEdit: true))
+        model.undo()
+        #expect(model.fileChip?.isBeforeLastEdit == false)
+        model.redo()
+
+        // A save that ends without a file leaves the chip as it was.
+        model.saveMP4()
+        await settle()
+        #expect(model.fileChip?.isBeforeLastEdit == true)
+        fake.end(.failure(.diskFull))
+        await settle()
+        #expect(model.fileChip == FileChip(file: saved(), isBeforeLastEdit: true))
+
+        var second = saved()
+        second.url = second.url.deletingLastPathComponent().appendingPathComponent("recording-2.mp4")
+        model.saveMP4()
+        await settle()
+        fake.end(.success(second))
+        await settle()
+        #expect(model.fileChip == FileChip(file: second, isBeforeLastEdit: false))
+    }
+
+    @Test func theMenuShowsTheSavedFileInFinder() async throws {
+        let focus = EditorFocus()
+        #expect(!focus.canShowMP4)
+        let fake = MP4SaverTests.FakeExport()
+        let model = makeSavingModel(fake)
+        focus.model = model
+        var shown: [URL] = []
+        model.saver.onShowInFinder = { shown.append($0) }
+        #expect(!focus.canShowMP4)
+        focus.showMP4()
+        #expect(shown.isEmpty)
+        model.saveMP4()
+        await settle()
+        fake.end(.success(saved()))
+        await settle()
+        #expect(focus.canShowMP4)
+        focus.showMP4()
+        #expect(shown == [saved().url])
+    }
+
     @Test func aRecordingWithoutItsMovieCannotBeSaved() {
         var missing = opened
         missing.isMediaMissing = true
