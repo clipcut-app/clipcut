@@ -137,6 +137,27 @@ import Testing
         #expect(inspector.value(of: .padding) == 66)
     }
 
+    @Test func aKeyHeldDownIsOneStep() throws {
+        let inspector = try makeInspector()
+        inspector.choose(.rust)
+        for press in 0..<100 { inspector.step(.padding, by: 1, isRepeat: press > 0) }
+        #expect(inspector.value(of: .padding) == 128)
+        // Pressed again, and held: a step of its own.
+        for press in 0..<5 { inspector.step(.padding, by: -1, isRepeat: press > 0) }
+        inspector.editor.undo()
+        #expect(inspector.value(of: .padding) == 128)
+        // Repeats after an Undo don't join what is left.
+        inspector.step(.padding, by: -1, isRepeat: true)
+        inspector.editor.undo()
+        #expect(inspector.value(of: .padding) == 128)
+        inspector.editor.undo()
+        #expect(inspector.value(of: .padding) == 56)
+        #expect(inspector.swatch == .rust)
+        for press in 0..<8 { inspector.chooseNextSwatch(forward: true, isRepeat: press > 0) }
+        inspector.editor.undo()
+        #expect(inspector.swatch == .rust)
+    }
+
     @Test func withoutPointerDataTheCursorIsLeftAlone() throws {
         let without = try makeInspector(events: nil)
         #expect(!without.isEnabled(.cursorSize))

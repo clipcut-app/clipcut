@@ -76,7 +76,7 @@ private struct SwatchPicker: View {
                 Rectangle()
                     .fill(Color(swatch))
                     .overlay {
-                        Rectangle().strokeBorder(Color(Palette.acetate800, opacity: 0.1), lineWidth: Strokes.hair)
+                        Rectangle().strokeBorder(Color(Palette.border), lineWidth: Strokes.hair)
                     }
                     .aspectRatio(1, contentMode: .fit)
                     .contentShape(Rectangle())
@@ -107,7 +107,8 @@ private struct SwatchPicker: View {
         .focusable(interactions: .activate)
         .focused($isFocused)
         .onKeyPress(keys: [.leftArrow, .rightArrow, .upArrow, .downArrow]) { press in
-            inspector.chooseNextSwatch(forward: press.key == .rightArrow || press.key == .downArrow)
+            let isForward = press.key == .rightArrow || press.key == .downArrow
+            inspector.chooseNextSwatch(forward: isForward, isRepeat: press.phase == .repeat)
             return .handled
         }
         .accessibilityRepresentation {
@@ -152,7 +153,7 @@ private struct RulerSlider: View {
             .frame(height: Typography.label.lineHeight)
             GeometryReader { ruler in
                 track(width: ruler.size.width, thumb: slider.fraction(of: value) * ruler.size.width)
-                    // Past the ruler's ends as far as the thumb goes, and 24 pt tall.
+                    // Past the ruler's ends as far as the thumb goes, and 32 pt tall.
                     .contentShape(Rectangle().inset(by: -InspectorModel.thumbWidth / 2))
                     .gesture(
                         DragGesture(minimumDistance: 0)
@@ -167,13 +168,14 @@ private struct RulerSlider: View {
             }
             .focusable(interactions: .activate)
             .focused($isFocused)
-            .onKeyPress(keys: [.leftArrow, .rightArrow, .home, .end]) { press in
+            .onKeyPress(keys: [.leftArrow, .rightArrow, .upArrow, .downArrow, .home, .end]) { press in
                 switch press.key {
                 case .home: inspector.jump(slider, toEnd: false)
                 case .end: inspector.jump(slider, toEnd: true)
                 default:
                     let steps = press.modifiers.contains(.shift) ? 10 : 1
-                    inspector.step(slider, by: press.key == .rightArrow ? steps : -steps)
+                    let isMore = press.key == .rightArrow || press.key == .upArrow
+                    inspector.step(slider, by: isMore ? steps : -steps, isRepeat: press.phase == .repeat)
                 }
                 return .handled
             }
@@ -196,12 +198,15 @@ private struct RulerSlider: View {
     private func track(width: Double, thumb: Double) -> some View {
         ZStack(alignment: .topLeading) {
             Canvas { context, size in
-                let line = Color(Palette.bench600)
-                context.fill(Path(CGRect(x: 0, y: 10, width: size.width, height: 2)), with: .color(line))
                 for mark in 0..<marks {
                     let x = size.width * Double(mark) / Double(marks)
-                    context.fill(Path(CGRect(x: x, y: 4, width: 1, height: 14)), with: .color(line))
+                    context.fill(
+                        Path(CGRect(x: x, y: 4, width: 1, height: 14)), with: .color(Color(Palette.bench600)))
                 }
+                // Over the ticks: how far the slider goes shows as one line.
+                context.fill(
+                    Path(CGRect(x: 0, y: 10, width: size.width, height: 2)),
+                    with: .color(Color(isEnabled ? Palette.border : Palette.bench600)))
                 let standard = slider.fraction(of: slider.standard) * size.width
                 context.fill(
                     Path(CGRect(x: standard, y: 0, width: 1, height: size.height)),

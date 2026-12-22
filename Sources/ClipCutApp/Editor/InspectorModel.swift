@@ -35,13 +35,24 @@ final class InspectorModel {
     /// The chosen swatch's name, or `Custom` for a background set outside the app.
     var swatchName: String { swatch?.name ?? "Custom" }
 
-    func choose(_ swatch: BackgroundSwatch) {
-        try? editor.apply(.setBackground(.solid(swatch.color)))
+    func choose(_ swatch: BackgroundSwatch, isRepeat: Bool = false) {
+        apply(.setBackground(.solid(swatch.color)), isRepeat: isRepeat)
     }
 
     /// An arrow key in the swatches moves and chooses in one press.
-    func chooseNextSwatch(forward: Bool) {
-        choose(.next(from: swatch, forward: forward))
+    func chooseNextSwatch(forward: Bool, isRepeat: Bool = false) {
+        choose(.next(from: swatch, forward: forward), isRepeat: isRepeat)
+    }
+
+    /// The editor's count of edits after the last change made here outside a drag.
+    @ObservationIgnored private var lastEdit: Int?
+
+    /// One step for Undo. A key held down repeats, and its repeats join the first press:
+    /// Padding from end to end would else push out every other step Undo keeps.
+    private func apply(_ command: EditCommand, isRepeat: Bool) {
+        let before = editor.edits
+        try? editor.apply(command, mergingWithLast: isRepeat && lastEdit == before)
+        lastEdit = editor.edits == before ? nil : editor.edits
     }
 
     // MARK: Sliders
@@ -97,8 +108,8 @@ final class InspectorModel {
     }
 
     /// An arrow key: one step, or ten with Shift.
-    func step(_ slider: InspectorSlider, by steps: Int) {
-        set(slider, to: slider.value(value(of: slider), movedBy: steps))
+    func step(_ slider: InspectorSlider, by steps: Int, isRepeat: Bool = false) {
+        set(slider, to: slider.value(value(of: slider), movedBy: steps), isRepeat: isRepeat)
     }
 
     /// Home and End.
@@ -114,9 +125,9 @@ final class InspectorModel {
     }
 
     /// Sets the slider in one step. The value it already shows is no edit.
-    private func set(_ slider: InspectorSlider, to value: Double) {
+    private func set(_ slider: InspectorSlider, to value: Double, isRepeat: Bool = false) {
         guard isEnabled(slider), value != self.value(of: slider) else { return }
-        try? editor.apply(slider.command(stored: slider.stored(ofValue: value)))
+        apply(slider.command(stored: slider.stored(ofValue: value)), isRepeat: isRepeat)
     }
 }
 

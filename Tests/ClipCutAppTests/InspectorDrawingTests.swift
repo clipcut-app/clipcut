@@ -27,6 +27,15 @@ import Testing
         #expect(picture.count(Palette.marker) > 3 * thumb - 60 + box)
     }
 
+    @Test func theRulersLinesAreAsClearAsAControlsEdge() throws {
+        // Past the thumbs, 2 pt thick: 153 pt of Padding, 187 of Corners and 272 of Size,
+        // which goes back to the ticks' colour when it is off.
+        let on = try draw(InspectorModelTests().makeInspector()).count(Palette.border)
+        let off = try draw(InspectorModelTests().makeInspector(events: nil)).count(Palette.border)
+        #expect(on > 1100)
+        #expect(on - off > 400)
+    }
+
     @Test func aBackgroundFromOutsideTheAppHasNoBox() throws {
         let style = Style(background: .solid(RGBAColor(red: 1, green: 2, blue: 3)))
         let marker = try draw(InspectorModelTests().makeInspector(style: style)).count(Palette.marker)
