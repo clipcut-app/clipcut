@@ -92,6 +92,7 @@ struct OwnWindowCaptureTests {
         let source = try DisplayCaptureSource(Self.ownWindow(window))
         let samples = try await source.start()
         let clock = ContinuousClock()
+        note("started")
         let (filmed, seen) = AsyncStream.makeStream(of: Void.self)
         let watching = Task { () -> (frames: Int, marked: Int, size: (Int, Int)?, ended: CaptureError?) in
             defer { seen.finish() }
@@ -102,6 +103,7 @@ struct OwnWindowCaptureTests {
                 for try await sample in samples {
                     guard case .frame(let frame) = sample else { continue }
                     frames += 1
+                    note("frame \(frames) green \(Self.markerSamples(in: frame.pixelBuffer))")
                     size = (CVPixelBufferGetWidth(frame.pixelBuffer), CVPixelBufferGetHeight(frame.pixelBuffer))
                     if Self.markerSamples(in: frame.pixelBuffer) > Self.markerMinimum { marked += 1 }
                     if marked > 0 { seen.finish() }
@@ -113,8 +115,21 @@ struct OwnWindowCaptureTests {
         }
         // The window closes once it is in a frame, or once the recording has ended without it.
         for await _ in filmed {}
+        note("filmed")
+        if bug("wait-800") { try await Task.sleep(for: .milliseconds(800)) }
         await marker?.close()
         marker = nil
+        if bug("flush") { await MainActor.run { CATransaction.flush() } }
+        note("closed")
+        let polling = Task.detached {
+            for round in 0..<40 {
+                try await Task.sleep(for: .milliseconds(500))
+                note("listed \(String(describing: DisplayCaptureSource.windowState(window)))")
+                if round == 8 { await MainActor.run { CATransaction.flush() }; note("flushed") }
+                if round == 14 { await MainActor.run { autoreleasepool {} }; await source.stop(); note("stopped") }
+            }
+        }
+        defer { polling.cancel() }
         let closed = clock.now
         let result = try await watching.value
         print(
@@ -407,3 +422,5 @@ struct OwnWindowCaptureTests {
         }
     }
 }
+
+func note(_ text: String) { print("NOTE \(DispatchTime.now().uptimeNanoseconds / 1_000_000) \(text)") }

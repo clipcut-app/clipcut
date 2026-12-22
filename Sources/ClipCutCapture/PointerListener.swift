@@ -83,7 +83,7 @@ final class PointerListener: Sendable {
     func stop() {
         if !bug("reads-on") { isStopped.store(true, ordering: .sequentiallyConsistent) }
         if !bug("reads-on") && !bug("timer-kept") { timer?.cancel() }
-        Task { @MainActor [monitors] in monitors.removeAll() }
+        if !bug("monitors-kept") { Task { @MainActor [monitors] in monitors.removeAll() } }
     }
 
     /// Reads the pointer and offers what it did since the last read. Only the timer's queue

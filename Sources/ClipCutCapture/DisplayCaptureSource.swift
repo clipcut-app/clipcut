@@ -263,7 +263,7 @@ public final class DisplayCaptureSource: CaptureSource {
         let scale = Double(filter.pointPixelScale)
         let region = try CaptureRegion(display: filter.contentRect.size, scale: scale, area: nil)
         let settings = streamSettings(width: region.width, height: region.height, configuration)
-        settings.scalesToFit = true
+        settings.scalesToFit = !bug("not-scaled")
         settings.preservesAspectRatio = !bug("stretched")
         let stream = SCStream(filter: filter, configuration: settings, delegate: output)
         do {
@@ -436,6 +436,7 @@ public final class DisplayCaptureSource: CaptureSource {
         /// or a window the watch finds gone, ends as the watch would. Anything else is a
         /// failure.
         func stopped(with error: any Error) {
+            print("NOTE stopped with \(error)")
             if let error = error as? SCStreamError, error.code == .userStopped {
                 stop()
             } else if watch.isWatching, !bug("close-is-an-error"),
@@ -494,6 +495,7 @@ final class WindowWatch: Sendable {
             let timer = DispatchSource.makeTimerSource(queue: queue)
             timer.schedule(deadline: .now() + .milliseconds(500), repeating: .milliseconds(500))
             timer.setEventHandler { [self] in
+                print("NOTE timer \(String(describing: DisplayCaptureSource.windowBounds(window)))")
                 guard DisplayCaptureSource.windowBounds(window) == nil else { return }
                 end()
                 closed()
