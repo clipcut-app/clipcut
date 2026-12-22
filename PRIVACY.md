@@ -39,6 +39,9 @@ macOS asks you two things before ClipCut can record.
 ClipCut does not read the screen before you press Record, or before you come back
 from turning access on, and the first time it tells you that macOS is about to ask.
 
+In Window mode, ClipCut reads the names and places of open windows so you can choose
+one, and keeps none of them after it quits.
+
 ## What ClipCut records
 
 Only the display, window or area you choose, only while you are recording.
