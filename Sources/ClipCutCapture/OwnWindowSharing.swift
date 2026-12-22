@@ -19,18 +19,22 @@ import AppKit
         self.windows = windows
     }
 
-    /// The second also comes after a window has opened behind others, where the first does not.
+    /// Posted by code that has made a window to show soon. AppKit's own notices come only
+    /// once a window is on screen.
+    public nonisolated static let windowWasMade = Notification.Name("ClipCutWindowWasMade")
+
+    /// The last also comes after a window has opened behind others, where the second does not.
     static let windowsMayHaveOpened = [
-        NSWindow.didChangeOcclusionStateNotification, NSApplication.didUpdateNotification,
+        windowWasMade, NSWindow.didChangeOcclusionStateNotification, NSApplication.didUpdateNotification,
     ]
 
-    /// Stops sharing every window, and each one that comes on screen, until `resume`.
+    /// Stops sharing every window, and each one that opens, until `resume`.
     public func stop() {
         guard watchers.isEmpty else { return }
         stopSharing()
         watchers = Self.windowsMayHaveOpened.map { name in
             NotificationCenter.default.addObserver(forName: name, object: nil, queue: nil) { [weak self] _ in
-                // AppKit posts them on the main thread.
+                // They are posted on the main thread.
                 MainActor.assumeIsolated { self?.stopSharing() }
             }
         }

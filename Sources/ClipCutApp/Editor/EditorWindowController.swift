@@ -1,4 +1,5 @@
 import AppKit
+import ClipCutCapture
 import ClipCutDesign
 import Observation
 import QuartzCore
@@ -71,6 +72,8 @@ final class EditorWindowController: NSObject, NSWindowDelegate {
             })
         window.contentView = NSHostingView(rootView: view)
         window.center()
+        // Opened while recording, it must not be in the recording even as it appears.
+        NotificationCenter.default.post(name: OwnWindowSharing.windowWasMade, object: window)
     }
 
     /// Space, the arrows, Home and End for the preview, once nothing focused has taken them.

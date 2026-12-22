@@ -1,4 +1,5 @@
 import AppKit
+import ClipCutCapture
 import ClipCutCore
 import Foundation
 import Testing
@@ -28,6 +29,20 @@ import Testing
         #expect(window.contentMinSize == NSSize(width: 1120, height: 760))
         #expect(window.titleVisibility == .hidden)
         #expect(window.styleMask.contains(.fullSizeContentView))
+    }
+
+    /// A recording under way must not show it, not even as it appears.
+    @Test func aWindowMadeWhileRecordingIsNotShared() throws {
+        // Named apart from the windows of other tests, which are the same app's.
+        let own = folder.appendingPathComponent("\(UUID().uuidString).clipcut")
+        try FileManager.default.moveItem(at: package, to: own)
+        let model = EditorModel(try EditorPackage.open(own))
+        let sharing = OwnWindowSharing { NSApplication.shared.windows.filter { $0.title == model.name } }
+        sharing.stop()
+        let controller = EditorWindowController(model: model)
+        #expect(controller.window.sharingType == .none)
+        sharing.resume()
+        #expect(controller.window.sharingType == .readOnly)
     }
 
     @Test func theWindowHasATimelineForItsOwnEditor() throws {
