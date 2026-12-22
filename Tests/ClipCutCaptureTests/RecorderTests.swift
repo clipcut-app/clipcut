@@ -427,6 +427,40 @@ import Testing
         }
     }
 
+    /// Discard cancels the recording, and must not wait as long as a recording may.
+    @Test(.timeLimit(.minutes(1))) func cancellingEndsTheWaitForTheFirstFrame() async throws {
+        try await withFolder { folder in
+            let package = folder.appendingPathComponent("cancelled.clipcut")
+            let asked = Atomic(false)
+            var live = Recorder.Settings()
+            live.holdsEncoderBusy = {
+                asked.store(true, ordering: .relaxed)
+                return true
+            }
+            live.encoderLimit = .milliseconds(600_000)
+            let settings = live
+            let source = try source()
+            let recording = Task { try await Recorder.record(source, to: package, settings: settings) }
+            while !asked.load(ordering: .relaxed) { try await Task.sleep(for: .milliseconds(5)) }
+            recording.cancel()
+            await #expect(throws: RecordingError.writeFailed("the encoder stopped taking frames")) {
+                try await recording.value
+            }
+            #expect(!FileManager.default.fileExists(atPath: package.path))
+        }
+    }
+
+    /// A still screen can have two frames: its first, and the same picture again at the stop.
+    @Test func aLongGapBeforeTheLastFrameDoesNotMakeItLast() async throws {
+        try await withFolder { folder in
+            var frames = try await numberedFrames(2)
+            frames[1].time = .milliseconds(10_000)
+            let outcome = try await Recorder.record(
+                ScriptedSource(frames: frames), to: folder.appendingPathComponent("still.clipcut"), settings: patient)
+            #expect(outcome.project.timeline.sourceDuration == .milliseconds(10_000) + Recorder.longestLastFrame)
+        }
+    }
+
     @Test func aFirstFrameThatComesLateIsThePictureFromTheStart() async throws {
         try await withFolder { folder in
             let package = folder.appendingPathComponent("late.clipcut")
