@@ -1,0 +1,41 @@
+# Temporary, for #270: on a branch that is never merged.
+name: macOS 15 probe
+
+on:
+  push:
+    branches: [capture/270-macos-15-probe]
+
+permissions: {}
+
+jobs:
+  probe:
+    name: Desktop clicks (${{ matrix.runner }})
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [macos-15, macos-15-intel]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
+      CLIPCUT_REAL_CAPTURE: "1"
+      CLIPCUT_DESKTOP_CLICKS: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: sw_vers; swift --version
+      - run: swift build --build-tests
+      - name: Clicks on the desktop, windows not shared, then shared
+        shell: bash
+        run: |
+          for case in kept removed; do
+            echo "== sharing stop $case"
+            if [ $case = removed ]; then
+              sed -i '' 's/await sharing.stop()/_ = sharing/' Tests/ClipCutCaptureTests/OwnWindowSharingTests.swift
+              swift build --build-tests > /dev/null
+            fi
+            python3 scripts/run-tests.py --limit 120 -- swift test --skip-build --filter DesktopClickTests || true
+          done
