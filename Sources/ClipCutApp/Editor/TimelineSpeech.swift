@@ -9,6 +9,8 @@ enum TimelineSpeech: Equatable, Sendable {
     case putBack(length: MediaTime)
     /// A trim is finished: how much film is outside that handle now.
     case trimmed(TimelineRules.End, length: MediaTime)
+    /// A zoom is removed: how many still show.
+    case zoomRemoved(left: Int)
 
     @MainActor var text: String {
         switch self {
@@ -27,6 +29,8 @@ enum TimelineSpeech: Equatable, Sendable {
             let side = end == .start ? "start" : "end"
             guard length >= .milliseconds(50) else { return "Nothing is trimmed from the \(side)." }
             return "Trimmed \(PreviewPlayback.spoken(length)) from the \(side)."
+        case .zoomRemoved(let left):
+            return TimelineReadout.zoomRemoved(left: left).text
         }
     }
 
@@ -61,6 +65,18 @@ extension TimelineModel {
     func pressArrow(on end: TimelineRules.End, forward: Bool, wholeSecond: Bool, isRepeat: Bool = false) {
         let frames = wholeSecond ? editor.playback?.plan.framesPerSecond ?? 0 : 1
         nudgeTrim(end, frames: forward ? frames : -frames, isRepeat: isRepeat)
+    }
+
+    /// VoiceOver's name for a zoom, which is a button.
+    func spokenZoom(_ zoom: FilmZoom) -> String {
+        let place = PreviewPlayback.spoken(film.outputTime(at: zoom.span.start))
+        return "Zoom at \(place), \(PreviewPlayback.spoken(zoom.span.duration)) long. Press Delete to remove it."
+    }
+
+    /// ⌫ on a focused zoom removes it, chosen or not.
+    func remove(zoom id: String) {
+        if selection != .zoom(id) { selectZoom(id) }
+        if selection == .zoom(id) { removeZoom() }
     }
 
     /// ⌫ on a focused splice puts it back, chosen or not.

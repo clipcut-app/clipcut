@@ -58,14 +58,17 @@ final class EditorModel {
     /// The recording has pointer events, so there is a cursor to size and follow. The
     /// project says so until the preview has read them.
     private(set) var hasPointerData: Bool
-    /// The recording has clicks to zoom in on. A project that holds zooms does; the
-    /// preview says for one that holds none, since every zoom may have been removed.
-    private(set) var hasClicks: Bool
+    /// The recording has clicks to zoom in on. A project that holds zooms does. For one that
+    /// holds none it is nil until the preview has read them, since every zoom may have been
+    /// removed.
+    private(set) var hasClicks: Bool?
     private(set) var status: EditorStatus?
     /// Counts each change to the trim or the cuts, by an edit, Undo or Redo. A selection
     /// made on the timeline holds only for the count it was made at. An edit to the look
     /// leaves the count, and so the selection, alone.
     private(set) var timelineChanges = 0
+    /// The same for the zooms: one removed or brought back, or all turned on or off.
+    private(set) var zoomChanges = 0
     /// Counts every change to the project, by an edit, Undo or Redo.
     @ObservationIgnored private(set) var edits = 0
     /// Save MP4, and what the status line says about it.
@@ -101,7 +104,7 @@ final class EditorModel {
         }
         isMediaMissing = opened.isMediaMissing
         hasPointerData = opened.project.recording.events != nil
-        hasClicks = !opened.project.zoom.regions.isEmpty
+        hasClicks = opened.project.zoom.regions.isEmpty ? nil : true
         self.autosave = autosave ?? ProjectAutosave(write: { [package = opened.package] in try package.write($0) })
         self.folderName = folderName
         saver = MP4Saver(
@@ -124,7 +127,7 @@ final class EditorModel {
     /// it can use.
     func pointerDataRead(isEmpty: Bool, hasClicks: Bool) {
         hasPointerData = !isEmpty
-        if hasClicks { self.hasClicks = true }
+        if self.hasClicks == nil { self.hasClicks = hasClicks }
     }
 
     /// Edits are held while an MP4 saves, so the file matches what was on screen when
@@ -210,10 +213,12 @@ final class EditorModel {
         // stays on the moment of the recording it shows, also through Undo and Redo, and
         // playing stops: the film has moved under it.
         let timelineChanged = history.project.timeline != project.timeline
+        let zoomsChanged = history.project.zoom != project.zoom
         let shown = timelineChanged ? playback?.sourceTime : nil
         project = history.project
         edits += 1
         if timelineChanged { timelineChanges += 1 }
+        if zoomsChanged { zoomChanges += 1 }
         saver.clearStatus()
         autosave.edited(project)
         replan()

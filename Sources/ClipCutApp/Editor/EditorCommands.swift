@@ -32,6 +32,8 @@ struct EditorCommands: Commands {
                 .disabled(!focus.canCut)
             Button("Put Back") { focus.putBack() }
                 .disabled(!focus.canPutBack)
+            Button("Remove Zoom") { focus.removeZoom() }
+                .disabled(!focus.canRemoveZoom)
             Divider()
             Button("Trim Start to Playhead") { focus.trimToPlayhead(.start) }
                 .disabled(!focus.canTrim)

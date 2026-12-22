@@ -2,6 +2,14 @@ import ClipCutCore
 import Foundation
 import Observation
 
+/// A zoom as it shows on the film.
+struct FilmZoom: Equatable, Identifiable, Sendable {
+    let id: String
+    /// Where it is on the film, between the handles.
+    let span: TimeRange
+    let scale: Double
+}
+
 /// What the timeline shows and does in one editor window: the film, what is selected on
 /// it, and the trims, cuts and put backs. Every edit goes through the editor's model, so
 /// each is one step for Undo.
@@ -13,11 +21,13 @@ final class TimelineModel {
     enum Selection: Equatable {
         case mark(TimelineMark)
         case splice(String)
+        case zoom(String)
     }
 
     /// The selection, the change to the trim or cuts it was made at, and the number of
     /// saves started by then. A later change lets go of it; an edit to the look does not.
-    private var chosen: (selection: Selection, change: Int, save: Int)?
+    /// A zoom is also let go when one is removed or brought back, or all are turned off.
+    private var chosen: (selection: Selection, change: Int, zoomChange: Int, save: Int)?
     /// The handle being dragged, how many changes the drag has made so far, and where
     /// the playhead was on the film when the handle was pressed.
     private var dragged: (end: TimelineRules.End, changes: Int, place: MediaTime)?
@@ -28,8 +38,8 @@ final class TimelineModel {
     /// The last cut or put back as a move of the film, its number, and the count of
     /// timeline changes it left.
     private var moved: (motion: TimelineMotion, number: Int, change: Int)?
-    /// What the readout says for a few seconds after a cut.
-    private var notice: (readout: TimelineReadout, number: Int, change: Int)?
+    /// What the readout says for a few seconds after a cut or a removed zoom.
+    private var notice: (readout: TimelineReadout, number: Int, change: Int, zoomChange: Int)?
     /// How far the film is zoomed in and where along it the strip is scrolled.
     private(set) var viewport = TimelineViewport()
     /// How wide the strip is on screen, in points. Zero until it is.
@@ -39,6 +49,7 @@ final class TimelineModel {
     @ObservationIgnored var isPlayheadHeld = false
     @ObservationIgnored private var notices = 0
     @ObservationIgnored private var cache: (change: Int, film: TimelineFilm)?
+    @ObservationIgnored private var zoomCache: (change: Int, zoomChange: Int, zooms: [FilmZoom])?
     @ObservationIgnored private let noticeTime: Duration
 
     /// Width over height of the recording, for the frames' places on the film. It is read
@@ -68,6 +79,7 @@ final class TimelineModel {
 
     var selection: Selection? {
         guard let chosen, chosen.change == editor.timelineChanges else { return nil }
+        if case .zoom = chosen.selection, chosen.zoomChange != editor.zoomChanges { return nil }
         return chosen.selection
     }
 
@@ -78,6 +90,27 @@ final class TimelineModel {
     var selectedSplice: TimelineFilm.Splice? {
         guard case .splice(let id) = selection else { return nil }
         return film.splices.first { $0.id == id }
+    }
+
+    /// The zooms that show on the film, in order: none while Zoom in on clicks is off, and
+    /// none in footage that is cut or trimmed away.
+    var zooms: [FilmZoom] {
+        let (change, zoomChange) = (editor.timelineChanges, editor.zoomChanges)
+        if let zoomCache, zoomCache.change == change, zoomCache.zoomChange == zoomChange { return zoomCache.zooms }
+        let film = film
+        let settings = editor.project.zoom
+        let regions = settings.isEnabled ? settings.regions : []
+        let zooms = regions.compactMap { region in
+            film.stretch(ofSource: region.range).map { FilmZoom(id: region.id, span: $0, scale: region.scale) }
+        }
+        .sorted { ($0.span.start, $0.span.end, $0.id) < ($1.span.start, $1.span.end, $1.id) }
+        zoomCache = (change, zoomChange, zooms)
+        return zooms
+    }
+
+    var selectedZoom: FilmZoom? {
+        guard case .zoom(let id) = selection else { return nil }
+        return zooms.first { $0.id == id }
     }
 
     /// Where the playhead is on the film.
@@ -108,7 +141,15 @@ final class TimelineModel {
             return .marked(length: mark.length, from: mark.start - film.start, to: mark.end - film.start)
         }
         if let selectedSplice { return .splice(removed: selectedSplice.removed.duration) }
-        if let notice, notice.change == editor.timelineChanges { return notice.readout }
+        if let selectedZoom {
+            return .zoom(from: selectedZoom.span.start - film.start, to: selectedZoom.span.end - film.start)
+        }
+        if let notice, notice.change == editor.timelineChanges {
+            // Undo brings a removed zoom back, and the line about it goes.
+            guard case .zoomRemoved = notice.readout, notice.zoomChange != editor.zoomChanges else {
+                return notice.readout
+            }
+        }
         return TimelineRules.isTooShort(film) ? .tooShort : .hint
     }
 
@@ -141,7 +182,10 @@ final class TimelineModel {
     /// Put back is there: a splice is selected.
     var canPutBack: Bool { editor.takesEdits && selectedSplice != nil }
 
-    // MARK: Zoom
+    /// Remove zoom is there: a zoom is selected.
+    var canRemoveZoom: Bool { editor.takesEdits && selectedZoom != nil }
+
+    // MARK: Closer and further
 
     /// The scale the strip is drawn with: the whole film, or closer once it is zoomed.
     var scale: TimelineScale { viewport.scale(for: film, in: stripWidth) }
@@ -310,13 +354,13 @@ final class TimelineModel {
         return film.end
     }
 
-    /// Esc: lets go of the mark or the splice. Nothing was changed.
+    /// Esc: lets go of the mark, the splice or the zoom. Nothing was changed.
     func clearSelection() {
         chosen = nil
     }
 
     private func select(_ selection: Selection?) {
-        chosen = selection.map { ($0, editor.timelineChanges, editor.saver.saveNumber) }
+        chosen = selection.map { ($0, editor.timelineChanges, editor.zoomChanges, editor.saver.saveNumber) }
     }
 
     // MARK: Cut and put back
@@ -333,18 +377,22 @@ final class TimelineModel {
         editor.playback?.seek(atOrAfter: mark.start - before.start)
         revealPlayhead()
         let after = film
+        say(.cut(length: before.finished - after.finished, left: after.finished))
+        note(.cutDone(length: before.finished - after.finished, left: after.finished))
+    }
+
+    /// Shows a line in the bar for a few seconds.
+    private func note(_ line: TimelineReadout) {
         notices += 1
         let number = notices
-        let line = TimelineReadout.cutDone(length: before.finished - after.finished, left: after.finished)
-        say(.cut(length: before.finished - after.finished, left: after.finished))
-        notice = (line, number, editor.timelineChanges)
+        notice = (line, number, editor.timelineChanges, editor.zoomChanges)
         Task { [weak self, noticeTime] in
             try? await Task.sleep(for: noticeTime)
             self?.noticeEnded(number)
         }
     }
 
-    /// The line about a cut goes after a few seconds, unless a later cut replaced it.
+    /// The line goes after a few seconds, unless a later one replaced it.
     func noticeEnded(_ number: Int) {
         if notice?.number == number { notice = nil }
     }
@@ -374,6 +422,32 @@ final class TimelineModel {
         revealPlayhead()
     }
 
+    // MARK: Zooms
+
+    /// A click on a zoom selects it and moves the playhead to its start. A second click
+    /// lets go.
+    func selectZoom(_ id: String) {
+        guard editor.takesEdits, let zoom = zooms.first(where: { $0.id == id }) else { return }
+        guard selection != .zoom(id) else { return clearSelection() }
+        select(.zoom(id))
+        movePlayhead(to: zoom.span.start)
+        // A zoom can start out of view, left of where it was clicked.
+        revealPlayhead()
+    }
+
+    /// The Remove zoom button: the picture stays whole there. Only Undo brings it back.
+    func removeZoom() {
+        guard canRemoveZoom, let zoom = selectedZoom else { return }
+        let change = editor.zoomChanges
+        try? editor.apply(.removeZoom(id: zoom.id))
+        guard editor.zoomChanges != change else { return }
+        clearSelection()
+        say(.zoomRemoved(left: zooms.count))
+        note(.zoomRemoved(left: zooms.count))
+    }
+
+    // MARK: The film's moves
+
     /// The film slides from how it was to how it is, when footage went or came.
     private func move(from old: Timeline) {
         guard let motion = TimelineMotion(from: old, to: editor.project.timeline) else { return }
@@ -389,9 +463,14 @@ final class TimelineModel {
         return (moved.motion, moved.number)
     }
 
-    /// ⌫: cuts the marked span, or puts back the selected splice.
+    /// ⌫: cuts the marked span, puts back the selected splice, or removes the selected zoom.
     func delete() {
-        if mark != nil { cut() } else if selectedSplice != nil { putBack() }
+        switch selection {
+        case .mark: cut()
+        case .splice: putBack()
+        case .zoom: removeZoom()
+        case nil: break
+        }
     }
 
     // MARK: Trim

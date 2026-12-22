@@ -80,10 +80,10 @@ final class InspectorModel {
     }
 
     /// What it found, while it is on: `6 zooms · 1.6×`. Zooms in footage that is cut or
-    /// trimmed away are not counted.
+    /// trimmed away are not counted. Nil until it is known whether there were clicks.
     var zoomLine: String? {
-        guard editor.hasPointerData, isZoomOn else { return nil }
-        guard editor.hasClicks else { return "No clicks in this recording, so nothing zooms." }
+        guard editor.hasPointerData, isZoomOn, let hasClicks = editor.hasClicks else { return nil }
+        guard hasClicks else { return "No clicks in this recording, so nothing zooms." }
         let change = editor.timelineChanges
         if film?.change != change { film = (change, TimelineFilm(editor.project.timeline)) }
         guard let film = film?.film else { return nil }
