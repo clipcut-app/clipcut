@@ -16,14 +16,12 @@ import codecs
 import os
 import pathlib
 import pty
-import queue
 import re
 import select
 import shutil
 import signal
 import subprocess
 import sys
-import threading
 import time
 
 TIMED_OUT = 124
@@ -188,51 +186,7 @@ def checked(status, tracker):
     return CUT_SHORT
 
 
-class Timed:
-    """TEMPORARY: writes to `out`, here or on a thread, and adds up how long writes take."""
-
-    def __init__(self, out):
-        self.out, self.spent, self.longest, self.slow = out, 0, 0, 0
-        self.queue = queue.SimpleQueue() if os.environ.get("TRIAL_THREADED") else None
-        if self.queue:
-            self.thread = threading.Thread(target=self.drain, daemon=True)
-            self.thread.start()
-
-    def drain(self):
-        while (text := self.queue.get()) is not None:
-            self.put(text)
-
-    def put(self, text):
-        start = time.monotonic()
-        self.out.write(text)
-        self.out.flush()
-        took = time.monotonic() - start
-        self.spent += took
-        self.longest = max(self.longest, took)
-        self.slow += took > 0.05
-
-    def write(self, text):
-        self.queue.put(text) if self.queue else self.put(text)
-
-    def flush(self):
-        pass
-
-    def report(self):
-        if self.queue:
-            self.queue.put(None)
-            self.thread.join(60)
-        print(f"TRIAL writes: {self.spent:.1f} s, longest {self.longest:.2f} s, {self.slow} over 0.05 s", flush=True)
-
-
 def run(command, limit, keep, out=sys.stdout, tracker=None):
-    out = Timed(out)
-    try:
-        return run_timed(command, limit, keep, out, tracker)
-    finally:
-        out.report()
-
-
-def run_timed(command, limit, keep, out=sys.stdout, tracker=None):
     """Runs the command and returns its exit status, or 124 if it was stopped at the limit."""
     tracker = tracker or Tracker()
     primary, secondary = pty.openpty()
