@@ -19,7 +19,7 @@ struct FileChip: Equatable {
     /// What VoiceOver reads: the file, its size, and what can be done with it.
     var spoken: String {
         let about = "\(name), \(Self.spokenSize(Int64(file.bytes)))" + (isBeforeLastEdit ? ", before last edit" : "")
-        return "\(about). Press to show in Finder. Command C copies the file."
+        return "\(about). Press to show in Finder."
     }
 
     /// A size as it is said: `9.8 megabytes`, `1 kilobyte`.

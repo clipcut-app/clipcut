@@ -17,15 +17,10 @@ import Testing
         var chip = FileChip(file: file(), isBeforeLastEdit: false)
         #expect(chip.name == "signup-bug.mp4")
         #expect(chip.detail == "9.8 MB")
-        #expect(
-            chip.spoken
-                == "signup-bug.mp4, 9.8 megabytes. Press to show in Finder. Command C copies the file.")
+        #expect(chip.spoken == "signup-bug.mp4, 9.8 megabytes. Press to show in Finder.")
         chip.isBeforeLastEdit = true
         #expect(chip.detail == "9.8 MB · before last edit")
-        #expect(
-            chip.spoken
-                == "signup-bug.mp4, 9.8 megabytes, before last edit. Press to show in Finder. Command C copies the file."
-        )
+        #expect(chip.spoken == "signup-bug.mp4, 9.8 megabytes, before last edit. Press to show in Finder.")
     }
 
     @Test func sizesAreSaidInWholeWords() {
