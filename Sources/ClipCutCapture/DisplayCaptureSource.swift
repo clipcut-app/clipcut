@@ -167,7 +167,7 @@ public final class DisplayCaptureSource: CaptureSource {
             }
             if ended { try? await stream.stopCapture() }
             first.start(hasPicture: { [channel] in channel.hasPicture }) { [channel] in
-                channel.fail(.interrupted("the system sent no picture"))
+                channel.failWithNoPicture(.interrupted("the system sent no picture"))
             }
         } catch {
             pointer.end()
@@ -229,7 +229,7 @@ public final class DisplayCaptureSource: CaptureSource {
         } catch {
             throw captureError(for: error)
         }
-        output.first.prepare(ask: screenshot(filter, settings))
+        output.first.prepare(canShow: { CGDisplayIsAsleep(wanted) == 0 }, ask: screenshot(filter, settings))
         // Pointer positions count from the recorded part's top left, which moves with the
         // display if it moves on the global grid.
         let offset = region.offset
@@ -312,7 +312,7 @@ public final class DisplayCaptureSource: CaptureSource {
         } catch {
             throw captureError(for: error)
         }
-        output.first.prepare(ask: screenshot(filter, settings))
+        output.first.prepare(canShow: { windowState(chosen)?.isOnScreen == true }, ask: screenshot(filter, settings))
         output.watch.start(window: chosen, queue: output.queue) { [channel = output.channel] in
             channel.fail(.sourceUnavailable("the window closed"))
         }

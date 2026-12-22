@@ -182,7 +182,7 @@ final class FakeStream: CaptureStream, Sendable {
             stream.output.withLock { $0 = output }
             // As if the system ended the stream's samples before the start had stored it.
             if endsWhileMaking { output.stop() }
-            if let ask { output.first.prepare(pause: .milliseconds(5)) { ask(output) } }
+            if let ask { output.first.prepare(pause: .milliseconds(5), canShow: { true }) { ask(output) } }
             return stream
         }
     }

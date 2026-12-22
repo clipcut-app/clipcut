@@ -191,9 +191,14 @@ final class SampleChannel: Sendable {
         end(.failed(error), lastFrameAt: nil)
     }
 
-    private func end(_ end: End, lastFrameAt time: MediaTime?) {
+    /// Ends the samples with an error, unless a frame has been offered.
+    func failWithNoPicture(_ error: CaptureError) {
+        end(.failed(error), lastFrameAt: nil, onlyWithNoPicture: true)
+    }
+
+    private func end(_ end: End, lastFrameAt time: MediaTime?, onlyWithNoPicture: Bool = false) {
         let (reader, isFirst) = state.withLock { state -> (CheckedContinuation<Void, Never>?, Bool) in
-            guard state.end == nil else { return (nil, false) }
+            guard state.end == nil, !onlyWithNoPicture || state.newestFrame == nil else { return (nil, false) }
             state.end = end
             state.events = []
             state.firstEvent = 0
