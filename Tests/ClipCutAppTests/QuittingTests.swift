@@ -35,7 +35,7 @@ import Testing
         let package = folder.appending(path: "Edited.clipcut", directoryHint: .isDirectory)
         let project = Project(
             recording: Recording(video: "media/screen.mov", pixelWidth: 1920, pixelHeight: 1080),
-            duration: .seconds(42))
+            duration: .milliseconds(42_000))
         try ProjectFile.save(project, package: package)
         let media = package.appending(path: "media", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: media, withIntermediateDirectories: true)

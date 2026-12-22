@@ -201,6 +201,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             // finishes first.
             await engine.finish()
             await edits.value
+            // Any made since. With none it returns at once.
+            await editors.saveAll()
             end.finish()
         }
         Task {
