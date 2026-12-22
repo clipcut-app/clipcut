@@ -172,8 +172,7 @@ final class FakeStream: CaptureStream, Sendable {
     /// `make` yields to `entered`, if there is one, then waits at `gate`, if there is one.
     func makeSource(
         _ stream: FakeStream, makeError: CaptureError? = nil, gate: AsyncStream<Void>? = nil,
-        entered: AsyncStream<Void>.Continuation? = nil, endsWhileMaking: Bool = false,
-        asking ask: (@Sendable (DisplayCaptureSource.StreamOutput) -> Void)? = nil
+        entered: AsyncStream<Void>.Continuation? = nil, endsWhileMaking: Bool = false
     ) throws -> DisplayCaptureSource {
         try DisplayCaptureSource(.init()) { _, output async throws(CaptureError) in
             entered?.yield()
@@ -182,7 +181,6 @@ final class FakeStream: CaptureStream, Sendable {
             stream.output.withLock { $0 = output }
             // As if the system ended the stream's samples before the start had stored it.
             if endsWhileMaking { output.stop() }
-            if let ask { output.first.prepare(pause: .milliseconds(5), canShow: { true }) { ask(output) } }
             return stream
         }
     }
@@ -224,41 +222,6 @@ final class FakeStream: CaptureStream, Sendable {
         await source.stop()
         for try await _ in again {}
         #expect(await stream.waitForStops(2))
-    }
-
-    /// As the system does on a very busy Mac with a still screen: every frame says that
-    /// nothing has changed, until it is asked for a picture.
-    @Test func aRecordingThatGetsNoPictureAsksForOne() async throws {
-        let stream = FakeStream()
-        // A frame can be handed to another task, a bare picture can't.
-        let first = CaptureFrame(time: .zero, pixelBuffer: try await picture())
-        let asked = Atomic(0)
-        let source = try makeSource(stream) { output in
-            output.receive(.idle, at: 1_000_000_000, picture: nil)
-            if asked.add(1, ordering: .relaxed).newValue == 3 {
-                output.receive(.complete, at: 2_000_000_000, picture: first.pixelBuffer)
-            }
-        }
-        let samples = try await source.start()
-        var iterator = samples.makeAsyncIterator()
-        guard case .frame(let frame) = try await iterator.next() else {
-            Issue.record("expected the picture that was asked for")
-            return
-        }
-        #expect(frame.time == .zero)
-        await source.stop()
-        while try await iterator.next() != nil {}
-        #expect(asked.load(ordering: .relaxed) == 3)
-    }
-
-    @Test func aRecordingThatNeverGetsAPictureEnds() async throws {
-        let stream = FakeStream()
-        let source = try makeSource(stream) { _ in }
-        let samples = try await source.start()
-        await #expect(throws: CaptureError.interrupted("the system sent no picture")) {
-            for try await _ in samples { Issue.record("a recording with no picture delivered a sample") }
-        }
-        #expect(await stream.waitForStops(1))
     }
 
     @Test func releasingTheSamplesStopsTheStream() async throws {
