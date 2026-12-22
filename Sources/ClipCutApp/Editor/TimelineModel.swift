@@ -444,17 +444,15 @@ final class TimelineModel {
     /// caller passes the frame rate. A key held down repeats, and its repeats join the first
     /// press as one step for Undo, unless something else was edited in between.
     func nudgeTrim(_ end: TimelineRules.End, frames: Int, isRepeat: Bool = false) {
+        // A press that can't move the handle, while an MP4 saves, still ends the hold before it.
+        if !isRepeat { nudged = nil }
         guard takesEdits, let rate = editor.playback?.plan.framesPerSecond, rate > 0 else { return }
         let frames = Int64(min(max(frames, -600), 600))
         let step = MediaTime(nanoseconds: frames * 1_000_000_000 / Int64(rate))
         let film = film
         let joins = isRepeat && nudged.map { $0 == (end, editor.edits) } ?? false
         let range = TimelineRules.trim(end, movedTo: (end == .start ? film.start : film.end) + step, on: film)
-        if trim(range, mergingWithLast: joins) {
-            nudged = (end, editor.edits)
-        } else if !isRepeat {
-            nudged = nil
-        }
+        if trim(range, mergingWithLast: joins) { nudged = (end, editor.edits) }
         // A handle moved by the keyboard stays in sight.
         reveal(end == .start ? self.film.start : self.film.end)
     }
