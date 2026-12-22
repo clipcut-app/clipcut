@@ -401,7 +401,8 @@ private struct FilmInMotion: View, Animatable {
             let moving = TimelineFilm(motion.timeline(at: progress))
             TimelineDrawing(
                 film: moving, scale: viewport.scale(for: moving, in: width), mark: mark,
-                selectedSplice: selectedSplice, frameAspect: frameAspect, movingSplices: motion.moving)
+                selectedSplice: selectedSplice, frameAspect: frameAspect, movingSplices: motion.moving,
+                movingRuns: motion.runs(of: moving))
         } else {
             TimelineDrawing(
                 film: film, scale: scale, mark: mark, selectedSplice: selectedSplice, frameAspect: frameAspect)

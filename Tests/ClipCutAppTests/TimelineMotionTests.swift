@@ -72,4 +72,73 @@ import Testing
         #expect(TimelineMotion(from: plain, to: timeline(many)) == nil)
         #expect(TimelineMotion(from: plain, to: timeline(Array(many.prefix(32)))) != nil)
     }
+
+    /// 35 pt a second, and a frame every 70 pt. Zoomed in, so the scale stays while the film slides.
+    let scale = TimelineScale(pointsPerSecond: 35, origin: 0)
+
+    func places(_ motion: TimelineMotion, at progress: Double) -> [FilmFramePlace] {
+        let film = TimelineFilm(motion.timeline(at: progress))
+        return FilmFrameLayout.places(
+            on: film, runs: motion.runs(of: film), scale: scale, frameWidth: 70, from: -12, to: 1412)
+    }
+
+    func landed(_ timeline: Timeline) -> [FilmFramePlace] {
+        FilmFrameLayout.places(on: TimelineFilm(timeline), scale: scale, frameWidth: 70, from: -12, to: 1412)
+    }
+
+    @Test func theFilmAfterACutSlidesLeftWithItsFramesAndLandsWithoutAJump() throws {
+        let (old, new) = (timeline([]), timeline([cut("cut-1", 10, 15)]))
+        let motion = try #require(TimelineMotion(from: old, to: new))
+        let end = landed(new)
+        let after = try #require(end.first { $0.x > 350 })
+        #expect(after.x == 356)
+        // The first frame after the cut keeps its moment and moves by the film still to go.
+        for progress in [0.0, 0.25, 0.5, 0.75] {
+            let film = TimelineFilm(motion.timeline(at: progress))
+            let run = try #require(motion.runs(of: film).last)
+            #expect(run.origin == run.start)
+            #expect(film.sourceTime(at: run.start, side: .latest) == seconds(15))
+            let x = 356 + (1 - progress) * 5 * 35
+            let place = try #require(places(motion, at: progress).first { abs($0.x - x) < 0.001 })
+            #expect(place.moment == after.moment)
+            #expect(place.width == 68)
+        }
+        // The film before the cut stays where it is.
+        let before = end.filter { $0.x < 350 }.map(\.x)
+        #expect(places(motion, at: 0.5).filter { $0.x < 350 }.map(\.x) == before)
+        #expect(places(motion, at: 1).map(\.x) == end.map(\.x))
+    }
+
+    @Test func theFootageGoingOutGoesUnderTheSplice() throws {
+        let motion = try #require(TimelineMotion(from: timeline([]), to: timeline([cut("cut-1", 10, 15)])))
+        // Half way, 2.5 s of it is left, from the splice at 350 pt to 437.5. Its frames are
+        // the ones it had: at 356 and 426 before, and now 87.5 pt further left.
+        let film = TimelineFilm(motion.timeline(at: 0.5))
+        let runs = motion.runs(of: film)
+        #expect(runs.count == 3)
+        #expect(runs[1].start == seconds(10) && runs[1].end == seconds(12.5))
+        #expect(runs[1].origin == seconds(-2.5))
+        let going = places(motion, at: 0.5).filter { $0.x > 350 && $0.x < 437 }
+        #expect(going.map { $0.x - $0.hidden } == [338.5, 408.5])
+        #expect(going[0].x == 356)
+        #expect(going[0].hidden == 17.5)
+        #expect(going[0].width == 50.5)
+        #expect(going.map(\.moment) == [seconds(12), seconds(14)])
+        // Both end at the last frame before the film that stays.
+        #expect(going[1].x + going[1].width == 431.5)
+    }
+
+    @Test func theFilmThatOpensIsCountedAsItWillBeOnceItIsThere() throws {
+        let (old, new) = (timeline([cut("cut-1", 10, 15)]), timeline([]))
+        let motion = try #require(TimelineMotion(from: old, to: new))
+        let end = landed(new)
+        // What comes back and the film after it are one run, counted from the film's start.
+        let half = places(motion, at: 0.5)
+        for place in half where place.x > 356 {
+            let x = place.x + 2.5 * 35
+            let there = end.first { abs($0.x - x) < 0.001 }
+            #expect(there?.moment == place.moment, "\(place)")
+        }
+        #expect(places(motion, at: 1).map(\.x) == end.map(\.x))
+    }
 }
