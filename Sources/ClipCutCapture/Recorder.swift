@@ -35,6 +35,7 @@ public enum RecordingError: Error, Equatable, Sendable, CustomStringConvertible 
 /// fragment at a time and the events about every two seconds, so a recording that is cut
 /// short, by a crash or a full disk, leaves a movie that plays up to its last fragment and
 /// events that load up to their last whole line, in a package without a `project.json`.
+/// `RecordingRecovery` writes one for it.
 /// Pointer events that cannot be written are left out; the recording goes on without them.
 /// When it ends, zooms are planned from the presses in the events file with
 /// `ZoomPlanner`, and saved with zoom turned off.
@@ -128,9 +129,11 @@ public enum Recorder {
         } catch {
             // Not stopped here: if the source was already running, that recording is someone else's.
             folder.removeFolders()
+            folder.endWriting()
             throw .capture(error)
         }
         var take = Take(folder: folder, settings: settings)
+        defer { if !take.writerIsStuck, !take.writerIsOpen { folder.endWriting() } }
         do throws(RecordingError) {
             let captureError = try await take.write(samples)
             if !take.sourceEnded {
@@ -187,7 +190,7 @@ public enum Recorder {
         guard project.validate().isEmpty, let data = try? ProjectFile.encode(project) else {
             throw .writeFailed("the recording does not make a valid project")
         }
-        try folder.writeProject(data)
+        try folder.writeProject(data, replacing: true)
     }
 
     /// One recording's progress.
@@ -217,6 +220,9 @@ public enum Recorder {
         /// Whether a call into the movie writer did not return in time. The writer's queue
         /// is then held by that call, so nothing more is asked of it.
         var writerIsStuck = false
+        /// Whether the recording ended without ending its movie, which the writer may then
+        /// still write to until it is released.
+        var writerIsOpen = false
         /// The newest frame the encoder was too busy for since the last one it took, and for
         /// how long it has taken none while frames arrived.
         var busyFrame: CaptureFrame?
@@ -316,6 +322,8 @@ public enum Recorder {
                 }
                 busyFrame = frame
                 guard busyTime < settings.encoderLimit else {
+                    // Without a frame, the writer is stopped and its movie removed.
+                    writerIsOpen = written > 0
                     throw .writeFailed("the encoder stopped taking frames")
                 }
             }

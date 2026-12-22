@@ -171,6 +171,14 @@ struct TimelineFilm: Equatable, Sendable {
         min(max(position, start), end) - start
     }
 
+    /// The stretch of film between the handles that shows a span of the recording. Nil
+    /// when all of it is cut or trimmed.
+    func stretch(ofSource range: TimeRange) -> TimeRange? {
+        let from = max(position(ofSource: range.start), start)
+        let to = min(position(ofSource: range.end), end)
+        return from < to ? TimeRange(start: from, end: to) : nil
+    }
+
     private static func position(ofSource time: MediaTime, in pieces: [Piece]) -> MediaTime {
         // The last piece that starts at or before the moment. A moment before the first
         // piece is in a cut at the very start of the recording.
