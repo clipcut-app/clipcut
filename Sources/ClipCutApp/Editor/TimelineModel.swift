@@ -188,7 +188,7 @@ final class TimelineModel {
     /// The one message under the preview: edits that could not be kept, then why Cut is
     /// off, then what the last save said.
     var status: EditorStatus? {
-        editor.status ?? (cutLeavesTooLittle ? .tooLittleLeft : nil) ?? editor.saver.status ?? editor.cutShort
+        editor.status ?? (cutLeavesTooLittle ? .tooLittleLeft : nil) ?? editor.saver.status
     }
 
     /// What the Cut button says when the pointer rests on it.
