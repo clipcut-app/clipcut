@@ -169,7 +169,8 @@ ignored.
 are in recording pixels from the top left of the recorded area, and may fall
 outside it when the pointer leaves the area. ClipCut records one move to one
 pixel past the edge when the pointer leaves, and nothing more until it comes
-back, so a move outside the area means the cursor is not shown. Positions and scroll deltas must be
+back, so a move outside the area means the cursor is not shown. A zoom that
+follows the cursor stays where it was last inside. Positions and scroll deltas must be
 numbers from -1,000,000 to 1,000,000. ClipCut refuses to read or write an event
 that breaks these rules, and code that produces events can check them with
 `InputEvent.isValid`. A cursor shape name is only a key: ClipCut draws the arrow
