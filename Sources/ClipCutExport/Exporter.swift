@@ -104,7 +104,8 @@ public enum Exporter {
                 return .success(
                     try await session.run(
                         project: project, package: package, movie: movie, plan: plan, file: file, pulse: pulse,
-                        finish: finish, pictures: pictures, progress: progress))
+                        finish: finish, pictures: pictures, savesWithoutArrow: settings.savesWithoutArrow,
+                        progress: progress))
             } catch {
                 return .failure(error)
             }
@@ -174,12 +175,13 @@ private actor ExportSession {
     func run(
         project: Project, package: URL, movie: RecordingMovie, plan: ExportPlan, file: OutputFile,
         pulse: ExportPulse, finish: @Sendable (AVAssetWriter, @escaping @Sendable () -> Void) -> Void,
-        pictures: ExportPictures, progress: (@Sendable (ExportProgress) -> Void)?
+        pictures: ExportPictures, savesWithoutArrow: Bool, progress: (@Sendable (ExportProgress) -> Void)?
     ) async throws(ExportError) -> ExportResult {
         var encoder: Encoder?
         do throws(ExportError) {
             let stage = try await makeStage(
-                project: project, package: package, movie: movie, plan: plan, pictures: pictures)
+                project: project, package: package, movie: movie, plan: plan, pictures: pictures,
+                savesWithoutArrow: savesWithoutArrow)
             let started = try Encoder(plan: plan, file: file)
             encoder = started
             var reported = 0
@@ -242,7 +244,7 @@ private actor ExportSession {
     /// events are gone before the first frame is drawn.
     private func makeStage(
         project: Project, package: URL, movie: RecordingMovie, plan: ExportPlan,
-        pictures: ExportPictures
+        pictures: ExportPictures, savesWithoutArrow: Bool
     ) async throws(ExportError) -> Stage {
         // The cursor is drawn from the events in every project, so they are always read.
         // Reading them blocks, which is fine here: this runs on the export's own queue.
@@ -250,19 +252,24 @@ private actor ExportSession {
         var arrow: CursorBitmap?
         if !events.isEmpty {
             // AppKit is read on the main actor; the picture goes to the GPU on this queue.
-            // An arrow that cannot be read is tried again a moment later. A video without a
-            // cursor is better than no video, so if that does not help the export goes on.
-            for attempt in 1...3 where arrow == nil {
-                if attempt > 1 { try? await Task.sleep(for: .milliseconds(100)) }
+            // An arrow that cannot be read is asked for again a moment later, and again
+            // after longer and longer waits, 1.5 seconds in all.
+            var failure = ""
+            for wait in [0, 100, 200, 400, 800] where arrow == nil {
+                if wait > 0 { try? await Task.sleep(for: .milliseconds(wait)) }
                 guard !Task.isCancelled else { throw .cancelled }
                 do {
                     arrow = try await pictures.arrow()
                 } catch {
-                    exportLog.error(
-                        "No arrow to draw, attempt \(attempt): \(String(describing: error), privacy: .public)")
+                    failure = String(describing: error)
+                    exportLog.error("The system's arrow could not be read: \(failure, privacy: .public)")
                 }
             }
             guard !Task.isCancelled else { throw .cancelled }
+            // Without the cursor the video would look finished, and is not.
+            if arrow == nil, !savesWithoutArrow {
+                throw .renderFailed("the system's arrow could not be read: \(failure)")
+            }
         }
         return try Stage(
             project: project, events: events, arrow: arrow, movie: movie, plan: plan, pictures: pictures)
@@ -315,9 +322,6 @@ private struct Stage {
         if let arrow {
             do {
                 cursor = try pictures.cursor(arrow, device)
-            } catch RenderError.invalidCursor(let detail) {
-                exportLog.error("No cursor is drawn: \(detail, privacy: .public)")
-                cursor = nil
             } catch {
                 // The arrow is there, but not on the GPU. Nobody would notice that the cursor
                 // is missing before the video is shared, and another try can work.
