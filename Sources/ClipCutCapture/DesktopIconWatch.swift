@@ -2,7 +2,7 @@ import AppKit
 import CoreGraphics
 import Synchronization
 
-/// While a recording leaves the desktop's icons out, looks four times a second for windows
+/// While a recording leaves the desktop's icons out, looks twice a second for windows
 /// Finder has opened for them since the start, as it does when it restarts or a display is
 /// added, and has them left out too. Until then their icons are in the recording.
 final class DesktopIconWatch: Sendable {
@@ -12,7 +12,7 @@ final class DesktopIconWatch: Sendable {
     }
 
     private let state = Mutex(State())
-    static let pause = Duration.milliseconds(250)
+    static let pause = Duration.milliseconds(500)
     static let longestPause = Duration.seconds(4)
 
     /// The windows Finder draws the desktop's icons in, on every display and Space. The

@@ -1,4 +1,5 @@
 import ClipCutCore
+import CoreGraphics
 import CoreVideo
 import Foundation
 import ScreenCaptureKit
@@ -56,8 +57,8 @@ struct DesktopIconWatchTests {
     }
 }
 
-/// What a real screen can show without icons on it, which a CI machine's desktop never has:
-/// the windows are found, and a window of another app is left out while all else stays.
+/// Records the desktop with a file on it. Finder's window with the icons is looked at on its
+/// own first, to know where on the screen an icon is.
 extension OwnWindowCaptureTests {
     @Test(.enabled(if: RealCapture.isAllowed)) func findersIconWindowsAreFound() async throws {
         let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
@@ -70,43 +71,93 @@ extension OwnWindowCaptureTests {
         #expect(found.allSatisfy { $0.windowLayer < 0 }, "an ordinary window of Finder's is among them")
     }
 
-    /// With the icons left out, the desktop picture, the menu bar and other apps' windows stay.
-    @Test(.enabled(if: RealCapture.isAllowed)) func onlyTheIconsAreLeftOut() async throws {
-        await KeeperWindow.ensure()
-        let all = try await Self.brightness(.init(displayID: CGMainDisplayID(), framesPerSecond: 30))
-        let hidden = try await Self.brightness(
-            .init(displayID: CGMainDisplayID(), framesPerSecond: 30, hidesDesktopIcons: true))
-        let changed = try Self.changed(#require(all.last), #require(hidden.last))
-        print("QA desktop icons: \(changed) of the picture differs with the icons left out")
-        #expect(changed < 0.1)
-    }
-
-    /// The window with the desktop picture stands in for one with icons, because its going
-    /// can be seen. It is only listed as one once the recording runs, as Finder's new window
-    /// is after Finder restarts.
-    @Test(.enabled(if: RealCapture.isAllowed)) func aWindowOfAnotherAppIsLeftOutWhileRecording() async throws {
-        await KeeperWindow.ensure()
-        let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
-        let display = CGDisplayBounds(CGMainDisplayID())
-        let pictures = content.windows.filter {
-            $0.windowLayer < 0 && $0.frame == display && $0.owningApplication?.bundleIdentifier == "com.apple.dock"
+    @Test(.enabled(if: RealCapture.isAllowed)) func desktopIconsAreLeftOutWhenAsked() async throws {
+        try await Self.withFileOnDesktop { icons in
+            let everywhere = (0..<2304).map {
+                CGPoint(x: (Double($0 % 64) + 0.5) / 64, y: (Double($0 / 64) + 0.5) / 36)
+            }
+            let settings = DisplayCaptureSource.Configuration(displayID: CGMainDisplayID(), framesPerSecond: 30)
+            var hiding = settings
+            hiding.hidesDesktopIcons = true
+            let shown = try #require(try await Self.brightness(settings, at: icons + everywhere).last)
+            let hidden = try #require(try await Self.brightness(hiding, at: icons + everywhere).last)
+            let gone = Self.changed(shown.prefix(icons.count), hidden.prefix(icons.count))
+            let elsewhere = Self.changed(shown.dropFirst(icons.count), hidden.dropFirst(icons.count))
+            print("QA desktop icons: \(gone) of \(icons.count) points on icons changed, \(elsewhere) of the screen")
+            #expect(gone > 0.5)
+            // The desktop picture, the menu bar and other apps' windows stay.
+            #expect(elsewhere < 0.1)
         }
-        let numbers = Set(pictures.map(\.windowID))
-        try #require(!numbers.isEmpty, "the desktop picture's window was not found")
-        let isOpen = Mutex(false)
-        let recorded = try await Self.brightness(
-            .init(displayID: CGMainDisplayID(), framesPerSecond: 30, hidesDesktopIcons: true),
-            iconWindows: { isOpen.withLock { $0 } ? numbers : [] },
-            during: { isOpen.withLock { $0 = true } })
-        let changed = try Self.changed(#require(recorded.first), #require(recorded.last))
-        print("QA desktop icons: \(changed) of the picture went with the desktop picture's window")
-        #expect(changed > 0.5)
     }
 
-    /// The brightness across each frame of a recording of about two seconds. `during` is
-    /// called once the first frame is in.
+    /// Finder's window is only given as one with icons once the recording runs, as its new
+    /// window is after Finder restarts.
+    @Test(.enabled(if: RealCapture.isAllowed)) func iconsInAWindowThatOpensWhileRecordingAreLeftOut() async throws {
+        try await Self.withFileOnDesktop { icons in
+            let isOpen = Mutex(false)
+            let recorded = try await Self.brightness(
+                .init(displayID: CGMainDisplayID(), framesPerSecond: 30, hidesDesktopIcons: true), at: icons,
+                iconWindows: { isOpen.withLock { $0 } ? DesktopIconWatch.openWindows() : [] },
+                during: { isOpen.withLock { $0 = true } })
+            let gone = try Self.changed(#require(recorded.first)[...], #require(recorded.last)[...])
+            print("QA desktop icons: \(gone) of \(icons.count) points on icons changed while recording")
+            #expect(gone > 0.5)
+        }
+    }
+
+    /// Calls `body` with the places on the main display where an icon is, from 0 to 1.
+    static func withFileOnDesktop(_ body: ([CGPoint]) async throws -> Void) async throws {
+        await KeeperWindow.ensure()
+        let file = URL(filePath: NSHomeDirectory()).appending(path: "Desktop/clipcut-\(UUID().uuidString)")
+        try Data(count: 64).write(to: file)
+        defer { try? FileManager.default.removeItem(at: file) }
+        // Finder draws a new file a moment later. Icons fade in, so the last look counts.
+        let end = ContinuousClock.now + .seconds(20)
+        var icons: [CGPoint] = []
+        while icons.isEmpty, ContinuousClock.now < end {
+            try await Task.sleep(for: .seconds(1))
+            icons = try await placesOfIcons()
+        }
+        try #require(!icons.isEmpty, "Finder has drawn no icon, so this test proves nothing")
+        try await Task.sleep(for: .seconds(1))
+        try await body(placesOfIcons())
+    }
+
+    /// Where Finder's window with the icons, taken on its own, has something drawn in it.
+    static func placesOfIcons() async throws -> [CGPoint] {
+        let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
+        let numbers = DesktopIconWatch.openWindows()
+        let display = CGDisplayBounds(CGMainDisplayID())
+        guard let window = content.windows.first(where: { numbers.contains($0.windowID) && $0.frame == display })
+        else { return [] }
+        let settings = SCStreamConfiguration()
+        settings.width = Int(display.width)
+        settings.height = Int(display.height)
+        settings.backgroundColor = .clear
+        settings.showsCursor = false
+        let picture = try await SCScreenshotManager.captureImage(
+            contentFilter: SCContentFilter(desktopIndependentWindow: window), configuration: settings)
+        // Drawn into memory of a known layout, to read how solid each point is.
+        let (width, height) = (picture.width, picture.height)
+        var pixels = [UInt8](repeating: 0, count: width * height * 4)
+        pixels.withUnsafeMutableBytes { bytes in
+            CGContext(
+                data: bytes.baseAddress, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
+                space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+            )?.draw(picture, in: CGRect(x: 0, y: 0, width: width, height: height))
+        }
+        return stride(from: 2, to: height, by: 4).flatMap { y in
+            stride(from: 2, to: width, by: 4).compactMap { x in
+                pixels[(y * width + x) * 4 + 3] > 230
+                    ? CGPoint(x: (Double(x) + 0.5) / Double(width), y: (Double(y) + 0.5) / Double(height)) : nil
+            }
+        }
+    }
+
+    /// The brightness at `places` in each frame of a recording of about three seconds.
+    /// `during` is called once the first frame is in.
     static func brightness(
-        _ configuration: DisplayCaptureSource.Configuration,
+        _ configuration: DisplayCaptureSource.Configuration, at places: [CGPoint],
         iconWindows: @escaping @Sendable () -> Set<CGWindowID> = DesktopIconWatch.openWindows,
         during: @Sendable () -> Void = {}
     ) async throws -> [[UInt8]] {
@@ -120,33 +171,32 @@ extension OwnWindowCaptureTests {
             var frames: [[UInt8]] = []
             for try await sample in samples {
                 guard case .frame(let frame) = sample else { continue }
-                frames.append(brightness(of: frame.pixelBuffer))
+                frames.append(brightness(of: frame.pixelBuffer, at: places))
                 seen.finish()
             }
             return frames
         }
         for await _ in first {}
         during()
-        try await Task.sleep(for: .seconds(2))
+        try await Task.sleep(for: .seconds(3))
         await source.stop()
-        return try await watching.value
+        let all = try await watching.value
+        print("TRIAL \(all.count) frames, \(places.count) places, first \(all.first?.prefix(24) ?? []), last \(all.last?.prefix(24) ?? [])")
+        return all
     }
 
-    /// The brightness at 64 by 36 points spread over a picture.
-    static func brightness(of picture: CVPixelBuffer) -> [UInt8] {
+    static func brightness(of picture: CVPixelBuffer, at places: [CGPoint]) -> [UInt8] {
         CVPixelBufferLockBaseAddress(picture, .readOnly)
         defer { CVPixelBufferUnlockBaseAddress(picture, .readOnly) }
         guard let base = CVPixelBufferGetBaseAddressOfPlane(picture, 0) else { return [] }
         let row = CVPixelBufferGetBytesPerRowOfPlane(picture, 0)
         let (width, height) = (CVPixelBufferGetWidth(picture), CVPixelBufferGetHeight(picture))
         let bytes = base.assumingMemoryBound(to: UInt8.self)
-        return (0..<36).flatMap { y in
-            (0..<64).map { x in bytes[(2 * y + 1) * height / 72 * row + (2 * x + 1) * width / 128] }
-        }
+        return places.map { bytes[Int($0.y * Double(height)) * row + Int($0.x * Double(width))] }
     }
 
-    /// The share of points whose brightness differs, from 0 to 1.
-    static func changed(_ before: [UInt8], _ after: [UInt8]) -> Double {
+    /// The share of places whose brightness differs, from 0 to 1.
+    static func changed(_ before: ArraySlice<UInt8>, _ after: ArraySlice<UInt8>) -> Double {
         let differing = zip(before, after).count { abs(Int($0) - Int($1)) > 8 }
         return Double(differing) / Double(max(before.count, 1))
     }
