@@ -24,8 +24,10 @@ extension CommandLineTool {
             let package = url(for: request.project)
             let project = try ProjectFile.load(package: package)
             let file = url(for: request.out)
+            // "link/../demo.mp4" is not where a shell would look for it, so say where it is.
+            let out = request.out.split(separator: "/").contains("..") ? file.path : request.out
             // Before a frame is drawn, and again by the exporter when the video is complete.
-            let taken = ToolError("\(request.out) already exists")
+            let taken = ToolError("\(out) already exists")
             guard (try? FileManager.default.attributesOfItem(atPath: file.path)) == nil else { throw taken }
             // A script expects the file it named, so a taken name gets no number.
             var settings = ExportSettings()
@@ -46,7 +48,7 @@ extension CommandLineTool {
                     project, in: package, toFolder: file.deletingLastPathComponent(),
                     name: file.deletingPathExtension().lastPathComponent, settings: settings,
                     progress: { tenths.reached($0.fraction) })
-                print("Saved \(request.out), \(result.width)x\(result.height), \(result.duration)")
+                print("Saved \(out), \(result.width)x\(result.height), \(result.duration)")
             } catch ExportError.namesTaken {
                 throw taken
             }
