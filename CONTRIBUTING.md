@@ -99,6 +99,10 @@ Apache-2.0, ISC, zlib, LGPL or GPL-3.0; never GPL-2.0-only) and recorded in
 
 Every pull request and merge queue entry runs these. CI also runs nightly on main, and a failed nightly run opens an issue.
 
+For now the two macOS jobs run on Intel Macs here, because GitHub is short of Apple
+silicon ones, and on Apple silicon in the nightly run. A maintainer can start that run
+on any branch under Actions, CI, Run workflow.
+
 | Check | What it does |
 | --- | --- |
 | Core (Linux) | Formatting, build with warnings as errors, tests |
