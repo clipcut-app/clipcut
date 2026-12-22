@@ -81,8 +81,8 @@ final class PointerListener: Sendable {
     /// Stops listening: nothing read or heard after this is offered. The monitors go as soon
     /// as the main thread is free, and do nothing until then.
     func stop() {
-        isStopped.store(true, ordering: .sequentiallyConsistent)
-        timer?.cancel()
+        if !bug("reads-on") { isStopped.store(true, ordering: .sequentiallyConsistent) }
+        if !bug("reads-on") && !bug("timer-kept") { timer?.cancel() }
         Task { @MainActor [monitors] in monitors.removeAll() }
     }
 

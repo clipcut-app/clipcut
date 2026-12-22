@@ -249,10 +249,10 @@ public final class SyntheticCaptureSource: CaptureSource {
                 let start = startedAt ?? clock.now()
                 startedAt = start
                 let deadline = start + .nanoseconds(time.nanoseconds)
-                while !Task.isCancelled, source.isRunning(recording) {
+                while !Task.isCancelled, bug("stop-not-checked") || source.isRunning(recording) {
                     let now = clock.now()
                     guard now < deadline else { break }
-                    await clock.sleep(min(deadline, now + SyntheticCaptureSource.stopCheckInterval))
+                    await clock.sleep(bug("long-sleep") ? deadline : min(deadline, now + SyntheticCaptureSource.stopCheckInterval))
                 }
             }
             return !Task.isCancelled && source.isRunning(recording)

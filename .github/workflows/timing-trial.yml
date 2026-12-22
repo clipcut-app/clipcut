@@ -1,0 +1,31 @@
+# Temporary, for #277: on a branch that is never merged.
+name: Timing trial
+
+on:
+  push:
+    branches: [capture/277-timing-trial]
+
+permissions: {}
+
+jobs:
+  trial:
+    name: Trial (${{ matrix.runner }})
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [macos-26, macos-26-intel]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
+      CLIPCUT_REAL_CAPTURE: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: swift build --build-tests
+      - name: Each test with its bug put back, then all of them on a busy Mac
+        shell: bash
+        run: bash scripts/timing-trial.sh

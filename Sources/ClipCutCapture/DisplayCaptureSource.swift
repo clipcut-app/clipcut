@@ -264,7 +264,7 @@ public final class DisplayCaptureSource: CaptureSource {
         let region = try CaptureRegion(display: filter.contentRect.size, scale: scale, area: nil)
         let settings = streamSettings(width: region.width, height: region.height, configuration)
         settings.scalesToFit = true
-        settings.preservesAspectRatio = true
+        settings.preservesAspectRatio = !bug("stretched")
         let stream = SCStream(filter: filter, configuration: settings, delegate: output)
         do {
             try stream.addStreamOutput(output, type: .screen, sampleHandlerQueue: output.queue)
@@ -298,7 +298,7 @@ public final class DisplayCaptureSource: CaptureSource {
             let info = windowInfo(window.id).first(where: {
                 ($0[kCGWindowNumber as String] as? CGWindowID) == window.id
             }),
-            (info[kCGWindowOwnerPID as String] as? pid_t) == window.processID,
+            bug("any-owner") || (info[kCGWindowOwnerPID as String] as? pid_t) == window.processID,
             let dictionary = info[kCGWindowBounds as String] as? NSDictionary,
             let bounds = CGRect(dictionaryRepresentation: dictionary as CFDictionary)
         else { return nil }
@@ -308,7 +308,9 @@ public final class DisplayCaptureSource: CaptureSource {
     /// What the window server says of one window: one entry, or none once it has closed.
     /// Never the whole list, which grows with every window that is open.
     static func windowInfo(_ id: CGWindowID) -> [[String: Any]] {
-        CGWindowListCopyWindowInfo([.optionIncludingWindow], id) as? [[String: Any]] ?? []
+        if bug("slow-read") { usleep(3_000) }
+        if bug("whole-list") { return CGWindowListCopyWindowInfo([.optionAll], kCGNullWindowID) as? [[String: Any]] ?? [] }
+        return CGWindowListCopyWindowInfo([.optionIncludingWindow], id) as? [[String: Any]] ?? []
     }
 
     /// The stream settings every recording shares.
@@ -436,9 +438,9 @@ public final class DisplayCaptureSource: CaptureSource {
         func stopped(with error: any Error) {
             if let error = error as? SCStreamError, error.code == .userStopped {
                 stop()
-            } else if watch.isWatching,
-                (error as NSError).domain == SCStreamErrorDomain && (error as NSError).code == Self.noCaptureSource
-                    || watch.windowHasGone
+            } else if watch.isWatching, !bug("close-is-an-error"),
+                ((error as NSError).domain == SCStreamErrorDomain && (error as NSError).code == Self.noCaptureSource
+                    || watch.windowHasGone)
             {
                 watch.end()
                 channel.fail(.sourceUnavailable("the window closed"))
@@ -518,7 +520,7 @@ final class WindowPlacement: Sendable {
     private let width: Int
     private let height: Int
     private let last = Mutex<(at: UInt64, placement: PointerPlacement)?>(nil)
-    static let readEvery: UInt64 = 100_000_000
+    static let readEvery: UInt64 = bug("no-throttle") ? 0 : bug("long-throttle") ? 1_000_000_000 : 100_000_000
 
     init(window: DisplayCaptureSource.Window, width: Int, height: Int) {
         self.window = window
