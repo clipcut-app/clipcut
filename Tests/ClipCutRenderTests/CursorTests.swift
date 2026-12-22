@@ -173,6 +173,20 @@ extension GPUTests.CompositorTests {
         #expect(image[100, 100] == red && image[76, 76] == red)
     }
 
+    @Test func aPictureThatDoesNotArriveIsSentAgain() throws {
+        let metrics = CursorMetrics(width: 4, height: 4, hotSpotX: 0, hotSpotY: 0)
+        let pixels = Array([[UInt8]](repeating: [255, 0, 0, 255], count: 64).joined())
+        func picture(emptyUntil whole: Int) throws -> CursorPicture {
+            try CursorPicture(
+                pixels: pixels, width: 8, height: 8, metrics: metrics, device: renderDevice,
+                sending: { bytes, attempt in if attempt < whole { bytes.initializeMemory(as: UInt8.self, repeating: 0) }
+                })
+        }
+        let image = try renderCursor(makeZoomProject([], style: flat), [move(0, 4, 4)], picture(emptyUntil: 3))
+        #expect(image[110, 110] == red)
+        #expect(throws: RenderError.self) { _ = try picture(emptyUntil: 4) }
+    }
+
     @Test func encodingFramesWithACursorAllocatesNothing() throws {
         let plan = CompositionPlan(project: makeZoomProject([], style: flat), events: [move(0, 4, 4), move(500, 9, 9)])
         let frame = try makeFrame(filledWith: amber, width: 16, height: 16)
