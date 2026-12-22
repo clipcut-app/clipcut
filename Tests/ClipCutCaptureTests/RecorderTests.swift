@@ -644,7 +644,17 @@ struct ScriptedSource: CaptureSource {
     var hookBeforeFrame: Int?
     /// Pointer moves come before that frame until this is true.
     var isReadyForHook: @Sendable () -> Bool = { true }
-    var hook: @Sendable () throws(CaptureError) -> Void = {}
+    var hook: @Sendable () throws(CaptureError) -> Void
+
+    /// `isReadyForHook` is not here, so that a trailing closure is the hook.
+    init(
+        frames: [CaptureFrame], hookBeforeFrame: Int? = nil,
+        hook: @escaping @Sendable () throws(CaptureError) -> Void = {}
+    ) {
+        self.frames = frames
+        self.hookBeforeFrame = hookBeforeFrame
+        self.hook = hook
+    }
 
     func start() async throws(CaptureError) -> Samples {
         if hookBeforeFrame == nil { try hook() }

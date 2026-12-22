@@ -21,17 +21,26 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - run: swift build --build-tests -Xswiftc -warnings-as-errors
+      - id: build
+        run: swift build --build-tests -Xswiftc -warnings-as-errors
       - run: python3 scripts/run-tests.py --limit 360 -- swift test --skip-build
       - run: "! BUG=drop python3 scripts/run-tests.py --limit 300 -- swift test --skip-build --filter 'RecorderTests'"
-        if: always()
+        if: always() && steps.build.conclusion == 'success'
       - run: "! BUG=newest python3 scripts/run-tests.py --limit 300 -- swift test --skip-build --filter 'RecorderTests'"
-        if: always()
+        if: always() && steps.build.conclusion == 'success'
       - run: "! BUG=time python3 scripts/run-tests.py --limit 300 -- swift test --skip-build --filter 'RecorderTests'"
-        if: always()
+        if: always() && steps.build.conclusion == 'success'
       - run: "! BUG=short python3 scripts/run-tests.py --limit 300 -- swift test --skip-build --filter 'RecorderTests'"
-        if: always()
+        if: always() && steps.build.conclusion == 'success'
       - run: "! BUG=block python3 scripts/run-tests.py --limit 300 -- swift test --skip-build --filter 'RecorderTests'"
-        if: always()
+        if: always() && steps.build.conclusion == 'success'
+      - run: "! BUG=norecorder python3 scripts/run-tests.py --limit 300 -- swift test --skip-build --filter 'QuittingTests'"
+        if: always() && steps.build.conclusion == 'success'
+      - run: "! BUG=noedits python3 scripts/run-tests.py --limit 300 -- swift test --skip-build --filter 'QuittingTests'"
+        if: always() && steps.build.conclusion == 'success'
+      - run: "! BUG=order python3 scripts/run-tests.py --limit 300 -- swift test --skip-build --filter 'QuittingTests'"
+        if: always() && steps.build.conclusion == 'success'
+      - run: "! BUG=forever python3 scripts/run-tests.py --limit 300 -- swift test --skip-build --filter 'QuittingTests'"
+        if: always() && steps.build.conclusion == 'success'
       - run: python3 scripts/run-tests.py --limit 360 -- swift test --skip-build
-        if: always()
+        if: always() && steps.build.conclusion == 'success'
