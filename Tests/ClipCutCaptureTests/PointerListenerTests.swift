@@ -129,7 +129,13 @@ import Testing
         // Another app's window for the click beside it to land on. A click on the bare desktop
         // makes macOS sweep every window aside, under the tests that look for one meanwhile.
         let other = await PostedInput.otherWindow()
-        let takes = try await PostedInput.runInItsOwnProcess()
+        let takes: [PostedInput.Take]
+        do {
+            takes = try await PostedInput.runInItsOwnProcess()
+        } catch {
+            await other.close()
+            throw error
+        }
         await other.close()
         for take in takes {
             print("QA pointer, \(take.place): \(take.events.map { "\($0.time.nanoseconds / 1_000) us \($0.kind)" })")
