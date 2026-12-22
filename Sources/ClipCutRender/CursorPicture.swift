@@ -128,10 +128,32 @@ public struct CursorBitmap: Sendable {
         self.metrics = metrics
     }
 
+    /// The system's arrow, asked for again after longer and longer waits, 1.5 seconds in all,
+    /// when it cannot be read. The last failure is thrown.
+    ///
+    /// Until a process has its app object, AppKit can give an arrow of no size, so that is
+    /// made first. Without a session on a screen, as over ssh, it is not: AppKit may end a
+    /// process that cannot reach the window server.
+    @MainActor public static func systemArrow() async throws -> CursorBitmap {
+        if CGSessionCopyCurrentDictionary() != nil { _ = NSApplication.shared }
+        return try await retrying(readSystemArrow) { try await Task.sleep(for: $0) }
+    }
+
+    /// Calls `read` until it gives an arrow, at most five times, with a `wait` in between.
+    @MainActor static func retrying(
+        _ read: @MainActor () throws -> CursorBitmap, wait: @MainActor (Duration) async throws -> Void
+    ) async throws -> CursorBitmap {
+        for pause in [100, 200, 400, 800] {
+            if let arrow = try? read() { return arrow }
+            try await wait(.milliseconds(pause))
+        }
+        return try read()
+    }
+
     /// The system's arrow as it is now, at ten pixels to a point: the most detail macOS 26
     /// stores it in, so a large cursor under a zoom stays sharp. It reads AppKit, so it
     /// runs on the main actor; make the ``CursorPicture`` from it elsewhere.
-    @MainActor public static func systemArrow() throws -> CursorBitmap {
+    @MainActor static func readSystemArrow() throws -> CursorBitmap {
         let cursor = NSCursor.arrow
         let size = cursor.image.size
         guard size.width >= 1, size.height >= 1, size.width <= 256, size.height <= 256 else {
