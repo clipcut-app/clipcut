@@ -9,6 +9,10 @@ final class EditorWindows {
 
     init(showsWindows: Bool = true) {
         self.showsWindows = showsWindows
+        focus.undoTyping = { [weak self] redo in
+            guard let self, let controller = windows.values.first(where: { $0.model === focus.model }) else { return }
+            controller.undoTyping(redo: redo)
+        }
     }
 
     /// The editor in front, if an editor window is key.
@@ -66,14 +70,16 @@ final class EditorWindows {
             let model = EditorModel(opened)
             let controller = EditorWindowController(model: model)
             controller.onClose = { [weak self] in self?.closed(identity, model) }
-            controller.onKeyChange = { [weak self, weak model, weak timeline = controller.timeline] isKey in
+            controller.onKeyChange = { [weak self, weak model, weak controller] isKey in
                 guard let self, let model else { return }
                 if isKey {
                     focus.model = model
-                    focus.timeline = timeline
+                    focus.timeline = controller?.timeline
+                    focus.inspector = controller?.inspector
                 } else if focus.model === model {
                     focus.model = nil
                     focus.timeline = nil
+                    focus.inspector = nil
                 }
             }
             windows[identity] = controller
@@ -129,6 +135,7 @@ final class EditorWindows {
         if focus.model === model {
             focus.model = nil
             focus.timeline = nil
+            focus.inspector = nil
         }
         closes += 1
         let number = closes

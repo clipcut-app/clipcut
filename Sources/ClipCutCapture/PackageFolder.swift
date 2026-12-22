@@ -235,7 +235,7 @@ final class PackageFolder: Sendable {
         var info = stat()
         guard fstat(descriptor, &info) == 0, info.st_mode & mode_t(S_IFMT) == mode_t(S_IFREG) else { return false }
         // Another recovery of the package may have cut it already.
-        if info.st_size == off_t(length) { return ProcessInfo.processInfo.environment["BUG"] != "race" }
+        if info.st_size == off_t(length) { return true }
         return info.st_size == off_t(size) && ftruncate(descriptor, off_t(length)) == 0
     }
 

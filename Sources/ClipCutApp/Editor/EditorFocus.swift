@@ -6,15 +6,28 @@ final class EditorFocus {
     var model: EditorModel?
     /// That editor's timeline, for the Edit menu's cut, put back and trims.
     var timeline: TimelineModel?
+    /// That editor's inspector. While a value is typed there, Undo and Redo are the
+    /// field's own.
+    var inspector: InspectorModel?
+    /// Sends Undo, or Redo when true, to the field being typed in.
+    @ObservationIgnored var undoTyping: (_ redo: Bool) -> Void = { _ in }
+
+    private var isTyping: Bool { inspector?.typing != nil }
 
     /// Off when no editor is in front: nothing else in ClipCut has edits to undo.
-    var canUndo: Bool { model?.canUndo ?? false }
-    var canRedo: Bool { model?.canRedo ?? false }
+    var canUndo: Bool { isTyping || model?.canUndo ?? false }
+    var canRedo: Bool { isTyping || model?.canRedo ?? false }
 
     var canSave: Bool { model?.canSave ?? false }
 
-    func undo() { model?.undo() }
-    func redo() { model?.redo() }
+    func undo() {
+        if isTyping { undoTyping(false) } else { model?.undo() }
+    }
+
+    func redo() {
+        if isTyping { undoTyping(true) } else { model?.redo() }
+    }
+
     func save() { model?.saveMP4() }
 
     var canShowMP4: Bool { model?.saver.lastSaved != nil }

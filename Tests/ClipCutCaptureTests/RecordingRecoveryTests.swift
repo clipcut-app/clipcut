@@ -299,7 +299,7 @@ import Testing
             limited.finishLimit = .milliseconds(300)
             limited.whenMovieFinishes = { stuck.wait() }
             let settings = limited
-            await #expect(throws: RecordingError.writeFailed("the encoder stopped answering")) {
+            await #expect(throws: RecordingError.writeFailed("the encoder stopped answering", movieKept: true)) {
                 try await Recorder.record(try source(frames: 6), to: package, settings: settings)
             }
             await #expect(throws: RecoveryError.beingWritten) { try await RecordingRecovery.recover(package) }

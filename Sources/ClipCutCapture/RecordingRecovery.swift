@@ -50,7 +50,7 @@ public enum RecordingRecovery {
             try folder.writeProject(data, replacing: false)
         } catch {
             if folder.hasProject { throw .hasProject }
-            if Events.bug != "text", case .writeFailed(let detail) = error { throw .writeFailed(detail) }
+            if case .writeFailed(let detail) = error { throw .writeFailed(detail) }
             throw .writeFailed(error.description)
         }
         return project
@@ -92,7 +92,6 @@ public enum RecordingRecovery {
 
     /// The pointer events a recording left.
     private struct Events {
-        static let bug = ProcessInfo.processInfo.environment["BUG"] ?? ""
         /// None if the file does not load, also without an unfinished end. The recording then
         /// opens without a pointer, and the file is left as it is.
         private(set) var all: [InputEvent] = []
@@ -108,11 +107,6 @@ public enum RecordingRecovery {
             guard let data = try? BoundedFile.contents(of: file, limit: InputEventLog.maxSize) else { return }
             if let events = try? InputEventLog.decode(data) {
                 all = events
-            } else if Self.bug == "nocut" {
-            } else if Self.bug == "anycut" {
-                let length = (data.lastIndex(of: 0x0A) ?? 0) + 1
-                all = (try? InputEventLog.decode(data.prefix(length))) ?? []
-                cut = (data.count, length)
             } else if let length = Self.lengthOfWholeLines(in: data),
                 let events = try? InputEventLog.decode(data.prefix(length)), !events.isEmpty
             {

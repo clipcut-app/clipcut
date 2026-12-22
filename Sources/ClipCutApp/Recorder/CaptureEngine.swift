@@ -120,7 +120,7 @@ final class CaptureEngine: RecordingEngine {
     }
 
     /// "ClipCut 2026-12-19 at 17.21.04.clipcut", as macOS names screenshots.
-    static func packageName(at date: Date, calendar: Calendar = .current) -> String {
+    nonisolated static func packageName(at date: Date, calendar: Calendar = .current) -> String {
         let c = calendar.dateComponents([.year, .month, .day, .hour, .minute, .second], from: date)
         let day = String(format: "%04d-%02d-%02d", c.year ?? 0, c.month ?? 0, c.day ?? 0)
         let time = String(format: "%02d.%02d.%02d", c.hour ?? 0, c.minute ?? 0, c.second ?? 0)
@@ -132,25 +132,21 @@ final class CaptureEngine: RecordingEngine {
     func start(_ target: RecordingTarget) async -> Bool {
         guard take == nil else { return false }
         lastError = nil
-        let source: any CaptureSource
-        do {
-            source = try makeSource(target)
-            if let saveFolder { folder = saveFolder.place().url }
-            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        } catch {
-            return false
-        }
-        let package = Self.unusedPackage(in: folder, at: now())
+        guard let source = try? makeSource(target) else { return false }
+        let date = now()
         let (started, report) = AsyncStream.makeStream(of: Bool.self)
         self.source = source
-        self.package = package
+        // Not known until the take has found its folder. A discard before then must not find
+        // the last recording here.
+        package = nil
         self.target = target
         // A recording of one window holds nothing else, wherever other windows move.
         if case .window = target {} else { ownWindows.stop() }
+        // Empty until a package is made, in whichever folder takes it.
         let recorded = RecordedPackage()
         self.recorded = recorded
-        let take = Task.detached {
-            let result = await Self.record(source, to: package, recorded: recorded) { report.yield($0) }
+        let take = Task {
+            let result = await film(source, at: date, recorded: recorded) { report.yield($0) }
             // A recording that failed before its source started never reported.
             report.yield(false)
             report.finish()
@@ -178,6 +174,46 @@ final class CaptureEngine: RecordingEngine {
         }
         self.started = true
         return true
+    }
+
+    /// Records into a new package in the save folder. One that looked fine but refuses the
+    /// package, before anything is filmed, gives way to ~/Movies/ClipCut.
+    private func film(
+        _ source: any CaptureSource, at date: Date, recorded: RecordedPackage,
+        report: @escaping @Sendable (Bool) -> Void
+    ) async -> Result<Recorder.Outcome, RecordingError> {
+        let standard = saveFolder?.standard ?? folder
+        folder = await saveFolder?.place().url ?? standard
+        let result = await film(
+            source, in: folder, isStandard: folder == standard, at: date, recorded: recorded, report: report)
+        guard case .failure(.cannotCreatePackage) = result, folder != standard, !Task.isCancelled else { return result }
+        folder = standard
+        package = nil
+        return await film(source, in: standard, isStandard: true, at: date, recorded: recorded, report: report)
+    }
+
+    private func film(
+        _ source: any CaptureSource, in folder: URL, isStandard: Bool, at date: Date,
+        recorded: RecordedPackage, report: @escaping @Sendable (Bool) -> Void
+    ) async -> Result<Recorder.Outcome, RecordingError> {
+        // Called off while the folder was looked for.
+        guard !Task.isCancelled else { return .failure(.cannotCreatePackage("the recording was called off")) }
+        let package = await Self.newPackage(in: folder, isStandard: isStandard, at: date)
+        // Or while a slow disk was read.
+        guard !Task.isCancelled else { return .failure(.cannotCreatePackage("the recording was called off")) }
+        self.package = package
+        return await Self.record(source, to: package, recorded: recorded, report: report)
+    }
+
+    /// Reads the disk, so it runs off the main actor. Only ~/Movies/ClipCut is made when it
+    /// is missing: a chosen folder that has gone since it was found is not made again.
+    @concurrent nonisolated private static func newPackage(in folder: URL, isStandard: Bool, at date: Date) async -> URL
+    {
+        if isStandard {
+            // One that can't be made refuses the package too.
+            try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        }
+        return unusedPackage(in: folder, at: date)
     }
 
     /// A take that ended without a stop or discard: its source failed, or it reached the
@@ -292,7 +328,7 @@ final class CaptureEngine: RecordingEngine {
 
     /// The package for a recording started at `date`, numbered " 2", " 3" and on, as Finder
     /// does, when one started in the same second is already there.
-    static func unusedPackage(in folder: URL, at date: Date, calendar: Calendar = .current) -> URL {
+    nonisolated static func unusedPackage(in folder: URL, at date: Date, calendar: Calendar = .current) -> URL {
         let name = packageName(at: date, calendar: calendar)
         let stem = String(name.dropLast(ProjectFile.packageExtension.count + 1))
         var url = folder.appending(path: name, directoryHint: .isDirectory)
@@ -311,6 +347,8 @@ final class CaptureEngine: RecordingEngine {
         guard let take, let source, !ending else { return nil }
         ending = true
         defer { endingDone() }
+        // Quitting while it is still starting: a source ignores a stop before it has started.
+        if !started { take.cancel() }
         await source.stop()
         let result = await take.value
         end(take)
@@ -330,7 +368,6 @@ final class CaptureEngine: RecordingEngine {
     @discardableResult func discard() async -> URL? {
         // Held here, because a stop under way for the same take can finish first and clear them.
         guard let take, let source, let recorded else { return nil }
-        let package = package
         ending = true
         discards += 1
         defer {
@@ -339,9 +376,13 @@ final class CaptureEngine: RecordingEngine {
         }
         // Cancelling ends a recording whose source has not started yet, which a stop alone
         // would miss.
+        recorded.willBeRemoved()
         take.cancel()
         await source.stop()
         _ = await take.value
+        // Read only now: the take may have found its folder and named its package after this
+        // began. One of a recording started since is not this one's.
+        let package = self.take == nil || self.take == take ? self.package : nil
         // Off the main actor, because removing a long movie can take a moment.
         let left = await Task.detached { [removeRecording] in removeRecording(recorded) }.value
         end(take)
