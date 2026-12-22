@@ -3,6 +3,7 @@ import AppKit
 import ClipCutCore
 import ClipCutExport
 import ClipCutRender
+import ClipCutTestSupport
 import CoreVideo
 import Metal
 import Testing
@@ -468,24 +469,19 @@ import Testing
         // Handed to the decoding task and not used here again.
         nonisolated(unsafe) let track = try #require(try await asset.loadTracks(withMediaType: .video).first)
         return try await Task.detached { () throws -> [UInt8] in
-            let reader = try AVAssetReader(asset: asset)
-            let output = AVAssetReaderTrackOutput(
-                track: track, outputSettings: [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA])
-            reader.add(output)
-            guard reader.startReading() else { throw reader.error ?? CocoaError(.fileReadUnknown) }
-            while let sample = output.copyNextSampleBuffer() {
-                let time = CMSampleBufferGetPresentationTimeStamp(sample).seconds
-                guard abs(time - seconds) < 0.001, let picture = CMSampleBufferGetImageBuffer(sample) else { continue }
+            let frames = try MovieFrames.read(track, of: asset) { picture, time -> [UInt8]? in
+                guard abs(time - seconds) < 0.001 else { return nil }
                 CVPixelBufferLockBaseAddress(picture, .readOnly)
                 defer { CVPixelBufferUnlockBaseAddress(picture, .readOnly) }
                 let width = CVPixelBufferGetWidth(picture)
                 let height = CVPixelBufferGetHeight(picture)
                 let row = CVPixelBufferGetBytesPerRow(picture)
                 guard let base = CVPixelBufferGetBaseAddress(picture)?.assumingMemoryBound(to: UInt8.self) else {
-                    break
+                    return nil
                 }
                 return (0..<height).flatMap { y in UnsafeBufferPointer(start: base + y * row, count: width * 4) }
             }
+            if let frame = frames.compactMap({ $0 }).first { return frame }
             throw CocoaError(.fileReadCorruptFile)
         }.value
     }
