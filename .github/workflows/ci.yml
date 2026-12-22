@@ -73,46 +73,16 @@ jobs:
         run: swift build --build-tests -Xswiftc -warnings-as-errors
       - name: Mark the start of the tests
         run: touch "$RUNNER_TEMP/tests-started"
-      - name: TRIAL 1, eight tests at a time
-        if: ${{ !cancelled() }}
+      - name: Test, including the Metal render probe
         # A run takes under a minute. run-tests.py prints each line as it is written, and at
         # its limit lists the tests that never finished and samples the test process.
-        timeout-minutes: 14
+        timeout-minutes: 10
         env:
-          CLIPCUT_PROBE: ${{ runner.temp }}/probe-1.txt
-          SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH: "8"
           # A rendered frame that differs from its golden picture is written here.
           CLIPCUT_GOLDEN_FAILURES: ${{ runner.temp }}/golden-failures
         run: >-
           python3 scripts/run-tests.py --limit 360 --keep "$RUNNER_TEMP/crash-reports" --
           swift test --skip-build
-      - name: TRIAL 2, no limit
-        if: ${{ !cancelled() }}
-        # A run takes under a minute. run-tests.py prints each line as it is written, and at
-        # its limit lists the tests that never finished and samples the test process.
-        timeout-minutes: 14
-        env:
-          CLIPCUT_PROBE: ${{ runner.temp }}/probe-2.txt
-          # A rendered frame that differs from its golden picture is written here.
-          CLIPCUT_GOLDEN_FAILURES: ${{ runner.temp }}/golden-failures
-        run: >-
-          python3 scripts/run-tests.py --limit 360 --keep "$RUNNER_TEMP/crash-reports" --
-          swift test --skip-build
-      - name: TRIAL 3, one test at a time
-        if: ${{ !cancelled() }}
-        # A run takes under a minute. run-tests.py prints each line as it is written, and at
-        # its limit lists the tests that never finished and samples the test process.
-        timeout-minutes: 14
-        env:
-          CLIPCUT_PROBE: ${{ runner.temp }}/probe-3.txt
-          # A rendered frame that differs from its golden picture is written here.
-          CLIPCUT_GOLDEN_FAILURES: ${{ runner.temp }}/golden-failures
-        run: >-
-          python3 scripts/run-tests.py --limit 600 --keep "$RUNNER_TEMP/crash-reports" --
-          swift test --skip-build --no-parallel
-      - name: TRIAL show the probes
-        if: ${{ !cancelled() }}
-        run: for n in 1 2 3; do echo "PROBE run $n"; cat "$RUNNER_TEMP/probe-$n.txt" || true; done
       - name: Test that the editor comes to the front
         # In a step of its own: the app it starts opens windows that the capture tests above
         # would film, and it has to become the active app. A run that finds no such test
