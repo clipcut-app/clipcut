@@ -12,7 +12,7 @@ baked into the video until export.
 │ pointer log  │──────────▶│  media/       │            └────────┬─────────┘
 └──────────────┘           │  events.jsonl │                     │ frames
                            └───────────────┘            ┌────────▼─────────┐
-                                  ▲                     │ Export           │──▶ .mp4 / .gif
+                                  ▲                     │ Export           │──▶ .mp4
                      EditCommand  │                     │ VideoToolbox     │
                            editor, CLI                  └──────────────────┘
 ```
@@ -39,19 +39,21 @@ All modules live in one Swift package (`Package.swift`).
 | Module | Status | Contents | Builds on Linux |
 | --- | --- | --- | --- |
 | `ClipCutCore` | in place | Project model, format versions and validation, timeline maths, event log format, edit commands | Yes |
-| `ClipCutCommandLine`, `clipcut` | in place | The command-line tool | Yes |
-| `ClipCutRender` | started | Metal device setup and a render probe; the compositor comes next | No |
-| `ClipCutCapture` | planned | ScreenCaptureKit display, window and area capture, pointer events, crash-safe writer | No |
+| `ClipCutCommandLine`, `clipcut` | in place | The command-line tool | Yes, except `export` |
+| `ClipCutRender` | in place | The compositor: background, shadow, rounded corners, zooms and cursor, drawn with Metal | No |
+| `ClipCutCapture` | in place | ScreenCaptureKit display, window and area capture, pointer events, crash-safe writer | No |
 | `ClipCutExport` | in place | MP4 export: plans size and frame times, reads the recording's frames, draws each one through the compositor and encodes H.264. GIF comes later | No |
-| `ClipCutDesign` | started | Design tokens as plain values: colours, type, spacing, shapes, motion | No |
-| `ClipCutApp` | started | The app: floating toolbar, editor window, timeline, settings, updates. Bundled by `scripts/build-app.sh` | No |
+| `ClipCutDesign` | in place | Design tokens as plain values: colours, type, spacing, shapes, motion | No |
+| `ClipCutApp` | in place, not released | The app: floating toolbar, recording controls, editor window, timeline. Bundled by `scripts/build-app.sh` | No |
 
 `ClipCutCore` imports only Foundation. Anything that needs an Apple media or UI
 framework goes in another module, so the core keeps building and testing on Linux.
 The macOS-only modules are declared inside `#if os(macOS)` in `Package.swift`.
 
 Dependencies point one way: `Core` ← `Capture`, `Render` ← `Export` ← `App`.
-Modules other than `App` never import AppKit or SwiftUI.
+Only `App` imports SwiftUI. `Capture` and `Render` use AppKit in a few places: to
+follow the pointer, to tell which windows are ClipCut's or Finder's, and to get the
+system's arrow.
 
 ## Time
 
