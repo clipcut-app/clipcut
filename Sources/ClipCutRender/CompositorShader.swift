@@ -126,8 +126,11 @@ extension Compositor {
             if (max(texels_per_pixel.x, texels_per_pixel.y) <= 1.0) {
                 return tap(source, source_sampler, uv, decode);
             }
-            // Shrinking: average four taps across the pixel instead of one.
-            float2 d = 0.25 * pixel_uv;
+            // Shrinking: average four taps across the pixel instead of one. They start from the
+            // one point a tap has up to 1:1, so a zoom crosses that without a jump in
+            // sharpness, and are fully spread from 1.5:1. A slower spread would let thin lines
+            // flicker as they move.
+            float2 d = 0.25 * pixel_uv * saturate(2.0 * (texels_per_pixel - 1.0));
             return 0.25 * (tap(source, source_sampler, uv + float2(-d.x, -d.y), decode) +
                            tap(source, source_sampler, uv + float2( d.x, -d.y), decode) +
                            tap(source, source_sampler, uv + float2(-d.x,  d.y), decode) +
