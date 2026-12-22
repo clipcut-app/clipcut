@@ -54,10 +54,11 @@ swift run clipcut edit demo.clipcut cut 12 18.5
 swift run clipcut edit demo.clipcut padding 0.1
 swift run clipcut info demo.clipcut --json
 swift run clipcut export demo.clipcut --out demo.mp4 --size 1280x720
+swift run clipcut render demo.clipcut --at 3.5 --out frame.png
 ```
 
-Run `clipcut help` for every command. `export` needs macOS and a project with a
-recording in it.
+Run `clipcut help` for every command. `export` and `render` need macOS and a
+project with a recording in it.
 
 ## How it is built
 

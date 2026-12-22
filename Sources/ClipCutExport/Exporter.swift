@@ -176,7 +176,7 @@ private let exportLog = Logger(subsystem: "io.github.clipcut-app.ClipCut", categ
 /// Decoding, waiting for the GPU and handing frames to the encoder all block, so a session
 /// runs on a queue of its own and never holds up the threads shared by every other task.
 /// It notes each frame on `pulse`, and stops when the pulse says nobody is waiting any more.
-private actor ExportSession {
+actor ExportSession {
     private let queue = DispatchSerialQueue(label: "io.github.clipcut-app.export", qos: .userInitiated)
 
     nonisolated var unownedExecutor: UnownedSerialExecutor { queue.asUnownedSerialExecutor() }
@@ -251,7 +251,7 @@ private actor ExportSession {
     /// Reads the pointer events and the arrow and makes the stage from them. The events
     /// are only held here: the stage keeps what it made from them, so a long recording's
     /// events are gone before the first frame is drawn.
-    private func makeStage(
+    func makeStage(
         project: Project, package: URL, movie: RecordingMovie, plan: ExportPlan,
         pictures: ExportPictures, savesWithoutArrow: Bool
     ) async throws(ExportError) -> Stage {
@@ -297,7 +297,7 @@ private actor ExportSession {
 }
 
 /// The renderer and the recording's frames for one export.
-private struct Stage {
+struct Stage {
     /// How often a frame of the recording that is empty is decoded and drawn, in all.
     static let attempts = 3
 

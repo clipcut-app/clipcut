@@ -3,7 +3,7 @@ import Foundation
 
 /// The `clipcut` command: create, inspect, edit and export projects without the app.
 ///
-/// Export needs macOS. Everything else also runs where only the project model does.
+/// Saving videos and pictures needs macOS. Everything else also runs where only the project model does.
 public struct CommandLineTool {
     public var standardOutput = ""
     public var standardError = ""
@@ -47,13 +47,16 @@ public struct CommandLineTool {
               Save the project as an MP4 that fits inside the size, 1920x1080 without one,
               and is never larger than the recording. Progress goes to standard error.
               Never replaces a file. Needs macOS.
+          render <project> --at <seconds> --out <frame.png>
+              Save the frame at that time in the exported video as a picture. Never replaces
+              a file. Needs macOS.
           events check <file>
               Validate a cursor events file.
           version
               Print the version.
 
-        Exit status: 0 on success, 1 when a project or file is invalid or an
-        export fails, 64 on a usage error.
+        Exit status: 0 on success, 1 when a project or file is invalid or a
+        video or picture can't be saved, 64 on a usage error.
         """
 
     /// Runs one command. Output is collected in `standardOutput` and `standardError`, and
@@ -72,6 +75,7 @@ public struct CommandLineTool {
             case "info": return try info(args)
             case "edit": return try edit(args)
             case "export": return try await export(args)
+            case "render": return try await render(args)
             case "events": return try events(args)
             case "version", "--version":
                 print("clipcut \(ClipCutVersion.current)")
