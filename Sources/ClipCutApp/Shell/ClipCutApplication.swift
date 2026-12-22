@@ -10,7 +10,9 @@ struct ClipCutApplication: App {
         // The menu bar item is the only scene. The editor's commands hang on it, since
         // commands reach the menu bar from any scene.
         MenuBarExtra {
-            RecorderMenu(model: appDelegate.toolbarModel, showToolbar: { appDelegate.showToolbar() })
+            RecorderMenu(
+                model: appDelegate.toolbarModel, loginItem: appDelegate.loginItem,
+                showToolbar: { appDelegate.showToolbar() })
         } label: {
             Image(nsImage: MenuBarMark.image)
         }
