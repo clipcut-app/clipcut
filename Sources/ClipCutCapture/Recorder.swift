@@ -263,7 +263,7 @@ public enum Recorder {
                 case .frame(let next):
                     frame = next
                 }
-                guard frame.time + Recorder.shortestLastFrame <= settings.maxDuration else { return nil }
+                guard frame.time <= settings.maxDuration - Recorder.shortestLastFrame else { return nil }
                 events?.keepUp(at: frame.time)
                 if try await append(frame) {
                     count(frame)
