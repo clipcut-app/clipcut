@@ -230,6 +230,28 @@ import Testing
         #expect(zoomed.count == 339)
     }
 
+    @Test func onALongFilmOnlyTheZoomsNearTheViewAreInReach() {
+        // Every 50 pt from 1000 pt before the view, 21 of them in it.
+        let places = (0..<100).map { Double($0) * 50 - 1000 }
+        let all = Array(places.indices)
+        func inReach(from left: Double, to right: Double, keeping: Set<Int> = [], near: Set<Int> = []) -> [Int] {
+            TimelineLayout.inReach(
+                all, at: places, from: left, to: right, most: 60, beyond: 2, keeping: keeping, near: near)
+        }
+        // The first and the last too, where Tab and VoiceOver come in.
+        #expect(inReach(from: 0, to: 1000) == [0] + Array(18...42) + [99])
+        // The selected one stays, and one that has the keyboard with the next few around it.
+        #expect(inReach(from: 0, to: 1000, keeping: [70]) == [0] + Array(18...42) + [70, 99])
+        #expect(inReach(from: 0, to: 1000, near: [70]) == [0] + Array(18...42) + Array(68...72) + [99])
+        #expect(inReach(from: 0, to: 1000, near: [0, 99]) == [0, 1, 2] + Array(18...42) + [97, 98, 99])
+        // With none in view, the next few either side.
+        #expect(inReach(from: 10, to: 40) == [0, 19, 20, 21, 22, 99])
+        #expect(inReach(from: 9000, to: 9100) == [0, 98, 99])
+        #expect(inReach(from: -9100, to: -9000) == [0, 1, 99])
+        // Few enough are all in reach.
+        #expect(TimelineLayout.inReach(all, at: places, from: 0, to: 1000, most: 100) == all)
+    }
+
     @Test func aPatternIsCountedOnlyWhereItShows() {
         // Perforations 7 pt wide every 16 pt from the film's left end, in a 1400 pt view.
         let fitted = TimelineLayout.repeats(from: 0, every: 16, reach: 0...7, showingFrom: -12, to: 1412)
@@ -249,6 +271,18 @@ import Testing
         #expect(TimelineLayout.repeats(from: -1e300, every: 1e-3, reach: 0...7, showingFrom: 0, to: 1400).isEmpty)
         let most = TimelineLayout.repeats(from: 0, every: 1e-6, reach: 0...7, showingFrom: 0, to: 1400)
         #expect(most.count == 100_001)
+    }
+
+    @Test func aClickFindsTheBoxUnderItOrTheNearestInReach() {
+        let boxes = [(left: 10.0, right: 50.0), (left: 40, right: 80), (left: 90, right: 95)]
+        #expect(TimelineLayout.box(at: 20, in: boxes, within: 4) == 0)
+        // Where two overlap it is the later one, which is on top.
+        #expect(TimelineLayout.box(at: 45, in: boxes, within: 4) == 1)
+        #expect(TimelineLayout.box(at: 83, in: boxes, within: 4) == 1)
+        #expect(TimelineLayout.box(at: 87, in: boxes, within: 4) == 2)
+        #expect(TimelineLayout.box(at: 85, in: boxes, within: 4) == nil)
+        #expect(TimelineLayout.box(at: .nan, in: boxes, within: 4) == nil)
+        #expect(TimelineLayout.box(at: 20, in: [], within: 4) == nil)
     }
 }
 

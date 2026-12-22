@@ -6,8 +6,6 @@ import SwiftUI
 struct InspectorView: View {
     let inspector: InspectorModel
 
-    static let margin = Spacing.s6
-
     var body: some View {
         VStack(alignment: .leading, spacing: Spacing.s6) {
             InspectorSection(title: "Background", detail: inspector.swatchName) {
@@ -26,11 +24,15 @@ struct InspectorView: View {
                         .foregroundStyle(Color(Palette.textSecondary))
                         .fixedSize(horizontal: false, vertical: true)
                 }
-                RulerSlider(inspector: inspector, slider: .cursorSize, label: "Size", marks: 8)
-                    .disabled(!inspector.isEnabled(.cursorSize))
+                VStack(spacing: Spacing.s4) {
+                    RulerSlider(inspector: inspector, slider: .cursorSize, label: "Size", marks: 8)
+                        .disabled(!inspector.isEnabled(.cursorSize))
+                    ZoomToggle(inspector: inspector)
+                        .disabled(!inspector.canSetZoom)
+                }
             }
         }
-        .padding(Self.margin)
+        .padding([.horizontal, .top], Spacing.s6)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .background(Color(Palette.bench100))
         // Nothing can be typed once the movie turns out to be unreadable.
@@ -245,6 +247,89 @@ private struct RulerSlider: View {
     }
 
     static let valueStyle = TypeStyle(family: .mono, size: 12, lineHeight: 18, weight: 600)
+}
+
+/// Zoom in on clicks, Off or On, and under it what it found. The line's place is kept
+/// while it is off, so nothing moves.
+private struct ZoomToggle: View {
+    let inspector: InspectorModel
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Spacing.s2) {
+            HStack(spacing: Spacing.s3) {
+                Text("Zoom in on clicks")
+                    .textStyle(Typography.label)
+                    .accessibilityHidden(true)
+                Spacer(minLength: 0)
+                OffOnToggle(label: "Zoom in on clicks", isOn: inspector.isZoomOn, set: inspector.setZoom)
+            }
+            .foregroundStyle(Color(inspector.canSetZoom ? Palette.text : Palette.bench700))
+            // Without pointer data there is nothing to find, and that is said above.
+            if inspector.editor.hasPointerData {
+                Text(inspector.zoomLine ?? "")
+                    .textStyle(Self.line)
+                    .foregroundStyle(Color(Palette.textMuted))
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(minHeight: Self.line.lineHeight, alignment: .top)
+                    .accessibilityHidden(inspector.zoomLine == nil)
+            }
+        }
+    }
+
+    private static let line = TypeStyle(family: .mono, size: 11, lineHeight: 14, weight: 400)
+}
+
+/// Off and On side by side, the chosen one filled. One stop for Tab: the arrows move and
+/// choose in one press.
+private struct OffOnToggle: View {
+    let label: String
+    let isOn: Bool
+    let set: @MainActor (Bool) -> Void
+    @Environment(\.isEnabled) private var isEnabled
+    @FocusState private var isFocused: Bool
+
+    var body: some View {
+        HStack(spacing: 0) {
+            side("OFF", isOn: false)
+            side("ON", isOn: true)
+        }
+        .padding(Strokes.hair)
+        .overlay {
+            Rectangle().strokeBorder(Color(isEnabled ? Palette.border : Palette.divider), lineWidth: Strokes.hair)
+        }
+        .overlay {
+            if isFocused { FocusBox() }
+        }
+        .animation(.linear(duration: Motion.fade), value: isOn)
+        .focusable(interactions: .activate)
+        .focused($isFocused)
+        .onKeyPress(keys: [.leftArrow, .rightArrow, .upArrow, .downArrow]) { press in
+            set(press.key == .rightArrow || press.key == .downArrow)
+            return .handled
+        }
+        .accessibilityRepresentation {
+            Picker(label, selection: Binding(get: { isOn }, set: { set($0) })) {
+                Text("Off").tag(false)
+                Text("On").tag(true)
+            }
+            .pickerStyle(.radioGroup)
+        }
+    }
+
+    private func side(_ text: String, isOn side: Bool) -> some View {
+        let isChosen = isEnabled && side == isOn
+        return Text(text)
+            .textStyle(Self.style)
+            .foregroundStyle(
+                Color(isChosen ? Palette.bench100 : isEnabled ? Palette.textMuted : Palette.bench700)
+            )
+            .frame(width: 44, height: 30)
+            .background(Color(Palette.acetate800, opacity: isChosen ? 1 : 0))
+            .contentShape(Rectangle())
+            .onTapGesture { set(side) }
+    }
+
+    private static let style = TypeStyle(family: .mono, size: 11, lineHeight: 14, weight: 600)
 }
 
 /// Takes the place of a slider's value while one is typed. Return, or going somewhere else,

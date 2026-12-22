@@ -10,12 +10,14 @@ import Testing
     let width = 272.0
 
     func makeInspector(
-        style: Style = Style(), cursor: CursorSettings = CursorSettings(), events: String? = "media/events.jsonl"
+        style: Style = Style(), cursor: CursorSettings = CursorSettings(), events: String? = "media/events.jsonl",
+        zooms: [ZoomRegion] = [], isZoomOn: Bool = false
     ) throws -> InspectorModel {
         let package = folder.appendingPathComponent("Recording \(UUID().uuidString).clipcut")
         let project = Project(
             recording: Recording(video: "media/screen.mov", events: events, pixelWidth: 1920, pixelHeight: 1080),
-            duration: .milliseconds(42_000), style: style, cursor: cursor)
+            duration: .milliseconds(42_000), style: style, cursor: cursor,
+            zoom: ZoomSettings(isEnabled: isZoomOn, regions: zooms))
         try ProjectFile.save(project, package: package)
         let media = package.appendingPathComponent("media")
         try FileManager.default.createDirectory(at: media, withIntermediateDirectories: true)
@@ -183,7 +185,7 @@ import Testing
         // An events file with nothing in it is only known once the preview has read it.
         let empty = try makeInspector()
         #expect(empty.isEnabled(.cursorSize))
-        empty.editor.pointerDataWasEmpty()
+        empty.editor.pointerDataRead(isEmpty: true, hasClicks: false)
         #expect(!empty.isEnabled(.cursorSize))
     }
 
@@ -315,5 +317,77 @@ import Testing
         focus.undo()
         #expect(sent.count == 2)
         #expect(inspector.swatch == .leader)
+    }
+
+    func zoom(_ number: Int, _ start: Int64, _ end: Int64) -> ZoomRegion {
+        let range = TimeRange(start: .milliseconds(start), end: .milliseconds(end))
+        return ZoomRegion(id: "zoom-\(number)", range: range, scale: ZoomPlanner.scale)
+    }
+
+    @Test func zoomIsOffUntilTurnedOnAndEachTurnIsOneStep() throws {
+        let inspector = try makeInspector(zooms: [zoom(1, 2_000, 4_000), zoom(2, 10_000, 12_000)])
+        #expect(!inspector.isZoomOn)
+        #expect(inspector.zoomLine == nil)
+        inspector.setZoom(false)
+        #expect(!inspector.editor.canUndo)
+        inspector.setZoom(true)
+        #expect(inspector.zoomLine == "2 zooms · 1.6×")
+        inspector.setZoom(false)
+        #expect(inspector.editor.project.zoom.regions.count == 2)
+        inspector.editor.undo()
+        #expect(inspector.isZoomOn)
+        inspector.editor.undo()
+        #expect(!inspector.isZoomOn)
+    }
+
+    @Test func theLineCountsTheZoomsThatShow() throws {
+        let inspector = try makeInspector(zooms: [zoom(1, 2_000, 4_000), zoom(2, 10_000, 12_000)])
+        inspector.setZoom(true)
+        // The first is all cut, and half of the second is left.
+        try inspector.editor.apply(.cut(TimeRange(start: .milliseconds(1_000), end: .milliseconds(11_000))))
+        #expect(inspector.zoomLine == "1 zoom · 1.6×")
+        try inspector.editor.apply(.trim(TimeRange(start: .milliseconds(12_000), end: .milliseconds(42_000))))
+        #expect(inspector.zoomLine == "No zooms")
+        inspector.editor.undo()
+        try inspector.editor.apply(.removeZoom(id: "zoom-2"))
+        #expect(inspector.zoomLine == "No zooms")
+    }
+
+    @Test func aRecordingWithNoClicksSaysSo() throws {
+        let inspector = try makeInspector(isZoomOn: true)
+        // Not before the clicks have been read: every zoom may have been removed.
+        #expect(inspector.zoomLine == nil)
+        inspector.editor.pointerDataRead(isEmpty: false, hasClicks: false)
+        #expect(inspector.zoomLine == "No clicks in this recording, so nothing zooms.")
+
+        let removed = try makeInspector(isZoomOn: true)
+        removed.editor.pointerDataRead(isEmpty: false, hasClicks: true)
+        #expect(removed.zoomLine == "No zooms")
+    }
+
+    @Test func theLineNamesTheScalesOfTheZooms() throws {
+        var deeper = zoom(2, 10_000, 12_000)
+        deeper.scale = 2
+        let inspector = try makeInspector(zooms: [zoom(1, 2_000, 4_000), deeper], isZoomOn: true)
+        #expect(inspector.zoomLine == "2 zooms · 1.6× to 2×")
+        try inspector.editor.apply(.removeZoom(id: "zoom-1"))
+        #expect(inspector.zoomLine == "1 zoom · 2×")
+    }
+
+    @Test func withoutPointerDataZoomOnlyTurnsOff() throws {
+        let inspector = try makeInspector(events: nil)
+        #expect(!inspector.canSetZoom)
+        inspector.setZoom(true)
+        #expect(!inspector.isZoomOn)
+        #expect(inspector.zoomLine == nil)
+
+        // Its zooms look at a fixed place, so they play without the pointer.
+        var fixed = zoom(1, 2_000, 4_000)
+        fixed.focus = NormalizedPoint(x: 0.5, y: 0.5)
+        let zoomed = try makeInspector(events: nil, zooms: [fixed], isZoomOn: true)
+        #expect(zoomed.canSetZoom)
+        zoomed.setZoom(false)
+        #expect(!zoomed.isZoomOn)
+        #expect(!zoomed.canSetZoom)
     }
 }

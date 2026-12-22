@@ -85,6 +85,8 @@ public enum Recorder {
         /// The same for the call that finishes the movie, if it has a limit of its own. A test
         /// can make this one short, and leave a busy Mac the time to open the movie.
         var finishLimit: MediaTime?
+        /// Longer in tests that are not about this limit: the Mac's own encoder can be busy too.
+        var lastFrameLimit = Recorder.lastFrameLimit
         /// Called on the writer's queue when it is asked to finish the movie, so a test can
         /// stand in for an encoder that does not answer.
         var whenMovieFinishes: (@Sendable () -> Void)?
@@ -201,7 +203,6 @@ public enum Recorder {
         try folder.writeProject(data, replacing: true)
     }
 
-    static let bug = ProcessInfo.processInfo.environment["BUG"] ?? ""
     private static let encoderTookNone = RecordingError.writeFailed("the encoder stopped taking frames")
 
     /// One recording's progress.
@@ -305,10 +306,10 @@ public enum Recorder {
         mutating func writeWaitingFrames() async throws(RecordingError) {
             let ended = ContinuousClock.now
             while firstFrame != nil, try await !writeFirstFrame() {
-                guard await canAskAgain(until: ended + (Recorder.bug == "short" ? min(callLimit, Recorder.lastFrameLimit) : callLimit)) else { return }
+                guard await canAskAgain(until: ended + callLimit) else { return }
             }
             guard let movie, let last = busyFrame else { return }
-            let deadline = ContinuousClock.now + min(callLimit, Recorder.lastFrameLimit)
+            let deadline = ContinuousClock.now + min(callLimit, settings.lastFrameLimit)
             while try await !hand(last, to: movie) {
                 guard await canAskAgain(until: deadline) else { return }
             }
@@ -340,7 +341,7 @@ public enum Recorder {
             // One that came since is still to be written if it turns out to be the last.
             let newest = busyFrame
             count(firstFrame)
-            if Recorder.bug != "newest", let newest, newest.time > firstFrame.time { busyFrame = newest }
+            if let newest, newest.time > firstFrame.time { busyFrame = newest }
             return true
         }
 
@@ -364,17 +365,8 @@ public enum Recorder {
             if written > 0 {
                 if try await hand(frame, to: movie) { return true }
             } else if firstFrame == nil {
-                if try await hand(CaptureFrame(time: Recorder.bug == "time" ? frame.time : .zero, pixelBuffer: frame.pixelBuffer), to: movie) { return true }
-                if Recorder.bug != "drop" { firstFrame = frame }
-                if Recorder.bug == "block" {
-                    let start = ContinuousClock.now
-                    while try await !writeFirstFrame() {
-                        guard ContinuousClock.now - start < callLimit else { throw Recorder.encoderTookNone }
-                        try? await Task.sleep(for: .milliseconds(1))
-                    }
-                    dropped += 1
-                    return false
-                }
+                if try await hand(CaptureFrame(time: .zero, pixelBuffer: frame.pixelBuffer), to: movie) { return true }
+                firstFrame = frame
             }
             // A live recording leaves out a frame the encoder is too busy for. One that
             // leaves out every frame is no longer recording, and must not look as if it is.

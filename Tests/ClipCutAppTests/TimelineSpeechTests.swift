@@ -143,6 +143,23 @@ extension TimelineModelTests {
         #expect(timeline.film.splices.count == 1)
     }
 
+    /// The press does nothing while the MP4 saves, but the key may still be down afterwards.
+    @Test func aKeyPressedDuringASaveDoesNotJoinTheHoldBeforeIt() async throws {
+        let fake = MP4SaverTests.FakeExport()
+        let timeline = try TimelineModelTests().makeTimeline(exporting: fake.make())
+        timeline.pressArrow(on: .start, forward: true, wholeSecond: true)
+        timeline.editor.saveMP4()
+        while !fake.isRunning { await Task.yield() }
+        timeline.pressArrow(on: .start, forward: true, wholeSecond: true)
+        #expect(timeline.film.trimmedFromStart == seconds(1))
+        fake.end(.failure(.cancelled))
+        while timeline.editor.saver.isSaving { await Task.yield() }
+        timeline.pressArrow(on: .start, forward: true, wholeSecond: true, isRepeat: true)
+        #expect(timeline.film.trimmedFromStart == seconds(2))
+        timeline.editor.undo()
+        #expect(timeline.film.trimmedFromStart == seconds(1))
+    }
+
     @Test func deleteOnAFocusedSplicePutsItBackChosenOrNot() throws {
         let timeline = try makeTimeline()
         try timeline.editor.apply(.cut(range(10, 14)))
@@ -167,5 +184,15 @@ extension TimelineModelTests {
         #expect(try playhead(timeline) == seconds(2))
         timeline.stepPlayhead(seconds: -1)
         #expect(timeline.spokenPlayhead == "1 second of 42 seconds")
+    }
+
+    @Test func aZoomIsNamedAndRemovingItIsSaid() throws {
+        let span = TimeRange(start: .milliseconds(7_900), end: .milliseconds(10_500))
+        let timeline = try TimelineModelTests().makeTimeline(zooms: [ZoomRegion(id: "zoom-1", range: span, scale: 1.6)])
+        let zoom = try #require(timeline.zooms.first)
+        #expect(timeline.spokenZoom(zoom) == "Zoom at 7.9 seconds, 2.6 seconds long. Press Delete to remove it.")
+        timeline.remove(zoom: "zoom-1")
+        #expect(timeline.said?.speech.text == "Zoom removed. None left.")
+        #expect(TimelineSpeech.zoomRemoved(left: 4).text == "Zoom removed. 4 left.")
     }
 }

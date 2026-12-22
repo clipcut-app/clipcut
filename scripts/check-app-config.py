@@ -40,11 +40,16 @@ PERMISSION_APIS = re.compile(
     r"tapCreate|CGEventTap|(?:CG)?(?:Request|Preflight)(?:Listen|Post)EventAccess"
     r"|IOHID\w*|AXIsProcessTrusted|AXUIElement|AXObserver|CGEventPost|\bpostToPid\b|\.post\(\s*tap:"
 )
-# A global monitor hears other apps, so it stays in the one file whose tests check that
-# it asks for no key events.
-GLOBAL_MONITOR = "addGlobalMonitorForEvents"
-GLOBAL_MONITOR_FILE = "ClipCutCapture/PointerListener.swift"
-GLOBAL_MONITOR_CALL = GLOBAL_MONITOR + "(matching: Self.eventsOfInterest)"
+# A global monitor hears other apps, and macOS counts their events, keys included. So each
+# stays in the one file whose tests check that it asks for no key events, as this one call.
+ONE_CALL_FILE = "ClipCutCapture/PointerListener.swift"
+ONE_CALLS = {
+    re.compile("addGlobalMonitorForEvents"): "addGlobalMonitorForEvents(matching: Self.eventsOfInterest)",
+    re.compile("counterForEventType", re.IGNORECASE): (
+        "for (button, type) in countedPresses {\n"
+        "            counts[button] = CGEventSource.counterForEventType(.combinedSessionState, eventType: type)"
+    ),
+}
 CODE_SUFFIXES = {".swift", ".m", ".mm", ".c", ".cc", ".cpp", ".h", ".hpp"}
 
 BLOCK = re.compile(r"^```entitlements[ \t]*\n(.*?)^```", re.MULTILINE | re.DOTALL)
@@ -121,10 +126,12 @@ def permission_problems(sources: pathlib.Path) -> list[str]:
         lines = {text.count("\n", 0, match.start()) + 1: match.group() for match in PERMISSION_APIS.finditer(text)}
         for line, api in lines.items():
             found.append(f"{name}:{line}: {' '.join(api.split())} needs Input Monitoring or Accessibility")
-        if GLOBAL_MONITOR in text and name != GLOBAL_MONITOR_FILE:
-            found.append(f"{name}: {GLOBAL_MONITOR} belongs in {GLOBAL_MONITOR_FILE}")
-        elif text.count(GLOBAL_MONITOR) != text.count(GLOBAL_MONITOR_CALL):
-            found.append(f"{name}: every global monitor must be {GLOBAL_MONITOR_CALL}")
+        for api, call in ONE_CALLS.items():
+            uses = len(api.findall(text))
+            if uses and name != ONE_CALL_FILE:
+                found.append(f"{name}: {api.pattern} belongs in {ONE_CALL_FILE}")
+            elif uses != text.count(call):
+                found.append(f"{name}: every {api.pattern} must be {' '.join(call.split())}")
     return found
 
 

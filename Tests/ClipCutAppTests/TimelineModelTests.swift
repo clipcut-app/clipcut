@@ -13,12 +13,13 @@ import Testing
 
     /// A timeline over a recording of `length` seconds, 42 unless told, saved at 60 FPS.
     func makeTimeline(
-        length: Double = 42, pixels: (width: Int, height: Int) = (1920, 1080), exporting: MP4Saver.Exporting? = nil
+        length: Double = 42, pixels: (width: Int, height: Int) = (1920, 1080), exporting: MP4Saver.Exporting? = nil,
+        zooms: [ZoomRegion] = []
     ) throws -> TimelineModel {
         let package = folder.appendingPathComponent("Recording \(UUID().uuidString).clipcut")
         let project = Project(
             recording: Recording(video: "media/screen.mov", pixelWidth: pixels.width, pixelHeight: pixels.height),
-            duration: seconds(length))
+            duration: seconds(length), zoom: ZoomSettings(isEnabled: true, regions: zooms))
         try ProjectFile.save(project, package: package)
         let media = package.appendingPathComponent("media")
         try FileManager.default.createDirectory(at: media, withIntermediateDirectories: true)
@@ -555,6 +556,24 @@ import Testing
         timeline.endTrim()
     }
 
+    @Test func aKeyPressedDuringAHandlesDragIsAStepOfItsOwn() throws {
+        let span = TimeRange(start: seconds(20), end: seconds(22))
+        let timeline = try makeTimeline(zooms: [ZoomRegion(id: "zoom-1", range: span, scale: 1.6)])
+        timeline.beginTrim(.start)
+        timeline.dragTrim(to: seconds(3))
+        try timeline.editor.apply(.removeZoom(id: "zoom-1"))
+        timeline.dragTrim(to: seconds(4))
+        timeline.dragTrim(to: seconds(5))
+        timeline.endTrim()
+        timeline.editor.undo()
+        #expect(timeline.editor.project.timeline.trim == range(3, 42))
+        #expect(timeline.editor.project.zoom.regions.isEmpty)
+        timeline.editor.undo()
+        #expect(timeline.editor.project.zoom.regions.count == 1)
+        timeline.editor.undo()
+        #expect(!timeline.editor.canUndo)
+    }
+
     @Test func aHandleDraggedBackToWhereItStartedLeavesNothingToUndo() throws {
         let timeline = try makeTimeline()
         timeline.beginTrim(.end)
@@ -734,5 +753,127 @@ import Testing
         timeline.nudgeTrim(.end, frames: -1)
         #expect(timeline.trimming == nil)
         #expect(!timeline.editor.canUndo)
+    }
+
+    /// Three zooms: at 5, 20 and 30 seconds, each 2 seconds long.
+    let zooms = [(1, 5.0), (2, 20), (3, 30)].map { number, start in
+        ZoomRegion(
+            id: "zoom-\(number)",
+            range: TimeRange(start: .milliseconds(Int64(start * 1000)), end: .milliseconds(Int64(start * 1000) + 2000)),
+            scale: 1.6)
+    }
+
+    @Test func theKeyboardReachingAnotherPartLetsTheSelectionGo() throws {
+        let timeline = try makeTimeline(zooms: zooms)
+        timeline.selectZoom("zoom-1")
+        timeline.keyboardReached(.zoom("zoom-1"))
+        #expect(timeline.selection == .zoom("zoom-1"))
+        // ⌫ is for zoom-2 now, so the bar no longer offers to remove zoom-1.
+        timeline.keyboardReached(.zoom("zoom-2"))
+        #expect(timeline.selection == nil)
+        #expect(!timeline.canRemoveZoom)
+        timeline.markSpan(from: seconds(10), to: seconds(14))
+        timeline.keyboardReached(.zoom("zoom-2"))
+        #expect(timeline.mark == nil)
+        #expect(!timeline.canCut)
+
+        try timeline.editor.apply(.cut(range(10, 12)))
+        let splice = try #require(timeline.film.splices.first)
+        timeline.selectSplice(splice.id)
+        timeline.keyboardReached(.splice(splice.id))
+        #expect(timeline.selectedSplice != nil)
+        timeline.keyboardReached(.zoom("zoom-1"))
+        #expect(timeline.selection == nil)
+    }
+
+    @Test func ofTwoZoomsThatStartTogetherTheShorterIsLast() throws {
+        let spans = [("zoom-1", 5.0, 7.0), ("zoom-2", 5, 15), ("zoom-3", 2, 3)]
+        let zooms = spans.map { ZoomRegion(id: $0.0, range: range($0.1, $0.2), scale: 1.6) }
+        #expect(try makeTimeline(zooms: zooms).zooms.map(\.id) == ["zoom-3", "zoom-2", "zoom-1"])
+    }
+
+    @Test func zoomsShowWhereTheirFootageIsOnTheFilm() throws {
+        let timeline = try makeTimeline(zooms: zooms)
+        #expect(timeline.zooms.map(\.span) == [range(5, 7), range(20, 22), range(30, 32)])
+        // The first loses its second half, the second goes and the third moves up.
+        try timeline.editor.apply(.cut(range(6, 26)))
+        #expect(timeline.zooms.map(\.id) == ["zoom-1", "zoom-3"])
+        #expect(timeline.zooms.map(\.span) == [range(5, 6), range(10, 12)])
+        try timeline.editor.apply(.trim(range(5.5, 31)))
+        #expect(timeline.zooms.map(\.span) == [range(5.5, 6), range(10, 11)])
+        try timeline.editor.apply(.setZoomEnabled(false))
+        #expect(timeline.zooms.isEmpty)
+    }
+
+    @Test func aClickOnAZoomSelectsItAndASecondLetsGo() throws {
+        let timeline = try makeTimeline(zooms: zooms)
+        try timeline.editor.apply(.trim(range(2, 42)))
+        timeline.markSpan(from: seconds(10), to: seconds(12))
+        timeline.selectZoom("zoom-2")
+        #expect(timeline.mark == nil)
+        #expect(timeline.selectedZoom?.span == range(20, 22))
+        #expect(timeline.readout.text == "Zoom, 00:18.00 to 00:20.00")
+        #expect(timeline.canRemoveZoom)
+        #expect(!timeline.canCut)
+        #expect(try playhead(timeline) == seconds(18))
+        timeline.selectZoom("zoom-2")
+        #expect(timeline.selection == nil)
+        timeline.selectZoom("zoom-2")
+        #expect(timeline.press(.escape))
+        #expect(timeline.selection == nil)
+        timeline.selectZoom("zoom-9")
+        #expect(timeline.selection == nil)
+    }
+
+    @Test func selectingAZoomThatStartsOutOfViewBringsItsStartIn() throws {
+        let timeline = try makeTimeline(zooms: zooms)
+        timeline.stripResized(to: 420)
+        #expect(timeline.scrolled(.zoom(by: 40), atX: 0))
+        // 21 s, the middle of the second zoom, is at the strip's left edge.
+        #expect(timeline.scrolled(.move(by: -21 * 400), atX: 0))
+        #expect(timeline.scale.x(of: seconds(20)) < 0)
+        timeline.selectZoom("zoom-2")
+        #expect((0...420).contains(timeline.scale.x(of: seconds(20))))
+    }
+
+    @Test func deleteRemovesTheSelectedZoomAndOnlyUndoBringsItBack() throws {
+        let timeline = try makeTimeline(zooms: zooms)
+        timeline.selectZoom("zoom-2")
+        #expect(timeline.press(.delete))
+        #expect(timeline.zooms.map(\.id) == ["zoom-1", "zoom-3"])
+        #expect(timeline.selection == nil)
+        #expect(timeline.readout.text == "Zoom removed. 2 left.")
+        #expect(timeline.said?.speech == .zoomRemoved(left: 2))
+        // Off and on again it stays removed.
+        try timeline.editor.apply(.setZoomEnabled(false))
+        try timeline.editor.apply(.setZoomEnabled(true))
+        #expect(timeline.zooms.count == 2)
+        for _ in 0..<3 { timeline.editor.undo() }
+        #expect(timeline.zooms.count == 3)
+        // The line about it goes with it, and it is not selected again.
+        #expect(timeline.readout == .hint)
+        timeline.remove(zoom: "zoom-1")
+        timeline.remove(zoom: "zoom-2")
+        timeline.remove(zoom: "zoom-3")
+        #expect(timeline.readout.text == "Zoom removed. None left.")
+        timeline.noticeEnded(4)
+        #expect(timeline.readout == .hint)
+    }
+
+    @Test func aZoomIsLetGoWhenTheZoomsAreTurnedOffOrItsFootageIsCut() throws {
+        let timeline = try makeTimeline(zooms: zooms)
+        timeline.selectZoom("zoom-1")
+        try timeline.editor.apply(.setZoomEnabled(false))
+        #expect(timeline.selection == nil)
+        #expect(!timeline.canRemoveZoom)
+        #expect(!timeline.press(.escape))
+        try timeline.editor.apply(.setZoomEnabled(true))
+        #expect(timeline.selection == nil)
+        timeline.selectZoom("zoom-3")
+        // An edit to the look leaves it.
+        try timeline.editor.apply(.setPadding(0.2))
+        #expect(timeline.selectedZoom?.id == "zoom-3")
+        try timeline.editor.apply(.cut(range(29, 33)))
+        #expect(timeline.selection == nil)
     }
 }

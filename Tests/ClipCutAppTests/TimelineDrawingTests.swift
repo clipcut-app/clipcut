@@ -17,7 +17,8 @@ import Testing
 
     func draw(
         _ film: TimelineFilm, mark: TimelineMark? = nil, chosen: String? = nil,
-        frames: [MediaTime: CGImage] = [:], from: MediaTime? = nil
+        frames: [MediaTime: CGImage] = [:], from: MediaTime? = nil, zooms: [FilmZoom] = [],
+        chosenZoom: String? = nil
     ) throws -> Picture {
         let strip = 1400.0
         let drawing = TimelineDrawing(
@@ -28,6 +29,7 @@ import Testing
                     ($0, FilmPicture(image: $1, from: from ?? $0, earliest: from ?? $0))
                 })
         )
+        .overlay { ZoomLaneDrawing(zooms: zooms, scale: TimelineScale(fitting: film, in: strip), selected: chosenZoom) }
         .padding(.horizontal, TimelineDrawing.bleed)
         .frame(width: strip + 2 * TimelineDrawing.bleed, height: 180)
         .background(Color(Palette.bench200))
@@ -61,6 +63,65 @@ import Testing
         // The mark's box and tag, and the box round the chosen splice's label.
         #expect(marked.count(Palette.marker) > 300)
         #expect(marked.count(Palette.splice) > 100)
+    }
+
+    @Test func aClickGetsTheZoomDrawnOnTop() {
+        // Bars of 5 pt, 2 pt apart.
+        let scale = TimelineScale(pointsPerSecond: 1, origin: 0)
+        let zooms = [
+            FilmZoom(id: "zoom-1", span: range(100, 101), scale: 1.6),
+            FilmZoom(id: "zoom-2", span: range(102, 103), scale: 1.6),
+        ]
+        func hit(_ x: Double, selected: String? = nil) -> String? {
+            ZoomLaneDrawing.zoom(at: x, of: zooms, selected: selected, scale: scale, within: 4)?.id
+        }
+        #expect(hit(101) == "zoom-1")
+        #expect(hit(103) == "zoom-2")
+        // The selected one covers its neighbour, and so does the box round it.
+        #expect(hit(103, selected: "zoom-1") == "zoom-1")
+        #expect(hit(106.5, selected: "zoom-1") == "zoom-1")
+        #expect(hit(101, selected: "zoom-2") == "zoom-2")
+        #expect(hit(120) == nil)
+    }
+
+    @Test func theSelectedZoomAndTheOneWithTheKeyboardFadeOnTheirOwn() {
+        let zooms = [
+            FilmZoom(id: "zoom-1", span: range(6, 9), scale: 1.6),
+            FilmZoom(id: "zoom-2", span: range(20, 21), scale: 1.6),
+        ]
+        func overlays(selected: String? = nil, focused: String? = nil) -> [String] {
+            let scale = TimelineScale(pointsPerSecond: 1, origin: 0)
+            return ZoomLaneDrawing(zooms: zooms, scale: scale, selected: selected, focused: focused).overlays.map(\.id)
+        }
+        #expect(overlays().isEmpty)
+        #expect(overlays(selected: "zoom-1") == ["zoom-1 filled"])
+        // The fill comes over the outline, so selecting the one with the keyboard fades too.
+        #expect(overlays(selected: "zoom-2", focused: "zoom-2") == ["zoom-2 outlined", "zoom-2 filled"])
+        // One that was removed has none, which fades its box out.
+        #expect(overlays(selected: "zoom-3", focused: "zoom-3").isEmpty)
+    }
+
+    @Test func zoomsAreBoxesUnderTheFilmAndTheSelectedOneIsFilled() throws {
+        let film = TimelineFilm(Timeline(sourceDuration: seconds(42)))
+        // 100 pt and 33 pt wide: only the first has room for its label.
+        let zooms = [
+            FilmZoom(id: "zoom-1", span: range(6, 9), scale: 1.6),
+            FilmZoom(id: "zoom-2", span: range(20, 21), scale: 1.6),
+        ]
+        let plain = try draw(film, zooms: zooms)
+        // Two outlines 2.5 pt wide, of 256 and 122 pt, less the soft edges.
+        #expect((400...1000).contains(plain.count(Palette.marker)))
+        let chosen = try draw(film, zooms: [zooms[0]], chosenZoom: "zoom-1")
+        // 100 × 28 pt filled, less the label's ink, which is as dark as the ground.
+        #expect((2400..<2780).contains(chosen.count(Palette.marker)))
+
+        // Two seconds of an hour is under a point: a bar 5 pt wide.
+        let long = TimelineFilm(Timeline(sourceDuration: seconds(3600)))
+        let bar = try draw(long, zooms: [FilmZoom(id: "zoom-1", span: range(1800, 1802), scale: 1.6)])
+        #expect(bar.count(Palette.marker) >= 4 * 28)
+        // Selected, it has a box round it.
+        let zoom = FilmZoom(id: "zoom-1", span: range(1800, 1802), scale: 1.6)
+        #expect(try draw(long, zooms: [zoom], chosenZoom: "zoom-1").count(Palette.marker) > 2 * 4 * 28)
     }
 
     @Test func aMarkTooNarrowForABoxIsStillSeen() throws {

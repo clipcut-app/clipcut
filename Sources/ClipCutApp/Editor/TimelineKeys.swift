@@ -49,9 +49,9 @@ enum TimelineKey: Equatable, Sendable {
 
 extension TimelineModel {
     /// Does what `key` asks: ↑ and ↓ go to the previous or next splice or handle, I and O
-    /// mark at the playhead, C cuts the mark, ⌫ cuts it or puts back the selected splice,
-    /// `[` and `]` trim to the playhead, Esc lets go of the selection. Returns false for
-    /// Esc with nothing selected, so the key goes on as usual.
+    /// mark at the playhead, C cuts the mark, ⌫ cuts it, puts back the selected splice
+    /// or removes the selected zoom, `[` and `]` trim to the playhead, Esc lets go of the
+    /// selection. Returns false for Esc with nothing selected, so the key goes on as usual.
     func press(_ key: TimelineKey) -> Bool {
         switch key {
         case .up: stepToStop(forward: false)

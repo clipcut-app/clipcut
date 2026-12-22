@@ -81,6 +81,13 @@ private struct EditorHeader: View {
             Spacer(minLength: Spacing.s4)
                 .layoutPriority(-2)
 
+            // The save row and the question about closing take the chip's place too: a narrow
+            // window has no room for both. It comes back when the save ends. Left of Undo, so
+            // Undo stays put under the pointer as the chip comes, goes and changes its width.
+            if let chip = model.fileChip, !model.saver.isSaving {
+                FileChipView(chip: chip, show: model.saver.showLastSaved)
+            }
+
             Button {
                 model.undo()
             } label: {
@@ -94,12 +101,6 @@ private struct EditorHeader: View {
             .fixedSize()
             .disabled(!model.canUndo)
             .help("Undo (⌘Z)")
-
-            // The save row and the question about closing take the chip's place too: a narrow
-            // window has no room for both. It comes back when the save ends.
-            if let chip = model.fileChip, !model.saver.isSaving {
-                FileChipView(chip: chip, show: model.saver.showLastSaved)
-            }
 
             if model.saver.isAskingToClose {
                 CloseWhileSavingRow(saver: model.saver).fixedSize()

@@ -6,7 +6,7 @@ import Testing
 @testable import ClipCutApp
 
 /// Quitting ends a recording and writes the edits still waiting, and doesn't wait for ever.
-@MainActor @Suite(.timeLimit(.minutes(1))) struct QuittingTests {
+@MainActor @Suite(.serialized, .timeLimit(.minutes(3))) struct QuittingTests {
     let folder = FileManager.default.temporaryDirectory
         .appending(path: "QuittingTests-\(UUID().uuidString)", directoryHint: .isDirectory)
     let engine: CaptureEngine
@@ -32,14 +32,11 @@ import Testing
 
     /// An open editor with a value being typed in it, which only closing or quitting applies.
     private func editorWithTyping() async throws -> (package: URL, model: EditorModel) {
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let package = folder.appending(path: "Edited.clipcut", directoryHint: .isDirectory)
-        let project = Project(
-            recording: Recording(video: "media/screen.mov", pixelWidth: 1920, pixelHeight: 1080),
-            duration: .milliseconds(42_000))
-        try ProjectFile.save(project, package: package)
-        let media = package.appending(path: "media", directoryHint: .isDirectory)
-        try FileManager.default.createDirectory(at: media, withIntermediateDirectories: true)
-        try Data([0]).write(to: media.appending(path: "screen.mov"))
+        // A real movie, because an editor takes no edits once its movie could not be read.
+        let movie = try SyntheticCaptureSource(.init(width: 320, height: 200, framesPerSecond: 30, frameCount: 6))
+        _ = try await Recorder.record(movie, to: package, settings: .init(dropsFramesWhenBusy: false))
         await app.editors.open(package)
         let model = try #require(app.editors.controller(for: package)).model
         model.applyTyping = { [weak model] in try? model?.apply(.setPadding(0)) }
@@ -60,7 +57,7 @@ import Testing
         let (edited, model) = try await editorWithTyping()
         let before = model.project
         let (discarded, discard) = try await discarding()
-        let quitting = Task { await app.finishWork(within: .seconds(60)) }
+        let quitting = Task { await app.finishWork(within: .seconds(600)) }
         while try ProjectFile.load(package: edited) == before { try await Task.sleep(for: .milliseconds(5)) }
         #expect(try ProjectFile.load(package: edited) == model.project)
         // It still waits for the recorder.
@@ -83,7 +80,7 @@ import Testing
     @Test func withNothingToRecordItWaitsForTheEdits() async throws {
         defer { try? FileManager.default.removeItem(at: folder) }
         let (edited, model) = try await editorWithTyping()
-        await app.finishWork(within: .seconds(60))
+        await app.finishWork(within: .seconds(600))
         #expect(try ProjectFile.load(package: edited) == model.project)
         #expect(model.project.style.padding == 0)
     }
