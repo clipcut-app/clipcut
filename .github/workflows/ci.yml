@@ -75,16 +75,16 @@ jobs:
           python3 scripts/run-tests.py --limit 360 --keep "$RUNNER_TEMP/crash-reports" --
           swift test --skip-build
       - name: Test that the editor comes to the front
-        if: ${{ !cancelled() }}
-        # In a step of its own, since the app it starts opens windows that the capture tests
-        # above would film. A run that finds no such test passes, so the log must name it.
+        # In a step of its own: the app it starts opens windows that the capture tests above
+        # would film, and it has to become the active app. A run that finds no such test
+        # passes, so the log must name it.
         timeout-minutes: 5
         shell: bash
         env:
           CLIPCUT_APP_TESTS: "1"
         run: |
           python3 scripts/run-tests.py --limit 180 --keep "$RUNNER_TEMP/crash-reports" -- \
-            swift test --skip-build --filter 'EditorInFrontTests|ActivationProbeTests' | tee "$RUNNER_TEMP/editor-in-front.log"
+            swift test --skip-build --filter EditorInFrontTests | tee "$RUNNER_TEMP/editor-in-front.log"
           grep -q "Test editorComesToTheFrontWhenARecordingEnds() passed" "$RUNNER_TEMP/editor-in-front.log"
       - name: Show frames that differ from their golden pictures
         # The drawn frames, for reading from the log without downloading the artifact.

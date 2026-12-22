@@ -42,7 +42,7 @@ import Testing
 
 /// ClipCut as it launches, but filming a synthetic source with no countdown. It records,
 /// stops, has its Dock icon clicked, and records again until the source ends.
-enum RecordingApp {
+private enum RecordingApp {
     struct Seen: Codable, Sendable {
         var toolbarAtLaunch = false
         var recorded = false
@@ -142,20 +142,14 @@ enum RecordingApp {
         await wait { app.toolbarModel.phase == .recording }
         try await Task.sleep(for: .milliseconds(300))
         note("stopping from \(app.toolbarModel.phase)")
-        if ProcessInfo.processInfo.environment["PROBE_CLICK"] != nil {
-            try await Task.sleep(for: .milliseconds(500))
-            let strip = NSApp.windows.first { $0 is RecorderToolbarPanel }!.frame
-            ActivationProbe.click(at: CGPoint(x: strip.minX + 277, y: strip.midY))
-        } else {
-            toolbar.toggleRecording()
-        }
+        toolbar.toggleRecording()
 
         await wait { NSApp.isActive && editor?.isKeyWindow == true && !toolbarIsOnScreen }
         seen.recorded = engine.package != nil
         seen.isActive = NSApp.isActive
         seen.editorHasTheKeyboard = editor?.isKeyWindow == true
         seen.toolbarAfterStop = toolbarIsOnScreen
-        note("stopped, \(ActivationProbe.state(editor))")
+        note("stopped")
 
         _ = app.applicationShouldHandleReopen(NSApp, hasVisibleWindows: true)
         seen.toolbarAfterDockClick = toolbar.isVisible
