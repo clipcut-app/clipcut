@@ -24,6 +24,24 @@ recordings. You can turn it off in Settings.
 
 There is no account and no sign-in.
 
+## What macOS asks
+
+macOS asks you two things before ClipCut can record.
+
+- Screen Recording access, in System Settings. No app can film the screen without
+  it.
+- Whether ClipCut may "bypass the system private window picker and directly access
+  your screen and audio". macOS asks this of any app with its own way to choose
+  what to film, and asks again from time to time. ClipCut has its own Display,
+  Window and Area choices, so it needs a yes. The words are Apple's and mention
+  audio; ClipCut records no sound.
+
+ClipCut does not read the screen before you press Record, or before you come back
+from turning access on, and the first time it tells you that macOS is about to ask.
+
+In Window mode, ClipCut reads the names and places of open windows so you can choose
+one, and keeps none of them after it quits.
+
 ## What ClipCut records
 
 Only the display, window or area you choose, only while you are recording.

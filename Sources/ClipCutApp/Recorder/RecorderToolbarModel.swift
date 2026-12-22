@@ -77,6 +77,7 @@ enum ToolbarKeyCode {
 final class RecorderToolbarModel {
     static let modeKey = "recorder.mode"
     static let countdownKey = "recorder.countdownOn"
+    static let screenAskSeenKey = "recorder.screenAskSeen"
     /// The spec offers one countdown length: Off or 3 s.
     static let countdownLength = 3
 
@@ -117,6 +118,27 @@ final class RecorderToolbarModel {
         didSet { defaults.set(countdownOn, forKey: Self.countdownKey) }
     }
 
+    /// Whether Continue was pressed on the sentence that says macOS is about to ask about
+    /// the screen. Kept, so the sentence shows once per Mac.
+    private(set) var screenAskSeen: Bool {
+        didSet { defaults.set(screenAskSeen, forKey: Self.screenAskSeenKey) }
+    }
+
+    /// Called before anything that can bring up macOS's prompt about reading the screen.
+    /// True when ClipCut may read it now. The first time it is false and the sentence shows;
+    /// the next press, on Continue or Record, goes ahead, and the sentence stays without its
+    /// button until macOS has its answer.
+    func mayReadScreen() -> Bool {
+        if screenAskSeen { return true }
+        guard status.all.contains(.screenAsk) else {
+            status.set(.screenAsk)
+            return false
+        }
+        screenAskSeen = true
+        status.set(.screenAsking)
+        return true
+    }
+
     /// Seconds of countdown before recording, or nil when the countdown is off.
     var countdownSeconds: Int? { countdownOn ? Self.countdownLength : nil }
 
@@ -133,6 +155,7 @@ final class RecorderToolbarModel {
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
         mode = defaults.string(forKey: Self.modeKey).flatMap(RecordingMode.init(rawValue:)) ?? .display
+        screenAskSeen = defaults.bool(forKey: Self.screenAskSeenKey)
         countdownOn = defaults.object(forKey: Self.countdownKey) == nil || defaults.bool(forKey: Self.countdownKey)
     }
 

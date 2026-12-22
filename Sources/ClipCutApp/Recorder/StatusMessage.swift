@@ -5,6 +5,15 @@ import Foundation
 enum StatusMessage: Equatable, Sendable {
     /// Screen Recording is not allowed for ClipCut. Lasts until access is granted.
     case permissionNeeded
+    /// Said once per Mac before ClipCut first reads the screen, because macOS then asks in
+    /// words of its own. Lasts until Continue or Record is pressed, a mode change or the
+    /// bar hides.
+    case screenAsk
+    /// The same sentence without its button, beside macOS's prompt until that is answered.
+    case screenAsking
+    /// The person turned macOS's prompt down. Reads as `permissionNeeded`, but Record stays
+    /// on so a press can bring the prompt back. Lasts as `startFailed` does.
+    case screenRefused
     /// Capture could not start. Lasts until the next Record press, a mode change or the
     /// bar hides.
     case startFailed
@@ -21,7 +30,9 @@ enum StatusMessage: Equatable, Sendable {
 
     var sentence: String {
         switch self {
-        case .permissionNeeded: "ClipCut needs Screen Recording access."
+        case .permissionNeeded, .screenRefused: "ClipCut needs Screen Recording access."
+        case .screenAsk, .screenAsking:
+            "macOS will ask about your screen and audio. ClipCut records the screen only, never sound."
         case .startFailed: RecordingFlow.startFailedSentence
         case .discardFailed: "Could not delete the recording. It is still in ~/Movies/ClipCut."
         case .saveFailed(_, diskFull: true): "Disk full. Could not finish saving the recording."
@@ -32,16 +43,17 @@ enum StatusMessage: Equatable, Sendable {
 
     var buttonTitle: String? {
         switch self {
-        case .permissionNeeded: "Open System Settings"
+        case .permissionNeeded, .screenRefused: "Open System Settings"
+        case .screenAsk: "Continue"
         case .discardFailed, .saveFailed: "Show in Finder"
-        case .startFailed, .displayGone: nil
+        case .screenAsking, .startFailed, .displayGone: nil
         }
     }
 
     /// When two are true at once, the slip shows the higher one.
     var priority: Int {
         switch self {
-        case .permissionNeeded: 4
+        case .permissionNeeded, .screenAsk, .screenAsking, .screenRefused: 4
         case .discardFailed, .saveFailed: 3
         case .startFailed: 2
         case .displayGone: 1
@@ -71,10 +83,16 @@ struct StatusMessages: Equatable, Sendable {
     mutating func clearAfterPress() {
         clear {
             switch $0 {
-            case .startFailed, .discardFailed, .saveFailed: true
-            case .permissionNeeded, .displayGone: false
+            case .startFailed, .discardFailed, .saveFailed, .screenRefused: true
+            // Record goes on from the sentence before macOS asks instead of ending it.
+            case .permissionNeeded, .screenAsk, .screenAsking, .displayGone: false
             }
         }
+    }
+
+    /// The mode changed or the bar hid: the sentence before macOS asks goes, unseen.
+    mutating func dropScreenAsk() {
+        clear { $0 == .screenAsk || $0 == .screenAsking }
     }
 
     /// Any press on the bar ends the display notice.

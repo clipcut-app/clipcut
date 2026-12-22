@@ -162,4 +162,39 @@ import Testing
         #expect(RecordingMode.allCases.map(\.title) == ["Display", "Window", "Area"])
         #expect(RecordingMode.allCases.map(\.key) == ["1", "2", "3"])
     }
+
+    @Test func theFirstRecordPressSaysWhatMacOSWillAskAndLaterOnesDoNot() {
+        let model = RecorderToolbarModel(defaults: defaults)
+        #expect(!model.mayReadScreen())
+        #expect(model.status.shown == .screenAsk)
+        #expect(!model.screenAskSeen)
+        // The next press goes ahead; the sentence loses its button and stays for the answer.
+        #expect(model.mayReadScreen())
+        #expect(model.status.shown == .screenAsking)
+        model.status.dropScreenAsk()
+        #expect(model.mayReadScreen())
+        #expect(model.status.shown == nil)
+        // Once per Mac, not per launch.
+        let reopened = RecorderToolbarModel(defaults: defaults)
+        #expect(reopened.mayReadScreen())
+        #expect(reopened.status.shown == nil)
+    }
+
+    @Test func aSentenceThatWentBeforeContinueShowsAgain() {
+        let model = RecorderToolbarModel(defaults: defaults)
+        #expect(!model.mayReadScreen())
+        model.status.dropScreenAsk()
+        #expect(!model.mayReadScreen())
+        #expect(model.status.shown == .screenAsk)
+        #expect(!RecorderToolbarModel(defaults: defaults).screenAskSeen)
+    }
+
+    @Test func tabReachesContinueAfterRecord() {
+        let model = RecorderToolbarModel(defaults: defaults)
+        model.displayName = "Built-in display"
+        _ = model.mayReadScreen()
+        #expect(model.tabParts == [.close, .modes, .record, .statusButton])
+        _ = model.mayReadScreen()
+        #expect(model.tabParts == [.close, .modes, .record])
+    }
 }
