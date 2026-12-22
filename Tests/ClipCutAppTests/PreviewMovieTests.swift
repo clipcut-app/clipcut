@@ -178,7 +178,13 @@ import Testing
         #expect(movie.frame?.time == last.time)
         // Also when a seek to a place before it came in between and never finished.
         #expect(movie.seek(to: .milliseconds(1_220)) {})
+        // Held back: a decoder can also be quick enough to have its frame ready at once.
+        let sendSeek = movie.sendSeek
+        var held: [CMTime] = []
+        movie.sendSeek = { _, time, _ in held.append(time) }
         #expect(!movie.seek(to: .milliseconds(1_350)) {})
+        #expect(held == [CMTime(value: 1_350, timescale: 1_000)])
+        movie.sendSeek = sendSeek
         #expect(!movie.seek(to: .milliseconds(1_590)) {})
         #expect(movie.frame?.time == last.time)
     }
