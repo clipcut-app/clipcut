@@ -23,7 +23,8 @@ public struct ExportProgress: Hashable, Sendable {
 public struct ExportResult: Hashable, Sendable {
     /// Where the file is, in the destination folder as it is named now.
     public var url: URL
-    /// The file's name. It ends in a number when the name asked for was taken.
+    /// The file's name. It ends in a number when the name asked for was taken and the
+    /// settings allow one.
     public var fileName: String
     /// In pixels.
     public var width: Int
@@ -97,7 +98,7 @@ public enum Exporter {
         let movie = try await RecordingMovie.open(project, in: package)
         let plan = try ExportPlan(
             project: project, recordingFramesPerSecond: movie.framesPerSecond, settings: settings)
-        let file = try OutputFile(in: folder, name: name)
+        let file = try OutputFile(in: folder, name: name, numbersTakenNames: settings.numbersTakenNames)
         file.removeLeftoversSoon()
         let session = ExportSession()
         let ended = await ExportPulse.watch(limits) { pulse -> Result<ExportResult, ExportError> in

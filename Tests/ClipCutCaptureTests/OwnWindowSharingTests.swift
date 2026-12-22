@@ -58,7 +58,7 @@ struct DesktopClickTests {
         try await Task.sleep(for: .milliseconds(500))
 
         // On this machine a click does sweep the window aside, and the next brings it back.
-        let whole = try await OwnWindowCaptureTests.waitForMarker(on: Self.display)
+        let whole = try await OwnWindowCaptureTests.markerInScreenshot(of: Self.display)
         #expect(whole > OwnWindowCaptureTests.markerMinimum)
         try await Self.click()
         try await Self.waitUntil("a click sweeps the window aside") { $0 < whole / 2 }

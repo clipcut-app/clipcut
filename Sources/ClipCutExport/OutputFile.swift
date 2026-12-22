@@ -43,15 +43,19 @@ final class OutputFile: Sendable {
     private let openedAt: URL
     let folder: Int32
     private let usesExclusiveRename: Bool
+    private let highestNumber: Int
     /// The unfinished file, open to hold the lock on it. See `lockAndMark(_:in:)`.
     private let locked = Mutex<Int32?>(nil)
 
     /// - Parameters:
     ///   - folder: An existing folder. A link to one is followed.
     ///   - name: The file's name without its extension.
+    ///   - numbersTakenNames: Whether a name that is taken gets a number. If not, the move fails.
     ///   - usesExclusiveRename: `false` in tests, to move the file the way it is moved on
     ///     a volume that cannot rename without replacing.
-    init(in folder: URL, name: String, usesExclusiveRename: Bool = true) throws(ExportError) {
+    init(
+        in folder: URL, name: String, numbersTakenNames: Bool = true, usesExclusiveRename: Bool = true
+    ) throws(ExportError) {
         guard Self.isValid(name) else { throw .invalidFileName }
         guard folder.isFileURL else { throw .destinationUnavailable("it is not a file location") }
         // O_NONBLOCK keeps a FIFO at the path from blocking the open; it then fails O_DIRECTORY.
@@ -74,6 +78,7 @@ final class OutputFile: Sendable {
         self.name = name
         self.temporaryName = temporaryName
         self.usesExclusiveRename = usesExclusiveRename
+        highestNumber = numbersTakenNames ? 10_000 : 1
     }
 
     deinit {
@@ -117,7 +122,7 @@ final class OutputFile: Sendable {
     ///
     /// - Parameter whenChecked: Called in tests after the file is checked and before it is
     ///   renamed, to change what is in the folder in between.
-    func moveIntoPlace(highestNumber: Int = 10_000, whenChecked: (() -> Void)? = nil) throws(ExportError) -> Saved {
+    func moveIntoPlace(highestNumber: Int? = nil, whenChecked: (() -> Void)? = nil) throws(ExportError) -> Saved {
         // Opened without following a link, so what is flushed and measured is a file in this folder.
         let descriptor = openat(folder, temporaryName, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
         guard descriptor >= 0 else { throw errno == ENOENT || errno == ELOOP ? .destinationChanged : .writing(errno) }
@@ -130,7 +135,7 @@ final class OutputFile: Sendable {
         guard Self.flushToDisk(descriptor) else { throw .writing(errno) }
         whenChecked?()
 
-        for number in 1...max(1, highestNumber) {
+        for number in 1...max(1, highestNumber ?? self.highestNumber) {
             let candidate = (number == 1 ? name : "\(name)-\(number)") + "." + Self.fileExtension
             let failure = usesExclusiveRename ? renameExclusively(to: candidate) : renameOverPlaceholder(to: candidate)
             switch failure {

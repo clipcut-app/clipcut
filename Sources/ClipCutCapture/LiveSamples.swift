@@ -127,6 +127,8 @@ final class SampleChannel: Sendable {
     var framesLeftOut: Int { state.withLock { $0.framesLeftOut } }
     /// Pointer events the gate left out.
     var eventsLeftOut: Int { state.withLock { $0.gate.leftOut } }
+    /// Whether the source has offered a frame.
+    var hasPicture: Bool { state.withLock { $0.newestFrame != nil } }
     var hasWaitingReader: Bool { state.withLock { $0.reader != nil } }
     /// Events held in memory, read or not.
     var eventsHeld: Int { state.withLock { $0.events.count } }

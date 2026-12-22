@@ -8,6 +8,9 @@ public struct ExportSettings: Hashable, Sendable {
     public var maxHeight: Int
     /// A recording with a higher rate is exported at this one. Kept within ``frameRateRange``.
     public var maxFramesPerSecond: Int
+    /// Whether a name that is taken gets a number. Without one the export fails with
+    /// `ExportError.namesTaken`, also when the name is taken while it runs.
+    public var numbersTakenNames = true
 
     public static let frameRateRange = 1...240
 

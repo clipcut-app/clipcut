@@ -88,6 +88,24 @@ import Testing
         }
     }
 
+    @Test(arguments: [true, false])
+    func takesOnlyTheNameItWasAskedTo(exclusiveRename: Bool) throws {
+        try withFolder { folder in
+            func save(_ contents: String) throws -> String {
+                let file = try OutputFile(
+                    in: folder, name: "a", numbersTakenNames: false, usesExclusiveRename: exclusiveRename)
+                try encode(contents, to: file.temporaryURL)
+                defer { file.discard() }
+                return try file.moveIntoPlace().name
+            }
+            let first = try save("first")
+            #expect(first == "a.mp4")
+            #expect(throws: ExportError.namesTaken) { _ = try save("second") }
+            #expect(try names(in: folder) == ["a.mp4"])
+            #expect(text(folder, "a.mp4") == "first")
+        }
+    }
+
     @Test func discardRemovesTheUnfinishedFile() throws {
         try withFolder { folder in
             let file = try OutputFile(in: folder, name: "recording")
