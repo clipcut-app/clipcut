@@ -138,6 +138,14 @@ final class EditorWindowController: NSObject, NSWindowDelegate {
         withAnimation(isStill ? nil : .clamp()) { inspector.endTyping() }
     }
 
+    /// Undo, or Redo, in the field being typed in. The field's binding does not follow, so
+    /// the inspector is told here. Otherwise Return would apply the text from before.
+    func undoTyping(redo: Bool) {
+        guard let text = window.fieldEditorInUse else { return }
+        text.tryToPerform(Selector((redo ? "redo:" : "undo:")), with: nil)
+        inspector.typed = text.string
+    }
+
     func windowWillClose(_ notification: Notification) {
         // Before its field goes with the views.
         inspector.endTyping()
@@ -179,6 +187,14 @@ final class EditorWindowController: NSObject, NSWindowDelegate {
     }
 }
 
+extension NSWindow {
+    /// The text of the field being typed in.
+    fileprivate var fieldEditorInUse: NSTextView? {
+        guard let text = firstResponder as? NSTextView, text.isFieldEditor else { return nil }
+        return text
+    }
+}
+
 /// The editor's window. A key that nothing in the window took goes to `onUnhandledKey`
 /// before the usual beep.
 final class EditorWindow: NSWindow {
@@ -191,7 +207,7 @@ final class EditorWindow: NSWindow {
     /// on taking the keys after a click on the film or a swatch. Tab has nowhere to go from
     /// it without Keyboard navigation.
     override func sendEvent(_ event: NSEvent) {
-        if let text = firstResponder as? NSTextView, text.isFieldEditor {
+        if let text = fieldEditorInUse {
             let field = (text.delegate as? NSView) ?? text
             switch event.type {
             case .leftMouseDown where !field.convert(field.bounds, to: nil).contains(event.locationInWindow):

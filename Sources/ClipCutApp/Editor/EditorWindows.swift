@@ -9,9 +9,9 @@ final class EditorWindows {
 
     init(showsWindows: Bool = true) {
         self.showsWindows = showsWindows
-        // A field being typed in is the first responder, and its window undoes the typing.
-        focus.undoTyping = { redo in
-            NSApplication.shared.sendAction(Selector((redo ? "redo:" : "undo:")), to: nil, from: nil)
+        focus.undoTyping = { [weak self] redo in
+            guard let self, let controller = windows.values.first(where: { $0.model === focus.model }) else { return }
+            controller.undoTyping(redo: redo)
         }
     }
 

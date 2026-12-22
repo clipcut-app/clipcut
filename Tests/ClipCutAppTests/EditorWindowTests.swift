@@ -233,12 +233,20 @@ import Testing
         try press(29, "0")
         #expect(first.string == "0")
         #expect(inspector.value(of: .padding) == 56)
-        // As the Edit menu sends it.
-        window.firstResponder?.tryToPerform(Selector(("undo:")), with: nil)
-        turnRunLoop()
-        #expect(first.string == "56")
-        #expect(inspector.typed == "56")
-        first.selectAll(nil)
+        // The Edit menu's Undo and Redo are the field's own. What they leave there is what
+        // Return applies.
+        for (redo, text) in [(false, "56"), (true, "0"), (false, "56")] {
+            controller.undoTyping(redo: redo)
+            turnRunLoop()
+            #expect(first.string == text)
+            #expect(inspector.typed == text)
+        }
+        try press(36, "\r")
+        #expect(inspector.typing == nil)
+        #expect(!controller.model.canUndo)
+
+        inspector.beginTyping(.padding)
+        _ = try field()
         try press(29, "0")
         try press(36, "\r")
         #expect(inspector.typing == nil)
