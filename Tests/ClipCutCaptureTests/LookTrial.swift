@@ -14,7 +14,8 @@ extension OwnWindowCaptureTests {
                 costs.append(ContinuousClock.now - began)
             }
             let all = CGWindowListCopyWindowInfo(.optionAll, kCGNullWindowID) as? [[String: Any]] ?? []
-            print("TRIAL looks \(label): \(all.count) windows, \(costs.sorted()[20]) in the middle, \(costs.max()!) most")
+            let middle = costs.sorted()[20]
+            print("TRIAL looks \(label): \(all.count) windows, \(middle) in the middle, \(costs.max()!) most")
         }
         measure("few")
         let windows = (0..<400).map { index in
