@@ -240,6 +240,14 @@ extension GPUTests.CompositorTests {
         }
     }
 
+    /// One faint pixel is something to see.
+    @Test func onlyAnArrowWithNothingInItIsBlank() {
+        var pixels = [UInt8](repeating: 0, count: 4 * 6)
+        #expect(CursorBitmap.isBlank(pixels))
+        pixels[23] = 1
+        #expect(!CursorBitmap.isBlank(pixels))
+    }
+
     @Test func theSystemArrowLoads() async throws {
         let bitmap = try await MainActor.run { try CursorBitmap.systemArrow() }
         let arrow = try CursorPicture(bitmap, device: renderDevice)

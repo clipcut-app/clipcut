@@ -162,10 +162,16 @@ public struct CursorBitmap: Sendable {
             return true
         }
         guard isDrawn else { throw RenderError.resourceAllocation("a picture of the system's arrow") }
+        guard !isBlank(pixels) else { throw RenderError.invalidCursor("the system's arrow has nothing in it") }
         // A cursor's hot spot is measured from the top left of its image, as the rows here are.
         let metrics = CursorMetrics(
             width: Double(width) / scale, height: Double(height) / scale, hotSpotX: cursor.hotSpot.x,
             hotSpotY: cursor.hotSpot.y)
         return CursorBitmap(pixels: pixels, width: width, height: height, metrics: metrics)
+    }
+
+    /// Whether RGBA bytes are see-through everywhere, so nobody would see the cursor.
+    static func isBlank(_ pixels: [UInt8]) -> Bool {
+        stride(from: 3, to: pixels.count, by: 4).allSatisfy { pixels[$0] == 0 }
     }
 }

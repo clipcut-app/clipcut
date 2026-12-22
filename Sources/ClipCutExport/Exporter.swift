@@ -138,15 +138,22 @@ public enum Exporter {
     ///
     /// - Parameter package: Where the project's package is now.
     public static func loadPointerEvents(of project: Project, in package: URL) -> [InputEvent] {
-        guard let path = project.recording.events, let url = try? ProjectFile.resolve(path, in: package) else {
+        guard let path = project.recording.events else { return [] }
+        do {
+            return try InputEventLog.load(ProjectFile.resolve(path, in: package))
+        } catch {
+            // What went wrong can hold a path or a line of the file, so it stays private.
+            exportLog.error("The pointer events could not be read: \(String(describing: error), privacy: .private)")
             return []
         }
-        return (try? InputEventLog.load(url)) ?? []
     }
 }
 
 /// The pictures an export draws from, on their way to the GPU.
 struct ExportPictures: Sendable {
+    var arrow: @Sendable () async throws -> CursorBitmap = {
+        try await MainActor.run { try CursorBitmap.systemArrow() }
+    }
     /// Called with each frame of the recording that is about to be drawn.
     var recorded: @Sendable (FrameReader.Frame) -> FrameReader.Frame = { $0 }
     var cursor: @Sendable (CursorBitmap, RenderDevice) throws -> CursorPicture = { try CursorPicture($0, device: $1) }
@@ -243,12 +250,17 @@ private actor ExportSession {
         var arrow: CursorBitmap?
         if !events.isEmpty {
             // AppKit is read on the main actor; the picture goes to the GPU on this queue.
-            // A video without a cursor is better than no video, so an arrow that cannot
-            // be read is logged and the export goes on.
-            do {
-                arrow = try await MainActor.run { try CursorBitmap.systemArrow() }
-            } catch {
-                exportLog.error("No cursor is drawn: \(String(describing: error), privacy: .public)")
+            // An arrow that cannot be read is tried again a moment later. A video without a
+            // cursor is better than no video, so if that does not help the export goes on.
+            for attempt in 1...3 where arrow == nil {
+                if attempt > 1 { try? await Task.sleep(for: .milliseconds(100)) }
+                guard !Task.isCancelled else { throw .cancelled }
+                do {
+                    arrow = try await pictures.arrow()
+                } catch {
+                    exportLog.error(
+                        "No arrow to draw, attempt \(attempt): \(String(describing: error), privacy: .public)")
+                }
             }
             guard !Task.isCancelled else { throw .cancelled }
         }

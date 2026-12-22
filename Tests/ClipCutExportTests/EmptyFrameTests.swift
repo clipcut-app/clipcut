@@ -75,6 +75,55 @@ extension ExporterTests {
         }
     }
 
+    /// Exports a recording with a pointer, with an arrow that `arrow` gives or fails to give.
+    private func exportWithCursor(
+        named name: String, arrow: @escaping @Sendable () async throws -> CursorBitmap
+    ) async throws -> (frames: Int, cursors: Int) {
+        let (frames, cursors) = (Mutex(0), Mutex(0))
+        try await withTemporaryFolder { folder in
+            var recording = try await TestRecording.make(in: folder, frames: 6, rate: 30)
+            let movies = try destination(in: folder)
+            try InputEventLog.encode([InputEvent(time: .zero, kind: .move(x: 100, y: 80))])
+                .write(to: recording.package.appendingPathComponent("pointer.jsonl"))
+            recording.project.recording.events = "pointer.jsonl"
+            let result = try await Exporter.export(
+                recording.project, in: recording.package, toFolder: movies, name: name, limits: ExportPulse.Limits(),
+                pictures: ExportPictures(
+                    arrow: arrow,
+                    cursor: { bitmap, device in
+                        cursors.withLock { $0 += 1 }
+                        return try CursorPicture(bitmap, device: device)
+                    }))
+            frames.withLock { $0 = result.frameCount }
+        }
+        return (frames.withLock { $0 }, cursors.withLock { $0 })
+    }
+
+    @Test func anArrowThatCannotBeReadIsTriedAgain() async throws {
+        let tries = Mutex(0)
+        let result = try await exportWithCursor(named: "late") {
+            let attempt = tries.withLock { tries in
+                tries += 1
+                return tries
+            }
+            guard attempt == 3 else { throw RenderError.invalidCursor("nothing in it") }
+            return try await MainActor.run { try CursorBitmap.systemArrow() }
+        }
+        #expect(tries.withLock { $0 } == 3)
+        #expect(result.frames == 6 && result.cursors == 1)
+    }
+
+    /// A video without a cursor is better than no video.
+    @Test func withoutAnArrowTheVideoIsStillSaved() async throws {
+        let tries = Mutex(0)
+        let result = try await exportWithCursor(named: "arrowless") {
+            tries.withLock { $0 += 1 }
+            throw RenderError.invalidCursor("nothing in it")
+        }
+        #expect(tries.withLock { $0 } == 3)
+        #expect(result.frames == 6 && result.cursors == 0)
+    }
+
     /// Without the cursor the video would look finished, and is not.
     @Test func aCursorThatNeverReachesTheGPUEndsTheExport() async throws {
         try await withTemporaryFolder { folder in
