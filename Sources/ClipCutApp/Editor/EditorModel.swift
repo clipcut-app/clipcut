@@ -18,6 +18,8 @@ enum EditorStatus: Equatable {
     case stalled
     /// A span is marked on the timeline, and cutting it would leave too little film.
     case tooLittleLeft
+    /// The recording was cut short, and its missing project has just been made.
+    case cutShort(length: String)
 
     var text: String {
         switch self {
@@ -34,6 +36,7 @@ enum EditorStatus: Equatable {
         // The stuck export keeps the encoder until ClipCut quits, so a retry alone may stall too.
         case .stalled: "Save stopped: no progress for a minute. Quit and reopen ClipCut, then try again."
         case .tooLittleLeft: "At least 0.5 s has to stay."
+        case .cutShort(let length): "This recording was cut short. Everything up to \(length) is here."
         }
     }
 
@@ -73,6 +76,9 @@ final class EditorModel {
     /// Counts each time the status line has news to read out, including the same
     /// message again after Try again fails.
     private(set) var statusNews = 0
+    /// Says that the recording was cut short, in the window that opens on it once it has
+    /// been recovered. It gives way to any other line, and is gone once a save starts.
+    private(set) var cutShort: EditorStatus?
 
     /// The preview's playhead and what saving would write. Nil only if the project could
     /// not be planned, which validation rules out.
@@ -91,7 +97,7 @@ final class EditorModel {
 
     init(
         _ opened: EditorPackage.Opened, autosave: ProjectAutosave? = nil, folderName: String? = nil,
-        exporting: MP4Saver.Exporting? = nil, saveFolder: (url: URL, name: String)? = nil
+        exporting: MP4Saver.Exporting? = nil, saveFolder: (url: URL, name: String)? = nil, wasCutShort: Bool = false
     ) {
         package = opened.package
         project = opened.project
@@ -100,6 +106,8 @@ final class EditorModel {
             PreviewPlayback(plan: $0, isRateKnown: false)
         }
         isMediaMissing = opened.isMediaMissing
+        cutShort =
+            wasCutShort ? EditorStatus.cutShort(length: Self.savedLength(opened.project.timeline.sourceDuration)) : nil
         hasPointerData = opened.project.recording.events != nil
         hasClicks = !opened.project.zoom.regions.isEmpty
         self.autosave = autosave ?? ProjectAutosave(write: { [package = opened.package] in try package.write($0) })
@@ -148,6 +156,7 @@ final class EditorModel {
         guard canSave else { return }
         applyTyping?()
         playback?.pause()
+        cutShort = nil
         saver.save(project, named: name, to: saveFolder.url, folderName: saveFolder.name)
     }
 
@@ -270,6 +279,12 @@ final class EditorModel {
         func count(_ n: Int, _ unit: String) -> String { "\(n) \(unit)\(n == 1 ? "" : "s")" }
         if minutes == 0 { return count(rest, "second") }
         return rest == 0 ? count(minutes, "minute") : "\(count(minutes, "minute")) \(count(rest, "second"))"
+    }
+
+    /// How much of a recording that was cut short is there: as the header shows it, and
+    /// under a second as the timeline does, never `0:00`.
+    static func savedLength(_ time: MediaTime) -> String {
+        time.seconds < 1 ? TimelineText.length(time) : length(time)
     }
 
     /// A length as the header shows it: `0:42`, `12:05`. Rounded to the nearest second.
