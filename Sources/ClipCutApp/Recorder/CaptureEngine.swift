@@ -26,9 +26,6 @@ final class CaptureEngine: RecordingEngine {
     private let ownWindows: OwnWindowSharing
     private var source: (any CaptureSource)?
     private var take: Task<Result<Recorder.Outcome, RecordingError>, Never>?
-    /// The folders of the package being recorded, so a discard removes that package and not
-    /// whatever its path has come to mean.
-    private var recorded: RecordedPackage?
     /// Set from the moment a stop or discard begins until the take has ended, so a start
     /// that reports after it does not count as a recording.
     private var ending = false
@@ -137,10 +134,8 @@ final class CaptureEngine: RecordingEngine {
         self.target = target
         // A recording of one window holds nothing else, wherever other windows move.
         if case .window = target {} else { ownWindows.stop() }
-        let recorded = RecordedPackage()
-        self.recorded = recorded
         let take = Task.detached {
-            let result = await Self.record(source, to: package, recorded: recorded) { report.yield($0) }
+            let result = await Self.record(source, to: package) { report.yield($0) }
             // A recording that failed before its source started never reported.
             report.yield(false)
             report.finish()
@@ -316,24 +311,39 @@ final class CaptureEngine: RecordingEngine {
     }
 
     /// Ends the recording and removes its package, also while it is still starting. Returns
-    /// where the package is when it could not be removed, or was moved in the meantime.
+    /// the package when it could not be deleted, so it is still on disk.
     @discardableResult func discard() async -> URL? {
-        // Held here, because a stop under way for the same take can finish first and clear them.
-        guard let take, let source, let recorded else { return nil }
-        let package = package
+        guard let take, let source else { return nil }
         ending = true
         defer { endingDone() }
         // Cancelling ends a recording whose source has not started yet, which a stop alone
         // would miss.
         take.cancel()
         await source.stop()
-        _ = await take.value
-        // Off the main actor, because removing a long movie can take a moment. The take
-        // counts as running until then, so no other recording starts in between.
-        let left = await Task.detached { recorded.remove() }.value
+        let result = await take.value
         end(take)
-        if self.package == package { self.package = nil }
-        return left
+        defer { package = nil }
+        // Only a package this take made: one already at the name is someone else's.
+        guard let package, Self.madePackage(result) else { return nil }
+        do {
+            try FileManager.default.removeItem(at: package)
+        } catch CocoaError.fileNoSuchFile {
+            // Recorder already removed a package with nothing in it.
+        } catch {
+            return package
+        }
+        return nil
+    }
+
+    /// Whether the package at the path is the one `Recorder` made: not when the name was taken,
+    /// the folder could not be created, or the package was moved or replaced while recording.
+    static func madePackage(_ result: Result<Recorder.Outcome, RecordingError>) -> Bool {
+        switch result {
+        case .success: true
+        // packageMoved: the path no longer leads to the take's folder.
+        case .failure(.destinationExists), .failure(.cannotCreatePackage), .failure(.packageMoved): false
+        case .failure: true
+        }
     }
 
     /// Waits until no recording is left running, for quitting: stops one that is running, or
@@ -360,7 +370,6 @@ final class CaptureEngine: RecordingEngine {
         guard take == ended else { return }
         ownWindows.resume()
         take = nil
-        recorded = nil
         source = nil
         ending = false
         started = false
@@ -369,11 +378,10 @@ final class CaptureEngine: RecordingEngine {
 
     /// Records `source`, reporting once whether it started.
     nonisolated private static func record<Source: CaptureSource>(
-        _ source: Source, to package: URL, recorded: RecordedPackage, report: @escaping @Sendable (Bool) -> Void
+        _ source: Source, to package: URL, report: @escaping @Sendable (Bool) -> Void
     ) async -> Result<Recorder.Outcome, RecordingError> {
         do throws(RecordingError) {
-            return .success(
-                try await Recorder.record(StartReporting(source, report: report), to: package, recorded: recorded))
+            return .success(try await Recorder.record(StartReporting(source, report: report), to: package))
         } catch {
             return .failure(error)
         }
