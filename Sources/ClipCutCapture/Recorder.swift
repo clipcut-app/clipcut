@@ -344,7 +344,7 @@ public enum Recorder {
         /// Stops the writer and removes the movie, if there is one.
         mutating func discardMovie() async {
             guard let movie else { return }
-            if await Limited.run(for: callLimit, { await movie.discard() }) == nil { writerIsStuck = true }
+            if await Limited.run(for: callLimit, { await movie.discard() }) == nil { giveUpOnWriter() }
         }
 
         private var callLimit: Duration { .nanoseconds(settings.encoderLimit.nanoseconds) }
@@ -354,10 +354,15 @@ public enum Recorder {
             _ call: @escaping @Sendable () async -> Result<Value, RecordingError>
         ) async throws(RecordingError) -> Result<Value, RecordingError> {
             guard let result = await Limited.run(for: callLimit, call) else {
-                writerIsStuck = true
+                giveUpOnWriter()
                 throw .writeFailed("the encoder stopped answering")
             }
             return result
+        }
+
+        private mutating func giveUpOnWriter() {
+            writerIsStuck = true
+            movie?.giveUp()
         }
     }
 
