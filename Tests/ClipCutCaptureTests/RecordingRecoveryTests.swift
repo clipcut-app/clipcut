@@ -24,12 +24,12 @@ import Testing
     ) throws -> SyntheticCaptureSource {
         try SyntheticCaptureSource(
             .init(
-                width: 320, height: 180, framesPerSecond: 30, frameCount: frames, pacing: pacing,
+                width: 320, height: 180, framesPerSecond: 30, frameCount: frames,
                 pointerEvents: [
                     InputEvent(time: .milliseconds(100), kind: .press(.left, x: 10, y: 10)),
                     InputEvent(time: .milliseconds(160), kind: .release(.left, x: 10, y: 10)),
                     InputEvent(time: .milliseconds(4_000), kind: .press(.left, x: 50, y: 10)),
-                ]))
+                ], pacing: pacing))
     }
 
     /// A package with a whole movie and events file, and no project. Returns the project it had.
