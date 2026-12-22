@@ -11,6 +11,9 @@ enum StatusMessage: Equatable, Sendable {
     case screenAsk
     /// The same sentence without its button, beside macOS's prompt until that is answered.
     case screenAsking
+    /// macOS has not answered the screen read for a while. Lasts until it does, a mode change
+    /// or the bar hides.
+    case screenWaiting
     /// The person turned macOS's prompt down. Reads as `permissionNeeded`, but Record stays
     /// on so a press can bring the prompt back. Lasts as `startFailed` does.
     case screenRefused
@@ -33,6 +36,7 @@ enum StatusMessage: Equatable, Sendable {
         case .permissionNeeded, .screenRefused: "ClipCut needs Screen Recording access."
         case .screenAsk, .screenAsking:
             "macOS will ask about your screen and audio. ClipCut records the screen only, never sound."
+        case .screenWaiting: "Waiting for macOS to answer."
         case .startFailed: RecordingFlow.startFailedSentence
         case .discardFailed: "Could not delete the recording. It is still in ~/Movies/ClipCut."
         case .saveFailed(_, diskFull: true): "Disk full. Could not finish saving the recording."
@@ -46,14 +50,14 @@ enum StatusMessage: Equatable, Sendable {
         case .permissionNeeded, .screenRefused: "Open System Settings"
         case .screenAsk: "Continue"
         case .discardFailed, .saveFailed: "Show in Finder"
-        case .screenAsking, .startFailed, .displayGone: nil
+        case .screenAsking, .screenWaiting, .startFailed, .displayGone: nil
         }
     }
 
     /// When two are true at once, the slip shows the higher one.
     var priority: Int {
         switch self {
-        case .permissionNeeded, .screenAsk, .screenAsking, .screenRefused: 4
+        case .permissionNeeded, .screenAsk, .screenAsking, .screenWaiting, .screenRefused: 4
         case .discardFailed, .saveFailed: 3
         case .startFailed: 2
         case .displayGone: 1
@@ -84,15 +88,16 @@ struct StatusMessages: Equatable, Sendable {
         clear {
             switch $0 {
             case .startFailed, .discardFailed, .saveFailed, .screenRefused: true
-            // Record goes on from the sentence before macOS asks instead of ending it.
-            case .permissionNeeded, .screenAsk, .screenAsking, .displayGone: false
+            // Record goes on from the sentence before macOS asks instead of ending it, and
+            // asks macOS again while it has not answered.
+            case .permissionNeeded, .screenAsk, .screenAsking, .screenWaiting, .displayGone: false
             }
         }
     }
 
-    /// The mode changed or the bar hid: the sentence before macOS asks goes, unseen.
+    /// macOS answered, the mode changed or the bar hid: the sentences about its question go.
     mutating func dropScreenAsk() {
-        clear { $0 == .screenAsk || $0 == .screenAsking }
+        clear { $0 == .screenAsk || $0 == .screenAsking || $0 == .screenWaiting }
     }
 
     /// Any press on the bar ends the display notice.

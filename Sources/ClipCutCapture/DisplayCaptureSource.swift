@@ -296,13 +296,20 @@ public final class DisplayCaptureSource: CaptureSource {
     /// another Space. `nil` as for `windowBounds`.
     static func windowState(_ window: Window) -> (bounds: CGRect, isOnScreen: Bool)? {
         guard
-            let list = CGWindowListCopyWindowInfo([.optionIncludingWindow], window.id) as? [[String: Any]],
-            let info = list.first(where: { ($0[kCGWindowNumber as String] as? CGWindowID) == window.id }),
+            let info = windowInfo(window.id).first(where: {
+                ($0[kCGWindowNumber as String] as? CGWindowID) == window.id
+            }),
             (info[kCGWindowOwnerPID as String] as? pid_t) == window.processID,
             let dictionary = info[kCGWindowBounds as String] as? NSDictionary,
             let bounds = CGRect(dictionaryRepresentation: dictionary as CFDictionary)
         else { return nil }
         return (bounds, (info[kCGWindowIsOnscreen as String] as? Bool) ?? false)
+    }
+
+    /// What the window server says of one window: one entry, or none once it has closed.
+    /// Never the whole list, which grows with every window that is open.
+    static func windowInfo(_ id: CGWindowID) -> [[String: Any]] {
+        CGWindowListCopyWindowInfo([.optionIncludingWindow], id) as? [[String: Any]] ?? []
     }
 
     /// The stream settings every recording shares.

@@ -1,5 +1,6 @@
 import ClipCutCore
 import CoreVideo
+import Synchronization
 import Testing
 
 @testable import ClipCutCapture
@@ -141,39 +142,19 @@ import Testing
         #expect(still.map(\.time) == [.milliseconds(5), .milliseconds(5)])
     }
 
+    /// Frame 1 is due a second after frame 0, and the source is stopped while the consumer
+    /// waits for it. The clock is the test's own, so a busy machine changes nothing.
     @Test func stopWakesAConsumerWaitingForTheNextFrame() async throws {
-        // No frame count, so the samples can only end because of stop().
-        var settings = configuration(frames: nil, framesPerSecond: 1)
+        // Three frames, so the test also ends if stop() does nothing.
+        var settings = configuration(frames: 3, framesPerSecond: 1)
         settings.pacing = .realTime
-        let source = try SyntheticCaptureSource(settings)
-        let clock = ContinuousClock()
-        // Taken before start(), so it can only make the frame bound below looser.
-        let startedAt = clock.now
-        let (firstFrame, received) = AsyncStream.makeStream(of: Void.self)
-        let consumer = Task {
-            // If frame 0 never comes, the wait below ends and the checks fail.
-            defer { received.finish() }
-            var times: [MediaTime] = []
-            for try await sample in try await source.start() {
-                guard case .frame(let frame) = sample else { continue }
-                times.append(frame.time)
-                if times.count == 1 { received.yield() }
-            }
-            return (times, clock.now)
-        }
-        // Stop while the consumer waits a second for frame 1.
-        for await _ in firstFrame { break }
-        try await Task.sleep(for: .milliseconds(20))
-        let stoppedAt = clock.now
-        await source.stop()
-        let (times, endedAt) = try await consumer.value
-        #expect(times.first == .zero)
-        #expect(endedAt - stoppedAt < .milliseconds(500))
-        // No frame that falls due after the stop may arrive. Bound by when frames fall due, not
-        // by a count: other tests can hold this task back past frame 1 on a busy machine.
-        let dueBy = stoppedAt - startedAt + SyntheticCaptureSource.stopCheckInterval
-        let late = times.filter { .nanoseconds($0.nanoseconds) > dueBy }
-        #expect(late.isEmpty, "frames due after the stop: \(late)")
+        let clock = StoppingClock()
+        let source = try SyntheticCaptureSource(
+            settings, clock: .init(now: { clock.now.withLock { $0 } }, sleep: { await clock.sleep(until: $0) }))
+        clock.stopsNext.withLock { $0 = source }
+        let times = frames(try await collect(source)).map(\.time)
+        #expect(times == [.zero], "no frame comes after the stop")
+        #expect(clock.now.withLock { $0 } <= SyntheticCaptureSource.stopCheckInterval)
     }
 
     @Test func stopEndsTheSamples() async throws {
@@ -324,5 +305,20 @@ import Testing
             let accepted = (try? SyntheticCaptureSource(configuration(pointer: [event]))) != nil
             #expect(accepted == event.isValid, "\(event)")
         }
+    }
+}
+
+/// A clock that is at the end of every sleep at once, and stops a source during the first.
+private final class StoppingClock: Sendable {
+    let now = Mutex(Duration.zero)
+    let stopsNext = Mutex<SyntheticCaptureSource?>(nil)
+
+    func sleep(until time: Duration) async {
+        now.withLock { $0 = max($0, time) }
+        let source = stopsNext.withLock { source in
+            defer { source = nil }
+            return source
+        }
+        await source?.stop()
     }
 }

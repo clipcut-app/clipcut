@@ -5,8 +5,12 @@ on:
   merge_group:
   # Commits reach main only through the merge queue, which already tested the exact tree,
   # so there is no run on push. A nightly run on main catches runner image changes.
+  # It is also the run that tests on Apple silicon, see `runs-on` of the macos job.
   schedule:
     - cron: "41 3 * * *"
+  # The nightly run by hand, on any branch: before a release, or after a risky change to
+  # rendering or capture.
+  workflow_dispatch:
 
 permissions: {}
 
@@ -43,7 +47,12 @@ jobs:
     # leaves the output empty, which is not 'false', so the build and tests still run.
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
-    runs-on: macos-26
+    # Temporary (#290): pull requests and the merge queue use Intel, because GitHub is often
+    # short of Apple silicon runners and drops the job. It has the same macOS and Xcode, and
+    # runs the same tests. ClipCut ships for Apple silicon, so nightly runs and those started
+    # by hand stay on it. Go back to macos-26 for all of them, here and in the ThreadSanitizer
+    # job, once those runners start promptly again. GitHub ends Intel Macs in fall 2027.
+    runs-on: ${{ (github.event_name == 'pull_request' || github.event_name == 'merge_group') && 'macos-26-intel' || 'macos-26' }}
     timeout-minutes: 30
     permissions:
       contents: read
@@ -181,7 +190,8 @@ jobs:
     # leaves the output empty, which is not 'false', so the tests still run.
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.capture != 'false' }}
-    runs-on: macos-26
+    # As in the macos job.
+    runs-on: ${{ (github.event_name == 'pull_request' || github.event_name == 'merge_group') && 'macos-26-intel' || 'macos-26' }}
     timeout-minutes: 30
     permissions:
       contents: read
