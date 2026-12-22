@@ -1,6 +1,5 @@
 import ClipCutCore
 import Foundation
-import Synchronization
 import Testing
 
 @testable import ClipCutCapture
@@ -189,39 +188,11 @@ import Testing
             limited.finishLimit = .milliseconds(300)
             limited.whenMovieFinishes = { stuck.wait() }
             let settings = limited
-            await #expect(throws: RecordingError.writeFailed("the encoder stopped answering", movieKept: true)) {
+            await #expect(throws: RecordingError.writeFailed("the encoder stopped answering")) {
                 try await Recorder.record(try source(), to: package, settings: settings, recorded: recorded)
             }
             #expect(try contents(package).contains("media/screen.mov"))
             #expect(recorded.remove() == nil)
-            let left = try contents(package)
-            #expect(left == ["media"])
-        }
-    }
-
-    /// The writer goes on after the recording has been thrown away, and opens its movie then.
-    @Test func aWriterThatAnswersAfterItsRecordingIsRemovedLeavesNoMovie() async throws {
-        try await withFolder { folder in
-            let package = folder.appendingPathComponent("stuck.clipcut")
-            let stuck = DispatchSemaphore(value: 0)
-            let hasOpened = Atomic(false)
-            var limited = patient
-            limited.encoderLimit = .milliseconds(300)
-            limited.whenMovieOpens = { opened in
-                if opened { hasOpened.store(true, ordering: .relaxed) } else { stuck.wait() }
-            }
-            let settings = limited
-            await #expect(throws: RecordingError.writeFailed("the encoder stopped answering")) {
-                try await Recorder.record(try source(), to: package, settings: settings, recorded: recorded)
-            }
-            #expect(recorded.remove() == nil)
-            stuck.signal()
-            while !hasOpened.load(ordering: .relaxed) { try await Task.sleep(for: .milliseconds(5)) }
-            // The movie is there for a moment. The room is for a busy Mac.
-            let opened = ContinuousClock.now
-            while try contents(package) != ["media"], ContinuousClock.now - opened < .seconds(30) {
-                try await Task.sleep(for: .milliseconds(5))
-            }
             let left = try contents(package)
             #expect(left == ["media"])
         }
@@ -237,7 +208,7 @@ import Testing
             limited.finishLimit = .milliseconds(300)
             limited.whenMovieFinishes = { stuck.wait() }
             let settings = limited
-            await #expect(throws: RecordingError.writeFailed("the encoder stopped answering", movieKept: true)) {
+            await #expect(throws: RecordingError.writeFailed("the encoder stopped answering")) {
                 try await Recorder.record(try source(), to: package, settings: settings, recorded: recorded)
             }
             try files.moveItem(at: package, to: renamed)
