@@ -105,6 +105,30 @@ import Testing
         #expect(try sides(try picture(width: 1120), width: 1120).count > saving.count)
     }
 
+    /// The left and right edges of Undo, the first part left of Save MP4's fill.
+    func undoEdges(width: Int) throws -> [Int] {
+        let drawn = try sides(try picture(width: Double(width)), width: width)
+        var save = try #require(drawn.last)
+        while drawn.contains(save - 1) { save -= 1 }
+        #expect(save < width - 100, "Save MP4 starts at \(save)")
+        let right = try #require(drawn.last { $0 < save - 4 })
+        let left = try #require(drawn.last { $0 < right - 4 })
+        #expect(right - left >= 60, "Undo is \(right - left) pt wide")
+        return [left, right]
+    }
+
+    /// Undo is pressed again and again, and the first press can change the chip.
+    @Test(arguments: [1120, 1440])
+    func undoStaysPutAsTheChipComesAndChanges(width: Int) async throws {
+        let edges = try undoEdges(width: width)
+        await saveMP4()
+        #expect(controller.model.fileChip?.isBeforeLastEdit == false)
+        #expect(try undoEdges(width: width) == edges)
+        try controller.model.apply(.cut(TimeRange(start: .milliseconds(600), end: .milliseconds(900))))
+        #expect(controller.model.fileChip?.isBeforeLastEdit == true)
+        #expect(try undoEdges(width: width) == edges)
+    }
+
     /// The length follows the name, however short the name is.
     @Test func theLengthComesRightAfterTheName() throws {
         let picture = try picture(width: 1440)
