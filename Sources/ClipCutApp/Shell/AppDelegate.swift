@@ -133,8 +133,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Clicking ClipCut in the Dock brings the toolbar back after it was closed. With an
     /// editor open the click is for the editor, and the toolbar stays hidden.
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
-        let hasEditor = sender.windows.contains { $0 is EditorWindow && ($0.isVisible || $0.isMiniaturized) }
-        if let toolbar, !toolbar.isVisible, !hasEditor { toolbar.show(takingFocus: true) }
+        if let toolbar, !toolbar.isVisible, !editors.hasOpenWindow { toolbar.show(takingFocus: true) }
         return true
     }
 }
