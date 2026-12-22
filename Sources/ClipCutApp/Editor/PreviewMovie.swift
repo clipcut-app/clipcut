@@ -41,12 +41,8 @@ final class PreviewMovie {
     /// The frame on show came from `recent`, not the player, whose own place is stale:
     /// nothing it hands over is shown until the next seek or play.
     private var isKeptFrame = false
-    /// The places the paused player was at or was sent to, from the last seek but one that
-    /// finished. A frame it hands over is the one for one of them. Nil once it has played: a
-    /// late frame can then be from anywhere, so none is kept until the seek after the next.
-    private var asked: [MediaTime]? = []
-    /// The last seek has finished, and the place it was for.
-    private var settled: MediaTime?
+    /// Where the paused player was lately. A frame it hands over is for one of these places.
+    private var asked = AskedPlaces()
 
     /// Fails if the movie has no video track AVFoundation can read.
     init(url: URL) async throws {
@@ -127,12 +123,11 @@ final class PreviewMovie {
         duration = Self.mediaTime(composition.duration)
         // Times in the finished video now point at other frames, and one still waiting from
         // before is let go.
-        asked = nil
         takeFrame(for: Self.cmTime(duration))
         (frame, given) = (nil, nil)
         recent.removeAll()
         isKeptFrame = false
-        (asked, settled) = ([], nil)
+        asked = AskedPlaces()
         seek(to: time, then: done)
         return true
     }
@@ -140,12 +135,19 @@ final class PreviewMovie {
     var isPlaying: Bool { player.rate != 0 }
 
     /// Seeks to `time`, then plays. `started` runs once it is playing, unless another seek
-    /// came first.
+    /// came first. The frames kept for scrubbing are the output's own buffers, so they are
+    /// given back first.
     func play(from time: MediaTime, started: @escaping @MainActor () -> Void) {
         _ = seek(to: time, keeping: false) { [weak self] in
             self?.player.rate = 1
             started()
         }
+        letGoOfKeptFrames()
+    }
+
+    /// Frees the frames kept for scrubbing. The one on show stays.
+    func letGoOfKeptFrames() {
+        recent.removeAll()
     }
 
     func pause() {
@@ -153,9 +155,8 @@ final class PreviewMovie {
     }
 
     /// Shows the frame at `time` in the finished video: one shown lately, at once, or else
-    /// one decoded from the keyframe before it. `done` runs when it is ready, and again if
-    /// another frame has to be drawn after that, unless another seek came first. Returns
-    /// true for a frame shown lately.
+    /// one decoded from the keyframe before it. `done` runs when it is ready, unless another
+    /// seek came first. Returns true for a frame shown lately.
     @discardableResult
     func seek(to time: MediaTime, then done: @escaping @MainActor () -> Void) -> Bool {
         seek(to: time, keeping: true, then: done)
@@ -166,8 +167,6 @@ final class PreviewMovie {
         seeks += 1
         let number = seeks
         takeWaitingFrame()
-        if let settled { asked = [settled] }
-        settled = nil
         if keeping, let kept = recent.frame(at: time) {
             player.currentItem?.cancelPendingSeeks()
             frame = (kept.picture, kept.time)
@@ -178,26 +177,20 @@ final class PreviewMovie {
             }
             return true
         }
-        let place = Self.mediaTime(player.currentTime())
-        // The player's own last frame lasts at least up to where the player is. It may not
-        // give it again, so after a frame shown lately has stood in it is put back here.
-        if isKeptFrame, let given, given.time <= time, time <= place { frame = given }
+        // The player may not give its last frame again when the seek ends on it, so while a
+        // frame shown lately is still on show, it is put back if it can be the one for `time`.
+        if let given, PreviewMovieRules.isNearer(given.time, than: frame?.time, to: time) { frame = given }
         isKeptFrame = false
-        asked = keeping ? asked.map { $0 + [place, time] } : nil
+        if keeping { asked.sent(to: time, from: Self.mediaTime(player.currentTime())) } else { asked.played() }
         player.seek(to: Self.cmTime(time), toleranceBefore: .zero, toleranceAfter: .zero) { finished in
             guard finished else { return }
             Task { @MainActor [weak self] in
                 guard let self, self.seeks == number else { return }
-                if keeping { self.settled = time }
-                // Take the sought frame now if it is waiting, rather than at the next refresh.
-                let isNew = keeping && self.takeFrame(for: Self.cmTime(time))
-                done()
-                guard keeping, !isNew, let given = self.given, given.buffer !== self.frame?.buffer else { return }
-                // A frame shown lately is still on show. If the player gives no other in half
-                // a second, its last one lasts up to here too, as on a still screen.
-                try? await Task.sleep(for: .milliseconds(500))
-                guard self.seeks == number, self.given?.buffer === given.buffer, given.time <= time else { return }
-                self.frame = given
+                if keeping {
+                    self.asked.finished()
+                    // Take the sought frame now if it is waiting, rather than at the next refresh.
+                    self.takeFrame(for: Self.cmTime(time))
+                }
                 done()
             }
         }
@@ -218,27 +211,23 @@ final class PreviewMovie {
     }
 
     /// Hands over the frame for `itemTime` if a new one is ready, and keeps it for scrubbing
-    /// back. False if there is none.
-    @discardableResult
-    private func takeFrame(for itemTime: CMTime) -> Bool {
-        guard output.hasNewPixelBuffer(forItemTime: itemTime) else { return false }
+    /// back.
+    private func takeFrame(for itemTime: CMTime) {
+        guard output.hasNewPixelBuffer(forItemTime: itemTime) else { return }
         var shownAt = CMTime.invalid
-        guard let buffer = output.copyPixelBuffer(forItemTime: itemTime, itemTimeForDisplay: &shownAt) else {
-            return false
-        }
+        guard let buffer = output.copyPixelBuffer(forItemTime: itemTime, itemTimeForDisplay: &shownAt) else { return }
         let time = Self.mediaTime(shownAt.isNumeric ? shownAt : itemTime)
         (frame, given) = ((buffer, time), (buffer, time))
         // Up to a whole nanosecond: the one a frame starts within still shows the frame before.
         let start = MediaTime(
             nanoseconds: CMTimeConvertScale(shownAt, timescale: 1_000_000_000, method: .roundTowardPositiveInfinity)
                 .value)
-        if let asked, shownAt.isNumeric,
+        if let asked = asked.times, shownAt.isNumeric,
             let last = PreviewMovieRules.lastKnownTime(
                 shownAt: start, asked: asked, spans: segments?.map(\.at) ?? [])
         {
             recent.keep(buffer, shownAt: start, askedFor: last, bytes: Self.bytes(of: buffer))
         }
-        return true
     }
 
     /// The memory a frame holds. `CVPixelBufferGetDataSize` can say 0 for a frame held in

@@ -1,4 +1,5 @@
 import AVFoundation
+import AppKit
 import ClipCutCore
 import ClipCutExport
 import ClipCutRender
@@ -157,6 +158,67 @@ import Testing
         try show(timeline(cutting: 500, 1_000), in: movie)
         #expect(movie.keptFrames == 0)
         #expect(!movie.seek(to: .milliseconds(1_220)) {})
+        // The first one kept for them is from the new video: 1.7 s into the recording.
+        _ = try await frame(of: movie, at: .milliseconds(1_220))
+        _ = try await frame(of: movie, at: .milliseconds(1_450))
+        #expect(movie.seek(to: .milliseconds(1_220)) {})
+        let new = try #require(movie.frame(forHostTime: CACurrentMediaTime()))
+        #expect(new.time == .milliseconds(1_200))
+        #expect(abs(Self.centre(of: new.buffer) - Self.grey(ofFrame: 17)) <= 5)
+    }
+
+    @Test func aJumpPastAKeptFrameShowsTheLastDecodedOneAtOnce() async throws {
+        let movie = try await PreviewMovie(url: movieURL)
+        try show(Timeline(sourceDuration: .milliseconds(2_000)), in: movie)
+        _ = try await frame(of: movie, at: .milliseconds(1_250))
+        let last = try await frame(of: movie, at: .milliseconds(1_520))
+        #expect(movie.seek(to: .milliseconds(1_220)) {})
+        // Past the time the last frame was asked for, but still inside it.
+        #expect(!movie.seek(to: .milliseconds(1_580)) {})
+        #expect(movie.frame?.time == last.time)
+        // Also when a seek to a place before it came in between and never finished.
+        #expect(movie.seek(to: .milliseconds(1_220)) {})
+        #expect(!movie.seek(to: .milliseconds(1_350)) {})
+        #expect(!movie.seek(to: .milliseconds(1_590)) {})
+        #expect(movie.frame?.time == last.time)
+    }
+
+    @Test func playingGivesTheKeptFramesBack() async throws {
+        let movie = try await PreviewMovie(url: movieURL)
+        try show(Timeline(sourceDuration: .milliseconds(2_000)), in: movie)
+        _ = try await frame(of: movie, at: .milliseconds(1_250))
+        #expect(movie.keptFrames >= 1)
+        movie.play(from: .milliseconds(100)) {}
+        #expect(movie.keptFrames == 0)
+        #expect(movie.frame != nil)
+        movie.pause()
+    }
+
+    @Test func aPreviewBehindAnotherWindowOrStoppedKeepsNoFrames() async throws {
+        let folder = movieURL.deletingLastPathComponent()
+        let package = folder.appendingPathComponent("Recording.clipcut")
+        try ProjectFile.save(
+            Project(
+                recording: Recording(video: "screen.mov", pixelWidth: 128, pixelHeight: 128),
+                duration: .milliseconds(2_000)), package: package)
+        try FileManager.default.copyItem(at: movieURL, to: package.appendingPathComponent("screen.mov"))
+        let model = EditorModel(try EditorPackage.open(package))
+        let view = PreviewLayerView(model: model, playback: try #require(model.playback))
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 160, height: 90), styleMask: .titled, backing: .buffered,
+            defer: true)
+        window.isReleasedWhenClosed = false
+        window.contentView = view
+        for _ in 0..<10_000 where view.movie == nil { try await Task.sleep(for: .milliseconds(1)) }
+        let movie = try #require(view.movie)
+        _ = try await frame(of: movie, at: .milliseconds(1_250))
+        #expect(movie.keptFrames >= 1)
+        NotificationCenter.default.post(name: NSWindow.didResignKeyNotification, object: window)
+        #expect(movie.keptFrames == 0)
+        _ = try await frame(of: movie, at: .milliseconds(1_450))
+        #expect(movie.keptFrames >= 1)
+        view.stop()
+        #expect(movie.keptFrames == 0)
     }
 
     @Test func aFrameHeldInAnIOSurfaceIsCountedByItsRows() throws {

@@ -44,6 +44,47 @@ import Testing
         #expect(PreviewMovieRules.lastKnownTime(shownAt: time(0), asked: []) == nil)
     }
 
+    @Test func aFrameCanBeForAnyOfTheLastFinishedSeeks() {
+        var asked = AskedPlaces()
+        #expect(asked.times == [])
+        asked.finished()
+        #expect(asked.times == [])
+        for place: Int64 in [1250, 1450, 1650] {
+            asked.sent(to: time(place), from: time(place - 200))
+            asked.finished()
+        }
+        // The frame at 1.2 s, handed over two finished seeks late, is not kept up to 1.45 s.
+        #expect(asked.times.flatMap { PreviewMovieRules.lastKnownTime(shownAt: time(1200), asked: $0) } == time(1250))
+        // Places go once enough seeks have finished after them, the unfinished with them.
+        asked.sent(to: time(3000), from: time(1650))
+        asked.sent(to: time(4000), from: time(1650))
+        asked.finished()
+        #expect(asked.times == [1450, 1450, 1650, 1650, 3000, 1650, 4000].map(time))
+        // After playing a frame can be from anywhere, until as many seeks have finished.
+        asked.played()
+        for place: Int64 in [100, 200, 300] {
+            asked.sent(to: time(place), from: .zero)
+            #expect(asked.times == nil)
+            asked.finished()
+        }
+        #expect(asked.times?.last == time(300))
+        // A drag in which none finishes for so long that places are forgotten is the same.
+        for place: Int64 in 0..<490 { asked.sent(to: time(place), from: .zero) }
+        #expect(asked.times?.count == 986)
+        for place: Int64 in 0..<20 { asked.sent(to: time(place), from: .zero) }
+        #expect(asked.times == nil)
+    }
+
+    @Test func theFrameNearestBeforeATimeStandsInForIt() {
+        // From an older frame on show, one that starts later but not past the time.
+        #expect(PreviewMovieRules.isNearer(time(1900), than: time(1200), to: time(1970)))
+        #expect(!PreviewMovieRules.isNearer(time(1200), than: time(1900), to: time(1970)))
+        #expect(!PreviewMovieRules.isNearer(time(2000), than: time(1200), to: time(1970)))
+        // One that starts after the time is never it, so any before it is nearer.
+        #expect(PreviewMovieRules.isNearer(time(1200), than: time(5000), to: time(1230)))
+        #expect(PreviewMovieRules.isNearer(time(1200), than: nil, to: time(1200)))
+    }
+
     @Test func theFramesUsedLeastLatelyGoFirstPastTheBudgetOrTheMost() {
         var recent = RecentFrames<Int>(budget: 30, most: 10)
         for frame in 0..<3 {
