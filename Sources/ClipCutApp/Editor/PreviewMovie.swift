@@ -33,6 +33,14 @@ final class PreviewMovie {
     private(set) var frame: (buffer: CVPixelBuffer, time: MediaTime)?
     /// The last frame the player gave, which it may not give again when a seek ends on it.
     private var given: (buffer: CVPixelBuffer, time: MediaTime)?
+    /// The last frame the player gave without its picture, until another one is taken. The
+    /// player may not give it again either.
+    private var passedOver: PassedOver?
+    /// The seek and the frame that is being decoded again, and how many frames were taken.
+    private var decodingAgain: (seek: Int, at: CMTime)?
+    private var taken = 0
+    /// The place the paused movie was sent to, once it is there.
+    private var sought: MediaTime?
     /// Sends a seek to the player, whose answer says whether it finished. Tests hold one here,
     /// as a slow decoder would.
     var sendSeek: @MainActor (AVPlayer, CMTime, @escaping @Sendable (Bool) -> Void) -> Void = { player, time, ended in
@@ -132,8 +140,8 @@ final class PreviewMovie {
         duration = Self.mediaTime(composition.duration)
         // Times in the finished video now point at other frames, and one still waiting from
         // before is let go.
-        takeFrame(for: Self.cmTime(duration), decodingAgain: false)
-        (frame, given) = (nil, nil)
+        takeFrame(for: Self.cmTime(duration))
+        (frame, given, passedOver) = (nil, nil, nil)
         recent.removeAll()
         isKeptFrame = false
         asked = AskedPlaces()
@@ -190,6 +198,7 @@ final class PreviewMovie {
         // frame shown lately is still on show, it is put back if it can be the one for `time`.
         if let given, PreviewMovieRules.isNearer(given.time, than: frame?.time, to: time) { frame = given }
         isKeptFrame = false
+        sought = nil
         if keeping { asked.sent(to: time, from: Self.mediaTime(player.currentTime())) } else { asked.played() }
         sendSeek(player, Self.cmTime(time)) { finished in
             guard finished else { return }
@@ -197,8 +206,10 @@ final class PreviewMovie {
                 guard let self, self.seeks == number else { return }
                 if keeping {
                     self.asked.finished()
+                    self.sought = time
                     // Take the sought frame now if it is waiting, rather than at the next refresh.
                     self.takeFrame(for: Self.cmTime(time))
+                    self.decodePassedOver(for: time)
                 }
                 done()
             }
@@ -211,30 +222,30 @@ final class PreviewMovie {
     /// left long ago, and is let go.
     private func takeWaitingFrame() {
         guard isKeptFrame else {
-            takeFrame(for: player.currentTime(), decodingAgain: false)
+            takeFrame(for: player.currentTime())
             return
         }
         let shown = frame
-        takeFrame(for: Self.cmTime(duration), decodingAgain: false)
+        takeFrame(for: Self.cmTime(duration))
         frame = shown
     }
 
     /// Hands over the frame for `itemTime` if a new one is ready, and keeps it for scrubbing
-    /// back. One without its picture is passed over, so the frame before it stays on show. If
-    /// the movie is paused on it, it is decoded again, unless `decodingAgain` is false because
-    /// the place is being left.
-    private func takeFrame(for itemTime: CMTime, decodingAgain: Bool = true) {
+    /// back. One without its picture is passed over, so the frame before it stays on show.
+    private func takeFrame(for itemTime: CMTime) {
         guard output.hasNewPixelBuffer(forItemTime: itemTime) else { return }
         var shownAt = CMTime.invalid
         guard let buffer = output.copyPixelBuffer(forItemTime: itemTime, itemTimeForDisplay: &shownAt) else { return }
         guard !isEmpty(buffer) else {
-            if decodingAgain, !isPlaying { decodeAgain(buffer, for: itemTime, shownAt: shownAt) }
+            if shownAt.isNumeric { passedOver = PassedOver(buffer: buffer, itemTime: itemTime, shownAt: shownAt) }
             return
         }
         take(buffer, for: itemTime, shownAt: shownAt)
     }
 
     private func take(_ buffer: CVPixelBuffer, for itemTime: CMTime, shownAt: CMTime) {
+        taken += 1
+        passedOver = nil
         let time = Self.mediaTime(shownAt.isNumeric ? shownAt : itemTime)
         (frame, given) = ((buffer, time), (buffer, time))
         // Up to a whole nanosecond: the one a frame starts within still shows the frame before.
@@ -249,23 +260,34 @@ final class PreviewMovie {
         }
     }
 
-    /// Reads the frame at `shownAt` from the file again, up to twice, and shows it if the movie
-    /// is still paused there. If it has no picture then either, `empty` is shown as it is.
-    private func decodeAgain(_ empty: CVPixelBuffer, for itemTime: CMTime, shownAt: CMTime) {
-        guard shownAt.isNumeric, let movie = player.currentItem?.asset else { return }
-        let number = seeks
+    private struct PassedOver {
+        let buffer: CVPixelBuffer
+        let itemTime: CMTime
+        let shownAt: CMTime
+    }
+
+    /// Once the paused movie has reached `time`: if the frame there is one that was passed
+    /// over, reads it from the file again, up to twice, and shows it unless the movie has
+    /// moved on or given another frame. One that has no picture then either is shown as it is.
+    private func decodePassedOver(for time: MediaTime) {
+        guard let empty = passedOver, let movie = player.currentItem?.asset,
+            PreviewMovieRules.isNearer(Self.mediaTime(empty.shownAt), than: frame?.time, to: time)
+        else { return }
+        if let now = decodingAgain, now.seek == seeks, now.at == empty.shownAt { return }
+        decodingAgain = (seeks, empty.shownAt)
+        let (seek, before) = (seeks, taken)
         Task { @MainActor [weak self] in
             for _ in 0..<2 {
-                let found = await Self.decode(movie, at: shownAt)
-                guard let self, self.seeks == number, !self.isPlaying else { return }
+                let found = await Self.decode(movie, at: empty.shownAt)
+                guard let self, self.seeks == seek, self.taken == before, !self.isPlaying else { return }
                 guard let buffer = found?.buffer, !self.isEmpty(buffer) else { continue }
-                self.take(buffer, for: itemTime, shownAt: shownAt)
+                self.take(buffer, for: empty.itemTime, shownAt: empty.shownAt)
                 self.frameCameLate()
                 return
             }
-            guard let self, self.seeks == number, !self.isPlaying else { return }
-            let time = Self.mediaTime(shownAt)
-            (self.frame, self.given) = ((empty, time), (empty, time))
+            guard let self else { return }
+            let time = Self.mediaTime(empty.shownAt)
+            (self.frame, self.given, self.passedOver) = ((empty.buffer, time), (empty.buffer, time), nil)
             self.frameCameLate()
         }
     }
@@ -294,12 +316,18 @@ final class PreviewMovie {
         return await withCheckedContinuation { continuation in
             DispatchQueue.global(qos: .userInitiated).async {
                 defer { source.reader.cancelReading() }
-                guard source.reader.startReading(), let sample = source.output.copyNextSampleBuffer(),
-                    // A later frame would be another picture.
-                    abs((CMSampleBufferGetPresentationTimeStamp(sample) - start).seconds) < 0.000_02,
-                    let buffer = CMSampleBufferGetImageBuffer(sample)
-                else { return continuation.resume(returning: nil) }
-                continuation.resume(returning: Decoded(buffer: buffer))
+                var found: Decoded?
+                if source.reader.startReading() {
+                    while found == nil, let sample = source.output.copyNextSampleBuffer() {
+                        // A sample can be a marker with no picture.
+                        guard let buffer = CMSampleBufferGetImageBuffer(sample) else { continue }
+                        // A later frame would be another picture.
+                        let late = (CMSampleBufferGetPresentationTimeStamp(sample) - start).seconds
+                        guard abs(late) < 0.000_02 else { break }
+                        found = Decoded(buffer: buffer)
+                    }
+                }
+                continuation.resume(returning: found)
             }
         }
     }
@@ -350,6 +378,7 @@ final class PreviewMovie {
         guard !isKeptFrame else { return frame }
         let itemTime = output.itemTime(forHostTime: hostTime)
         takeFrame(for: itemTime.isNumeric ? itemTime : player.currentTime())
+        if let sought, !isPlaying { decodePassedOver(for: sought) }
         return frame
     }
 

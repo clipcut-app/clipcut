@@ -212,6 +212,34 @@ import Testing
         #expect(movie.seek(to: .milliseconds(720)) {})
     }
 
+    /// While the frame is decoded again, the playhead moves: first inside the same frame,
+    /// which the player may not give again, then on to another one.
+    @Test func movingOnWhileAFrameIsDecodedAgainShowsTheFrameThere() async throws {
+        for (time, index) in [(730, 7), (1_220, 12)] {
+            let movie = try await PreviewMovie(url: movieURL)
+            try show(Timeline(sourceDuration: .milliseconds(2_000)), in: movie)
+            _ = try await frame(of: movie, at: .milliseconds(100))
+            var passedOver = false
+            movie.isEmpty = { buffer in
+                defer { passedOver = true }
+                return !passedOver || PreviewMovie.isEmpty(buffer)
+            }
+            movie.seek(to: .milliseconds(710)) {}
+            let end = ContinuousClock.now + .seconds(10)
+            while !passedOver, ContinuousClock.now < end {
+                _ = movie.frame(forHostTime: CACurrentMediaTime())
+                await Task.yield()
+            }
+            #expect(passedOver)
+            _ = try await frame(of: movie, at: .milliseconds(Int64(time)))
+            // Long enough for a frame that comes too late.
+            try await Task.sleep(for: .milliseconds(300))
+            let shown = try #require(movie.frame(forHostTime: CACurrentMediaTime()))
+            #expect(shown.time == .milliseconds(Int64(index * 100)))
+            #expect(abs(Self.centre(of: shown.buffer) - Self.grey(ofFrame: index)) <= 5)
+        }
+    }
+
     /// The recording is then at fault, not the decoder, and the preview shows what is there.
     @Test func aFrameThatStaysWithoutAPictureIsShownAsItIs() async throws {
         let movie = try await PreviewMovie(url: movieURL)
