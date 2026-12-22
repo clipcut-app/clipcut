@@ -70,7 +70,7 @@ struct TimelineDrawing: View {
     }
 
     /// The part of the canvas that shows, in the strip's points.
-    private struct Shown {
+    struct Shown {
         let from: Double
         let to: Double
 

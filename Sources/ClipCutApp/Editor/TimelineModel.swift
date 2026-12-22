@@ -10,6 +10,18 @@ struct FilmZoom: Equatable, Identifiable, Sendable {
     let scale: Double
 }
 
+extension TimelineFilm {
+    /// The zooms that show on the film, in order. None while they are off. Of two that
+    /// start together the shorter is last, so the longer one's box doesn't hide it.
+    func zooms(_ settings: ZoomSettings) -> [FilmZoom] {
+        guard settings.isEnabled else { return [] }
+        return settings.regions.compactMap { region in
+            stretch(ofSource: region.range).map { FilmZoom(id: region.id, span: $0, scale: region.scale) }
+        }
+        .sorted { ($0.span.start, $1.span.end, $0.id) < ($1.span.start, $0.span.end, $1.id) }
+    }
+}
+
 /// What the timeline shows and does in one editor window: the film, what is selected on
 /// it, and the trims, cuts and put backs. Every edit goes through the editor's model, so
 /// each is one step for Undo.
@@ -28,9 +40,10 @@ final class TimelineModel {
     /// saves started by then. A later change lets go of it; an edit to the look does not.
     /// A zoom is also let go when one is removed or brought back, or all are turned off.
     private var chosen: (selection: Selection, change: Int, zoomChange: Int, save: Int)?
-    /// The handle being dragged, how many changes the drag has made so far, and where
-    /// the playhead was on the film when the handle was pressed.
-    private var dragged: (end: TimelineRules.End, changes: Int, place: MediaTime)?
+    /// The handle being dragged, the editor's count of edits after the drag's last change
+    /// (nil before its first), and where the playhead was on the film when the handle was
+    /// pressed. Another edit since then (a key pressed during the drag) is not joined.
+    private var dragged: (end: TimelineRules.End, edits: Int?, place: MediaTime)?
     /// The handle an arrow key last moved, and the editor's count of edits after it.
     private var nudged: (end: TimelineRules.End, edits: Int)?
     /// The last thing VoiceOver was told, and its number: the same words twice are two.
@@ -50,6 +63,7 @@ final class TimelineModel {
     @ObservationIgnored private var notices = 0
     @ObservationIgnored private var cache: (change: Int, film: TimelineFilm)?
     @ObservationIgnored private var zoomCache: (change: Int, zoomChange: Int, zooms: [FilmZoom])?
+    @ObservationIgnored private var zoomSettingsCache: (zoomChange: Int, settings: ZoomSettings)?
     @ObservationIgnored private let noticeTime: Duration
 
     /// Width over height of the recording, for the frames' places on the film. It is read
@@ -97,15 +111,19 @@ final class TimelineModel {
     var zooms: [FilmZoom] {
         let (change, zoomChange) = (editor.timelineChanges, editor.zoomChanges)
         if let zoomCache, zoomCache.change == change, zoomCache.zoomChange == zoomChange { return zoomCache.zooms }
-        let film = film
-        let settings = editor.project.zoom
-        let regions = settings.isEnabled ? settings.regions : []
-        let zooms = regions.compactMap { region in
-            film.stretch(ofSource: region.range).map { FilmZoom(id: region.id, span: $0, scale: region.scale) }
-        }
-        .sorted { ($0.span.start, $0.span.end, $0.id) < ($1.span.start, $1.span.end, $1.id) }
+        let zooms = film.zooms(zoomSettings)
         zoomCache = (change, zoomChange, zooms)
         return zooms
+    }
+
+    /// The project's zooms. Kept until they change, so the strip that draws them is not
+    /// drawn again for every edit to the look.
+    var zoomSettings: ZoomSettings {
+        let change = editor.zoomChanges
+        if let zoomSettingsCache, zoomSettingsCache.zoomChange == change { return zoomSettingsCache.settings }
+        let settings = editor.project.zoom
+        zoomSettingsCache = (change, settings)
+        return settings
     }
 
     var selectedZoom: FilmZoom? {
@@ -359,6 +377,12 @@ final class TimelineModel {
         chosen = nil
     }
 
+    /// The keyboard is on a splice or a zoom, where ⌫ is for that one. Anything else that
+    /// is selected is let go, so the bar never names one thing while ⌫ takes another.
+    func keyboardReached(_ part: Selection) {
+        if let selection, selection != part { clearSelection() }
+    }
+
     private func select(_ selection: Selection?) {
         chosen = selection.map { ($0, editor.timelineChanges, editor.zoomChanges, editor.saver.saveNumber) }
     }
@@ -475,12 +499,12 @@ final class TimelineModel {
 
     // MARK: Trim
 
-    /// A handle is pressed. Until `endTrim`, every move is part of one step for Undo.
+    /// A handle is pressed. Until `endTrim`, its moves are one step for Undo.
     func beginTrim(_ end: TimelineRules.End) {
         guard takesEdits else { return }
         clearSelection()
         editor.playback?.pause()
-        dragged = (end, 0, playhead)
+        dragged = (end, nil, playhead)
         // The preview shows the frame under the edge until the handle is let go.
         editor.playback?.hold(end == .start ? .firstFrame : .lastFrame)
     }
@@ -489,15 +513,16 @@ final class TimelineModel {
     /// playhead takes it along, and lets it go back to its place when it returns.
     func dragTrim(to position: MediaTime) {
         guard takesEdits, let dragged else { return }
-        guard trim(TimelineRules.trim(dragged.end, movedTo: position, on: film), mergingWithLast: dragged.changes > 0)
+        let joins = dragged.edits == editor.edits
+        guard trim(TimelineRules.trim(dragged.end, movedTo: position, on: film), mergingWithLast: joins)
         else { return }
-        self.dragged?.changes += 1
+        self.dragged?.edits = editor.edits
         editor.playback?.seek(nearest: film.outputTime(at: dragged.place))
     }
 
     /// The handle is let go. VoiceOver is told what the drag trimmed, if it moved.
     func endTrim() {
-        if let dragged, dragged.changes > 0 { sayTrimmed(dragged.end) }
+        if let dragged, dragged.edits != nil { sayTrimmed(dragged.end) }
         dragged = nil
         editor.playback?.hold(nil)
     }

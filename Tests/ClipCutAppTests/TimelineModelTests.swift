@@ -556,6 +556,24 @@ import Testing
         timeline.endTrim()
     }
 
+    @Test func aKeyPressedDuringAHandlesDragIsAStepOfItsOwn() throws {
+        let span = TimeRange(start: seconds(20), end: seconds(22))
+        let timeline = try makeTimeline(zooms: [ZoomRegion(id: "zoom-1", range: span, scale: 1.6)])
+        timeline.beginTrim(.start)
+        timeline.dragTrim(to: seconds(3))
+        try timeline.editor.apply(.removeZoom(id: "zoom-1"))
+        timeline.dragTrim(to: seconds(4))
+        timeline.dragTrim(to: seconds(5))
+        timeline.endTrim()
+        timeline.editor.undo()
+        #expect(timeline.editor.project.timeline.trim == range(3, 42))
+        #expect(timeline.editor.project.zoom.regions.isEmpty)
+        timeline.editor.undo()
+        #expect(timeline.editor.project.zoom.regions.count == 1)
+        timeline.editor.undo()
+        #expect(!timeline.editor.canUndo)
+    }
+
     @Test func aHandleDraggedBackToWhereItStartedLeavesNothingToUndo() throws {
         let timeline = try makeTimeline()
         timeline.beginTrim(.end)
@@ -743,6 +761,35 @@ import Testing
             id: "zoom-\(number)",
             range: TimeRange(start: .milliseconds(Int64(start * 1000)), end: .milliseconds(Int64(start * 1000) + 2000)),
             scale: 1.6)
+    }
+
+    @Test func theKeyboardReachingAnotherPartLetsTheSelectionGo() throws {
+        let timeline = try makeTimeline(zooms: zooms)
+        timeline.selectZoom("zoom-1")
+        timeline.keyboardReached(.zoom("zoom-1"))
+        #expect(timeline.selection == .zoom("zoom-1"))
+        // ⌫ is for zoom-2 now, so the bar no longer offers to remove zoom-1.
+        timeline.keyboardReached(.zoom("zoom-2"))
+        #expect(timeline.selection == nil)
+        #expect(!timeline.canRemoveZoom)
+        timeline.markSpan(from: seconds(10), to: seconds(14))
+        timeline.keyboardReached(.zoom("zoom-2"))
+        #expect(timeline.mark == nil)
+        #expect(!timeline.canCut)
+
+        try timeline.editor.apply(.cut(range(10, 12)))
+        let splice = try #require(timeline.film.splices.first)
+        timeline.selectSplice(splice.id)
+        timeline.keyboardReached(.splice(splice.id))
+        #expect(timeline.selectedSplice != nil)
+        timeline.keyboardReached(.zoom("zoom-1"))
+        #expect(timeline.selection == nil)
+    }
+
+    @Test func ofTwoZoomsThatStartTogetherTheShorterIsLast() throws {
+        let spans = [("zoom-1", 5.0, 7.0), ("zoom-2", 5, 15), ("zoom-3", 2, 3)]
+        let zooms = spans.map { ZoomRegion(id: $0.0, range: range($0.1, $0.2), scale: 1.6) }
+        #expect(try makeTimeline(zooms: zooms).zooms.map(\.id) == ["zoom-3", "zoom-2", "zoom-1"])
     }
 
     @Test func zoomsShowWhereTheirFootageIsOnTheFilm() throws {

@@ -72,7 +72,8 @@ import Testing
         let clips = folder.appending(path: "Clips", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: clips, withIntermediateDirectories: true)
         let saveFolder = SaveFolder(
-            standard: folder, defaults: defaults, bookmarks: .files(creating: [], resolving: []))
+            standard: folder, defaults: defaults, bookmarks: .files(creating: [], resolving: []),
+            limit: SaveFolderTests.noLimit)
         let engine = CaptureEngine(folder: folder, saveFolder: saveFolder, ownWindows: ownWindows) {
             _ throws(CaptureError) in
             try SyntheticCaptureSource(.init(width: 320, height: 200, framesPerSecond: 30, pacing: .realTime))
@@ -153,7 +154,7 @@ import Testing
     }
 
     /// A save folder set to a new "Clips" in `folder`, and what removes its setting again.
-    /// It waits for an answer longer than a test may take.
+    /// It waits for an answer however long that takes.
     private func chosenFolder(
         resolving: @escaping @Sendable () -> Void = {}, remaking: (@Sendable (URL) throws -> Void)? = nil
     ) throws -> (SaveFolder, clips: URL, forget: () -> Void) {
@@ -174,7 +175,7 @@ import Testing
             return bookmark
         }
         let saveFolder = SaveFolder(
-            standard: folder, defaults: defaults, bookmarks: bookmarks, patience: .seconds(600))
+            standard: folder, defaults: defaults, bookmarks: bookmarks, limit: SaveFolderTests.noLimit)
         return (saveFolder, clips, { defaults.removePersistentDomain(forName: suite) })
     }
 
@@ -439,12 +440,17 @@ import Testing
 
     @Test func aDiscardedPackageThatWasRenamedIsReportedAndNothingAtItsOldPathIsTouched() async throws {
         defer { try? FileManager.default.removeItem(at: folder) }
-        let engine = engine()
+        let engine = engine(
+            .init(
+                width: 320, height: 200, framesPerSecond: 30,
+                pointerEvents: [InputEvent(time: .milliseconds(10), kind: .move(x: 1, y: 1))], pacing: .realTime))
         #expect(await engine.start(.display(1)))
         let package = try #require(engine.package)
-        // Renamed once its movie has started, and another recording put at its path.
-        let movie = package.appending(path: "media/screen.mov")
-        while !FileManager.default.fileExists(atPath: movie.path) { try await Task.sleep(for: .milliseconds(20)) }
+        // Renamed once its first frame is written, and another recording put at its path. The
+        // movie's file is there before that, and a movie without a frame is removed. The events
+        // file is made for the pointer event that comes after the frame.
+        let events = package.appending(path: "events.jsonl")
+        while !FileManager.default.fileExists(atPath: events.path) { try await Task.sleep(for: .milliseconds(20)) }
         let renamed = folder.appending(path: "renamed.clipcut", directoryHint: .isDirectory)
         try FileManager.default.moveItem(at: package, to: renamed)
         try FileManager.default.createDirectory(at: package, withIntermediateDirectories: false)
