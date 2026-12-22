@@ -113,9 +113,11 @@ struct OwnWindowProbe {
                     }
                 }
             } else if parts.contains("posted") {
+                let other = await PostedInput.otherWindow()
                 try await Self.record("round \(round)") {
                     _ = try await PostedInput.runInItsOwnProcess()
                 }
+                await other.close()
             } else if parts.contains("later") {
                 try await Self.record("round \(round)") {
                     let copy = try Self.copy("window")

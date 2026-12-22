@@ -87,7 +87,7 @@ struct DesktopClickTests {
 
     /// Beside the marker window, halfway up the screen.
     static func click() async throws {
-        let y = await NSScreen.screens[0].frame.height / 2
+        let y = NSScreen.screens[0].frame.height / 2
         for type in [CGEventType.leftMouseDown, .leftMouseUp] {
             let event = CGEvent(
                 mouseEventSource: nil, mouseType: type, mouseCursorPosition: CGPoint(x: 200, y: y), mouseButton: .left)
