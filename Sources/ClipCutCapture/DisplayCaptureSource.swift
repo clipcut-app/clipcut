@@ -128,12 +128,14 @@ public final class DisplayCaptureSource: CaptureSource {
         // caller that only keeps the samples.
         let pointer = PointerSlot()
         let watch = WindowWatch()
+        let icons = DesktopIconWatch()
         let channel = SampleChannel { [self] in
             pointer.end()
             watch.end()
+            icons.end()
             end(recording)
         }
-        let output = StreamOutput(channel: channel, pointer: pointer, watch: watch)
+        let output = StreamOutput(channel: channel, pointer: pointer, watch: watch, icons: icons)
         do throws(CaptureError) {
             let stream = try await makeStream(configuration, output)
             let session = Session(recording: recording, stream: stream, output: output)
@@ -165,6 +167,7 @@ public final class DisplayCaptureSource: CaptureSource {
         } catch {
             pointer.end()
             watch.end()
+            icons.end()
             state.withLock { state in
                 state.isStarting = false
                 if state.session?.recording == recording { state.session = nil }
@@ -197,29 +200,19 @@ public final class DisplayCaptureSource: CaptureSource {
         Task.detached { try? await session.stream.stopCapture() }
     }
 
-    private static func makeScreenStream(
-        _ configuration: Configuration, output: StreamOutput
+    /// `iconWindows` gives the windows with the desktop's icons that are open now. Tests put
+    /// other windows in their place.
+    static func makeScreenStream(
+        _ configuration: Configuration, output: StreamOutput,
+        iconWindows: @escaping @Sendable () -> Set<CGWindowID> = DesktopIconWatch.openWindows
     ) async throws(CaptureError) -> SCStream {
-        let content: SCShareableContent
-        do {
-            // Every app is asked for, on screen or not: this process may have no window
-            // showing yet, and its later windows must still be left out.
-            content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
-        } catch {
-            // Without the permission the system gives different errors in different versions.
-            throw CGPreflightScreenCaptureAccess() ? captureError(for: error) : .permissionDenied
-        }
+        let content = try await shareableContent()
         if let window = configuration.window {
             return try makeWindowStream(window, in: content, configuration, output: output)
         }
         let wanted = configuration.displayID ?? CGMainDisplayID()
-        guard let display = content.displays.first(where: { $0.displayID == wanted }) else {
-            throw .sourceUnavailable("the display is not connected")
-        }
-        let filter = SCContentFilter(
-            display: display, excludingApplications: try ownApplications(among: content.applications),
-            // A window listed here whose app is not left out is left out itself.
-            exceptingWindows: configuration.hidesDesktopIcons ? desktopIconWindows(among: content.windows) : [])
+        let icons = configuration.hidesDesktopIcons ? iconWindows() : []
+        let (filter, leftOut) = try displayFilter(wanted, leavingOut: icons, in: content)
         let scale = Double(filter.pointPixelScale)
         let region = try CaptureRegion(display: filter.contentRect.size, scale: scale, area: configuration.area)
         let settings = streamSettings(width: region.width, height: region.height, configuration)
@@ -232,15 +225,52 @@ public final class DisplayCaptureSource: CaptureSource {
         }
         // Pointer positions count from the recorded part's top left, which moves with the
         // display if it moves on the global grid.
-        let id = display.displayID
         let offset = region.offset
         let placement: @Sendable () -> PointerPlacement? = {
-            let bounds = CGDisplayBounds(id)
+            let bounds = CGDisplayBounds(wanted)
             return PointerPlacement(
                 originX: Double(bounds.minX + offset.x), originY: Double(bounds.minY + offset.y), scale: scale)
         }
         output.recordPointer(placement, width: region.width, height: region.height, configuration)
+        if configuration.hidesDesktopIcons {
+            // A stream takes a new filter from any thread, and refuses it unless it is running.
+            nonisolated(unsafe) let running = stream
+            output.icons.start(leftOut: leftOut, open: iconWindows) {
+                let content = try await shareableContent()
+                let (filter, leftOut) = try displayFilter(wanted, leavingOut: iconWindows(), in: content)
+                try await running.updateContentFilter(filter)
+                print("TRIAL filter updated, left out \(leftOut.sorted())")
+                return leftOut
+            }
+        }
         return stream
+    }
+
+    /// Every app and window, on screen or not: this process may have no window showing yet,
+    /// and its later windows must still be left out.
+    private static func shareableContent() async throws(CaptureError) -> SCShareableContent {
+        do {
+            return try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
+        } catch {
+            // Without the permission the system gives different errors in different versions.
+            throw CGPreflightScreenCaptureAccess() ? captureError(for: error) : .permissionDenied
+        }
+    }
+
+    /// Everything on a display but this process's windows and those numbered in `windows`,
+    /// and which of these the system listed, so are left out.
+    private static func displayFilter(
+        _ id: CGDirectDisplayID, leavingOut windows: Set<CGWindowID>, in content: SCShareableContent
+    ) throws(CaptureError) -> (SCContentFilter, leftOut: Set<CGWindowID>) {
+        guard let display = content.displays.first(where: { $0.displayID == id }) else {
+            throw .sourceUnavailable("the display is not connected")
+        }
+        let leftOut = content.windows.filter { windows.contains($0.windowID) }
+        // A window listed as an exception whose app is not left out is left out itself.
+        let filter = SCContentFilter(
+            display: display, excludingApplications: try ownApplications(among: content.applications),
+            exceptingWindows: leftOut)
+        return (filter, Set(leftOut.map(\.windowID)))
     }
 
     /// Records one window, wherever it moves. The recording keeps the window's size in pixels
@@ -346,15 +376,6 @@ public final class DisplayCaptureSource: CaptureSource {
         return [app]
     }
 
-    /// The windows Finder draws the desktop's icons in, on every display and Space. The
-    /// desktop picture is not in them, and Finder's ordinary windows are at another level.
-    static func desktopIconWindows(among windows: [SCWindow]) -> [SCWindow] {
-        let level = Int(CGWindowLevelForKey(.desktopIconWindow))
-        return windows.filter {
-            $0.windowLayer == level && $0.owningApplication?.bundleIdentifier == "com.apple.finder"
-        }
-    }
-
     /// Video with halved colour resolution needs an even number of pixels each way.
     static func evenPixels(_ length: Double) -> Int {
         CaptureRegion.evenPixels(length)
@@ -372,13 +393,18 @@ public final class DisplayCaptureSource: CaptureSource {
         let channel: SampleChannel
         let pointer: PointerSlot
         let watch: WindowWatch
+        let icons: DesktopIconWatch
         let clock = RecordingClock()
         let queue = DispatchQueue(label: "io.github.clipcut-app.display-capture", qos: .userInteractive)
 
-        init(channel: SampleChannel, pointer: PointerSlot = PointerSlot(), watch: WindowWatch = WindowWatch()) {
+        init(
+            channel: SampleChannel, pointer: PointerSlot = PointerSlot(), watch: WindowWatch = WindowWatch(),
+            icons: DesktopIconWatch = DesktopIconWatch()
+        ) {
             self.channel = channel
             self.pointer = pointer
             self.watch = watch
+            self.icons = icons
         }
 
         /// Starts offering pointer events to the channel, on this output's clock.
