@@ -11,12 +11,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     let editors = EditorWindows()
     private let engine = CaptureEngine()
 
+    /// Set when another copy of ClipCut was open already. This one then hands over to it
+    /// and quits, without showing anything or reading the screen.
+    private var openedFirst: NSRunningApplication?
+    private var recordingsToHandOver: [URL] = []
+
     func applicationWillFinishLaunching(_ notification: Notification) {
+        openedFirst = OtherCopy.openedFirst
         // ClipCut is dark in both system appearances, title bars and menus included.
         NSApp.appearance = NSAppearance(named: .darkAqua)
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        if let openedFirst {
+            Task {
+                await OtherCopy.handOver(recordingsToHandOver, to: openedFirst)
+                NSApp.terminate(nil)
+            }
+            return
+        }
         // The recording toolbar is the first thing ClipCut shows.
         let toolbar = RecorderToolbarController(model: toolbarModel)
         toolbar.engine = engine
@@ -43,7 +56,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// A `.clipcut` package opened from Finder opens in an editor window.
     func application(_ application: NSApplication, open urls: [URL]) {
         for url in urls where url.isFileURL && url.pathExtension.lowercased() == ProjectFile.packageExtension {
-            Task { await editors.open(url) }
+            // A recording that opened the app comes before `applicationDidFinishLaunching`.
+            if openedFirst != nil {
+                recordingsToHandOver.append(url)
+            } else {
+                Task { await editors.open(url) }
+            }
         }
     }
 
@@ -51,6 +69,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// A volume that stops answering mid-write cannot hold up quitting, logout or shutdown:
     /// ClipCut quits after `quitWaitLimit` whatever the writes are doing.
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        // Nothing was opened or recorded.
+        if openedFirst != nil { return .terminateNow }
         // An MP4 being saved asks in its window first, and this quit (or logout or restart)
         // is cancelled, as document apps do. Stop and close quits again once the save has
         // ended, or after the save's close limit if it doesn't end; Keep saving stays open.

@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Checks a built ClipCut.app: valid signature, Hardened Runtime, the signed
 # entitlements are exactly App/ClipCut.entitlements, the icon is compiled, the design
-# fonts are bundled, and the app launches to its recording toolbar and nothing else.
+# fonts are bundled, the app launches to its recording toolbar and nothing else, and a
+# second copy of it quits.
 #
 # Usage: scripts/check-app.sh [path/to/ClipCut.app]
 set -euo pipefail
@@ -113,3 +114,31 @@ if ! kill -0 "$pid" 2>/dev/null; then
     exit 1
 fi
 echo "ClipCut launched to its toolbar and no other window."
+
+# macOS mixes up the recordings of two copies of an app, so a second one hands over to the
+# first and quits. A copy in another folder counts too.
+cp -R "$app" "$scratch/Other.app"
+for other in "$app" "$scratch/Other.app"; do
+    "$other/Contents/MacOS/ClipCut" &
+    second=$!
+    for _ in $(seq 1 40); do
+        if ! kill -0 "$second" 2>/dev/null; then break; fi
+        sleep 0.5
+    done
+    if kill -0 "$second" 2>/dev/null; then
+        kill "$second" 2>/dev/null || true
+        echo "::error::A second copy of ClipCut kept running beside the first."
+        exit 1
+    fi
+    status=0
+    wait "$second" || status=$?
+    if [ "$status" -ne 0 ]; then
+        echo "::error::A second copy of ClipCut ended with status $status instead of quitting."
+        exit 1
+    fi
+    if ! kill -0 "$pid" 2>/dev/null; then
+        echo "::error::The first copy of ClipCut quit when a second one was opened."
+        exit 1
+    fi
+done
+echo "A second copy of ClipCut quits and leaves the first running."
