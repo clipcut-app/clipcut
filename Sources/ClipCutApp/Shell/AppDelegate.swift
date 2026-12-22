@@ -32,10 +32,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// one opens as usual.
     private func makeWayForOtherCopy() async {
         let clock = ContinuousClock()
-        let began = clock.now
+        var waitingFor: OnlyCopy.Other?
+        var began = clock.now
         var passedOn: [URL] = []
         while let other = otherCopy {
             guard !other.isQuitting, let app = other.app else {
+                if other != waitingFor { (waitingFor, began) = (other, clock.now) }
                 // Quitting takes at most `quitWaitLimit`. After twice that the other copy is
                 // stuck. One that isn't quitting has only to say which process it is.
                 let limit = other.isQuitting ? Self.quitWaitLimit * 2 : OnlyCopy.answerLimit
@@ -51,16 +53,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             // macOS can bring a recording back here, when both copies are the same app on the
             // disk and it picks this one. Another can also be opened meanwhile.
             if !recordings.isEmpty { try? await Task.sleep(for: .milliseconds(300)) }
+            let paths = Set(passedOn.map(\.standardizedFileURL.path))
+            let new = recordingsWaiting.filter { !paths.contains($0.standardizedFileURL.path) }
             otherCopy = onlyCopy?.claim()
             guard let otherCopy, !otherCopy.isQuitting else {
                 // It ended, or is about to, and may not have opened them.
-                recordingsWaiting = passedOn + recordingsWaiting
+                recordingsWaiting = passedOn + new
                 passedOn = []
+                waitingFor = nil
                 continue
             }
-            let paths = Set(passedOn.map(\.standardizedFileURL.path))
-            let cameBack = recordingsWaiting.filter { paths.contains($0.standardizedFileURL.path) }
-            guard isAsked, cameBack.isEmpty else { return giveUp(leaving: passedOn) }
+            guard isAsked, new.count == recordingsWaiting.count else { return giveUp(leaving: passedOn) }
             if recordingsWaiting.isEmpty { return NSApp.terminate(nil) }
         }
         start()
