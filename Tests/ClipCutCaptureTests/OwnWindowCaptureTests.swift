@@ -87,7 +87,7 @@ struct OwnWindowCaptureTests {
         let window = DisplayCaptureSource.Window(id: id, processID: getpid())
         let side = await marker!.window.frame.width
         let scale = await marker!.window.backingScaleFactor
-        try await Self.wait(for: window, toBeListed: true)
+        try await Self.waitUntilListed(window)
         try await Task.sleep(for: .milliseconds(300))
         let source = try DisplayCaptureSource(Self.ownWindow(window))
         let samples = try await source.start()
@@ -133,7 +133,7 @@ struct OwnWindowCaptureTests {
         let marker = await MarkerWindow(on: CGMainDisplayID())
         let id = CGWindowID(await marker.window.windowNumber)
         let own = DisplayCaptureSource.Window(id: id, processID: getpid())
-        try await Self.wait(for: own, toBeListed: true)
+        try await Self.waitUntilListed(own)
         // The same number, said to belong to another process, as a reused number would.
         let other = DisplayCaptureSource.Window(id: id, processID: getpid() + 1)
         #expect(DisplayCaptureSource.windowBounds(other) == nil)
@@ -150,7 +150,7 @@ struct OwnWindowCaptureTests {
         let display = CGMainDisplayID()
         let marker = await MarkerWindow(on: display)
         let window = DisplayCaptureSource.Window(id: CGWindowID(await marker.window.windowNumber), processID: getpid())
-        try await Self.wait(for: window, toBeListed: true)
+        try await Self.waitUntilListed(window)
         try await Task.sleep(for: .milliseconds(300))
         let source = try DisplayCaptureSource(Self.ownWindow(window))
         let samples = try await source.start()
@@ -253,17 +253,18 @@ struct OwnWindowCaptureTests {
         let first = placement.current(now: 1_000_000_000)
         #expect(first != .nothingShown)
         await marker.close()
-        // From here on a read finds no window.
-        try await Self.wait(for: window, toBeListed: false)
+        // From here on a read finds no window on screen, though it may still be listed.
+        while DisplayCaptureSource.windowState(window)?.isOnScreen == true {
+            try await Task.sleep(for: .milliseconds(20))
+        }
         #expect(placement.current(now: 1_099_000_000) == first, "read again within 100 ms")
         #expect(placement.current(now: 1_100_000_000) == .nothingShown, "read again after 100 ms: closed")
     }
 
-    /// Waits until the window server lists `window`, or no longer does. That comes a moment
-    /// after the window opens or closes, and seconds after on a busy machine, so only the
-    /// test's time limit ends the wait.
-    static func wait(for window: DisplayCaptureSource.Window, toBeListed listed: Bool) async throws {
-        while (DisplayCaptureSource.windowBounds(window) != nil) != listed {
+    /// Waits until the window server lists `window`. That comes a moment after it opens, and
+    /// can take seconds on a busy machine, so only the test's time limit ends the wait.
+    static func waitUntilListed(_ window: DisplayCaptureSource.Window) async throws {
+        while DisplayCaptureSource.windowBounds(window) == nil {
             try await Task.sleep(for: .milliseconds(20))
         }
     }
