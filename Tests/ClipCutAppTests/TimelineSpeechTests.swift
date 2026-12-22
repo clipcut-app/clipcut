@@ -143,6 +143,23 @@ extension TimelineModelTests {
         #expect(timeline.film.splices.count == 1)
     }
 
+    /// The press does nothing while the MP4 saves, but the key may still be down afterwards.
+    @Test func aKeyPressedDuringASaveDoesNotJoinTheHoldBeforeIt() async throws {
+        let fake = MP4SaverTests.FakeExport()
+        let timeline = try TimelineModelTests().makeTimeline(exporting: fake.make())
+        timeline.pressArrow(on: .start, forward: true, wholeSecond: true)
+        timeline.editor.saveMP4()
+        while !fake.isRunning { await Task.yield() }
+        timeline.pressArrow(on: .start, forward: true, wholeSecond: true)
+        #expect(timeline.film.trimmedFromStart == seconds(1))
+        fake.end(.failure(.cancelled))
+        while timeline.editor.saver.isSaving { await Task.yield() }
+        timeline.pressArrow(on: .start, forward: true, wholeSecond: true, isRepeat: true)
+        #expect(timeline.film.trimmedFromStart == seconds(2))
+        timeline.editor.undo()
+        #expect(timeline.film.trimmedFromStart == seconds(1))
+    }
+
     @Test func deleteOnAFocusedSplicePutsItBackChosenOrNot() throws {
         let timeline = try makeTimeline()
         try timeline.editor.apply(.cut(range(10, 14)))

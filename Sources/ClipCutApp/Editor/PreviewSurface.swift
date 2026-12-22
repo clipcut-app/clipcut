@@ -171,7 +171,7 @@ final class PreviewLayerView: NSView {
             }.value
             guard let self else { return }
             pointer = loaded
-            if loaded.isEmpty { model.pointerDataWasEmpty() }
+            model.pointerDataRead(isEmpty: loaded.isEmpty, hasClicks: loaded.hasClicks)
             plan = makePlan()
             redraw.invalidate()
             changed()
