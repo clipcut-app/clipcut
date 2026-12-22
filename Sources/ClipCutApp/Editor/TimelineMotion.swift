@@ -11,6 +11,9 @@ struct TimelineMotion: Equatable, Sendable {
     private let spans: [(id: String, range: TimeRange)]
     /// True after a cut: the spans close. False after a put back: they open.
     let closes: Bool
+    /// The moments of the recording at which the runs of film started before the change,
+    /// and at which they start after it.
+    private let starts: (old: [MediaTime], new: [MediaTime])
 
     /// Nil when the change is not footage going or footage coming: a trim, both at once,
     /// or nothing at all. Those are drawn without a move.
@@ -25,6 +28,7 @@ struct TimelineMotion: Equatable, Sendable {
         let taken = Set(fuller.cuts.map(\.id))
         var name = "moving"
         while taken.contains(where: { $0.hasPrefix(name) }) { name += "-" }
+        starts = (Self.starts(of: TimelineFilm(old)), Self.starts(of: TimelineFilm(new)))
         spans = (closes ? gone : come).enumerated().map { ("\(name)-\($0.offset)", $0.element) }
     }
 
@@ -49,6 +53,41 @@ struct TimelineMotion: Equatable, Sendable {
             timeline.cuts.append(Timeline.Cut(id: span.id, range: TimeRange(start: span.range.start, end: end)))
         }
         return timeline
+    }
+
+    /// The runs of `film`, which is this motion's at some step of the way, each counted from
+    /// where it will be counted once the film has landed. The perforations and frames then
+    /// travel with their footage, and nothing jumps at the end. Footage on its way out has
+    /// no place there: it keeps the count it had, and goes under the splice.
+    func runs(of film: TimelineFilm) -> [TimelineFilm.Run] {
+        film.runs.flatMap { run in
+            let first = film.sourceTime(at: run.start, side: .latest)
+            let last = film.sourceTime(at: run.end, side: .earliest)
+            // What is left of a span that closes is one run, and the film after it another.
+            let ends = closes ? spans.map(\.range.end).filter { $0 > first && $0 < last } : []
+            let edges = [first] + ends + [last]
+            return zip(edges, edges.dropFirst()).map { from, to in
+                let start = run.start + (from - first)
+                let isGoing = closes && spans.contains { $0.range.start <= from && from < $0.range.end }
+                let counted = Self.last(in: isGoing ? starts.old : starts.new, upTo: from) ?? from
+                return TimelineFilm.Run(
+                    start: start, end: run.start + (to - first), origin: start - (from - counted))
+            }
+        }
+    }
+
+    private static func starts(of film: TimelineFilm) -> [MediaTime] {
+        film.runs.map { film.sourceTime(at: $0.start, side: .latest) }
+    }
+
+    /// The last of `moments`, which are in order, that is not after `moment`.
+    private static func last(in moments: [MediaTime], upTo moment: MediaTime) -> MediaTime? {
+        var (low, high) = (moments.startIndex, moments.endIndex)
+        while low < high {
+            let middle = low + (high - low) / 2
+            if moments[middle] <= moment { low = middle + 1 } else { high = middle }
+        }
+        return low > moments.startIndex ? moments[low - 1] : nil
     }
 
     /// What is left of `ranges` once `others` are taken out. Both are in order and do not overlap.

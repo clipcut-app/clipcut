@@ -102,6 +102,23 @@ struct TimelineFilm: Equatable, Sendable {
         }
     }
 
+    /// Film between the handles with nothing taken out of it.
+    struct Run: Equatable, Sendable {
+        let start: MediaTime
+        let end: MediaTime
+        /// The place its perforations and frames are counted from. It is where the run
+        /// starts, or before that while the film slides and part of it is under a splice.
+        let origin: MediaTime
+    }
+
+    /// The film between the handles, from splice to splice.
+    var runs: [Run] {
+        var edges = [start]
+        edges += splices.map(\.position).filter { $0 > start && $0 < end }
+        edges.append(end)
+        return zip(edges, edges.dropFirst()).map { Run(start: $0, end: $1, origin: $0) }
+    }
+
     /// Length of the finished video.
     var finished: MediaTime { end - start }
     /// Film outside the left handle.
