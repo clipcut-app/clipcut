@@ -36,12 +36,11 @@ struct OwnWindowCaptureTests {
         let source = try DisplayCaptureSource(.init(displayID: display, framesPerSecond: 30))
         let samples = try await source.start()
         let started = ContinuousClock.now
-        let (first, filmed) = AsyncStream.makeStream(of: Void.self)
+        let isFilming = Atomic(false)
         let watching = Task {
-            defer { filmed.finish() }
-            return try await Self.markerFrames(in: samples, since: started) { filmed.finish() }
+            try await Self.markerFrames(in: samples, since: started) { isFilming.store(true, ordering: .relaxed) }
         }
-        for await _ in first {}
+        try await Self.wait { isFilming.load(ordering: .relaxed) }
         try await Task.sleep(for: .milliseconds(300))
 
         let window = await MarkerWindow(on: display)
@@ -69,12 +68,11 @@ struct OwnWindowCaptureTests {
         let source = try DisplayCaptureSource(.init(displayID: display, framesPerSecond: 30))
         let samples = try await source.start()
         let started = ContinuousClock.now
-        let (first, filmed) = AsyncStream.makeStream(of: Void.self)
+        let isFilming = Atomic(false)
         let watching = Task {
-            defer { filmed.finish() }
-            return try await Self.markerFrames(in: samples, since: started) { filmed.finish() }
+            try await Self.markerFrames(in: samples, since: started) { isFilming.store(true, ordering: .relaxed) }
         }
-        for await _ in first {}
+        try await Self.wait { isFilming.load(ordering: .relaxed) }
         try await Task.sleep(for: .milliseconds(800))
         let asked = ContinuousClock.now - started
         let shown = try await Self.waitForMarker(on: display)
@@ -173,7 +171,7 @@ struct OwnWindowCaptureTests {
                 newest.withLock { $0 = picture }
             }
         }
-        while newest.withLock({ $0?.marker }) == nil { try await Task.sleep(for: .milliseconds(20)) }
+        try await Self.wait { newest.withLock { $0?.marker } != nil }
         // Half the scale, with room on the right or below.
         let side = await MainActor.run {
             var frame = marker.window.frame
@@ -188,16 +186,16 @@ struct OwnWindowCaptureTests {
         // The new picture is sent once macOS has drawn it, which takes a while on a busy Mac.
         // One that never comes leaves the old size in the last frame.
         let resized = ContinuousClock.now
-        while ContinuousClock.now - resized < .seconds(20) {
+        try await Self.wait {
             let bounds = DisplayCaptureSource.windowBounds(window)
-            if bounds?.size == side, newest.withLock({ $0?.showsWindow(at: bounds) }) == true { break }
-            try await Task.sleep(for: .milliseconds(20))
+            return bounds?.size == side && newest.withLock { $0?.showsWindow(at: bounds) } == true
         }
         let waited = ContinuousClock.now - resized
-        let bounds = try #require(DisplayCaptureSource.windowBounds(window))
+        let now = DisplayCaptureSource.windowBounds(window)
         await source.stop()
         await marker.close()
         try await watching.value
+        let bounds = try #require(now)
         let last = try #require(newest.withLock { $0 })
         let expected = try #require(last.place(of: bounds))
         print("QA resized window: after \(waited), \(last), pointer maths says \(expected)")
@@ -352,6 +350,13 @@ struct OwnWindowCaptureTests {
             onFrame()
         }
         return (frames, marked)
+    }
+
+    /// Waits until `holds`, for up to 20 seconds. A test checks what it waited for once it has
+    /// stopped the recording and closed its window, so neither is left for the next test.
+    static func wait(until holds: () -> Bool) async throws {
+        let asked = ContinuousClock.now
+        while !holds(), ContinuousClock.now - asked < .seconds(20) { try await Task.sleep(for: .milliseconds(20)) }
     }
 
     /// Takes screenshots until the marker is in one, for up to 20 seconds: a window can take

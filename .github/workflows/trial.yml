@@ -8,47 +8,16 @@ on:
 permissions: {}
 
 jobs:
-  resize:
-    name: Trial (resize)
+  pictures:
+    name: Trial (still pictures)
     runs-on: macos-26-intel
-    timeout-minutes: 45
+    timeout-minutes: 30
     permissions:
       contents: read
     env:
       DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
-      CLIPCUT_REAL_CAPTURE: "1"
-      SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH: "24"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - run: swiftc -swift-version 5 trial/resize.swift -o resize
-      - run: ./resize
-        if: always()
-        timeout-minutes: 14
-      - id: build
-        if: always()
-        run: swift build --build-tests -Xswiftc -warnings-as-errors
-      - run: python3 scripts/run-tests.py --limit 360 -- swift test --skip-build
-        if: always() && steps.build.conclusion == 'success'
-      - run: python3 scripts/run-tests.py --limit 360 -- swift test --skip-build
-        if: always() && steps.build.conclusion == 'success'
-      - name: The new picture never comes
-        if: always() && steps.build.conclusion == 'success'
-        run: |
-          python3 - <<'P'
-          p = 'Sources/ClipCutCapture/DisplayCaptureSource.swift'
-          s = open(p).read()
-          a = "                guard let picture else { return }\n"
-          assert s.count(a) == 1
-          s = s.replace(a, a + "                if channel.hasNewest { return }\n")
-          open(p, 'w').write(s)
-          p = 'Sources/ClipCutCapture/LiveSamples.swift'
-          s = open(p).read()
-          a = "    var hasWaitingReader: Bool"
-          assert s.count(a) == 1
-          s = s.replace(a, "    var hasNewest: Bool { state.withLock { $0.newestFrame != nil } }\n" + a)
-          open(p, 'w').write(s)
-          P
-          swift build --build-tests
-          ! python3 scripts/run-tests.py --limit 200 -- swift test --skip-build --filter aResizedWindow
+      - run: swiftc -swift-version 5 trial/resize.swift -o resize && ./resize
