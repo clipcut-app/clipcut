@@ -222,6 +222,7 @@ import Testing
             // The arrow's body is below and right of its tip: 3 and 10 pixels at two pixels
             // to a point. Up and left of the tip, and far from it, the picture is the recording.
             let cursorless = (0..<30).filter { difference(frame: $0, x: 103, y: 90) <= 90 }
+            if !cursorless.isEmpty { printExportLog() }
             #expect(cursorless.isEmpty, "\(with.frames[15].pixel(x: 103, y: 90))")
             #expect(difference(frame: 15, x: 80, y: 60) < 30)
             #expect(difference(frame: 15, x: 250, y: 150) < 30)

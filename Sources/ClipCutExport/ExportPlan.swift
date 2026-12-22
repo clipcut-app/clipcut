@@ -8,6 +8,9 @@ public struct ExportSettings: Hashable, Sendable {
     public var maxHeight: Int
     /// A recording with a higher rate is exported at this one. Kept within ``frameRateRange``.
     public var maxFramesPerSecond: Int
+    /// Whether a video whose cursor can't be drawn, because the system's arrow can't be read,
+    /// is saved without one. If not, the export fails. Set this only where the person is told.
+    public var savesWithoutArrow = false
     /// Whether a name that is taken gets a number. Without one the export fails with
     /// `ExportError.namesTaken`, also when the name is taken while it runs.
     public var numbersTakenNames = true
