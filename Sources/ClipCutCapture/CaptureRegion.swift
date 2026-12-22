@@ -85,13 +85,6 @@ struct CaptureRegion: Equatable, Sendable {
     }
 }
 
-/// A placement, and when the system was asked for it.
-struct PlacementReading: Sendable {
-    var placement: PointerPlacement
-    /// In nanoseconds on the system clock. `nil` for just now.
-    var readAt: Int64?
-}
-
 /// Where the recorded picture is on the global grid now: the point at its top left, and
 /// pixels in a point. Pointer positions are counted from it.
 struct PointerPlacement: Equatable, Sendable {

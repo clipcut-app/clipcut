@@ -278,19 +278,28 @@ import Testing
             ])
     }
 
-    /// A window's place is not read at every call. A click made after the old place was last
-    /// read goes by the next reading, which is nearer to where the window was.
-    @Test func aClickMadeAfterThePlaceWasReadUsesTheNextReading() {
-        var feed = feed(width: 100, height: 100)
-        feed.tracker.mapping.originX = 500
-        _ = feed.tick(heard: [], pointer: Self.rest, buttons: [], at: .zero, placeReadAt: .zero)
-        _ = feed.tick(heard: [], pointer: Self.rest, buttons: [], at: ms(90), placeReadAt: .zero)
-        feed.tracker.mapping.originX = 0
-        _ = feed.tick(heard: [], pointer: Self.rest, buttons: [], at: ms(100), placeReadAt: ms(100))
-        let events = feed.tick(
-            heard: [press(ms(50)), release(ms(60))], pointer: Self.rest, buttons: [], at: ms(110),
-            placeReadAt: ms(100))
-        #expect(events.count == 2)
+    /// A click can minimise, close or move the window it is on. The window's place is read
+    /// every 100 ms, so the next reading has it where the click sent it.
+    @Test(arguments: [105, 400]) func aClickThatMovesTheWindowIsPlacedWhereTheWindowWas(heardAt: Int64) {
+        for clickedAt in stride(from: Int64(1), through: 93, by: 4) {
+            var feed = feed(width: 100, height: 100)
+            // Read about every 6 ms, as a recording does.
+            for time in stride(from: Int64(0), to: 100, by: 6) {
+                _ = feed.tick(heard: [], pointer: Self.rest, buttons: [], at: ms(time))
+            }
+            // The next reading of the window finds it elsewhere.
+            feed.tracker.mapping.originX = 500
+            for time in stride(from: Int64(100), to: heardAt, by: 6) {
+                _ = feed.tick(heard: [], pointer: Self.rest, buttons: [], at: ms(time))
+            }
+            let events = feed.tick(
+                heard: [press(ms(clickedAt)), release(ms(clickedAt + 2))], pointer: Self.rest, buttons: [],
+                at: ms(heardAt))
+            // Not their times: events stay in order, so these come after the pointer's moves.
+            let clicks = events.map(\.kind).filter { if case .move = $0 { false } else { true } }
+            #expect(
+                clicks == [.press(.left, x: 10, y: 20), .release(.left, x: 10, y: 20)], "clicked at \(clickedAt) ms")
+        }
     }
 
     /// Made since the last read, it is placed as the window is read now, as the pointer is.

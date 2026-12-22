@@ -88,7 +88,7 @@ import Testing
         let heard = Mutex<[InputEvent]>([])
         // The listener asks for the place each time it reads the pointer.
         let reads = Atomic(0)
-        let countRead: @Sendable () -> PlacementReading? = {
+        let countRead: @Sendable () -> PointerPlacement? = {
             reads.add(1, ordering: .sequentiallyConsistent)
             return nil
         }

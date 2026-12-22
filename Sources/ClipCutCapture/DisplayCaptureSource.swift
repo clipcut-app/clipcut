@@ -229,11 +229,10 @@ public final class DisplayCaptureSource: CaptureSource {
         // display if it moves on the global grid.
         let id = display.displayID
         let offset = region.offset
-        let placement: @Sendable () -> PlacementReading? = {
+        let placement: @Sendable () -> PointerPlacement? = {
             let bounds = CGDisplayBounds(id)
-            return PlacementReading(
-                placement: PointerPlacement(
-                    originX: Double(bounds.minX + offset.x), originY: Double(bounds.minY + offset.y), scale: scale))
+            return PointerPlacement(
+                originX: Double(bounds.minX + offset.x), originY: Double(bounds.minY + offset.y), scale: scale)
         }
         output.recordPointer(placement, width: region.width, height: region.height, configuration)
         return stream
@@ -281,7 +280,7 @@ public final class DisplayCaptureSource: CaptureSource {
         // outside. Over a part another window covers, it counts as inside.
         let (width, height) = (region.width, region.height)
         let reader = WindowPlacement(window: chosen, width: width, height: height)
-        output.recordPointer({ reader.reading() }, width: width, height: height, configuration)
+        output.recordPointer({ reader.current() }, width: width, height: height, configuration)
         return stream
     }
 
@@ -372,10 +371,10 @@ public final class DisplayCaptureSource: CaptureSource {
         /// Listens to the pointer for frames `width` by `height` pixels whose picture is where
         /// `placement` says. With no placement at the start, the recording has no pointer.
         func recordPointer(
-            _ placement: @escaping @Sendable () -> PlacementReading?, width: Int, height: Int,
+            _ placement: @escaping @Sendable () -> PointerPlacement?, width: Int, height: Int,
             _ configuration: Configuration
         ) {
-            guard let start = placement()?.placement else { return }
+            guard let start = placement() else { return }
             let mapping = PointerTracker.Mapping(
                 originX: start.originX, originY: start.originY, scale: start.scale,
                 width: Double(width), height: Double(height))
@@ -528,17 +527,10 @@ final class WindowPlacement: Sendable {
     }
 
     func current(now: UInt64 = DispatchTime.now().uptimeNanoseconds) -> PointerPlacement {
-        reading(now: now).placement
-    }
-
-    /// With the time the window server was asked: the window may have moved since.
-    func reading(now: UInt64 = DispatchTime.now().uptimeNanoseconds) -> PlacementReading {
-        if let last = last.withLock({ $0 }), now &- last.at < Self.readEvery {
-            return PlacementReading(placement: last.placement, readAt: Int64(last.at))
-        }
+        if let last = last.withLock({ $0 }), now &- last.at < Self.readEvery { return last.placement }
         let placement = read()
         last.withLock { $0 = (now, placement) }
-        return PlacementReading(placement: placement, readAt: Int64(now))
+        return placement
     }
 
     private func read() -> PointerPlacement {
