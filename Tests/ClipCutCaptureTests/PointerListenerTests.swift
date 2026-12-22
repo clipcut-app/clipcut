@@ -165,6 +165,9 @@ import Testing
                 listener.stop()
             }
         }
+        // Its monitors are added and removed on the main thread, which other tests can keep
+        // busy for seconds. This comes after both in the main thread's queue.
+        await MainActor.run {}
         // Nothing holds a stopped listener: its timer and its monitors have let it go.
         for _ in 0..<40 where last != nil { try await Task.sleep(for: .milliseconds(50)) }
         #expect(last == nil)

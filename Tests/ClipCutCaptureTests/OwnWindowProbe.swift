@@ -9,7 +9,8 @@ import Testing
 
 /// Temporary, for #264: looks for frames that hold one of this process's windows while
 /// another copy of the same program has a window of its own.
-@Suite(.serialized, .enabled(if: RealCapture.environment["CLIPCUT_PROBE_HELPER"] != nil)) struct OwnWindowProbe {
+@Suite(.enabled(if: RealCapture.environment["CLIPCUT_PROBE_HELPER"] != nil), .timeLimit(.minutes(6)))
+struct OwnWindowProbe {
     static let holdKey = "CLIPCUT_PROBE_HOLD"
 
     /// A copy of this program with a gray window, open until it is ended.
@@ -26,20 +27,29 @@ import Testing
         let images = (0..<_dyld_image_count()).compactMap { _dyld_get_image_name($0).map { String(cString: $0) } }
         environment["DYLD_INSERT_LIBRARIES"] = images.first { $0.contains("/libclang_rt.") }
         process.environment = environment
-        process.standardOutput = FileHandle.nullDevice
-        process.standardError = FileHandle.nullDevice
+        let log = URL(fileURLWithPath: "/tmp/copy-\(getpid()).log")
+        try Data().write(to: log)
+        let output = try FileHandle(forWritingTo: log)
+        process.standardOutput = output
+        process.standardError = output
         try process.run()
         return process
     }
 
     /// Waits until the system lists `process`, and says what it lists it as.
     static func wait(for process: Process, _ name: String) async throws {
-        for _ in 0..<200 {
+        let began = ContinuousClock.now
+        while ContinuousClock.now - began < .seconds(8) {
             let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
-            if content.applications.contains(where: { $0.processID == process.processIdentifier }) { return }
-            try await Task.sleep(for: .milliseconds(50))
+            if content.applications.contains(where: { $0.processID == process.processIdentifier }) {
+                print("PROBE \(name): the copy was listed after \(ContinuousClock.now - began)")
+                return
+            }
+            try await Task.sleep(for: .milliseconds(100))
         }
-        print("PROBE \(name): the copy was never listed")
+        print("PROBE \(name): the copy was never listed, running \(process.isRunning)")
+        let log = (try? String(contentsOfFile: "/tmp/copy-\(getpid()).log", encoding: .utf8)) ?? "no log"
+        for line in log.split(separator: "\n").suffix(12) { print("PROBE copy | \(line)") }
     }
 
     static func end(_ process: pid_t) async throws {
@@ -50,7 +60,7 @@ import Testing
 
     /// `rounds` recordings; `during` runs while each is under way.
     static func record(
-        _ name: String, rounds: Int = 8, during: @Sendable () async throws -> Void = {}
+        _ name: String, rounds: Int = 4, during: @Sendable () async throws -> Void = {}
     ) async throws {
         var (all, bad) = (0, 0)
         var lines: [String] = []
@@ -94,6 +104,7 @@ import Testing
         try await Self.record("alone")
         var other = try await Self.copy()
         try await Self.wait(for: other, "copy")
+        print("PROBE reading the list")
         let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
         for app in content.applications where [getpid(), other.processIdentifier].contains(app.processID) {
             print(
@@ -127,7 +138,7 @@ import Testing
         // The copy is open at the start and ends while recording.
         for both in [false, true] {
             if both { also { $0.bundleIdentifier == name } } else { also(nil) }
-            for _ in 0..<4 {
+            for _ in 0..<3 {
                 other = try await Self.copy()
                 try await Self.wait(for: other, "ends")
                 let ending = other.processIdentifier

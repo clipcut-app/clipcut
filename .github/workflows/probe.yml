@@ -69,4 +69,5 @@ jobs:
         timeout-minutes: 12
         run: |
           export CLIPCUT_PROBE_HELPER="$RUNNER_TEMP/helper"
-          swift test --skip-build ${FLAGS:+"$FLAGS"} --filter lookForOwnWindows
+          python3 scripts/run-tests.py --limit 480 --keep "$RUNNER_TEMP/reports" -- \
+            swift test --skip-build ${FLAGS:+"$FLAGS"} --filter lookForOwnWindows
