@@ -146,46 +146,38 @@ enum TimelineLayout {
         return labels
     }
 
-    /// Which splices get a place to press, by number in `places`, their places across the
-    /// view from left to right. Of several closer than `apart` only the first has one, and
-    /// when more than `most` are left, only those from `left` to `right`. A film with
-    /// thousands of cuts is then not thousands of buttons, and zooming in parts the rest.
-    /// The ones numbered in `keeping` are always in.
-    static func pressable(
-        _ places: [Double], from left: Double, to right: Double, apart: Double, most: Int = 300,
-        keeping: Set<Int> = []
-    ) -> [Int] {
+    /// Which splices or zooms can get a button, by number in `places`, their places across
+    /// the view from left to right. Of several closer than `apart` only the first can, and
+    /// zooming in parts the rest. The ones numbered in `keeping` always can.
+    static func pressable(_ places: [Double], apart: Double, keeping: Set<Int> = []) -> [Int] {
         var spaced: [Int] = []
         var last = -Double.infinity
         for (number, x) in places.enumerated() where keeping.contains(number) || x - last >= apart {
             spaced.append(number)
             if !keeping.contains(number) { last = x }
         }
-        guard spaced.count > most else { return spaced }
-        return spaced.filter { keeping.contains($0) || (places[$0] >= left && places[$0] <= right) }
+        return spaced
     }
 
     /// The same for places on the film at `scale`. On a film zoomed in from `fit`, those that
     /// are pressable at the fit are too.
     static func pressable(
-        _ places: [MediaTime], scale: TimelineScale, fit: TimelineScale?, from left: Double, to right: Double,
-        most: Int = 300, keeping: Set<Int> = []
+        _ places: [MediaTime], scale: TimelineScale, fit: TimelineScale?, keeping: Set<Int> = []
     ) -> [Int] {
-        let near = pressable(
-            places.map { scale.x(of: $0) }, from: left, to: right, apart: 4, most: most, keeping: keeping)
+        let near = pressable(places.map { scale.x(of: $0) }, apart: 4, keeping: keeping)
         guard let fit else { return near }
-        let whole = pressable(places.map { fit.x(of: $0) }, from: left, to: right, apart: 4, most: most)
+        let whole = pressable(places.map { fit.x(of: $0) }, apart: 4)
         return Set(near).union(whole).sorted()
     }
 
-    /// The zooms that get a button, by where they start. Tab and VoiceOver go through all
-    /// that are 4 pt apart, however many there are and wherever the film is scrolled.
+    /// The splices or zooms that get a button, by where they are on the film. Tab and
+    /// VoiceOver go through all that are 4 pt apart, however many there are and wherever the
+    /// film is scrolled.
     static func inReach(
-        zoomsAt starts: [MediaTime], scale: TimelineScale, fit: TimelineScale?, width: Double, selected: Set<Int>,
+        partsAt starts: [MediaTime], scale: TimelineScale, fit: TimelineScale?, width: Double, selected: Set<Int>,
         near: Set<Int>
     ) -> [Int] {
-        let all = pressable(
-            starts, scale: scale, fit: fit, from: 0, to: width, most: .max, keeping: selected.union(near))
+        let all = pressable(starts, scale: scale, fit: fit, keeping: selected.union(near))
         return inReach(
             all, at: starts.map { scale.x(of: $0) }, from: 0, to: width, keeping: selected, near: near)
     }
