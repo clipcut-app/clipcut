@@ -150,8 +150,8 @@ import Testing
     @Test func theViewStaysWhereThePointerWasLastSeenUntilItComesBack() {
         let inside = [move(0, 400, 250), move(1.5, 950, 200)]
         let zoomed = project([region(1, 9, scale: 2)])
-        for out in [move(1.6, 1000, 200), move(1.6, 980, -1), move(1.6, -1, -1)] {
-            let camera = ZoomCamera(project: zoomed, events: inside + [out, move(5, 300, 400)])
+        for out in [(1000.0, 200.0), (980, -1), (-1, 250), (700, 500), (-1, -1)] {
+            let camera = ZoomCamera(project: zoomed, events: inside + [move(1.6, out.0, out.1), move(5, 300, 400)])
             let stayed = ZoomCamera(project: zoomed, events: inside)
             for milliseconds in stride(from: 1000, through: 4990, by: 10) {
                 let time = MediaTime.milliseconds(Int64(milliseconds))

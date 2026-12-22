@@ -1,5 +1,6 @@
 import AVFoundation
 import ClipCutCore
+import ClipCutTestSupport
 import CoreVideo
 import Foundation
 import Synchronization
@@ -51,21 +52,9 @@ import Testing
     }
 
     static func readFrames(of track: AVAssetTrack, in asset: AVURLAsset) throws -> [DecodedFrame] {
-        let reader = try AVAssetReader(asset: asset)
-        let output = AVAssetReaderTrackOutput(
-            track: track, outputSettings: [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA])
-        reader.add(output)
-        guard reader.startReading() else { throw reader.error ?? CocoaError(.fileReadUnknown) }
-        var frames: [DecodedFrame] = []
-        while let sample = output.copyNextSampleBuffer() {
-            guard let picture = CMSampleBufferGetImageBuffer(sample) else { continue }
-            frames.append(
-                DecodedFrame(
-                    seconds: CMSampleBufferGetPresentationTimeStamp(sample).seconds,
-                    number: SyntheticPattern.frameNumber(in: picture)))
+        try MovieFrames.read(track, of: asset) { picture, seconds in
+            DecodedFrame(seconds: seconds, number: SyntheticPattern.frameNumber(in: picture))
         }
-        guard reader.status == .completed else { throw reader.error ?? CocoaError(.fileReadUnknown) }
-        return frames
     }
 
     @Test func writesAMovieAndAProjectIntoANewPackage() async throws {
@@ -425,6 +414,7 @@ import Testing
             let package = folder.appendingPathComponent("first.clipcut")
             let asked = Atomic(0)
             var live = Recorder.Settings()
+            live.lastFrameLimit = .seconds(30)
             live.holdsEncoderBusy = { asked.add(1, ordering: .relaxed).newValue <= 5 }
             let settings = live
             let source = ScriptedSource(frames: try await numberedFrames(30))
@@ -446,6 +436,7 @@ import Testing
             let asked = Atomic(0)
             let hasTakenFirst = Atomic(false)
             var live = Recorder.Settings()
+            live.lastFrameLimit = .seconds(30)
             live.holdsEncoderBusy = {
                 guard asked.add(1, ordering: .relaxed).newValue > 3 else { return true }
                 hasTakenFirst.store(true, ordering: .relaxed)
@@ -543,6 +534,7 @@ import Testing
             scripted.hook = { timesBusy.store(20, ordering: .relaxed) }
             let source = scripted
             var live = Recorder.Settings()
+            live.lastFrameLimit = .seconds(30)
             live.holdsEncoderBusy = {
                 encoder.isHeld()
                     || timesBusy.load(ordering: .relaxed) > 0

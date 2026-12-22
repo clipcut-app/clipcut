@@ -23,7 +23,8 @@ public struct ExportProgress: Hashable, Sendable {
 public struct ExportResult: Hashable, Sendable {
     /// Where the file is, in the destination folder as it is named now.
     public var url: URL
-    /// The file's name. It ends in a number when the name asked for was taken.
+    /// The file's name. It ends in a number when the name asked for was taken and the
+    /// settings allow one.
     public var fileName: String
     /// In pixels.
     public var width: Int
@@ -97,7 +98,7 @@ public enum Exporter {
         let movie = try await RecordingMovie.open(project, in: package)
         let plan = try ExportPlan(
             project: project, recordingFramesPerSecond: movie.framesPerSecond, settings: settings)
-        let file = try OutputFile(in: folder, name: name)
+        let file = try OutputFile(in: folder, name: name, numbersTakenNames: settings.numbersTakenNames)
         file.removeLeftoversSoon()
         let session = ExportSession()
         let ended = await ExportPulse.watch(limits) { pulse -> Result<ExportResult, ExportError> in
@@ -105,7 +106,8 @@ public enum Exporter {
                 return .success(
                     try await session.run(
                         project: project, package: package, movie: movie, plan: plan, file: file, pulse: pulse,
-                        finish: finish, pictures: pictures, progress: progress))
+                        finish: finish, pictures: pictures, savesWithoutArrow: settings.savesWithoutArrow,
+                        progress: progress))
             } catch {
                 return .failure(error)
             }
@@ -146,15 +148,22 @@ public enum Exporter {
     ///
     /// - Parameter package: Where the project's package is now.
     public static func loadPointerEvents(of project: Project, in package: URL) -> [InputEvent] {
-        guard let path = project.recording.events, let url = try? ProjectFile.resolve(path, in: package) else {
+        guard let path = project.recording.events else { return [] }
+        do {
+            return try InputEventLog.load(ProjectFile.resolve(path, in: package))
+        } catch {
+            // What went wrong can hold a path or a line of the file, so it stays private.
+            exportLog.error("The pointer events could not be read: \(String(describing: error), privacy: .private)")
             return []
         }
-        return (try? InputEventLog.load(url)) ?? []
     }
 }
 
 /// The pictures an export draws from, on their way to the GPU.
 struct ExportPictures: Sendable {
+    var arrow: @Sendable () async throws -> CursorBitmap = {
+        try await CursorBitmap.systemArrow()
+    }
     /// Called with each frame of the recording that is about to be drawn.
     var recorded: @Sendable (FrameReader.Frame) -> FrameReader.Frame = { $0 }
     var cursor: @Sendable (CursorBitmap, RenderDevice) throws -> CursorPicture = { try CursorPicture($0, device: $1) }
@@ -175,12 +184,13 @@ private actor ExportSession {
     func run(
         project: Project, package: URL, movie: RecordingMovie, plan: ExportPlan, file: OutputFile,
         pulse: ExportPulse, finish: @Sendable (AVAssetWriter, @escaping @Sendable () -> Void) -> Void,
-        pictures: ExportPictures, progress: (@Sendable (ExportProgress) -> Void)?
+        pictures: ExportPictures, savesWithoutArrow: Bool, progress: (@Sendable (ExportProgress) -> Void)?
     ) async throws(ExportError) -> ExportResult {
         var encoder: Encoder?
         do throws(ExportError) {
             let stage = try await makeStage(
-                project: project, package: package, movie: movie, plan: plan, pictures: pictures)
+                project: project, package: package, movie: movie, plan: plan, pictures: pictures,
+                savesWithoutArrow: savesWithoutArrow)
             let started = try Encoder(plan: plan, file: file)
             encoder = started
             var reported = 0
@@ -243,7 +253,7 @@ private actor ExportSession {
     /// events are gone before the first frame is drawn.
     private func makeStage(
         project: Project, package: URL, movie: RecordingMovie, plan: ExportPlan,
-        pictures: ExportPictures
+        pictures: ExportPictures, savesWithoutArrow: Bool
     ) async throws(ExportError) -> Stage {
         // The cursor is drawn from the events in every project, so they are always read.
         // Reading them blocks, which is fine here: this runs on the export's own queue.
@@ -251,14 +261,23 @@ private actor ExportSession {
         var arrow: CursorBitmap?
         if !events.isEmpty {
             // AppKit is read on the main actor; the picture goes to the GPU on this queue.
-            // A video without a cursor is better than no video, so an arrow that cannot
-            // be read is logged and the export goes on.
+            var failure = ""
             do {
-                arrow = try await CursorBitmap.systemArrow()
+                arrow = try await pictures.arrow()
             } catch {
-                exportLog.error("No cursor is drawn: \(String(describing: error), privacy: .public)")
+                failure = String(describing: error)
+                exportLog.error("The system's arrow could not be read: \(failure, privacy: .public)")
             }
             guard !Task.isCancelled else { throw .cancelled }
+            // Without the cursor the video would look finished, and is not, unless the
+            // pointer is over none of its frames.
+            if arrow == nil, !savesWithoutArrow {
+                let path = CursorPath(events: events, recording: project.recording)
+                let isMissing = (0..<plan.frameCount).contains { frame in
+                    plan.sourceTime(ofFrame: frame).flatMap { path.position(at: $0) } != nil
+                }
+                if isMissing { throw .renderFailed("the system's arrow could not be read: \(failure)") }
+            }
         }
         return try Stage(
             project: project, events: events, arrow: arrow, movie: movie, plan: plan, pictures: pictures)
@@ -311,9 +330,6 @@ private struct Stage {
         if let arrow {
             do {
                 cursor = try pictures.cursor(arrow, device)
-            } catch RenderError.invalidCursor(let detail) {
-                exportLog.error("No cursor is drawn: \(detail, privacy: .public)")
-                cursor = nil
             } catch {
                 // The arrow is there, but not on the GPU. Nobody would notice that the cursor
                 // is missing before the video is shared, and another try can work.

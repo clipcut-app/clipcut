@@ -72,6 +72,11 @@ com.apple.security.assets.movies.read-write
 com.apple.security.files.user-selected.read-write
 ```
 
+### The command-line tool
+
+`clipcut` is built from source and is not part of the app. It runs without the
+sandbox, with the same access as the terminal that starts it.
+
 ## Project files are untrusted
 
 Project packages can come from anyone. ClipCut limits their size, checks every
