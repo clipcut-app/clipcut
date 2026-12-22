@@ -168,6 +168,17 @@ import Testing
         between.endDrag()
         #expect(between.editor.project.style.cornerRadius == 7.56 / Style.referenceSize)
         #expect(!between.editor.canUndo)
+        // A size between two steps stays too, until the thumb is nearer to one of them.
+        for scale in [1.9, 1.1] {
+            let off = try makeInspector(cursor: CursorSettings(scale: scale))
+            let start = x(.cursorSize, scale)
+            for x in [start, start + 0.5, start - 1, start] { off.drag(.cursorSize, toX: x, width: width) }
+            #expect(off.editor.project.cursor.scale == scale)
+            #expect(!off.editor.canUndo)
+            let step = scale == 1.9 ? 2.0 : 1.0
+            off.drag(.cursorSize, toX: x(.cursorSize, step), width: width)
+            #expect(off.value(of: .cursorSize) == step)
+        }
         let beyond = try makeInspector(cursor: CursorSettings(scale: 4))
         for _ in 0..<3 { beyond.drag(.cursorSize, toX: width - 1, width: width) }
         #expect(beyond.value(of: .cursorSize) == 4)

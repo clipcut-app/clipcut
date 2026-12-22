@@ -72,15 +72,24 @@ final class InspectorModel {
         // A press on the thumb changes nothing until the pointer moves along the ruler.
         guard let held = drag, x != held.pressedAt else { return }
         drag?.pressedAt = nil
-        // The default's tick doesn't pull the thumb off a step it was already on.
         let place = x - (held.grip ?? 0)
-        let isWhereItBegan = held.grip != nil && slider.nearestStep(toX: place, width: width) == held.value
-        let target = isWhereItBegan ? held.value : slider.value(atX: place, width: width)
+        let target = isWhereItBegan(held, at: place, width: width) ? held.value : slider.value(atX: place, width: width)
         guard target != value(of: slider) else { return }
         // Back where it began is the number the project had, which may not be a whole pixel.
         let stored = target == held.value ? held.stored : slider.stored(ofValue: target)
         try? editor.apply(slider.command(stored: stored), mergingWithLast: held.edits == editor.edits)
         drag?.edits = editor.edits
+    }
+
+    /// Whether the thumb, held at `place`, is still nearer to the value it was taken at than
+    /// to any step. A hand that shakes then doesn't move it: not off 55 to the default's
+    /// tick beside it, nor off a 1.9× set outside the app.
+    private func isWhereItBegan(_ held: Drag, at place: Double, width: Double) -> Bool {
+        let slider = held.slider
+        guard held.grip != nil, slider.range.contains(held.value) else { return false }
+        let step = slider.nearestStep(toX: place, width: width)
+        func distance(to value: Double) -> Double { abs(place - slider.fraction(of: value) * width) }
+        return step == held.value || distance(to: held.value) < distance(to: step)
     }
 
     func endDrag() {
