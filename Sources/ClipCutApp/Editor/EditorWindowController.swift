@@ -62,6 +62,7 @@ final class EditorWindowController: NSObject, NSWindowDelegate {
             guard let self else { return false }
             return previewKey(event) || timelineKey(event)
         }
+        window.onLeavingField = { [weak self] in self?.leftField() }
         model.saver.onClose = { [weak self] in self?.saveEndedForClose() }
         model.saver.onShowInFinder = { NSWorkspace.shared.activateFileViewerSelecting([$0]) }
 
@@ -132,7 +133,25 @@ final class EditorWindowController: NSObject, NSWindowDelegate {
         window.makeKeyAndOrderFront(nil)
     }
 
+    /// The typed value is applied, and the slider's thumb clamps to its new place.
+    private func leftField() {
+        let isStill = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        withAnimation(isStill ? nil : .clamp()) { inspector.endTyping() }
+    }
+
+    /// Undo, or Redo, in the field being typed in. AppKit does not tell the field that its
+    /// text changed, so this does, and the field tells the inspector as it does for a key.
+    /// Without it Return would apply the text from before. Setting the inspector's text here
+    /// would do that too, but SwiftUI then writes the field again, which ends its Redo.
+    func undoTyping(redo: Bool) {
+        guard let text = window.fieldEditorInUse else { return }
+        text.tryToPerform(Selector((redo ? "redo:" : "undo:")), with: nil)
+        text.didChangeText()
+    }
+
     func windowWillClose(_ notification: Notification) {
+        // Before its field goes with the views.
+        inspector.endTyping()
         // A closed window keeps its views; take them down so the preview's display link,
         // player and GPU objects stop with the window.
         window.contentView = nil
@@ -173,10 +192,39 @@ final class EditorWindowController: NSObject, NSWindowDelegate {
     }
 }
 
+extension NSWindow {
+    /// The text of the field being typed in.
+    fileprivate var fieldEditorInUse: NSTextView? {
+        guard let text = firstResponder as? NSTextView, text.isFieldEditor else { return nil }
+        return text
+    }
+}
+
 /// The editor's window. A key that nothing in the window took goes to `onUnhandledKey`
 /// before the usual beep.
 final class EditorWindow: NSWindow {
     var onUnhandledKey: ((NSEvent) -> Bool)?
+    /// A press anywhere but in the field being typed in, or Tab in it, before either does
+    /// its own work.
+    var onLeavingField: (() -> Void)?
+
+    /// Most of the editor takes no keyboard focus when it is clicked, so a field would go
+    /// on taking the keys after a click on the film or a swatch. Tab has nowhere to go from
+    /// it without Keyboard navigation.
+    override func sendEvent(_ event: NSEvent) {
+        if let text = fieldEditorInUse {
+            let field = (text.delegate as? NSView) ?? text
+            switch event.type {
+            case .leftMouseDown where !field.convert(field.bounds, to: nil).contains(event.locationInWindow):
+                onLeavingField?()
+                makeFirstResponder(nil)
+            case .keyDown where event.keyCode == 48:  // Tab, also with Shift
+                onLeavingField?()
+            default: break
+            }
+        }
+        super.sendEvent(event)
+    }
 
     override func keyDown(with event: NSEvent) {
         if onUnhandledKey?(event) != true { super.keyDown(with: event) }

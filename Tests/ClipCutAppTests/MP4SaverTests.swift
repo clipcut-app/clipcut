@@ -22,6 +22,7 @@ import Testing
     /// and ends when the test says how.
     @MainActor final class FakeExport {
         var asked: [(folder: URL, name: String)] = []
+        var projects: [Project] = []
         var progress: (@Sendable (ExportProgress) -> Void)?
         private var ending: CheckedContinuation<Result<MP4Saver.Saved, ExportError>, Never>?
         var free: Int64? = 1_000_000_000
@@ -37,8 +38,9 @@ import Testing
                     return estimate
                 },
                 freeSpace: { [self] _ in free },
-                export: { [self] (_, folder, name, progress) async throws(ExportError) -> MP4Saver.Saved in
+                export: { [self] (project, folder, name, progress) async throws(ExportError) -> MP4Saver.Saved in
                     asked.append((folder, name))
+                    projects.append(project)
                     self.progress = progress
                     let result = await withCheckedContinuation { ending = $0 }
                     return try result.get()

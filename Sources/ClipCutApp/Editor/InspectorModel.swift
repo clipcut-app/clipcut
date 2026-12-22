@@ -22,10 +22,18 @@ final class InspectorModel {
     }
     @ObservationIgnored private var drag: Drag?
 
+    /// The slider whose value is being typed.
+    private(set) var typing: InspectorSlider?
+    /// The text in that slider's field.
+    var typed = ""
+    /// The text the field opened with.
+    @ObservationIgnored private var typedFrom = ""
+
     static let thumbWidth = 10.0
 
     init(editor: EditorModel) {
         self.editor = editor
+        editor.applyTyping = { [weak self] in self?.endTyping() }
     }
 
     // MARK: Background
@@ -117,11 +125,27 @@ final class InspectorModel {
         set(slider, to: toEnd ? slider.range.upperBound : slider.range.lowerBound)
     }
 
-    /// Return after typing a value. Text that is no number changes nothing, and neither
-    /// does the text it began with, which a slider can't always be set to: 1.1×.
-    func type(_ text: String, into slider: InspectorSlider) {
-        guard text != InspectorSlider.number(value(of: slider)) else { return }
-        if let value = slider.value(typed: text) { set(slider, to: value) }
+    /// A double-click on a slider's value puts a field in its place.
+    func beginTyping(_ slider: InspectorSlider) {
+        guard editor.takesEdits, isEnabled(slider) else { return }
+        typedFrom = InspectorSlider.number(value(of: slider))
+        typed = typedFrom
+        typing = slider
+    }
+
+    /// Return, or leaving the field any other way but Esc, applies the text. Text that is
+    /// no number changes nothing, and neither does the text it began with, which a slider
+    /// can't always be set to: 1.1×.
+    func endTyping() {
+        guard let slider = typing else { return }
+        typing = nil
+        guard typed != typedFrom else { return }
+        if let value = slider.value(typed: typed) { set(slider, to: value) }
+    }
+
+    /// Esc leaves the value as it was.
+    func cancelTyping() {
+        typing = nil
     }
 
     /// Sets the slider in one step. The value it already shows is no edit.

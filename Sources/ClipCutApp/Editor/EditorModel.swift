@@ -134,9 +134,13 @@ final class EditorModel {
     /// there is nothing to play.
     var canPlay: Bool { canEdit && !saver.isSaving }
 
+    /// Applies a value still being typed in the inspector, so a save or a close has it.
+    @ObservationIgnored var applyTyping: (() -> Void)?
+
     /// Save MP4: stops playback and saves the project as it is now.
     func saveMP4() {
         guard canSave else { return }
+        applyTyping?()
         playback?.pause()
         saver.save(project, named: name, to: saveFolder.url, folderName: saveFolder.name)
     }
@@ -235,6 +239,7 @@ final class EditorModel {
 
     /// Saves anything not yet written, for when the window closes.
     func close() async {
+        applyTyping?()
         await autosave.saveNow()
     }
 

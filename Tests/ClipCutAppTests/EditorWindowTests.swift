@@ -205,6 +205,108 @@ import Testing
         #expect(controller.window.contentView != nil)
     }
 
+    /// Return and every other way out of the field apply the number. Only Esc drops it.
+    @Test func aValueTypedInTheInspectorIsAppliedUnlessEscDropsIt() throws {
+        let controller = EditorWindowController(model: EditorModel(try EditorPackage.open(package)))
+        let (window, inspector) = (controller.window, controller.inspector)
+        defer { window.close() }
+        func press(_ code: UInt16, _ characters: String) throws {
+            let event = try #require(
+                NSEvent.keyEvent(
+                    with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber,
+                    context: nil, characters: characters, charactersIgnoringModifiers: characters, isARepeat: false,
+                    keyCode: code))
+            window.sendEvent(event)
+            turnRunLoop()
+        }
+        func field() throws -> NSTextView {
+            turnRunLoop()
+            return try #require(window.firstResponder as? NSTextView)
+        }
+
+        turnRunLoop()
+        inspector.beginTyping(.padding)
+        // The whole value is selected, so typing replaces it.
+        let first = try field()
+        #expect(first.string == "56")
+        #expect(first.selectedRange().length == 2)
+        try press(29, "0")
+        #expect(first.string == "0")
+        #expect(inspector.value(of: .padding) == 56)
+        // The Edit menu's Undo and Redo are the field's own. What they leave there is what
+        // Return applies, also when the window is drawn again in between.
+        for (redo, text) in [(false, "56"), (true, "0"), (false, "56")] {
+            controller.undoTyping(redo: redo)
+            turnRunLoop()
+            #expect(first.string == text)
+            #expect(inspector.typed == text)
+            window.appearance = NSAppearance(named: redo ? .darkAqua : .aqua)
+            turnRunLoop()
+            #expect(first.string == text)
+        }
+        try press(36, "\r")
+        #expect(inspector.typing == nil)
+        #expect(!controller.model.canUndo)
+
+        inspector.beginTyping(.padding)
+        _ = try field()
+        try press(29, "0")
+        for redo in [false, true] {
+            controller.undoTyping(redo: redo)
+            turnRunLoop()
+        }
+        try press(36, "\r")
+        #expect(inspector.typing == nil)
+        #expect(inspector.value(of: .padding) == 0)
+
+        inspector.beginTyping(.padding)
+        _ = try field()
+        try press(28, "8")
+        try press(53, "\u{1b}")
+        #expect(inspector.typing == nil)
+        #expect(inspector.value(of: .padding) == 0)
+        controller.model.undo()
+        #expect(inspector.value(of: .padding) == 56)
+
+        // A press in the empty foot of the inspector, which takes no keyboard focus.
+        inspector.beginTyping(.padding)
+        _ = try field()
+        try press(28, "8")
+        let foot = CGPoint(x: window.frame.width - 40, y: EditorView.timelineHeight + 20)
+        for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+            window.sendEvent(
+                try #require(
+                    NSEvent.mouseEvent(
+                        with: type, location: foot, modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber,
+                        context: nil, eventNumber: 0, clickCount: 1, pressure: 1)))
+        }
+        turnRunLoop()
+        #expect(inspector.typing == nil)
+        #expect(!(window.firstResponder is NSTextView))
+        #expect(inspector.value(of: .padding) == 8)
+
+        inspector.beginTyping(.corners)
+        _ = try field()
+        try press(23, "5")
+        try press(48, "\t")
+        #expect(inspector.typing == nil)
+        #expect(inspector.value(of: .corners) == 5)
+        // One step each: the field losing the keyboard after the number is applied adds none.
+        controller.model.undo()
+        #expect(inspector.value(of: .corners) == 10)
+        controller.model.undo()
+        #expect(inspector.value(of: .padding) == 56)
+
+        inspector.beginTyping(.padding)
+        _ = try field()
+        try press(28, "8")
+        controller.windowWillClose(Notification(name: NSWindow.willCloseNotification))
+        #expect(inspector.value(of: .padding) == 8)
+        turnRunLoop()
+        controller.model.undo()
+        #expect(inspector.value(of: .padding) == 56)
+    }
+
     @Test func stopAndCloseClosesTheWindowOnceTheSaveHasEnded() async throws {
         let fake = MP4SaverTests.FakeExport()
         let controller = try savingController(fake)
@@ -268,6 +370,7 @@ import Testing
         controller.windowDidBecomeKey(Notification(name: NSWindow.didBecomeKeyNotification))
         #expect(windows.focus.model === controller.model)
         #expect(windows.focus.timeline === controller.timeline)
+        #expect(windows.focus.inspector === controller.inspector)
         controller.windowDidResignKey(Notification(name: NSWindow.didResignKeyNotification))
         #expect(windows.focus.model == nil)
         #expect(windows.focus.timeline == nil)
