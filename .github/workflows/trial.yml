@@ -1,0 +1,28 @@
+# Temporary: on a branch that is never merged.
+name: Trial
+
+on:
+  push:
+    branches: [claude/project-thread-ieb4q4]
+    paths: [trial/**, .github/workflows/trial.yml]
+
+permissions: {}
+
+jobs:
+  labels:
+    name: Trial (colour labels)
+    runs-on: macos-26-intel
+    timeout-minutes: 12
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: bash trial/labels.sh
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: drawn-movies
+          path: kept
+          retention-days: 7
