@@ -11,7 +11,8 @@ enum ProjectMigration {
 
     /// Keyed by the older version.
     static let steps: [Int: Step] = [
-        1: version1To2
+        1: version1To2,
+        2: version2To3,
     ]
 
     /// Version 2 measures `style.cornerRadius` against the frame's shorter side instead of
@@ -32,5 +33,11 @@ enum ProjectMigration {
         project.style.cornerRadius = min(
             old.cornerRadius * (1 - 2 * old.padding), Style.cornerRadiusRange.upperBound)
         project.style.padding = min(old.padding, Style.paddingRange.upperBound)
+    }
+
+    /// Version 3 adds `recording.pixelsPerPoint`. Version 2 ignored a key of that name, so
+    /// whatever it held is not a measurement.
+    @Sendable static func version2To3(_ project: inout Project) {
+        project.recording.pixelsPerPoint = nil
     }
 }
