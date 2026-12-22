@@ -19,13 +19,13 @@ report a problem in private, email
 ```sh
 swift build
 swift test
-swift format lint --strict --recursive Package.swift Sources Tests
+swift format lint --strict --recursive Package.swift Sources Tests Fuzz
 ```
 
 `swift format` ships with the Swift toolchain. To fix formatting in place:
 
 ```sh
-swift format format --in-place --recursive Package.swift Sources Tests
+swift format format --in-place --recursive Package.swift Sources Tests Fuzz
 ```
 
 ### Building the app
@@ -80,6 +80,21 @@ Anything that changes what `project.json` or `events.jsonl` can contain needs:
 - a `formatVersion` bump and a migration from the previous version,
 - a new fixture in `Tests/ClipCutCoreTests/Fixtures`, keeping the old ones,
 - an update to [docs/project-format.md](docs/project-format.md).
+
+### Fuzzing the file decoders
+
+Project packages can come from anyone, so every night CI feeds made-up files to the
+code that opens `project.json` and `events.jsonl`. To do the same on Linux:
+
+```sh
+scripts/fuzz.sh 60                     # a minute for each decoder
+scripts/fuzz.sh 600 12345              # with the seed of a run that failed
+scripts/fuzz.sh project .build/fuzz/found/project/<file>   # one input, with the reason
+```
+
+The targets are in `Fuzz`. A failed run shows only which decoder failed, how, and the
+seed, because the log is public. Report the input in private, as
+[SECURITY.md](SECURITY.md) says, and turn it into a unit test with the fix.
 
 ### Changes to how frames look
 

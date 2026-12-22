@@ -158,6 +158,17 @@ import Testing
         #expect(try ProjectFile.encode(ProjectFile.decode(encoded)) == encoded)
     }
 
+    /// Some parsers take a fraction of a second, which is not written. The date is cut to the
+    /// second when it is read, so saving a project does not change it.
+    @Test(arguments: ["2026-12-18T12:00:00.50Z", "2026-12-18T12:00:0.50Z", "1969-12-31T23:59:58.25Z"])
+    func aCreationDateWithAFractionIsRefusedOrCutToTheSecond(_ date: String) throws {
+        var object = try fixtureObject()
+        object["createdAt"] = date
+        guard let project = try? ProjectFile.decode(json(object)) else { return }
+        #expect(project.createdAt.timeIntervalSince1970.rounded() == project.createdAt.timeIntervalSince1970)
+        #expect(try ProjectFile.decode(ProjectFile.encode(project)) == project)
+    }
+
     @Test func newerVersionsAreRefused() throws {
         var object = try fixtureObject()
         let newer = Project.currentFormatVersion + 1
