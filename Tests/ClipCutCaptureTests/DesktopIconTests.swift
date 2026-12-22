@@ -9,39 +9,89 @@ import Testing
 @testable import ClipCutCapture
 
 struct DesktopIconWatchTests {
+    /// The looks at which an update was made, and the windows that were left out before it.
+    private struct Updates: Equatable {
+        var looks: [Int] = []
+        var before: [Set<CGWindowID>] = []
+    }
+
+    /// Follows `looks`, and answers each update with the next of `answers`, or the last one.
+    private func follow(
+        _ looks: [Set<CGWindowID>], leftOut: Set<CGWindowID>, answers: [Result<Set<CGWindowID>, CaptureError>]
+    ) async -> Updates {
+        var look = 0
+        var updates = Updates()
+        await DesktopIconWatch.follow(leftOut: leftOut) {
+            looks[look - 1]
+        } update: { open, before in
+            #expect(open == looks[look - 1])
+            updates.looks.append(look)
+            updates.before.append(before)
+            return try answers[min(updates.looks.count, answers.count) - 1].get()
+        } wait: {
+            guard look < looks.count else { throw CancellationError() }
+            look += 1
+        }
+        return updates
+    }
+
     /// Finder quits and comes back with a new window. The first update fails, the second
     /// comes before the system lists the window, and the third leaves it out.
     @Test func aNewWindowIsLeftOutOnceTheSystemHasIt() async {
-        var looks: [Set<CGWindowID>] = [[1], [], [2], [2], [2], [2], [2, 3]]
-        var updates: [Result<Set<CGWindowID>, CaptureError>] = [
-            .failure(.interrupted("busy")), .success([]), .success([2]), .success([2, 3]),
-        ]
-        var pauses: [Duration] = []
-        await DesktopIconWatch.follow(leftOut: [1]) {
-            looks.removeFirst()
-        } update: {
-            try updates.removeFirst().get()
-        } wait: { pause in
-            guard !looks.isEmpty else { throw CancellationError() }
-            pauses.append(pause)
-        }
-        #expect(updates.isEmpty)
-        let short = DesktopIconWatch.pause
-        #expect(pauses == [short, short, short, short * 2, short * 4, short, short])
+        let updates = await follow(
+            [[1], [], [2], [2], [2], [2], [2], [2], [2], [2, 3], [2, 3]], leftOut: [1],
+            answers: [.failure(.interrupted("busy")), .success([]), .success([2]), .success([2, 3])])
+        #expect(updates == Updates(looks: [3, 5, 9, 10], before: [[1], [1], [], [2]]))
     }
 
+    /// A window that opens meanwhile does not wait for the next try.
     @Test func aWindowThatNeverGetsListedIsAskedForLessAndLess() async {
-        var pauses: [Duration] = []
-        await DesktopIconWatch.follow(leftOut: []) {
-            [1]
-        } update: {
-            []
-        } wait: { pause in
-            guard pauses.count < 7 else { throw CancellationError() }
-            pauses.append(pause)
+        let one = [Set<CGWindowID>](repeating: [1], count: 32)
+        let two = [Set<CGWindowID>](repeating: [1, 2], count: 3)
+        let updates = await follow(one + two, leftOut: [], answers: [.success([])])
+        #expect(updates.looks == [1, 3, 7, 15, 23, 31, 33, 35])
+    }
+
+    @Test func theLooksStopAtTheEnd() async throws {
+        let looks = Mutex(0)
+        let watch = DesktopIconWatch()
+        watch.start(leftOut: []) {
+            looks.withLock { $0 += 1 }
+            return []
+        } update: { _, leftOut in
+            leftOut
         }
-        #expect(pauses.first == DesktopIconWatch.pause)
-        #expect(pauses.suffix(2) == [DesktopIconWatch.longestPause, DesktopIconWatch.longestPause])
+        let limit = ContinuousClock.now + .seconds(20)
+        while looks.withLock({ $0 }) == 0, ContinuousClock.now < limit { try await Task.sleep(for: .milliseconds(10)) }
+        watch.end()
+        // One can be under way.
+        try await Task.sleep(for: .milliseconds(100))
+        let atTheEnd = looks.withLock { $0 }
+        #expect(atTheEnd > 0)
+        try await Task.sleep(for: DesktopIconWatch.pause * 3)
+        #expect(looks.withLock { $0 } == atTheEnd)
+    }
+
+    /// Window 3 gets its level only after it is first seen, and 4 is never one with icons.
+    @Test func onlyNewWindowsAreLookedAt() {
+        let open = Mutex<Set<CGWindowID>>([1, 2])
+        let icons = Mutex<Set<CGWindowID>>([1])
+        let asked = Mutex<[Set<CGWindowID>]>([])
+        let windows = DesktopIconWindows {
+            open.withLock { $0 }
+        } icons: { windows in
+            asked.withLock { $0.append(windows) }
+            return icons.withLock { $0.intersection(windows) }
+        }
+        #expect(windows.now() == [1])
+        #expect(windows.now() == [1])
+        #expect(windows.now() == [1])
+        open.withLock { $0 = [2, 3, 4] }
+        #expect(windows.now() == [])
+        icons.withLock { $0 = [3] }
+        #expect(windows.now() == [3])
+        #expect(windows.now() == [3])
+        #expect(asked.withLock { $0 } == [[1, 2], [1, 2], [3, 4], [3, 4]])
     }
 
     @Test func nothingIsWatchedAfterTheEnd() async throws {
@@ -50,8 +100,8 @@ struct DesktopIconWatchTests {
         watch.start(leftOut: []) {
             Issue.record("looked for windows after the end")
             return []
-        } update: {
-            []
+        } update: { _, leftOut in
+            leftOut
         }
         try await Task.sleep(for: DesktopIconWatch.pause * 2)
     }
@@ -62,7 +112,7 @@ struct DesktopIconWatchTests {
 extension OwnWindowCaptureTests {
     @Test(.enabled(if: RealCapture.isAllowed)) func findersIconWindowsAreFound() async throws {
         let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
-        let numbers = DesktopIconWatch.openWindows()
+        let numbers = DesktopIconWindows().now()
         let found = content.windows.filter { numbers.contains($0.windowID) }
         print("QA desktop icons: \(found.count) windows")
         let display = CGDisplayBounds(CGMainDisplayID())
@@ -98,13 +148,22 @@ extension OwnWindowCaptureTests {
     @Test(.enabled(if: RealCapture.isAllowed)) func iconsInAWindowThatOpensWhileRecordingAreLeftOut() async throws {
         try await Self.withFileOnDesktop { icons in
             let isOpen = Mutex(false)
+            let looks = Mutex(0)
             let recorded = try await Self.brightness(
                 .init(displayID: CGMainDisplayID(), framesPerSecond: 30, hidesDesktopIcons: true), at: icons,
-                iconWindows: { isOpen.withLock { $0 } ? DesktopIconWatch.openWindows() : [] },
+                iconWindows: {
+                    looks.withLock { $0 += 1 }
+                    return isOpen.withLock { $0 } ? DesktopIconWindows().now() : []
+                },
                 during: { isOpen.withLock { $0 = true } })
             let gone = try Self.changed(#require(recorded.first)[...], #require(recorded.last)[...])
             print("QA desktop icons: \(gone) of \(icons.count) points on icons changed while recording")
             #expect(gone > 0.5)
+            // Nothing goes on looking once the recording has stopped.
+            try await Task.sleep(for: .milliseconds(100))
+            let atTheEnd = looks.withLock { $0 }
+            try await Task.sleep(for: DesktopIconWatch.pause * 3)
+            #expect(looks.withLock { $0 } == atTheEnd)
         }
     }
 
@@ -129,7 +188,7 @@ extension OwnWindowCaptureTests {
     /// Where Finder's window with the icons, taken on its own, has something drawn in it.
     static func placesOfIcons() async throws -> [CGPoint] {
         let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
-        let numbers = DesktopIconWatch.openWindows()
+        let numbers = DesktopIconWindows().now()
         let display = CGDisplayBounds(CGMainDisplayID())
         guard let window = content.windows.first(where: { numbers.contains($0.windowID) && $0.frame == display })
         else { return [] }
@@ -162,7 +221,7 @@ extension OwnWindowCaptureTests {
     /// `during` is called once the first frame is in.
     static func brightness(
         _ configuration: DisplayCaptureSource.Configuration, at places: [CGPoint],
-        iconWindows: @escaping @Sendable () -> Set<CGWindowID> = DesktopIconWatch.openWindows,
+        iconWindows: @escaping @Sendable () -> Set<CGWindowID> = DesktopIconWindows().now,
         during: @Sendable () -> Void = {}
     ) async throws -> [[UInt8]] {
         let source = try DisplayCaptureSource(configuration) { configuration, output async throws(CaptureError) in

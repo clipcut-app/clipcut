@@ -204,7 +204,7 @@ public final class DisplayCaptureSource: CaptureSource {
     /// other windows in their place.
     static func makeScreenStream(
         _ configuration: Configuration, output: StreamOutput,
-        iconWindows: @escaping @Sendable () -> Set<CGWindowID> = DesktopIconWatch.openWindows
+        iconWindows: @escaping @Sendable () -> Set<CGWindowID> = DesktopIconWindows().now
     ) async throws(CaptureError) -> SCStream {
         let content = try await shareableContent()
         if let window = configuration.window {
@@ -235,10 +235,10 @@ public final class DisplayCaptureSource: CaptureSource {
         if configuration.hidesDesktopIcons {
             // A stream takes a new filter from any thread, and refuses it unless it is running.
             nonisolated(unsafe) let running = stream
-            output.icons.start(leftOut: leftOut, open: iconWindows) {
+            output.icons.start(leftOut: leftOut, open: iconWindows) { icons, before in
                 let content = try await shareableContent()
-                let (filter, leftOut) = try displayFilter(wanted, leavingOut: iconWindows(), in: content)
-                try await running.updateContentFilter(filter)
+                let (filter, leftOut) = try displayFilter(wanted, leavingOut: icons, in: content)
+                if leftOut != before { try await running.updateContentFilter(filter) }
                 return leftOut
             }
         }
