@@ -11,6 +11,7 @@ struct EditorView: View {
 
     let model: EditorModel
     let timeline: TimelineModel
+    let inspector: InspectorModel
     let chrome: EditorChrome
     let onShowInFinder: () -> Void
     let onShowFolder: () -> Void
@@ -27,7 +28,7 @@ struct EditorView: View {
             HStack(spacing: 0) {
                 PreviewStage(
                     model: model, timeline: timeline, onShowInFinder: onShowInFinder, onShowFolder: onShowFolder)
-                EditorRegion(label: "Inspector", ground: Palette.bench100)
+                InspectorView(inspector: inspector)
                     .opacity(held ? 0.4 : 1)
                     .allowsHitTesting(!held)
                     .frame(width: Self.inspectorWidth)
@@ -358,18 +359,6 @@ private struct PreviewFrame: View {
     private func togglePlay() {
         guard model.canPlay else { return }
         playback.togglePlay(clock: CACurrentMediaTime())
-    }
-}
-
-/// A region whose parts arrive in a later change: the inspector (#23).
-private struct EditorRegion: View {
-    let label: String
-    let ground: DesignColor
-
-    var body: some View {
-        Color(ground)
-            .accessibilityElement()
-            .accessibilityLabel(label)
     }
 }
 
