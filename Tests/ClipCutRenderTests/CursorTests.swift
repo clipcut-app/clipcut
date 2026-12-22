@@ -226,8 +226,33 @@ extension GPUTests.CompositorTests {
         }
     }
 
+    /// AppKit can say for a while that the arrow has no size.
+    @Test @MainActor func anArrowThatCannotBeReadIsAskedForAgain() async throws {
+        let arrow = CursorBitmap(
+            pixels: [0, 0, 0, 255], width: 1, height: 1,
+            metrics: CursorMetrics(width: 1, height: 1, hotSpotX: 0, hotSpotY: 0))
+        for failures in [0, 1, 4, 5] {
+            var (reads, waits) = (0, [Duration]())
+            func read() throws -> CursorBitmap {
+                reads += 1
+                guard reads > failures else { throw RenderError.invalidCursor("read \(reads)") }
+                return arrow
+            }
+            do {
+                let found = try await CursorBitmap.retrying(read) { waits.append($0) }
+                #expect(found.pixels == arrow.pixels && failures < 5)
+            } catch {
+                // After the last read, the export and the preview log what it said.
+                #expect(failures == 5 && String(describing: error).contains("read 5"))
+            }
+            #expect(reads == min(failures + 1, 5))
+            let all: [Duration] = [.milliseconds(100), .milliseconds(200), .milliseconds(400), .milliseconds(800)]
+            #expect(waits == Array(all.prefix(failures)))
+        }
+    }
+
     @Test func theSystemArrowLoads() async throws {
-        let bitmap = try await MainActor.run { try CursorBitmap.systemArrow() }
+        let bitmap = try await CursorBitmap.systemArrow()
         let arrow = try CursorPicture(bitmap, device: renderDevice)
         let size = "\(arrow.metrics), \(arrow.texture.width) x \(arrow.texture.height) pixels"
         #expect((8.0...64.0).contains(arrow.metrics.width) && (8.0...64.0).contains(arrow.metrics.height), "\(size)")
