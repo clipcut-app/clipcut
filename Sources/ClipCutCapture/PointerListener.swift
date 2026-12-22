@@ -147,7 +147,7 @@ final class PointerListener: Sendable {
         heard.withLock { heard in
             guard heard.count < Self.mostHeard else { return }
             heard.append(item)
-            if bug("heard-twice") { heard.append(PointerFeed.Heard(input: input, time: item.time + .milliseconds(1), slack: item.slack)) }
+            if bug("heard-twice") { heard.append(PointerFeed.Heard(input: input, time: item.time.map { $0 + .milliseconds(1) }, slack: item.slack)) }
         }
     }
 
