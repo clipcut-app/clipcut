@@ -38,6 +38,10 @@ jobs:
             echo "=== BUG $b"
             BUG=$b python3 scripts/run-tests.py --limit 100 -- swift test --skip-build --filter "RecordingRecoveryTests" || true
           done
+          for b in length first gap short; do
+            echo "=== BUG $b"
+            BUG=$b python3 scripts/run-tests.py --limit 100 -- swift test --skip-build --filter "RecorderTests" || true
+          done
       - name: Whole suite
         if: always()
         run: python3 scripts/run-tests.py --limit 360 -- swift test --skip-build

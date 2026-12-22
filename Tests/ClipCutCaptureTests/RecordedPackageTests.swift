@@ -173,7 +173,7 @@ import Testing
             limited.encoderLimit = .milliseconds(2000)
             limited.whenMovieFinishes = { stuck.wait() }
             let settings = limited
-            await #expect(throws: RecordingError.writeFailed("the encoder stopped answering")) {
+            await #expect(throws: RecordingError.writeFailed("the encoder stopped answering", movieKept: true)) {
                 try await Recorder.record(try source(), to: package, settings: settings, recorded: recorded)
             }
             #expect(try contents(package).contains("media/screen.mov"))
