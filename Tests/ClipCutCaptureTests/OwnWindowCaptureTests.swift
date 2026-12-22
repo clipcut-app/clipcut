@@ -64,7 +64,7 @@ struct OwnWindowCaptureTests {
     @Test(.enabled(if: RealCapture.isAllowed)) func aWindowOpenBeforeTheStartIsLeftOut() async throws {
         let display = CGMainDisplayID()
         let window = await MarkerWindow(on: display)
-        try await Task.sleep(for: .milliseconds(300))
+        let before = try await Self.waitForMarker(on: display)
         let source = try DisplayCaptureSource(.init(displayID: display, framesPerSecond: 30))
         let samples = try await source.start()
         let started = ContinuousClock.now
@@ -75,8 +75,9 @@ struct OwnWindowCaptureTests {
         try await Self.wait { isFilming.load(ordering: .relaxed) }
         try await Task.sleep(for: .milliseconds(800))
         let asked = ContinuousClock.now - started
-        let shown = try await Self.waitForMarker(on: display)
+        let shown = try await Self.markerInScreenshot(of: display)
         let taken = ContinuousClock.now - started
+        #expect(before > Self.markerMinimum, "the marker window was not on screen before the start")
         #expect(shown > Self.markerMinimum, "the marker window is not on screen, so this test proves nothing")
         await window.close()
         await source.stop()
@@ -172,6 +173,7 @@ struct OwnWindowCaptureTests {
             }
         }
         try await Self.wait { newest.withLock { $0?.marker } != nil }
+        let first = newest.withLock { $0?.marker }
         // Half the scale, with room on the right or below.
         let side = await MainActor.run {
             var frame = marker.window.frame
@@ -188,9 +190,11 @@ struct OwnWindowCaptureTests {
         let resized = ContinuousClock.now
         try await Self.wait {
             let bounds = DisplayCaptureSource.windowBounds(window)
-            return bounds?.size == side && newest.withLock { $0?.showsWindow(at: bounds) } == true
+            return Self.isAbout(bounds?.size, side) && newest.withLock { $0?.showsWindow(at: bounds) } == true
         }
         let waited = ContinuousClock.now - resized
+        // A picture that is right at first has to stay so.
+        try await Task.sleep(for: .milliseconds(800))
         let now = DisplayCaptureSource.windowBounds(window)
         await source.stop()
         await marker.close()
@@ -199,8 +203,14 @@ struct OwnWindowCaptureTests {
         let last = try #require(newest.withLock { $0 })
         let expected = try #require(last.place(of: bounds))
         print("QA resized window: after \(waited), \(last), pointer maths says \(expected)")
-        #expect(bounds.size == side)
+        #expect(first != nil, "no picture came before the resize")
+        #expect(Self.isAbout(bounds.size, side))
         #expect(last.showsWindow(at: bounds), "\(last), expected \(expected), \(waited) after the resize")
+    }
+
+    /// Whether a window has the size it was given, to a point: the system can round it.
+    static func isAbout(_ size: CGSize?, _ asked: CGSize) -> Bool {
+        size.map { abs($0.width - asked.width) <= 1 && abs($0.height - asked.height) <= 1 } ?? false
     }
 
     /// The size of a frame, and where the marker window is in it.
