@@ -160,6 +160,14 @@ import Testing
         }
         #expect(near.value(of: .padding) == 55)
         #expect(!near.editor.canUndo)
+        // A size that is no whole pixel is not rounded by a press, nor by a pointer that shakes.
+        let between = try makeInspector(style: Style(cornerRadius: 7.56 / Style.referenceSize))
+        for x in [x(.corners, 8), x(.corners, 8) + 0.5, x(.corners, 8)] {
+            between.drag(.corners, toX: x, width: width)
+        }
+        between.endDrag()
+        #expect(between.editor.project.style.cornerRadius == 7.56 / Style.referenceSize)
+        #expect(!between.editor.canUndo)
         let beyond = try makeInspector(cursor: CursorSettings(scale: 4))
         for _ in 0..<3 { beyond.drag(.cursorSize, toX: width - 1, width: width) }
         #expect(beyond.value(of: .cursorSize) == 4)
