@@ -169,19 +169,18 @@ struct ScreenAskTests {
     }
 
     /// A Mac where the sentence before macOS asks has been seen, and macOS never answers.
-    func recordWithoutAnAnswer() async throws {
+    func recordWithoutAnAnswer() throws {
         try #require(!toolbar.model.mayReadScreen() && toolbar.model.mayReadScreen())
         toolbar.model.status.dropScreenAsk()
         toolbar.answerWait = .milliseconds(300)
         reads.holds = true
         toolbar.toggleRecording()
-        try await wait { reads.held.count == 1 }
     }
 
     @Test func aReadWithoutAnAnswerSaysSoAndRecordReadsAgain() async throws {
-        try await recordWithoutAnAnswer()
+        try recordWithoutAnAnswer()
+        // Too soon: the press changes nothing. Before any await, so the wait can't be over.
         #expect(toolbar.model.status.shown == nil)
-        // Too soon: the press changes nothing.
         toolbar.toggleRecording()
         try await wait { toolbar.model.status.shown == .screenWaiting }
         #expect(reads.count == 1)
@@ -202,7 +201,7 @@ struct ScreenAskTests {
     }
 
     @Test func hidingTheToolbarEndsTheWait() async throws {
-        try await recordWithoutAnAnswer()
+        try recordWithoutAnAnswer()
         try await wait { toolbar.model.status.shown == .screenWaiting }
         toolbar.hide()
         #expect(toolbar.model.status.shown == nil)
