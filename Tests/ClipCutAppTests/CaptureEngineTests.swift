@@ -369,6 +369,22 @@ import Testing
             #expect(window.sharingType == shared, "after the \(ending)")
         }
 
+        let endsByItself = CaptureEngine(folder: folder, ownWindows: OwnWindowSharing { [window] }) {
+            _ throws(CaptureError) in
+            try SyntheticCaptureSource(
+                .init(
+                    width: 320, height: 200, framesPerSecond: 30, pacing: .realTime,
+                    failure: .init(afterFrames: 10, error: .fellBehind)))
+        }
+        let (ends, report) = AsyncStream.makeStream(of: NSWindow.SharingType.self)
+        endsByItself.onEnded = { _ in report.yield(window.sharingType) }
+        #expect(await endsByItself.start(.display(1)))
+        #expect(window.sharingType == .none)
+        for await atEnd in ends {
+            #expect(atEnd == shared, "after a recording that ended by itself")
+            break
+        }
+
         // A recording of one window holds nothing else.
         #expect(await engine.start(.window(.init(id: 42, processID: 100))))
         #expect(atStart == shared)
