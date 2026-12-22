@@ -24,8 +24,8 @@ extension SCStream: CaptureStream {}
 ///
 /// Pointer moves, clicks and scrolls are delivered as pointer events, positioned on the
 /// recorded display in pixels and timed on the frames' clock, so every recording can have
-/// a cursor drawn again later. They come through a listen-only event tap that never asks
-/// for key events. If the system refuses the tap, the recording goes on without them.
+/// a cursor drawn again later. That needs no permission beyond Screen Recording, and no key
+/// event is ever asked for.
 public final class DisplayCaptureSource: CaptureSource {
     /// One window, named by its number and the process that owns it. The window server can
     /// give a closed window's number to a new window of another app, so both must match.
@@ -373,7 +373,7 @@ public final class DisplayCaptureSource: CaptureSource {
                 width: Double(width), height: Double(height))
             let interval = MediaTime(nanoseconds: 1_000_000_000 / Int64(configuration.framesPerSecond))
             pointer.start { [channel, clock] in
-                PointerTap.start(mapping: mapping, placement: placement, interval: interval, clock: clock) {
+                PointerListener.start(mapping: mapping, placement: placement, interval: interval, clock: clock) {
                     channel.offer($0)
                 }
             }
@@ -503,7 +503,7 @@ final class WindowWatch: Sendable {
     }
 }
 
-/// Where a recorded window's picture is, for pointer positions. The pointer thread asks
+/// Where a recorded window's picture is, for pointer positions. The pointer listener asks
 /// every few milliseconds; the window server is asked at most ten times a second, so a
 /// window being dragged is followed a little behind.
 final class WindowPlacement: Sendable {
