@@ -113,7 +113,8 @@ func makeProject(width: Int = 1920, height: Int = 1080, duration: MediaTime = se
 
     @Test(arguments: [1, 7, 24, 30, 60, 240])
     func everyFrameShowsUntilTheNextOneStarts(rate: Int) throws {
-        let plan = try plan(duration: seconds(2.01), rate: Double(rate), settings: ExportSettings(maxFramesPerSecond: 240))
+        let plan = try plan(
+            duration: seconds(2.01), rate: Double(rate), settings: ExportSettings(maxFramesPerSecond: 240))
         for index in 0..<plan.frameCount {
             let start = plan.time(ofFrame: index)
             #expect(plan.frame(showingAt: start) == index)
