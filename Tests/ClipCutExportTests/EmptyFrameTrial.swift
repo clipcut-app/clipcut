@@ -104,7 +104,7 @@ extension ExporterTests {
         var rounds = 0
         while rounds < 400, ContinuousClock.now - began < .seconds(30) {
             rounds += 1
-            try autoreleasepool {
+            autoreleasepool {
                 let descriptor = MTLTextureDescriptor.texture2DDescriptor(
                     pixelFormat: .rgba8Unorm_srgb, width: width, height: height, mipmapped: true)
                 descriptor.usage = [.shaderRead, .renderTarget]
