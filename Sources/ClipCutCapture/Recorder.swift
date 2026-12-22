@@ -136,7 +136,7 @@ public enum Recorder {
             folder.endWriting()
             throw .capture(error)
         }
-        var take = Take(folder: folder, settings: settings)
+        var take = Take(folder: folder, settings: settings, recorded: recorded)
         defer { if !take.writerIsStuck { folder.endWriting() } }
         do throws(RecordingError) {
             let captureError = try await take.write(samples)
@@ -204,6 +204,7 @@ public enum Recorder {
     private struct Take {
         let folder: PackageFolder
         let settings: Settings
+        let recorded: RecordedPackage?
         var movie: MovieWriter?
         /// Made at the first pointer event.
         var events: EventsFile?
@@ -350,13 +351,14 @@ public enum Recorder {
         }
 
         /// Asks again while the encoder is too busy for `frame`, for `limit` at most. `false` if
-        /// it still was then.
+        /// it still was then. A recording that will be removed asks only once.
         private mutating func handOnceReady(
             _ frame: CaptureFrame, to movie: MovieWriter, for limit: Duration
         ) async throws(RecordingError) -> Bool {
             let clock = ContinuousClock()
             let start = clock.now
             while try await !hand(frame, to: movie) {
+                if recorded?.isUnwanted == true { return false }
                 let limit = Task.isCancelled ? min(limit, Recorder.cancelledFrameLimit) : limit
                 guard clock.now - start < limit else { return false }
                 // Not cut short by a cancelled task: a recording that is cancelled is kept.
