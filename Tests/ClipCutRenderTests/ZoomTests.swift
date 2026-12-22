@@ -266,8 +266,8 @@ extension GPUTests.CompositorTests {
 
     @Test func zoomOffOrBetweenZoomsDrawsTheSameBytes() throws {
         let style = Style(
-            background: .linearGradient(from: teal, to: amber, angle: 30), padding: 0.15,
-            cornerRadius: Style.cornerRadiusRange.upperBound, shadow: 0.8)
+            background: .linearGradient(from: teal, to: amber, angle: 30), padding: 0.15, cornerRadius: 0.1,
+            shadow: 0.8)
         let frame = try makeBlockFrame()
         let regions = [zoomRegion(1000, 5000)]
         func image(_ regions: [ZoomRegion], isEnabled: Bool, at milliseconds: Int64) throws -> Image {
@@ -285,8 +285,8 @@ extension GPUTests.CompositorTests {
 
     @Test func zoomLeavesTheFrameCornersAndShadowWhereTheyWere() throws {
         let style = Style(
-            background: .linearGradient(from: teal, to: amber, angle: 30), padding: 0.15,
-            cornerRadius: Style.cornerRadiusRange.upperBound, shadow: 0.8)
+            background: .linearGradient(from: teal, to: amber, angle: 30), padding: 0.15, cornerRadius: 0.1,
+            shadow: 0.8)
         // A recording of one colour looks the same at any zoom, so any difference would be
         // the rectangle, its corners or its shadow moving.
         let frame = try makeFrame(filledWith: RGBAColor(red: 0x40, green: 0x80, blue: 0xC0), width: 16, height: 16)

@@ -11,7 +11,7 @@ import SwiftUI
 @MainActor
 final class PreviewRenderer {
     let compositor: Compositor
-    private let textures: CVMetalTextureCache
+    let textures: FrameTextures
 
     /// Makes a renderer once the shader is compiled, which happens off the main actor: the
     /// first editor window since launch would stall for it.
@@ -27,22 +27,7 @@ final class PreviewRenderer {
     init() throws {
         let device = try RenderDevice()
         compositor = try Compositor(device: device, pixelFormat: .bgra8Unorm)
-        var cache: CVMetalTextureCache?
-        guard CVMetalTextureCacheCreate(nil, nil, device.device, nil, &cache) == kCVReturnSuccess, let cache else {
-            throw RenderError.resourceAllocation("a texture cache")
-        }
-        textures = cache
-    }
-
-    /// A texture over a decoded BGRA frame, without copying it. The texture is only valid
-    /// while `owner` is alive.
-    func texture(for buffer: CVPixelBuffer) -> (texture: any MTLTexture, owner: CVMetalTexture)? {
-        var owner: CVMetalTexture?
-        let status = CVMetalTextureCacheCreateTextureFromImage(
-            nil, textures, buffer, nil, .bgra8Unorm, CVPixelBufferGetWidth(buffer), CVPixelBufferGetHeight(buffer), 0,
-            &owner)
-        guard status == kCVReturnSuccess, let owner, let texture = CVMetalTextureGetTexture(owner) else { return nil }
-        return (texture, owner)
+        textures = try FrameTextures(device: device.device)
     }
 
     /// Composes `buffer` as the finished frame at `time` into `target`, and commits.
@@ -52,7 +37,7 @@ final class PreviewRenderer {
         _ buffer: CVPixelBuffer, plan: CompositionPlan, cursor: CursorPicture?, at time: MediaTime,
         into target: any MTLTexture, present drawable: (any MTLDrawable)? = nil
     ) throws -> any MTLCommandBuffer {
-        guard let frame = texture(for: buffer) else { throw RenderError.invalidFrame("a frame the GPU can't read") }
+        let frame = try textures.texture(for: buffer)
         guard let commands = compositor.renderDevice.queue.makeCommandBuffer() else {
             throw RenderError.resourceAllocation("a command buffer")
         }
@@ -60,8 +45,8 @@ final class PreviewRenderer {
         if let drawable { commands.present(drawable) }
         // The frame's texture lives on its decoded buffer: keep both until the GPU is done.
         // Only kept alive here, never used, so it can cross to the GPU's thread.
-        nonisolated(unsafe) let owner = frame.owner
-        commands.addCompletedHandler { _ in withExtendedLifetime(owner) {} }
+        nonisolated(unsafe) let backing = frame.backing
+        commands.addCompletedHandler { _ in withExtendedLifetime(backing) {} }
         commands.commit()
         return commands
     }
@@ -166,6 +151,7 @@ final class PreviewLayerView: NSView {
             return
         }
         self.movie = movie
+        movie.frameCameLate = { [weak self] in self?.changed() }
         model.setRecordingFramesPerSecond(movie.framesPerSecond)
         join()
     }

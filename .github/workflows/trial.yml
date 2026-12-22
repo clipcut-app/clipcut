@@ -10,7 +10,7 @@ permissions: {}
 
 jobs:
   tests:
-    name: Trial (colours, styles and shader)
+    name: Trial (frame textures)
     runs-on: macos-26-intel
     timeout-minutes: 20
     permissions:
@@ -24,9 +24,3 @@ jobs:
           fetch-depth: 0
       - run: swift build --build-tests -Xswiftc -warnings-as-errors
       - run: python3 scripts/run-tests.py --limit 360 --keep "$RUNNER_TEMP/crash-reports" -- swift test --skip-build
-      - name: The new test with the old label, which must fail
-        run: |
-          git show origin/main:Sources/ClipCutExport/Exporter.swift > Sources/ClipCutExport/Exporter.swift
-          git diff --stat
-          swift build --build-tests -Xswiftc -warnings-as-errors
-          if swift test --skip-build --filter theMovieNamesItsColors; then echo "PASSED WITH THE OLD LABEL"; exit 1; fi
