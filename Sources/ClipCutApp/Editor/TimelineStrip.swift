@@ -227,26 +227,34 @@ struct TimelineStrip: View {
             // The part of its box that shows, or the edge of the strip it is past.
             let box = ZoomLaneDrawing.box(zoom, scale: scale)
             let (left, right) = (min(max(box.left, 0), width), min(max(box.right, 0), width))
-            Button {
-                timeline.selectZoom(zoom.id)
-            } label: {
-                Color.clear
+            if zoomTrial {
+                ZoomButton(
+                    id: zoom.id, left: left, right: right, isSelected: zoom.id == selected,
+                    reach: zoom.id == selected && ZoomLaneDrawing.hasRing(box) ? ZoomLaneDrawing.ring : 0,
+                    label: timeline.spokenZoom(zoom), timeline: timeline, focus: $focusedZoom
+                ).equatable()
+            } else {
+                Button {
+                    timeline.selectZoom(zoom.id)
+                } label: {
+                    Color.clear
+                }
+                // Outside the second box of a selected bar, or it would hide it.
+                .buttonStyle(
+                    TimelinePartStyle(
+                        reach: zoom.id == selected && ZoomLaneDrawing.hasRing(box) ? ZoomLaneDrawing.ring : 0)
+                )
+                .focused($focusedZoom, equals: zoom.id)
+                .frame(width: max(right - left, 2 * Strokes.mark), height: ZoomLaneDrawing.height)
+                .onKeyPress(keys: [.delete, .deleteForward]) { _ in
+                    timeline.remove(zoom: zoom.id)
+                    return .handled
+                }
+                .position(x: (left + right) / 2, y: ZoomLaneDrawing.top + ZoomLaneDrawing.height / 2)
+                .allowsHitTesting(false)
+                .accessibilityLabel(timeline.spokenZoom(zoom))
+                .accessibilityAddTraits(zoom.id == selected ? .isSelected : [])
             }
-            // Outside the second box of a selected bar, or it would hide it.
-            .buttonStyle(
-                TimelinePartStyle(
-                    reach: zoom.id == selected && ZoomLaneDrawing.hasRing(box) ? ZoomLaneDrawing.ring : 0)
-            )
-            .focused($focusedZoom, equals: zoom.id)
-            .frame(width: max(right - left, 2 * Strokes.mark), height: ZoomLaneDrawing.height)
-            .onKeyPress(keys: [.delete, .deleteForward]) { _ in
-                timeline.remove(zoom: zoom.id)
-                return .handled
-            }
-            .position(x: (left + right) / 2, y: ZoomLaneDrawing.top + ZoomLaneDrawing.height / 2)
-            .allowsHitTesting(false)
-            .accessibilityLabel(timeline.spokenZoom(zoom))
-            .accessibilityAddTraits(zoom.id == selected ? .isSelected : [])
         }
     }
 
@@ -629,5 +637,42 @@ private struct TimelineScrollCatcher: NSViewRepresentable {
             guard let window, window.windowNumber == number else { return false }
             return bounds.contains(convert(place, from: nil))
         }
+    }
+}
+
+@MainActor var zoomTrial = false
+
+private struct ZoomButton: View, @MainActor Equatable {
+    let id: String
+    let left: Double
+    let right: Double
+    let isSelected: Bool
+    let reach: Double
+    let label: String
+    let timeline: TimelineModel
+    let focus: FocusState<String?>.Binding
+
+    static func == (one: ZoomButton, other: ZoomButton) -> Bool {
+        one.id == other.id && one.left == other.left && one.right == other.right
+            && one.isSelected == other.isSelected && one.reach == other.reach && one.label == other.label
+    }
+
+    var body: some View {
+        Button {
+            timeline.selectZoom(id)
+        } label: {
+            Color.clear
+        }
+        .buttonStyle(TimelinePartStyle(reach: reach))
+        .focused(focus, equals: id)
+        .frame(width: max(right - left, 2 * Strokes.mark), height: ZoomLaneDrawing.height)
+        .onKeyPress(keys: [.delete, .deleteForward]) { _ in
+            timeline.remove(zoom: id)
+            return .handled
+        }
+        .position(x: (left + right) / 2, y: ZoomLaneDrawing.top + ZoomLaneDrawing.height / 2)
+        .allowsHitTesting(false)
+        .accessibilityLabel(label)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 }

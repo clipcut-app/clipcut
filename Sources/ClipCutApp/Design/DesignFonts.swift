@@ -40,7 +40,8 @@ enum DesignFonts {
 
     /// Contents/Resources/Fonts in the app bundle.
     static var bundledDirectory: URL? {
-        Bundle.main.resourceURL?.appending(path: "Fonts", directoryHint: .isDirectory)
+        URL(filePath: #filePath).deletingLastPathComponent()
+            .appending(path: "../../../App/Fonts", directoryHint: .isDirectory).standardized
     }
 
     /// A face at a size and CSS weight, built from its file in `directory`. Nil when the file
