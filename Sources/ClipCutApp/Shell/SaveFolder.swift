@@ -1,5 +1,4 @@
 import Foundation
-import Synchronization
 
 /// Where recordings are saved: the folder the person chose, or ~/Movies/ClipCut. The choice
 /// is kept as a bookmark, since the sandbox forgets a folder from an open panel when ClipCut
@@ -22,20 +21,6 @@ final class SaveFolder {
         var folder: URL { URL(filePath: path, directoryHint: .isDirectory) }
     }
 
-    /// One look for the folder.
-    private struct Lookup {
-        let bookmark: Data
-        let isAnswered: Flag
-        let task: Task<URL?, Never>
-    }
-
-    /// Set from the thread that looks.
-    private final class Flag: Sendable {
-        private let flag = Atomic(false)
-        var isSet: Bool { flag.load(ordering: .acquiring) }
-        func set() { flag.store(true, ordering: .releasing) }
-    }
-
     static let key = "saveFolder"
 
     /// ~/Movies/ClipCut.
@@ -45,20 +30,19 @@ final class SaveFolder {
     /// Folders macOS has let ClipCut into, by path. Kept until it quits: an editor window
     /// goes on saving to its recording after another folder is chosen.
     private var open: [String: URL] = [:]
-    /// Returns when a recording has waited long enough to hear where the folder is.
-    private let limit: @Sendable () async -> Void
-    /// The look for the folder that is still going, which can outlast `limit`.
-    private var lookup: Lookup?
+    /// How long a recording waits to hear where the folder is.
+    private let patience: Duration
+    /// The look for the folder that is still going, which can outlast `patience`.
+    private var lookup: (bookmark: Data, task: Task<URL?, Never>)?
 
     init(
         standard: URL = CaptureEngine.moviesFolder, defaults: UserDefaults = .standard,
-        bookmarks: SaveFolderBookmarks = .securityScoped,
-        limit: @escaping @Sendable () async -> Void = { try? await Task.sleep(for: .seconds(3)) }
+        bookmarks: SaveFolderBookmarks = .securityScoped, patience: Duration = .seconds(3)
     ) {
         self.standard = standard
         self.defaults = defaults
         self.bookmarks = bookmarks
-        self.limit = limit
+        self.patience = patience
     }
 
     /// The folder in the setting, as a sentence writes it, whether or not it is there now.
@@ -90,50 +74,37 @@ final class SaveFolder {
         return Place(url: folder, skipped: nil)
     }
 
-    /// Whether a look for the folder is going and has no answer yet.
-    var isLooking: Bool { lookup?.isAnswered.isSet == false }
-
-    /// Nil also when the limit passes or the recording is called off first.
+    /// Nil also when `patience` runs out or the recording is called off first.
     private func find(_ choice: Choice) async -> URL? {
         // One that is still going is asked again, so a disk that never answers holds up one
         // thread and not one for each recording.
-        let lookup = self.lookup.flatMap { $0.bookmark == choice.bookmark ? $0 : nil } ?? look(for: choice)
-        let (answers, answer) = AsyncStream.makeStream(of: Void.self)
-        Task {
-            _ = await lookup.task.value
-            answer.yield()
+        let task = lookup.flatMap { $0.bookmark == choice.bookmark ? $0.task : nil } ?? look(for: choice)
+        let (answers, answer) = AsyncStream.makeStream(of: URL?.self)
+        Task { answer.yield(await task.value) }
+        let limit = Task { [patience] in
+            try? await Task.sleep(for: patience)
+            answer.yield(nil)
         }
-        let waiting = Task { [limit] in
-            await limit()
-            answer.yield()
-        }
-        defer { waiting.cancel() }
-        for await _ in answers { break }
-        // Asked of the look itself: on a busy main thread, an answer that came in time can
-        // still be waiting for its turn when the limit passes.
-        guard lookup.isAnswered.isSet else { return nil }
-        return await lookup.task.value
+        defer { limit.cancel() }
+        for await first in answers { return first }
+        return nil
     }
 
     /// Looks on a thread of its own: a disk that is asleep, or a server that is gone, can
     /// hold it for as long as it likes.
-    private func look(for choice: Choice) -> Lookup {
+    private func look(for choice: Choice) -> Task<URL?, Never> {
         let bookmarks = bookmarks
-        let isAnswered = Flag()
         let task = Task {
             let found: SaveFolderBookmarks.Found? = await withCheckedContinuation { continuation in
                 DispatchQueue.global(qos: .userInitiated).async {
-                    let found = bookmarks.find(choice.bookmark, lastAt: choice.path)
-                    isAnswered.set()
-                    continuation.resume(returning: found)
+                    continuation.resume(returning: bookmarks.find(choice.bookmark, lastAt: choice.path))
                 }
             }
-            if self.lookup?.bookmark == choice.bookmark { self.lookup = nil }
+            if lookup?.bookmark == choice.bookmark { lookup = nil }
             return found.map { keep($0, for: choice) }
         }
-        let lookup = Lookup(bookmark: choice.bookmark, isAnswered: isAnswered, task: task)
-        self.lookup = lookup
-        return lookup
+        lookup = (choice.bookmark, task)
+        return task
     }
 
     private func keep(_ found: SaveFolderBookmarks.Found, for choice: Choice) -> URL {

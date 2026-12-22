@@ -17,6 +17,7 @@ struct RecorderMenu: View {
             Text("Off").tag(false)
             Text("3 s").tag(true)
         }
+        Toggle("Hide Desktop Icons", isOn: $model.hidesDesktopIcons)
         Toggle(
             "Open at Login",
             isOn: Binding(get: { loginItem.state == .on }, set: { loginItem.set($0) }))

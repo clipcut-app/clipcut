@@ -72,8 +72,7 @@ import Testing
         let clips = folder.appending(path: "Clips", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: clips, withIntermediateDirectories: true)
         let saveFolder = SaveFolder(
-            standard: folder, defaults: defaults, bookmarks: .files(creating: [], resolving: []),
-            limit: SaveFolderTests.noLimit)
+            standard: folder, defaults: defaults, bookmarks: .files(creating: [], resolving: []))
         let engine = CaptureEngine(folder: folder, saveFolder: saveFolder, ownWindows: ownWindows) {
             _ throws(CaptureError) in
             try SyntheticCaptureSource(.init(width: 320, height: 200, framesPerSecond: 30, pacing: .realTime))
@@ -154,7 +153,7 @@ import Testing
     }
 
     /// A save folder set to a new "Clips" in `folder`, and what removes its setting again.
-    /// It waits for an answer however long that takes.
+    /// It waits for an answer longer than a test may take.
     private func chosenFolder(
         resolving: @escaping @Sendable () -> Void = {}, remaking: (@Sendable (URL) throws -> Void)? = nil
     ) throws -> (SaveFolder, clips: URL, forget: () -> Void) {
@@ -175,7 +174,7 @@ import Testing
             return bookmark
         }
         let saveFolder = SaveFolder(
-            standard: folder, defaults: defaults, bookmarks: bookmarks, limit: SaveFolderTests.noLimit)
+            standard: folder, defaults: defaults, bookmarks: bookmarks, patience: .seconds(600))
         return (saveFolder, clips, { defaults.removePersistentDomain(forName: suite) })
     }
 
@@ -232,6 +231,21 @@ import Testing
         #expect(!engine.isRecording)
         let left = (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
         #expect(left.isEmpty)
+    }
+
+    @Test func hidingDesktopIconsGoesToTheDisplayAndAreaCapture() {
+        let area = CGRect(x: 10, y: 20, width: 300, height: 200)
+        for hides in [false, true] {
+            let display = CaptureEngine.configuration(for: .display(7), hidesDesktopIcons: hides)
+            #expect(display.displayID == 7)
+            #expect(display.hidesDesktopIcons == hides)
+            let part = CaptureEngine.configuration(for: .area(area, on: 7), hidesDesktopIcons: hides)
+            #expect(part.area == area)
+            #expect(part.displayID == 7)
+            #expect(part.hidesDesktopIcons == hides)
+        }
+        let window = DisplayCaptureSource.Window(id: 3, processID: 4)
+        #expect(CaptureEngine.configuration(for: .window(window), hidesDesktopIcons: true).window == window)
     }
 
     @Test func aSourceThatFailsToStartReportsFalse() async {

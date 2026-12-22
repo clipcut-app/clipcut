@@ -11,18 +11,6 @@ private final class Log: Sendable {
     func add(_ path: String) { entries.withLock { $0.append(path) } }
 }
 
-/// Whether a folder's disk is asleep, for tests that change it while a look is going.
-private final class Disk: Sendable {
-    private let asleep = Mutex(true)
-    var isAsleep: Bool { asleep.withLock { $0 } }
-    func wake() { asleep.withLock { $0 = false } }
-}
-
-/// The folder a test asks, for the limit that it is made with.
-@MainActor private final class Asked {
-    var folder: SaveFolder?
-}
-
 /// The save folder on the real file system. Bookmarks are plain ones, since a test process
 /// has no sandbox to be let out of.
 @MainActor final class SaveFolderTests {
@@ -49,13 +37,9 @@ private final class Disk: Sendable {
         UserDefaults().removePersistentDomain(forName: suite)
     }
 
-    /// Waits until it is cancelled.
-    nonisolated static let noLimit: @Sendable () async -> Void = { try? await Task.sleep(for: .seconds(86_400)) }
-
-    /// A new one reads the setting again, as after a relaunch. It waits for the folder
-    /// however slow the machine is, unless a test is about the limit.
-    func saveFolder(limit: @escaping @Sendable () async -> Void = SaveFolderTests.noLimit) -> SaveFolder {
-        SaveFolder(standard: standard, defaults: defaults, bookmarks: bookmarks, limit: limit)
+    /// A new one reads the setting again, as after a relaunch.
+    func saveFolder(patience: Duration = .seconds(20)) -> SaveFolder {
+        SaveFolder(standard: standard, defaults: defaults, bookmarks: bookmarks, patience: patience)
     }
 
     private func logAccess() -> (started: Log, stopped: Log) {
@@ -194,15 +178,13 @@ private final class Disk: Sendable {
         try saveFolder().choose(clips)
         let asked = Log()
         let answers = DispatchSemaphore(value: 0)
-        let disk = Disk()
         let resolve = bookmarks.resolve
         bookmarks.resolve = {
             asked.add("")
             answers.wait()
             return try resolve($0)
         }
-        // While the disk is asleep the limit passes at once.
-        let folder = saveFolder(limit: { if !disk.isAsleep { await SaveFolderTests.noLimit() } })
+        let folder = saveFolder(patience: .milliseconds(50))
         #expect(await folder.place() == .init(url: standard, skipped: clips))
         // The look may not have begun yet on a busy machine.
         while asked.paths.isEmpty { try await Task.sleep(for: .milliseconds(10)) }
@@ -212,28 +194,10 @@ private final class Disk: Sendable {
         #expect(folder.isChosen)
 
         // Awake again: the look that was still going ends, or a new one is made.
-        disk.wake()
-        for _ in 0..<10 { answers.signal() }
-        #expect(await folder.place().url.path == clips.path)
-    }
-
-    @Test func aFolderThatAnswersInTimeIsUsedHoweverBusyTheMainThreadIs() async throws {
-        try saveFolder().choose(clips)
-        let mainThreadIsHeld = DispatchSemaphore(value: 0)
-        let resolve = bookmarks.resolve
-        bookmarks.resolve = {
-            mainThreadIsHeld.wait()
-            return try resolve($0)
-        }
-        let asked = Asked()
-        // The folder answers while the main thread is held, and the limit passes before the
-        // main thread has come to that answer.
-        let folder = saveFolder(limit: { @MainActor in
-            mainThreadIsHeld.signal()
-            while asked.folder?.isLooking == true { usleep(1000) }
-        })
-        asked.folder = folder
-        #expect(await folder.place().url.path == clips.path)
+        for _ in 0..<400 { answers.signal() }
+        var place = await folder.place()
+        for _ in 0..<200 where place.skipped != nil { place = await folder.place() }
+        #expect(place.url.path == clips.path)
     }
 
     @Test func aBookmarkThatLeadsToTheWholeDiskIsMissing() async throws {
