@@ -19,11 +19,12 @@ extension ExporterTests {
         let buffer = try #require(made)
         CVPixelBufferLockBaseAddress(buffer, [])
         defer { CVPixelBufferUnlockBaseAddress(buffer, []) }
+        let space = try #require(CGColorSpace(name: CGColorSpace.sRGB))
         let context = try #require(
             CGContext(
                 data: CVPixelBufferGetBaseAddress(buffer), width: image.width, height: image.height,
                 bitsPerComponent: 8, bytesPerRow: CVPixelBufferGetBytesPerRow(buffer),
-                space: try #require(CGColorSpace(name: CGColorSpace.sRGB)),
+                space: space,
                 bitmapInfo: CGImageAlphaInfo.noneSkipFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue))
         context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
         return buffer
