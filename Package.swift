@@ -62,6 +62,6 @@ let package = Package(
     name: "ClipCut",
     platforms: [.macOS(.v15)],
     products: products,
-    targets: targets,
+    targets: targets.filter { !$0.isTest || $0.name == "ClipCutCaptureTests" },
     swiftLanguageModes: [.v6]
 )
