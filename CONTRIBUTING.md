@@ -64,7 +64,8 @@ The entitlements must match the list in [SECURITY.md](SECURITY.md), and the
 Info.plist may not ask for any extra permission. `scripts/check-app-config.py`
 checks both in CI, so changing an entitlement means changing SECURITY.md in the
 same pull request. It also fails if code under `Sources` calls anything that needs
-Input Monitoring or Accessibility, such as an event tap.
+Input Monitoring or Accessibility, such as an event tap, or that reads which keys are
+pressed.
 
 Read [ARCHITECTURE.md](ARCHITECTURE.md) before changing code. The short version:
 `ClipCutCore` must not import anything but Foundation, every edit goes through
@@ -133,7 +134,7 @@ on any branch under Actions, CI, Run workflow.
 | --- | --- |
 | Core (Linux) | Formatting, build with warnings as errors, tests |
 | macOS build and tests | Full package build and tests, including a Metal render check, and the app's signature and launch. Skipped when a pull request only changes docs, change notes or top-level Markdown |
-| Capture tests under ThreadSanitizer | The capture tests built with ThreadSanitizer. Runs when capture code, Core, the package or `ci.yml` changes |
+| Capture tests under ThreadSanitizer | The capture tests built with ThreadSanitizer. Runs when capture code, Core, the package, `scripts/run-tests.py` or `ci.yml` changes. Like the other macOS tests, a run of no tests fails |
 | Dependency licenses, Dependency review | License allowlist and known vulnerabilities |
 | Repository hygiene | Title format, change note, size warning, files that must not be committed |
 | Secret scan, Workflow lint | Security checks |

@@ -222,6 +222,12 @@ class CheckPermissionApisTests(unittest.TestCase):
             "AXUIElementCreateSystemWide()",
             "event.post(tap: .cghidEventTap)",
             "event.postToPid(1)",
+            "CGEventSource.keyState(.combinedSessionState, key: 0)",
+            "CGEventSourceKeyState(kCGEventSourceStateHIDSystemState, 0)",
+            "CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: .keyDown)",
+            "CGEventSourceSecondsSinceLastEventType(kCGEventSourceStateHIDSystemState, kCGEventKeyDown)",
+            "GetKeys(&map)",
+            "GetEventMonitorTarget()",
         ):
             with self.subTest(call):
                 found = self.run_check({"ClipCutApp/A.swift": f"import AppKit\nlet a = {call}\n"})
