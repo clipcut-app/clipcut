@@ -243,4 +243,60 @@ import Testing
                 InputEvent(time: ms(20), kind: .move(x: 15, y: 20))
             ])
     }
+
+    /// The main thread was busy while the recorded window moved, so the click is heard after.
+    @Test func aClickHeardLateIsPlacedWhereTheWindowWasAtTheTime() {
+        var feed = feed(width: 100, height: 100)
+        _ = feed.tick(heard: [], pointer: Self.rest, buttons: [], at: .zero)
+        _ = feed.tick(heard: [], pointer: Self.rest, buttons: [], at: ms(100))
+        // The pointer is outside the window's new place, and was inside the old one.
+        feed.tracker.mapping.originX = 500
+        _ = feed.tick(heard: [], pointer: Self.rest, buttons: [], at: ms(200))
+        let events = feed.tick(
+            heard: [press(ms(50)), release(ms(60))], pointer: Self.rest, buttons: [], at: ms(300))
+        #expect(
+            events.map(\.kind).filter { if case .move = $0 { false } else { true } } == [
+                .press(.left, x: 10, y: 20), .release(.left, x: 10, y: 20),
+            ])
+        #expect(feed.tracker.mapping.originX == 500)
+    }
+
+    @Test func aClickThatWasBesideTheWindowIsLeftOutWhereverTheWindowIsNow() {
+        var feed = feed(width: 100, height: 100)
+        feed.tracker.mapping.originX = 500
+        _ = feed.tick(heard: [], pointer: Self.rest, buttons: [], at: .zero)
+        _ = feed.tick(heard: [], pointer: Self.rest, buttons: [], at: ms(100))
+        feed.tracker.mapping.originX = 0
+        _ = feed.tick(heard: [], pointer: Self.rest, buttons: [], at: ms(200))
+        #expect(
+            feed.tick(heard: [press(ms(50)), release(ms(60))], pointer: Self.rest, buttons: [], at: ms(300))
+                .isEmpty)
+        // One made since the window came here counts.
+        #expect(
+            feed.tick(heard: [press(ms(350)), release(ms(360))], pointer: Self.rest, buttons: [], at: ms(400)) == [
+                pressed(ms(350)), released(ms(360)),
+            ])
+    }
+
+    /// Made since the last read, it is placed as the window is read now, as the pointer is.
+    @Test func aClickHeardOnTimeIsPlacedWhereTheWindowIsNow() {
+        var feed = resting()
+        feed.tracker.mapping.originX = -5
+        let events = feed.tick(heard: [press(ms(2))], pointer: Self.rest, buttons: [.left], at: ms(6))
+        #expect(events.contains(InputEvent(time: ms(2), kind: .press(.left, x: 15, y: 20))))
+    }
+
+    @Test func aClickOlderThanEveryPlaceKeptUsesTheOldest() {
+        var feed = resting()
+        // Moves one point each time.
+        for step in 1...200 {
+            feed.tracker.mapping.originX = -Double(step)
+            _ = feed.tick(heard: [], pointer: Self.rest, buttons: [], at: ms(100 * Int64(step)))
+        }
+        let events = feed.tick(heard: [press(ms(150))], pointer: Self.rest, buttons: [.left], at: ms(20_050))
+        let presses = events.compactMap { event -> Double? in
+            if case .press(_, let x, _) = event.kind { x } else { nil }
+        }
+        #expect(presses == [10 + Double(200 - PointerFeed.mostPlaces + 1)])
+    }
 }
