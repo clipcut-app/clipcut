@@ -228,6 +228,18 @@ import Testing
         }
     }
 
+    @Test func eventsWithBlankLinesAtTheirEndAreLeftAlone() async throws {
+        try await withFolder { folder in
+            let package = folder.appendingPathComponent("cut.clipcut")
+            _ = try await cutShort(package)
+            let events = package.appendingPathComponent("events.jsonl")
+            let blank = try Data(contentsOf: events) + Data("\n \r\n".utf8)
+            try blank.write(to: events)
+            #expect(try await RecordingRecovery.recover(package).recording.events == "events.jsonl")
+            #expect(try Data(contentsOf: events) == blank)
+        }
+    }
+
     @Test func twoRecoveriesAtOnceMakeOneWholeProject() async throws {
         try await withFolder { folder in
             let package = folder.appendingPathComponent("cut.clipcut")

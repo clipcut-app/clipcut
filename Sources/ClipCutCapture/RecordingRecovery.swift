@@ -50,7 +50,7 @@ public enum RecordingRecovery {
             try folder.writeProject(data, replacing: false)
         } catch {
             if folder.hasProject { throw .hasProject }
-            if case .writeFailed(let detail) = error { throw .writeFailed(detail) }
+            if case .writeFailed(let detail, _) = error { throw .writeFailed(detail) }
             throw .writeFailed(error.description)
         }
         return project
@@ -61,17 +61,17 @@ public enum RecordingRecovery {
         // Asked first, because a recording's project is written before the recording ends.
         if folder.isBeingWritten { throw .beingWritten }
         if folder.hasProject { throw .hasProject }
+        switch folder.movie {
+        case .missing: throw .noMovie
+        case .somethingElse: throw .unreadableMovie("it is not a file")
+        case .file: break
+        }
         return folder
     }
 
     private static func project(
         in folder: PackageFolder, events: [InputEvent]
     ) async throws(RecoveryError) -> Project {
-        switch folder.movie {
-        case .missing: throw .noMovie
-        case .somethingElse: throw .unreadableMovie("it is not a file")
-        case .file: break
-        }
         let movie = try await Movie(in: folder)
         // As a recording does, only names an events file that has events.
         var project = Project(
@@ -105,18 +105,15 @@ public enum RecordingRecovery {
         init(in folder: PackageFolder) {
             let file = folder.url.appendingPathComponent(Recorder.eventsPath)
             guard let data = try? BoundedFile.contents(of: file, limit: InputEventLog.maxSize) else { return }
-            if let events = try? InputEventLog.decode(data) {
-                all = events
-            } else if let length = Self.lengthOfWholeLines(in: data),
-                let events = try? InputEventLog.decode(data.prefix(length)), !events.isEmpty
-            {
-                all = events
-                cut = (data.count, length)
-            }
+            // Found first, so that a long file is only read once.
+            let length = Self.lengthOfWholeLines(in: data)
+            guard let events = try? InputEventLog.decode(data.prefix(length ?? data.count)) else { return }
+            all = events
+            if let length { cut = (data.count, length) }
         }
 
-        /// The length of the file up to the end of its last event, or `nil` if nothing
-        /// follows that event or there is none within `reach`.
+        /// The length of the file up to the end of its last event, or `nil` if nothing but blank
+        /// lines follows that event or there is none within `reach`.
         private static func lengthOfWholeLines(in data: Data) -> Int? {
             let decoder = JSONDecoder()
             var end = data.endIndex
@@ -126,8 +123,10 @@ public enum RecordingRecovery {
                 if !line.isEmpty, line.count <= InputEventLog.maxLineLength,
                     let event = try? decoder.decode(InputEvent.self, from: line), event.isValid
                 {
-                    // The line break belongs to the event. Without one, the event is the file's end.
-                    return end < data.endIndex - 1 ? end + 1 - data.startIndex : nil
+                    // Blank lines load, so they are no reason to cut.
+                    let isWhole = data[end...].allSatisfy { $0 == 0x0A || $0 == 0x0D || $0 == 0x20 }
+                    // The line break belongs to the event.
+                    return isWhole ? nil : end + 1 - data.startIndex
                 }
                 guard start > data.startIndex else { return nil }
                 end = start - 1

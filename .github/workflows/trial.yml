@@ -23,5 +23,9 @@ jobs:
           persist-credentials: false
       - run: swift build --build-tests -Xswiftc -warnings-as-errors
       - run: python3 scripts/run-tests.py --limit 360 -- swift test --skip-build
+      - run: SLOW=1 python3 scripts/run-tests.py --limit 200 -- swift test --skip-build --filter 'CaptureEngineTests'
+        if: always()
+      - run: "! OLD=1 SLOW=1 python3 scripts/run-tests.py --limit 200 -- swift test --skip-build --filter 'oldRenameTest'"
+        if: always()
       - run: python3 scripts/run-tests.py --limit 360 -- swift test --skip-build
         if: always()

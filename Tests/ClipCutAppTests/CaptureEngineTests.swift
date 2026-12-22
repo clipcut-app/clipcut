@@ -424,6 +424,32 @@ import Testing
 
     @Test func aDiscardedPackageThatWasRenamedIsReportedAndNothingAtItsOldPathIsTouched() async throws {
         defer { try? FileManager.default.removeItem(at: folder) }
+        let engine = engine(
+            .init(
+                width: 320, height: 200, framesPerSecond: 30,
+                pointerEvents: [InputEvent(time: .milliseconds(10), kind: .move(x: 1, y: 1))], pacing: .realTime))
+        #expect(await engine.start(.display(1)))
+        let package = try #require(engine.package)
+        // Renamed once its first frame is written, and another recording put at its path. The
+        // movie's file is there before that, and a movie without a frame is removed. The events
+        // file is made for the pointer event that comes after the frame.
+        let events = package.appending(path: "events.jsonl")
+        while !FileManager.default.fileExists(atPath: events.path) { try await Task.sleep(for: .milliseconds(20)) }
+        let renamed = folder.appending(path: "renamed.clipcut", directoryHint: .isDirectory)
+        try FileManager.default.moveItem(at: package, to: renamed)
+        try FileManager.default.createDirectory(at: package, withIntermediateDirectories: false)
+        try Data("another".utf8).write(to: package.appending(path: "project.json"))
+
+        let left = try #require(await engine.discard())
+        #expect(left.resolvingSymlinksInPath().path == renamed.resolvingSymlinksInPath().path)
+        #expect(FileManager.default.fileExists(atPath: renamed.appending(path: "media/screen.mov").path))
+        #expect(try Data(contentsOf: package.appending(path: "project.json")) == Data("another".utf8))
+        #expect(engine.package == nil)
+        #expect(!engine.isRecording)
+    }
+
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["OLD"] != nil)) func oldRenameTest() async throws {
+        defer { try? FileManager.default.removeItem(at: folder) }
         let engine = engine()
         #expect(await engine.start(.display(1)))
         let package = try #require(engine.package)
