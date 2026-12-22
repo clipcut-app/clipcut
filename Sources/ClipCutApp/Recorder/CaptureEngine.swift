@@ -34,6 +34,9 @@ final class CaptureEngine: RecordingEngine {
     /// Set from the moment a stop or discard begins until the take has ended, so a start
     /// that reports after it does not count as a recording.
     private var ending = false
+    /// Discards that have begun and not finished. One can outlast its take: when a stop is
+    /// already under way, that ends the take while the discard still removes the package.
+    private var discards = 0
     /// The take has started and `start` has said so.
     private var started = false
     /// The take ended by itself before `start` had said it started.
@@ -69,6 +72,8 @@ final class CaptureEngine: RecordingEngine {
         for await first in answers { return first }
         return true
     }
+    /// Removes a discarded recording. Runs off the main actor. Tests replace it.
+    var removeRecording: @Sendable (RecordedPackage) -> URL? = { $0.remove() }
     /// How long to wait after an interruption before looking: the stream can stop before
     /// macOS has finished taking an unplugged display away.
     var interruptionSettle: Duration = .milliseconds(500)
@@ -327,15 +332,18 @@ final class CaptureEngine: RecordingEngine {
         guard let take, let source, let recorded else { return nil }
         let package = package
         ending = true
-        defer { endingDone() }
+        discards += 1
+        defer {
+            discards -= 1
+            endingDone()
+        }
         // Cancelling ends a recording whose source has not started yet, which a stop alone
         // would miss.
         take.cancel()
         await source.stop()
         _ = await take.value
-        // Off the main actor, because removing a long movie can take a moment. The take
-        // counts as running until then, so no other recording starts in between.
-        let left = await Task.detached { recorded.remove() }.value
+        // Off the main actor, because removing a long movie can take a moment.
+        let left = await Task.detached { [removeRecording] in removeRecording(recorded) }.value
         end(take)
         if self.package == package { self.package = nil }
         return left
@@ -344,11 +352,10 @@ final class CaptureEngine: RecordingEngine {
     /// Waits until no recording is left running, for quitting: stops one that is running, or
     /// waits for the stop or discard already under way, including its save or delete.
     func finish() async {
-        guard take != nil else { return }
-        guard ending else {
-            _ = await stop()
-            return
-        }
+        // Nothing to stop if a stop or discard is under way. A discard can also begin during
+        // this one, and end after it.
+        _ = await stop()
+        guard ending || discards > 0 else { return }
         await withCheckedContinuation { waitingForEnd.append($0) }
     }
 
@@ -356,6 +363,7 @@ final class CaptureEngine: RecordingEngine {
 
     /// A stop or discard has done all it does.
     private func endingDone() {
+        guard discards == 0 else { return }
         let waiting = waitingForEnd
         waitingForEnd = []
         for continuation in waiting { continuation.resume() }

@@ -1,5 +1,6 @@
 import ClipCutCore
 import Foundation
+import Synchronization
 
 /// The folders of a package that is being recorded, held open from the moment they are made.
 ///
@@ -18,6 +19,8 @@ final class PackageFolder: Sendable {
     let url: URL
     private let root: Int32
     private let media: Int32
+    /// The media folder was empty and has been removed.
+    private let mediaIsRemoved = Atomic(false)
 
     enum MovieState { case missing, file, somethingElse }
 
@@ -174,7 +177,7 @@ final class PackageFolder: Sendable {
     /// moved it may want it, and when something that is not the recording's is in it. The
     /// movie goes first, so one that cannot be removed leaves a whole recording as well.
     func removeRecording() -> URL? {
-        guard isAtItsPath, holdsOnlyTheRecording, removeFiles() else { return currentURL }
+        guard isWholeAtItsPath, holdsOnlyTheRecording, removeFiles() else { return currentURL }
         removeFolders()
         return currentURL
     }
@@ -190,8 +193,14 @@ final class PackageFolder: Sendable {
         return true
     }
 
+    /// Like `isAtItsPath`, but a media folder that has been removed is not missed.
+    private var isWholeAtItsPath: Bool {
+        mediaIsRemoved.load(ordering: .relaxed) ? Self.isAt(url.path, root) : isAtItsPath
+    }
+
     private var holdsOnlyTheRecording: Bool {
-        guard let inRoot = Self.names(in: root), let inMedia = Self.names(in: media) else { return false }
+        guard let inRoot = Self.names(in: root) else { return false }
+        guard let inMedia = mediaIsRemoved.load(ordering: .relaxed) ? [] : Self.names(in: media) else { return false }
         let own = [Self.mediaName, ProjectFile.fileName, Self.eventsName]
         return inRoot.allSatisfy { own.contains($0) || Self.isTheSystems($0) }
             && inMedia.allSatisfy { $0 == Self.movieName || Self.isTheSystems($0) }
@@ -225,14 +234,16 @@ final class PackageFolder: Sendable {
 
     /// Removes the two folders if they are empty.
     func removeFolders() {
-        Self.removeFolders(root: root, path: url.path)
+        if Self.removeFolders(root: root, path: url.path) { mediaIsRemoved.store(true, ordering: .relaxed) }
     }
 
-    private static func removeFolders(root: Int32, path: String) {
-        unlinkat(root, mediaName, AT_REMOVEDIR)
+    /// Returns whether the media folder was removed.
+    @discardableResult private static func removeFolders(root: Int32, path: String) -> Bool {
+        let removedMedia = unlinkat(root, mediaName, AT_REMOVEDIR) == 0
         // A folder can only be removed through the folder it is in, so this one goes by
         // path, and only while the path still means the folder made here.
         if isAt(path, root) { rmdir(path) }
+        return removedMedia
     }
 
     /// Opens a folder without following a link, and keeps it only if it is this user's and
