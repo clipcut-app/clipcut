@@ -51,18 +51,22 @@ public final class DisplayCaptureSource: CaptureSource {
         /// The most frames to capture in a second. Pointer moves and scrolls are delivered
         /// at most this often too.
         public var framesPerSecond: Int
+        /// Leaves out the icons on the desktop and keeps the desktop picture. Only the
+        /// recording changes, never the screen. A window recording has no desktop in it.
+        public var hidesDesktopIcons: Bool
         /// ClipCut never records its own windows. Only tests that film a window of their own
         /// turn this on.
         var allowsOwnWindow = false
 
         public init(
             displayID: CGDirectDisplayID? = nil, area: CGRect? = nil, window: Window? = nil,
-            framesPerSecond: Int = 60
+            framesPerSecond: Int = 60, hidesDesktopIcons: Bool = false
         ) {
             self.displayID = displayID
             self.area = area
             self.window = window
             self.framesPerSecond = framesPerSecond
+            self.hidesDesktopIcons = hidesDesktopIcons
         }
     }
 
@@ -214,7 +218,8 @@ public final class DisplayCaptureSource: CaptureSource {
         }
         let filter = SCContentFilter(
             display: display, excludingApplications: try ownApplications(among: content.applications),
-            exceptingWindows: [])
+            // A window listed here whose app is not left out is left out itself.
+            exceptingWindows: configuration.hidesDesktopIcons ? desktopIconWindows(among: content.windows) : [])
         let scale = Double(filter.pointPixelScale)
         let region = try CaptureRegion(display: filter.contentRect.size, scale: scale, area: configuration.area)
         let settings = streamSettings(width: region.width, height: region.height, configuration)
@@ -339,6 +344,15 @@ public final class DisplayCaptureSource: CaptureSource {
             throw .ownWindowsNotHidden
         }
         return [app]
+    }
+
+    /// The windows Finder draws the desktop's icons in, on every display and Space. The
+    /// desktop picture is not in them, and Finder's ordinary windows are at another level.
+    static func desktopIconWindows(among windows: [SCWindow]) -> [SCWindow] {
+        let level = Int(CGWindowLevelForKey(.desktopIconWindow))
+        return windows.filter {
+            $0.windowLayer == level && $0.owningApplication?.bundleIdentifier == "com.apple.finder"
+        }
     }
 
     /// Video with halved colour resolution needs an even number of pixels each way.

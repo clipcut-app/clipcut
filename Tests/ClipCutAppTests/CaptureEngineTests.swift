@@ -233,6 +233,21 @@ import Testing
         #expect(left.isEmpty)
     }
 
+    @Test func hidingDesktopIconsGoesToTheDisplayAndAreaCapture() {
+        let area = CGRect(x: 10, y: 20, width: 300, height: 200)
+        for hides in [false, true] {
+            let display = CaptureEngine.configuration(for: .display(7), hidesDesktopIcons: hides)
+            #expect(display.displayID == 7)
+            #expect(display.hidesDesktopIcons == hides)
+            let part = CaptureEngine.configuration(for: .area(area, on: 7), hidesDesktopIcons: hides)
+            #expect(part.area == area)
+            #expect(part.displayID == 7)
+            #expect(part.hidesDesktopIcons == hides)
+        }
+        let window = DisplayCaptureSource.Window(id: 3, processID: 4)
+        #expect(CaptureEngine.configuration(for: .window(window), hidesDesktopIcons: true).window == window)
+    }
+
     @Test func aSourceThatFailsToStartReportsFalse() async {
         defer { try? FileManager.default.removeItem(at: folder) }
         let engine = CaptureEngine(folder: folder, ownWindows: ownWindows) { _ throws(CaptureError) in
