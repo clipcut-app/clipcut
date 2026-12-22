@@ -8,7 +8,7 @@ import Testing
 
 /// Temporary, for #264: looks for frames that hold one of this process's windows while
 /// different things happen beside the recording.
-@Suite(.serialized, .enabled(if: OwnWindowProbe.helper != nil)) struct OwnWindowProbe {
+@Suite(.serialized, .enabled(if: RealCapture.environment["CLIPCUT_PROBE_HELPER"] != nil)) struct OwnWindowProbe {
     static let helper = RealCapture.environment["CLIPCUT_PROBE_HELPER"]
 
     final class Events: Sendable {
