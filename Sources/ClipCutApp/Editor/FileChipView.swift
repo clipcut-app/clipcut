@@ -157,14 +157,29 @@ final class FileDragView: NSView, NSDraggingSource {
     /// Takes the place of the drag session, which a test can't end.
     var onDrag: ((NSDraggingItem) -> Void)?
     private var pressedAt: NSPoint?
+    /// The number of a press that came while another window had the keyboard.
+    private var firstPress: Int?
+    private var isFirstPress = false
 
     /// How far the pointer moves before a press is a drag.
     static let slop = 4.0
 
     override var mouseDownCanMoveWindow: Bool { false }
 
+    /// The chip can be dragged from a window at the back, as a file can in Finder, and the
+    /// app it is meant for stays in front. A click there only brings the window forward, as
+    /// on the buttons beside it.
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool {
+        if window?.isKeyWindow != true { firstPress = event?.eventNumber }
+        return true
+    }
+
+    override func shouldDelayWindowOrdering(for event: NSEvent) -> Bool { true }
+
     override func mouseDown(with event: NSEvent) {
         pressedAt = event.locationInWindow
+        isFirstPress = event.eventNumber == firstPress
+        firstPress = nil
         onHold?(true)
     }
 
@@ -180,7 +195,7 @@ final class FileDragView: NSView, NSDraggingSource {
     override func mouseUp(with event: NSEvent) {
         guard pressedAt != nil else { return }
         letGo()
-        if bounds.contains(convert(event.locationInWindow, from: nil)) { onClick?() }
+        if !isFirstPress, bounds.contains(convert(event.locationInWindow, from: nil)) { onClick?() }
     }
 
     private func letGo() {

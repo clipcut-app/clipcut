@@ -18,11 +18,11 @@ import Testing
         view.file = file
     }
 
-    func event(_ type: NSEvent.EventType, x: Double, y: Double = 18) throws -> NSEvent {
+    func event(_ type: NSEvent.EventType, x: Double, y: Double = 18, number: Int = 0) throws -> NSEvent {
         try #require(
             NSEvent.mouseEvent(
                 with: type, location: NSPoint(x: x, y: y), modifierFlags: [], timestamp: 0,
-                windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
+                windowNumber: window.windowNumber, context: nil, eventNumber: number, clickCount: 1, pressure: 1))
     }
 
     @Test func aPressThatStaysPutIsAClick() throws {
@@ -57,6 +57,28 @@ import Testing
         #expect(dragged.count == 1)
         #expect(clicks == 0)
         #expect(held == [true, false])
+    }
+
+    /// With another app in front, AppKit asks the view before it hands over the press.
+    @Test func aDragCanStartWhileAnotherAppIsInFront() throws {
+        var clicks = 0
+        var drags = 0
+        view.onClick = { clicks += 1 }
+        view.onDrag = { _ in drags += 1 }
+        for (number, distance) in [(1, 10.0), (2, 0)] {
+            let press = try event(.leftMouseDown, x: 20, number: number)
+            #expect(view.acceptsFirstMouse(for: press))
+            #expect(view.shouldDelayWindowOrdering(for: press))
+            view.mouseDown(with: press)
+            view.mouseDragged(with: try event(.leftMouseDragged, x: 20 + distance, number: number))
+            view.mouseUp(with: try event(.leftMouseUp, x: 20 + distance, number: number))
+        }
+        // The press that stayed put only brought the window forward. The next is a click.
+        #expect(drags == 1)
+        #expect(clicks == 0)
+        view.mouseDown(with: try event(.leftMouseDown, x: 20, number: 3))
+        view.mouseUp(with: try event(.leftMouseUp, x: 20, number: 3))
+        #expect(clicks == 1)
     }
 
     @Test func lettingGoOutsideTheChipIsNotAClick() throws {
