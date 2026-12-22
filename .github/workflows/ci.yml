@@ -35,7 +35,7 @@ jobs:
       - name: Toolchain
         run: swift --version
       - name: Format
-        run: swift format lint --strict --recursive Package.swift Sources Tests
+        run: swift format lint --strict --recursive Package.swift Sources Tests Benchmarks
       - name: Build
         run: swift build --build-tests -Xswiftc -warnings-as-errors
       - name: Test
@@ -281,6 +281,54 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
+  benchmarks:
+    name: Export and preview speed
+    # Compares main with itself a day earlier. On another branch, run by hand, it compares
+    # the branch with where it left main.
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: macos-26
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Check out the version to compare with
+        run: |
+          commit=$(git merge-base HEAD origin/main)
+          if [ "$commit" = "$(git rev-parse HEAD)" ]; then
+            commit=$(git rev-list -1 --before="24 hours ago" HEAD)
+          fi
+          git log -1 --format='Comparing with %h, %cd: %s' "$commit"
+          git worktree add --detach "$RUNNER_TEMP/before" "$commit"
+      - name: Build
+        run: swift build -c release --package-path Benchmarks
+      - name: Build the version to compare with
+        # Versions from before the benchmarks have nothing to build.
+        run: |
+          if [ -d "$RUNNER_TEMP/before/Benchmarks" ]; then
+            swift build -c release --package-path "$RUNNER_TEMP/before/Benchmarks"
+          fi
+      - name: Measure both in turn
+        run: |
+          build=Benchmarks/.build/release/clipcut-benchmarks
+          before=()
+          if [ -d "$RUNNER_TEMP/before/Benchmarks" ]; then before=(--before "$RUNNER_TEMP/before/$build"); fi
+          python3 scripts/compare-benchmarks.py ${before[@]+"${before[@]}"} --after "$PWD/$build" \
+            --save "$RUNNER_TEMP/benchmarks.json"
+      - name: Keep the numbers
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: benchmarks-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/benchmarks.json
+          if-no-files-found: ignore
+          retention-days: 90
+
   licenses:
     name: Dependency licenses
     runs-on: ubuntu-24.04
@@ -361,7 +409,7 @@ jobs:
     name: Report a failed nightly run
     # Nothing else runs CI on main, so a failed nightly run opens an issue instead of only
     # sending a notification email.
-    needs: [core-linux, macos, changes, capture-tsan, licenses, dependency-review, hygiene]
+    needs: [core-linux, macos, changes, capture-tsan, benchmarks, licenses, dependency-review, hygiene]
     if: ${{ github.event_name == 'schedule' && (failure() || cancelled()) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5

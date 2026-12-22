@@ -12,7 +12,7 @@ jobs:
   tests:
     name: Trial (no network, allocation counter)
     runs-on: macos-26-intel
-    timeout-minutes: 25
+    timeout-minutes: 45
     permissions:
       contents: read
     env:
@@ -35,3 +35,11 @@ jobs:
       - name: What the sandbox refused
         if: always()
         run: log show --last 8m --style compact --predicate 'sender == "Sandbox"' 2>&1 | grep -iE "deny.*(network|nsurlsession)" | grep -vE "net\(" | cut -c1-240 | sort | uniq -c | sort -rn | head -40
+      - name: Build the benchmarks
+        if: ${{ !cancelled() }}
+        run: swift build -c release --package-path Benchmarks
+      - name: The same build against itself, to see how much the numbers move
+        if: ${{ !cancelled() }}
+        run: |
+          build="$PWD/Benchmarks/.build/release/clipcut-benchmarks"
+          python3 scripts/compare-benchmarks.py --before "$build" --after "$build"
