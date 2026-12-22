@@ -258,12 +258,16 @@ struct TimelineDrawing: View {
         guard rect.maxX >= room.from, rect.minX <= room.to else { return }
         if rect.width > Strokes.mark * 2 {
             context.fill(Path(rect), with: .color(Color(Palette.marker, opacity: 0.12)))
+            // Dark on both sides of the yellow, which is lost on a white page without it.
+            let box = Path(rect.insetBy(dx: Strokes.mark / 2, dy: Strokes.mark / 2))
             context.stroke(
-                Path(rect.insetBy(dx: Strokes.mark / 2, dy: Strokes.mark / 2)), with: .color(Color(Palette.marker)),
-                lineWidth: Strokes.mark)
+                box, with: .color(Color(Palette.markerInk)), lineWidth: Strokes.mark + 2 * Strokes.hair)
+            context.stroke(box, with: .color(Color(Palette.marker)), lineWidth: Strokes.mark)
         } else {
             // A mark too narrow for a box, on a long recording fitted to the window: a bar.
             let bar = rect.insetBy(dx: (rect.width - Strokes.mark * 2) / 2, dy: 0)
+            context.fill(
+                Path(bar.insetBy(dx: -Strokes.hair, dy: -Strokes.hair)), with: .color(Color(Palette.markerInk)))
             context.fill(Path(bar), with: .color(Color(Palette.marker)))
         }
         let tag = context.resolve(text(TimelineText.length(mark.length), Typography.tag, Palette.markerInk))

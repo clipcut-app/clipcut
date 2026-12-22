@@ -393,7 +393,6 @@ private struct FilmInMotion: View, Animatable {
     let frameAspect: Double
     let editor: EditorModel
     let frames: FilmFrames
-    @Environment(\.displayScale) private var displayScale
 
     // SwiftUI may read and set this off the main actor.
     nonisolated var animatableData: Double {
@@ -406,7 +405,7 @@ private struct FilmInMotion: View, Animatable {
         // into view. Each one read draws this again, and not the rest of the strip.
         let places = FilmFrameLayout.places(
             on: film, scale: scale, frameWidth: FilmFrameLayout.height * frameAspect, from: -TimelineDrawing.bleed,
-            to: width + TimelineDrawing.bleed)
+            to: width + TimelineDrawing.bleed, isPlaying: editor.playback?.isPlaying ?? false)
         Group {
             if let motion, progress < 1 {
                 let moving = TimelineFilm(motion.timeline(at: progress))
@@ -421,9 +420,10 @@ private struct FilmInMotion: View, Animatable {
             }
         }
         // Also when only the earliest moment allowed changes (a splice or a trim moved within
-        // a grid step), so a frame from footage now cut is read again.
+        // a grid step), so a frame from footage now cut is read again. So is one from a while
+        // before its moment, read while the video played, once it is paused.
         .onChange(of: places.map { [$0.moment, $0.earliest] }, initial: true) {
-            frames.show(places, pixelHeight: FilmFrameLayout.height * displayScale) { [editor] in
+            frames.show(places) { [editor] in
                 try PreviewMovie.file(editor.project.recording.video, in: editor.package.currentURL)
             }
         }

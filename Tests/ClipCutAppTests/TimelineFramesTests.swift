@@ -72,7 +72,8 @@ import Testing
         let trimmed = FilmFrameLayout.places(
             on: film(trim: range(4, 30)), scale: scale, frameWidth: 70, from: -12, to: 1412)
         let first = FilmFramePlace(
-            x: 146, width: 68, moment: seconds(4), earliest: seconds(4), near: seconds(4)...seconds(6))
+            x: 146, width: 68, moment: seconds(4), earliest: seconds(4), near: seconds(4)...seconds(6),
+            pieceStart: seconds(4))
         #expect(trimmed.first == first)
         #expect(trimmed.last?.x == 986)
         #expect(trimmed.last?.width == 58)
@@ -126,5 +127,70 @@ import Testing
         #expect(FilmFrameLayout.step(forSeconds: 1e12) == seconds(131_072))
         #expect(FilmFrameLayout.step(forSeconds: .nan) == seconds(0.125))
         #expect(FilmFrameLayout.step(forSeconds: -4) == seconds(0.125))
+    }
+
+    @Test func whilePlayingAFrameMayBeFromTheKeyFrameBeforeIt() {
+        // 10 to 14 s is cut. At 300 pt a second a place covers a quarter of a second.
+        let film = self.film(cut: range(10, 14))
+        let scale = TimelineScale(pointsPerSecond: 300, origin: -2700)
+        func places(isPlaying: Bool) -> [FilmFramePlace] {
+            FilmFrameLayout.places(
+                on: film, scale: scale, frameWidth: 75, from: -12, to: 1412, isPlaying: isPlaying)
+        }
+        let (paused, playing) = (places(isPlaying: false), places(isPlaying: true))
+        #expect(paused.count > 15)
+        #expect(paused.map(\.moment) == playing.map(\.moment))
+        for place in paused { #expect(place.moment - place.earliest <= seconds(0.125)) }
+        // Two seconds back, the time from one key frame to the next, but not into the cut.
+        for place in playing {
+            let first = place.moment < seconds(10) ? seconds(0) : seconds(14)
+            #expect(place.earliest == max(place.moment - seconds(2), first))
+            #expect(place.pieceStart == first)
+        }
+        #expect(playing.contains { $0.earliest == seconds(14) })
+        // Zoomed out, half a place's step is further back than that, playing or not.
+        let far = TimelineScale(pointsPerSecond: 5, origin: 0)
+        #expect(
+            FilmFrameLayout.places(on: film, scale: far, frameWidth: 75, from: 0, to: 200, isPlaying: true)
+                == FilmFrameLayout.places(on: film, scale: far, frameWidth: 75, from: 0, to: 200))
+    }
+
+    @Test func whatFailsIsTriedThreeTimesARoundApart() {
+        var tries = FilmFrameTries<Int>()
+        #expect(tries.canTry(1) && !tries.isWaiting(1))
+        for round in 1...3 {
+            tries.failed(1)
+            // Not again in the same round, and after the third not at all.
+            #expect(!tries.canTry(1))
+            #expect(tries.isWaiting(1) == (round < 3))
+            tries.startRound()
+            #expect(tries.canTry(1) == (round < 3))
+        }
+        #expect(tries.canTry(2))
+        // Two failures, a success, and the next failure is the first again.
+        for _ in 0..<2 {
+            tries.failed(2)
+            tries.startRound()
+        }
+        tries.succeeded(2)
+        tries.failed(2)
+        #expect(tries.isWaiting(2))
+    }
+
+    @Test func aViewWhereEverythingFailsIsGivenUp() {
+        var tries = FilmFrameTries<Int>()
+        // Other views before it have failed too, so what is kept runs over on the way.
+        for key in 10_000..<13_500 { tries.failed(key) }
+        var reads = 0
+        for _ in 0..<20 {
+            for key in 0..<1000 where tries.canTry(key) {
+                tries.failed(key)
+                reads += 1
+            }
+            guard (0..<1000).contains(where: { tries.isWaiting($0) }) else { break }
+            tries.startRound()
+        }
+        #expect(reads >= 3000 && reads < 5000, "\(reads)")
+        #expect(!(0..<1000).contains { tries.canTry($0) })
     }
 }

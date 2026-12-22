@@ -24,18 +24,47 @@ import Testing
 
     func time(_ milliseconds: Int) -> MediaTime { .milliseconds(Int64(milliseconds)) }
 
-    func place(_ moment: Int, earliest: Int? = nil) -> FilmFramePlace {
+    func place(_ moment: Int, earliest: Int? = nil, pieceStart: Int = 0) -> FilmFramePlace {
         let (moment, earliest) = (time(moment), time(earliest ?? moment))
-        return FilmFramePlace(x: 0, width: 68, moment: moment, earliest: earliest, near: moment...moment)
+        return FilmFramePlace(
+            x: 0, width: 68, moment: moment, earliest: earliest, near: moment...moment, pieceStart: time(pieceStart))
     }
 
-    /// Tells `frames` of a view and waits until its frames are read.
+    /// Tells `frames` of a view and waits until its frames are read, and no try is left.
     func show(_ places: [FilmFramePlace], in frames: FilmFrames, asked: Asked? = nil, file: URL? = nil) async {
-        frames.show(places, pixelHeight: 84) { [movieURL] in
+        frames.show(places) { [movieURL] in
             asked?.times += 1
             return file ?? movieURL
         }
-        await frames.reading?.value
+        await settle(frames)
+    }
+
+    func settle(_ frames: FilmFrames) async {
+        while let task = frames.reading ?? frames.pausing { await task.value }
+    }
+
+    /// Reads from the movie, except for as many times as told, when nothing is read.
+    @MainActor final class Unsteady {
+        var failures: Int
+        /// Where each picture is said to be from, in place of where it is.
+        var from: CMTime?
+        var reads = 0
+
+        init(failures: Int) { self.failures = failures }
+
+        func read(_ time: CMTime, with generator: AVAssetImageGenerator) async -> FilmFrames.Read? {
+            reads += 1
+            guard failures == 0 else {
+                failures -= 1
+                return nil
+            }
+            let got = await FilmFrames.read(time, with: generator)
+            return got.map { FilmFrames.Read(image: $0.image, from: from ?? $0.from) }
+        }
+    }
+
+    func frames(reading unsteady: Unsteady) -> FilmFrames {
+        FilmFrames(pause: .milliseconds(1)) { await unsteady.read($0, with: $1) }
     }
 
     /// The grey in the middle of a picture, in the picture's own colours: the movie's
@@ -56,7 +85,7 @@ import Testing
         return Int(pixel[1])
     }
 
-    @Test func eachPlaceGetsTheFrameOfItsMomentNoTallerThanItIsDrawn() async throws {
+    @Test func eachPlaceGetsTheFrameOfItsMomentNoTallerThanItIsDrawnAt2x() async throws {
         let frames = FilmFrames()
         // Two places with one moment are one read.
         await show([place(0), place(500), place(500), place(1500)], in: frames)
@@ -132,17 +161,64 @@ import Testing
         #expect(Set(small.images.keys) == [time(0), time(100)])
     }
 
-    @Test func aFileThatIsNoMovieLeavesThePlacesEmptyAndIsTriedOnce() async throws {
+    @Test func aFrameThatCannotBeReadIsTriedAgainAndThenGivenUp() async throws {
+        // The first two reads fail: one for each place. The next round reads both.
+        let busy = Unsteady(failures: 2)
+        let frames = frames(reading: busy)
+        await show([place(0), place(500)], in: frames)
+        #expect(Set(frames.images.keys) == [time(0), time(500)])
+        #expect(busy.reads == 4)
+
+        let broken = Unsteady(failures: .max)
+        let empty = self.frames(reading: broken)
+        for _ in 0..<2 { await show([place(0), place(500)], in: empty) }
+        #expect(empty.images.isEmpty)
+        #expect(broken.reads == 6)
+        // Another earliest moment, as when the video is paused, is a new start.
+        broken.failures = 0
+        await show([place(500, earliest: 400)], in: empty)
+        #expect(Set(empty.images.keys) == [time(500)])
+    }
+
+    @Test func aPictureFromFootageNowCutGoesWhenItsNewOneCannotBeRead() async throws {
+        let unsteady = Unsteady(failures: 0)
+        unsteady.from = .zero
+        let frames = frames(reading: unsteady)
+        await show([place(1500, earliest: 0)], in: frames)
+        let loose = try #require(frames.images[time(1500)])
+        // Nothing is cut, so a picture from a little before is better than none.
+        unsteady.failures = .max
+        await show([place(1500)], in: frames)
+        #expect(frames.images[time(1500)] === loose)
+        // The piece starts at 1.5 s now, and the picture is from before it.
+        await show([place(1500, earliest: 1499, pieceStart: 1499)], in: frames)
+        #expect(frames.images.isEmpty)
+    }
+
+    @Test func aMovieThatOpensAtTheSecondTryIsRead() async throws {
+        let frames = FilmFrames(pause: .milliseconds(1))
+        let asked = Asked()
+        frames.show([place(500)]) { [movieURL] in
+            asked.times += 1
+            if asked.times == 1 { throw CocoaError(.fileReadNoSuchFile) }
+            return movieURL
+        }
+        await settle(frames)
+        #expect(asked.times == 2)
+        #expect(frames.images.count == 1)
+    }
+
+    @Test func aFileThatIsNoMovieLeavesThePlacesEmptyAndIsTriedThreeTimes() async throws {
         let text = movieURL.deletingLastPathComponent().appendingPathComponent("notes.mov")
         try Data("not a movie".utf8).write(to: text)
-        let frames = FilmFrames()
+        let frames = FilmFrames(pause: .milliseconds(1))
         let asked = Asked()
         for _ in 0..<2 {
             await show([place(0)], in: frames, asked: asked, file: text)
         }
         #expect(frames.images.isEmpty)
         #expect(frames.reading == nil)
-        #expect(asked.times == 1)
+        #expect(asked.times == 3)
     }
 
     @Test func aMovieWhoseFramesAreInAnotherFileIsNotRead() async throws {
@@ -152,7 +228,7 @@ import Testing
         let reference = try AVMutableMovie(settingsFrom: nil, options: nil)
         try reference.insertTimeRange(whole, of: outside, at: .zero, copySampleData: false)
         try reference.writeHeader(to: inside, fileType: .mov, options: .truncateDestinationToMovieHeaderOnly)
-        let frames = FilmFrames()
+        let frames = FilmFrames(pause: .milliseconds(1))
         await show([place(0), place(500)], in: frames, file: inside)
         #expect(frames.images.isEmpty)
     }
