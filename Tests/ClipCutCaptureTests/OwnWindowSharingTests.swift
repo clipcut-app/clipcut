@@ -29,20 +29,20 @@ import Testing
         }
     }
 
-    @Test(arguments: OwnWindowSharing.windowsMayHaveOpened)
-    func aWindowThatOpensLaterIsNotSharedEither(name: Notification.Name) {
-        let later = Self.window(.readOnly)
-        let app = App()
-        let sharing = OwnWindowSharing { app.windows }
-        sharing.stop()
-        app.windows = [later]
-        let shown = Notification(name: name)
-        NotificationCenter.default.post(shown)
-        #expect(later.sharingType == .none)
-        sharing.resume()
-        #expect(later.sharingType == .readOnly)
-        NotificationCenter.default.post(shown)
-        #expect(later.sharingType == .readOnly)
+    @Test func aWindowThatOpensLaterIsNotSharedEither() {
+        for name in OwnWindowSharing.windowsMayHaveOpened {
+            let later = Self.window(.readOnly)
+            let app = App()
+            let sharing = OwnWindowSharing { app.windows }
+            sharing.stop()
+            app.windows = [later]
+            NotificationCenter.default.post(Notification(name: name))
+            #expect(later.sharingType == .none, "after \(name.rawValue)")
+            sharing.resume()
+            #expect(later.sharingType == .readOnly)
+            NotificationCenter.default.post(Notification(name: name))
+            #expect(later.sharingType == .readOnly)
+        }
     }
 }
 
