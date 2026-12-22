@@ -92,11 +92,11 @@ import Testing
 
     @Test func aFolderThatRefusesTheRecordingGivesWayToTheStandardOne() async throws {
         defer { try? FileManager.default.removeItem(at: folder) }
-        let (saveFolder, clips, forget) = try chosenFolder { made in
+        let (saveFolder, clips, forget) = try chosenFolder(remaking: { made in
             // Asked for again once the folder has passed every check, so it turns read-only
             // just before the recording is made in it.
             try FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: made.path)
-        }
+        })
         defer { forget() }
         defer { try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: clips.path) }
         let engine = CaptureEngine(folder: folder, saveFolder: saveFolder, ownWindows: ownWindows) {
