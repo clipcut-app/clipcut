@@ -173,7 +173,7 @@ extension GPUTests.CompositorTests {
         #expect(image[100, 100] == red && image[76, 76] == red)
     }
 
-    @Test func aPictureThatReachesTheGPUEmptyIsSentAgain() throws {
+    @Test func aPictureThatDoesNotArriveIsSentAgain() throws {
         let metrics = CursorMetrics(width: 4, height: 4, hotSpotX: 0, hotSpotY: 0)
         let pixels = Array([[UInt8]](repeating: [255, 0, 0, 255], count: 64).joined())
         func picture(emptyUntil whole: Int) throws -> CursorPicture {
@@ -238,6 +238,14 @@ extension GPUTests.CompositorTests {
             Issue.record("expected invalidCursor, got \(String(describing: error))")
             return
         }
+    }
+
+    /// One faint pixel is something to see.
+    @Test func onlyAnArrowWithNothingInItIsBlank() {
+        var pixels = [UInt8](repeating: 0, count: 4 * 6)
+        #expect(CursorBitmap.isBlank(pixels))
+        pixels[23] = 1
+        #expect(!CursorBitmap.isBlank(pixels))
     }
 
     @Test func theSystemArrowLoads() async throws {

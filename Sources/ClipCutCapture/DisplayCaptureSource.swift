@@ -239,7 +239,6 @@ public final class DisplayCaptureSource: CaptureSource {
                 let content = try await shareableContent()
                 let (filter, leftOut) = try displayFilter(wanted, leavingOut: iconWindows(), in: content)
                 try await running.updateContentFilter(filter)
-                print("TRIAL filter updated, left out \(leftOut.sorted())")
                 return leftOut
             }
         }

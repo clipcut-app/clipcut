@@ -22,19 +22,6 @@ final class FrameReader {
         let pixelBuffer: CVPixelBuffer
         /// Keeps the texture valid. A frame must outlive every GPU command that reads it.
         let backing: CVMetalTexture
-
-        /// Whether the decoded picture has a see-through pixel, which a recording never
-        /// does. Reads all of it, so this is only for finding out why a frame was drawn empty.
-        var isEmptyInMemory: Bool {
-            CVPixelBufferLockBaseAddress(pixelBuffer, .readOnly)
-            defer { CVPixelBufferUnlockBaseAddress(pixelBuffer, .readOnly) }
-            guard let base = CVPixelBufferGetBaseAddress(pixelBuffer) else { return true }
-            let row = CVPixelBufferGetBytesPerRow(pixelBuffer)
-            let width = CVPixelBufferGetWidth(pixelBuffer)
-            return (0..<CVPixelBufferGetHeight(pixelBuffer)).contains { y in
-                (0..<width).contains { base.load(fromByteOffset: y * row + $0 * 4 + 3, as: UInt8.self) != 255 }
-            }
-        }
     }
 
     /// Frame times in a movie are rounded to its clock, 90,000 ticks a second in a
@@ -105,8 +92,8 @@ final class FrameReader {
         return frame
     }
 
-    /// The frame showing at `time`, decoded again into another buffer, for when the one
-    /// `frame(at:)` gave turned out to be empty.
+    /// The frame showing at `time`, decoded again, for when the picture `frame(at:)` gave
+    /// turned out to be empty.
     func frameDecodedAgain(at time: MediaTime) throws(ExportError) -> Frame {
         segmentIndex = nil
         shown = nil

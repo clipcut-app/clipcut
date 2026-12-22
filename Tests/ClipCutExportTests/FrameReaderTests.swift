@@ -128,7 +128,7 @@ func onItsOwnThread<T: Sendable>(_ body: @escaping @Sendable () throws -> T) asy
                 let reader = try FrameReader(
                     movie: movie, keptSegments: recording.project.timeline.keptSegments, device: device)
                 func number(_ frame: FrameReader.Frame) -> Int? {
-                    frame.isEmptyInMemory ? nil : SyntheticPattern.frameNumber(in: frame.pixelBuffer)
+                    SyntheticPattern.frameNumber(in: frame.pixelBuffer)
                 }
                 return [
                     number(try reader.frame(at: self.ms(210))), number(try reader.frameDecodedAgain(at: self.ms(210))),

@@ -1,5 +1,6 @@
 import AVFoundation
 import ClipCutCore
+import ClipCutTestSupport
 import CoreVideo
 import Foundation
 import Synchronization
@@ -51,21 +52,9 @@ import Testing
     }
 
     static func readFrames(of track: AVAssetTrack, in asset: AVURLAsset) throws -> [DecodedFrame] {
-        let reader = try AVAssetReader(asset: asset)
-        let output = AVAssetReaderTrackOutput(
-            track: track, outputSettings: [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA])
-        reader.add(output)
-        guard reader.startReading() else { throw reader.error ?? CocoaError(.fileReadUnknown) }
-        var frames: [DecodedFrame] = []
-        while let sample = output.copyNextSampleBuffer() {
-            guard let picture = CMSampleBufferGetImageBuffer(sample) else { continue }
-            frames.append(
-                DecodedFrame(
-                    seconds: CMSampleBufferGetPresentationTimeStamp(sample).seconds,
-                    number: SyntheticPattern.frameNumber(in: picture)))
+        try MovieFrames.read(track, of: asset) { picture, seconds in
+            DecodedFrame(seconds: seconds, number: SyntheticPattern.frameNumber(in: picture))
         }
-        guard reader.status == .completed else { throw reader.error ?? CocoaError(.fileReadUnknown) }
-        return frames
     }
 
     @Test func writesAMovieAndAProjectIntoANewPackage() async throws {

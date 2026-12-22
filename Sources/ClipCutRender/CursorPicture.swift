@@ -47,8 +47,8 @@ public struct CursorPicture {
                 stored[channel] = UInt8((Self.encoded(Self.linear(straight) * alpha) * 255).rounded())
             }
         }
-        // A picture can reach the GPU empty, and every frame would then lack its cursor, so
-        // it is read back and sent again if it is not what was sent.
+        // Every frame would lack its cursor if the picture did not arrive, so it is read back
+        // and sent again if it is not what was sent.
         var texture: (any MTLTexture)?
         for attempt in 1...3 where texture == nil {
             texture = try Self.send(stored, width: width, height: height, to: renderDevice) { sending($0, attempt) }
@@ -162,10 +162,16 @@ public struct CursorBitmap: Sendable {
             return true
         }
         guard isDrawn else { throw RenderError.resourceAllocation("a picture of the system's arrow") }
+        guard !isBlank(pixels) else { throw RenderError.invalidCursor("the system's arrow has nothing in it") }
         // A cursor's hot spot is measured from the top left of its image, as the rows here are.
         let metrics = CursorMetrics(
             width: Double(width) / scale, height: Double(height) / scale, hotSpotX: cursor.hotSpot.x,
             hotSpotY: cursor.hotSpot.y)
         return CursorBitmap(pixels: pixels, width: width, height: height, metrics: metrics)
+    }
+
+    /// Whether RGBA bytes are see-through everywhere, so nobody would see the cursor.
+    static func isBlank(_ pixels: [UInt8]) -> Bool {
+        stride(from: 3, to: pixels.count, by: 4).allSatisfy { pixels[$0] == 0 }
     }
 }

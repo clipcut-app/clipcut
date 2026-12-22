@@ -3,7 +3,7 @@ import Metal
 /// Says whether a drawn frame read an empty pixel from the recording.
 ///
 /// A recording is opaque, so a pixel that is see-through never held its picture: the
-/// frame did not reach the GPU, and the background shows in its place. Only pixels the
+/// frame was decoded without one, and the background shows in its place. Only pixels the
 /// frame draws are looked at. What lies outside rounded corners or a zoom is not.
 public final class EmptyPixelCheck {
     let result: any MTLBuffer

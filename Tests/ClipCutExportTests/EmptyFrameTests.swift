@@ -8,9 +8,9 @@ import Testing
 
 @testable import ClipCutExport
 
-/// A decoded frame that reaches the GPU empty. The background would be saved in its place.
+/// A frame of the recording that is decoded empty. The background would be saved in its place.
 extension ExporterTests {
-    /// `frame` as it is when its picture never reached the GPU: all zeros.
+    /// `frame` as the decoder gives it without its picture: all zeros.
     static func empty(_ frame: FrameReader.Frame) -> FrameReader.Frame {
         let (width, height) = (frame.texture.width, frame.texture.height)
         let descriptor = MTLTextureDescriptor.texture2DDescriptor(
@@ -73,6 +73,55 @@ extension ExporterTests {
             #expect(reads.withLock { $0 } == 6)
             #expect(try names(in: movies).isEmpty)
         }
+    }
+
+    /// Exports a recording with a pointer, with an arrow that `arrow` gives or fails to give.
+    private func exportWithCursor(
+        named name: String, arrow: @escaping @Sendable () async throws -> CursorBitmap
+    ) async throws -> (frames: Int, cursors: Int) {
+        let (frames, cursors) = (Mutex(0), Mutex(0))
+        try await withTemporaryFolder { folder in
+            var recording = try await TestRecording.make(in: folder, frames: 6, rate: 30)
+            let movies = try destination(in: folder)
+            try InputEventLog.encode([InputEvent(time: .zero, kind: .move(x: 100, y: 80))])
+                .write(to: recording.package.appendingPathComponent("pointer.jsonl"))
+            recording.project.recording.events = "pointer.jsonl"
+            let result = try await Exporter.export(
+                recording.project, in: recording.package, toFolder: movies, name: name, limits: ExportPulse.Limits(),
+                pictures: ExportPictures(
+                    arrow: arrow,
+                    cursor: { bitmap, device in
+                        cursors.withLock { $0 += 1 }
+                        return try CursorPicture(bitmap, device: device)
+                    }))
+            frames.withLock { $0 = result.frameCount }
+        }
+        return (frames.withLock { $0 }, cursors.withLock { $0 })
+    }
+
+    @Test func anArrowThatCannotBeReadIsTriedAgain() async throws {
+        let tries = Mutex(0)
+        let result = try await exportWithCursor(named: "late") {
+            let attempt = tries.withLock { tries in
+                tries += 1
+                return tries
+            }
+            guard attempt == 3 else { throw RenderError.invalidCursor("nothing in it") }
+            return try await MainActor.run { try CursorBitmap.systemArrow() }
+        }
+        #expect(tries.withLock { $0 } == 3)
+        #expect(result.frames == 6 && result.cursors == 1)
+    }
+
+    /// A video without a cursor is better than no video.
+    @Test func withoutAnArrowTheVideoIsStillSaved() async throws {
+        let tries = Mutex(0)
+        let result = try await exportWithCursor(named: "arrowless") {
+            tries.withLock { $0 += 1 }
+            throw RenderError.invalidCursor("nothing in it")
+        }
+        #expect(tries.withLock { $0 } == 3)
+        #expect(result.frames == 6 && result.cursors == 0)
     }
 
     /// Without the cursor the video would look finished, and is not.

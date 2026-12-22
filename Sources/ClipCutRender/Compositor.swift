@@ -29,15 +29,13 @@ public final class Compositor {
         .bgra8Unorm, .bgra8Unorm_srgb, .rgba8Unorm, .rgba8Unorm_srgb, .rgba16Float,
     ]
 
-    public init(device renderDevice: RenderDevice, pixelFormat: MTLPixelFormat = .bgra8Unorm, source: String? = nil)
-        throws
-    {
+    public init(device renderDevice: RenderDevice, pixelFormat: MTLPixelFormat = .bgra8Unorm) throws {
         guard Self.supportedPixelFormats.contains(pixelFormat) else {
             throw RenderError.unsupportedPixelFormat(pixelFormat.rawValue)
         }
         let device = renderDevice.device
         do {
-            let library = try device.makeLibrary(source: source ?? Self.shaderSource, options: nil)
+            let library = try device.makeLibrary(source: Self.shaderSource, options: nil)
             let descriptor = MTLRenderPipelineDescriptor()
             descriptor.label = "ClipCut compositor"
             descriptor.vertexFunction = library.makeFunction(name: "compositor_vertex")

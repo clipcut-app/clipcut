@@ -184,10 +184,7 @@ extension OwnWindowCaptureTests {
         during()
         try await Task.sleep(for: .seconds(3))
         await source.stop()
-        let all = try await watching.value
-        let ends = (all.first?.prefix(24) ?? [], all.last?.prefix(24) ?? [])
-        print("TRIAL \(all.count) frames, \(places.count) places, first \(ends.0), last \(ends.1)")
-        return all
+        return try await watching.value
     }
 
     static func brightness(of picture: CVPixelBuffer, at places: [CGPoint]) -> [UInt8] {
