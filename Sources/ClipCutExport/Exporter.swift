@@ -409,11 +409,12 @@ private struct Encoder {
 
     /// Starts the file at the output file's hidden name.
     init(plan: ExportPlan, file: OutputFile) throws(ExportError) {
-        // The compositor writes sRGB values. Like other screen recordings, the video is
-        // marked Rec. 709 and the values go in as they are.
+        // The compositor writes sRGB values, and the video says so. Marked with the curve of
+        // Rec. 709, macOS and Safari would show them lighter: a grey of 128 as 139. The frames
+        // name the same colours in `makeBuffer`, or the writer would convert the values.
         let color = [
             AVVideoColorPrimariesKey: AVVideoColorPrimaries_ITU_R_709_2,
-            AVVideoTransferFunctionKey: AVVideoTransferFunction_ITU_R_709_2,
+            AVVideoTransferFunctionKey: AVVideoTransferFunction_IEC_sRGB,
             AVVideoYCbCrMatrixKey: AVVideoYCbCrMatrix_ITU_R_709_2,
         ]
         let compression: [String: Any] = [
@@ -476,7 +477,7 @@ private struct Encoder {
         }
         for (key, value) in [
             (kCVImageBufferColorPrimariesKey, kCVImageBufferColorPrimaries_ITU_R_709_2),
-            (kCVImageBufferTransferFunctionKey, kCVImageBufferTransferFunction_ITU_R_709_2),
+            (kCVImageBufferTransferFunctionKey, kCVImageBufferTransferFunction_sRGB),
             (kCVImageBufferYCbCrMatrixKey, kCVImageBufferYCbCrMatrix_ITU_R_709_2),
         ] {
             CVBufferSetAttachment(buffer, key, value, .shouldPropagate)
