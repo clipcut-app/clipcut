@@ -231,6 +231,17 @@ jobs:
         run: >-
           python3 scripts/run-tests.py --limit 360 --keep "$RUNNER_TEMP/crash-reports" --
           swift test --skip-build --sanitize=thread --filter ClipCutCaptureTests
+      - name: Clicks on the desktop while recording
+        # In a step of its own: each click sweeps every window aside, and the tests above look
+        # for theirs on screen. A run that finds no such test passes, so the log must name it.
+        timeout-minutes: 5
+        shell: bash
+        env:
+          CLIPCUT_DESKTOP_CLICKS: "1"
+        run: |
+          python3 scripts/run-tests.py --limit 120 --keep "$RUNNER_TEMP/crash-reports" -- \
+            swift test --skip-build --sanitize=thread --filter DesktopClickTests | tee "$RUNNER_TEMP/desktop-clicks.log"
+          grep -q "Test windowsSweptAsideAreInNoFrame() passed" "$RUNNER_TEMP/desktop-clicks.log"
       - name: Show crash reports from the tests
         if: failure()
         run: python3 scripts/show-crash-reports.py "$RUNNER_TEMP/tests-started" "$RUNNER_TEMP/crash-reports"

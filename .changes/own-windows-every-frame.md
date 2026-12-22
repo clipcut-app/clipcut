@@ -1,4 +1,4 @@
 ---
 kind: fixed
 ---
-ClipCut's own windows stay out of every recorded frame.
+An open editor window no longer shows up in one frame of a recording when you click the desktop while recording.

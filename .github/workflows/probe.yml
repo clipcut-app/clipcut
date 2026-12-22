@@ -67,9 +67,22 @@ jobs:
         timeout-minutes: 16
         run: |
           export CLIPCUT_PROBE_HELPER="$RUNNER_TEMP/helper"
-          for scenario in posted posted posted; do
+          for scenario in posted posted; do
             echo "== $scenario"
             CLIPCUT_PROBE="$scenario" python3 scripts/run-tests.py --limit 75 --keep "$RUNNER_TEMP/reports" -- \
               swift test --skip-build ${FLAGS:+"$FLAGS"} --filter lookForOwnWindows > "$RUNNER_TEMP/log" 2>&1 || true
             grep -a "PROBE\|recorded an issue\|MISUSE\|did not finish" "$RUNNER_TEMP/log" || tail -20 "$RUNNER_TEMP/log"
+          done
+      - name: The desktop click test
+        shell: bash
+        run: |
+          export CLIPCUT_DESKTOP_CLICKS=1
+          for case in kept removed; do
+            echo "== clicks, sharing stop $case"
+            if [ $case = removed ]; then
+              sed -i '' 's/await sharing.stop()/_ = sharing/' Tests/ClipCutCaptureTests/OwnWindowSharingTests.swift
+              swift build --build-tests ${FLAGS:+"$FLAGS"} > /dev/null
+            fi
+            python3 scripts/run-tests.py --limit 90 -- swift test --skip-build ${FLAGS:+"$FLAGS"} --filter DesktopClickTests > "$RUNNER_TEMP/log" 2>&1 || true
+            sed 's/^/PROBE /' "$RUNNER_TEMP/log" | tail -40
           done
