@@ -39,9 +39,10 @@ final class TimelineModel {
     /// saves started by then. A later change lets go of it; an edit to the look does not.
     /// A zoom is also let go when one is removed or brought back, or all are turned off.
     private var chosen: (selection: Selection, change: Int, zoomChange: Int, save: Int)?
-    /// The handle being dragged, how many changes the drag has made so far, and where
-    /// the playhead was on the film when the handle was pressed.
-    private var dragged: (end: TimelineRules.End, changes: Int, place: MediaTime)?
+    /// The handle being dragged, the editor's count of edits after the drag's last change
+    /// (nil before its first), and where the playhead was on the film when the handle was
+    /// pressed. Another edit since then (a key pressed during the drag) is not joined.
+    private var dragged: (end: TimelineRules.End, edits: Int?, place: MediaTime)?
     /// The handle an arrow key last moved, and the editor's count of edits after it.
     private var nudged: (end: TimelineRules.End, edits: Int)?
     /// The last thing VoiceOver was told, and its number: the same words twice are two.
@@ -491,12 +492,12 @@ final class TimelineModel {
 
     // MARK: Trim
 
-    /// A handle is pressed. Until `endTrim`, every move is part of one step for Undo.
+    /// A handle is pressed. Until `endTrim`, its moves are one step for Undo.
     func beginTrim(_ end: TimelineRules.End) {
         guard takesEdits else { return }
         clearSelection()
         editor.playback?.pause()
-        dragged = (end, 0, playhead)
+        dragged = (end, nil, playhead)
         // The preview shows the frame under the edge until the handle is let go.
         editor.playback?.hold(end == .start ? .firstFrame : .lastFrame)
     }
@@ -505,15 +506,16 @@ final class TimelineModel {
     /// playhead takes it along, and lets it go back to its place when it returns.
     func dragTrim(to position: MediaTime) {
         guard takesEdits, let dragged else { return }
-        guard trim(TimelineRules.trim(dragged.end, movedTo: position, on: film), mergingWithLast: dragged.changes > 0)
+        let joins = dragged.edits == editor.edits
+        guard trim(TimelineRules.trim(dragged.end, movedTo: position, on: film), mergingWithLast: joins)
         else { return }
-        self.dragged?.changes += 1
+        self.dragged?.edits = editor.edits
         editor.playback?.seek(nearest: film.outputTime(at: dragged.place))
     }
 
     /// The handle is let go. VoiceOver is told what the drag trimmed, if it moved.
     func endTrim() {
-        if let dragged, dragged.changes > 0 { sayTrimmed(dragged.end) }
+        if let dragged, dragged.edits != nil { sayTrimmed(dragged.end) }
         dragged = nil
         editor.playback?.hold(nil)
     }
