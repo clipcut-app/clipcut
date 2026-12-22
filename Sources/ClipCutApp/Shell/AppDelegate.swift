@@ -11,25 +11,65 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     let editors = EditorWindows()
     private let engine = CaptureEngine()
 
-    /// Set when another copy of ClipCut was open already. This one then hands over to it
-    /// and quits, without showing anything or reading the screen.
-    private var openedFirst: NSRunningApplication?
-    private var recordingsToHandOver: [URL] = []
+    private let onlyCopy = OnlyCopy.ofThisApp()
+    /// Another copy of ClipCut that was open already. While it is set this copy shows nothing
+    /// and never reads the screen.
+    private var otherCopy: OnlyCopy.Other?
+    /// Recordings this copy was asked to open while there was another one.
+    private var recordingsWaiting: [URL] = []
 
     func applicationWillFinishLaunching(_ notification: Notification) {
-        openedFirst = OtherCopy.openedFirst
+        otherCopy = onlyCopy?.claim()
         // ClipCut is dark in both system appearances, title bars and menus included.
         NSApp.appearance = NSAppearance(named: .darkAqua)
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        if let openedFirst {
-            Task {
-                await OtherCopy.handOver(recordingsToHandOver, to: openedFirst)
-                NSApp.terminate(nil)
+        if otherCopy == nil { start() } else { Task { await makeWayForOtherCopy() } }
+    }
+
+    /// Hands over to the copy that was open already, and quits. If that one is quitting
+    /// itself, this one waits for it to end and then opens as usual.
+    private func makeWayForOtherCopy() async {
+        // Quitting takes at most `quitWaitLimit`. After twice that the other copy is stuck.
+        let clock = ContinuousClock()
+        let limit = clock.now + Self.quitWaitLimit * 2
+        while otherCopy?.isQuitting == true || otherCopy?.processID == nil, clock.now < limit {
+            try? await Task.sleep(for: .milliseconds(100))
+            otherCopy = onlyCopy?.claim()
+            if otherCopy == nil {
+                start()
+                let recordings = recordingsWaiting
+                recordingsWaiting = []
+                application(NSApp, open: recordings)
+                return
             }
-            return
         }
+        guard let otherCopy else { return }
+        var tried: Set<String> = []
+        var notOpened = false
+        repeat {
+            // macOS can bring a recording back here, when both copies are the same app on
+            // the disk and it picks this one. Another can also be opened meanwhile.
+            let recordings = recordingsWaiting.filter { !tried.contains($0.standardizedFileURL.path) }
+            if recordings.count < recordingsWaiting.count { notOpened = true }
+            recordingsWaiting = []
+            tried.formUnion(recordings.map(\.standardizedFileURL.path))
+            let isAsked = await OnlyCopy.handOver(recordings, to: otherCopy)
+            if !isAsked, !recordings.isEmpty { notOpened = true }
+            if !recordings.isEmpty { try? await Task.sleep(for: .milliseconds(300)) }
+        } while !recordingsWaiting.isEmpty
+        if notOpened {
+            let alert = NSAlert()
+            alert.alertStyle = .informational
+            alert.messageText = "Another copy of ClipCut is open. Quit it, then open the recording again."
+            alert.addButton(withTitle: "OK")
+            alert.runModal()
+        }
+        NSApp.terminate(nil)
+    }
+
+    private func start() {
         // The recording toolbar is the first thing ClipCut shows.
         let toolbar = RecorderToolbarController(model: toolbarModel)
         toolbar.engine = engine
@@ -56,9 +96,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// A `.clipcut` package opened from Finder opens in an editor window.
     func application(_ application: NSApplication, open urls: [URL]) {
         for url in urls where url.isFileURL && url.pathExtension.lowercased() == ProjectFile.packageExtension {
-            // A recording that opened the app comes before `applicationDidFinishLaunching`.
-            if openedFirst != nil {
-                recordingsToHandOver.append(url)
+            if otherCopy != nil {
+                recordingsWaiting.append(url)
             } else {
                 Task { await editors.open(url) }
             }
@@ -69,13 +108,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// A volume that stops answering mid-write cannot hold up quitting, logout or shutdown:
     /// ClipCut quits after `quitWaitLimit` whatever the writes are doing.
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        // Nothing was opened or recorded.
-        if openedFirst != nil { return .terminateNow }
+        // Nothing was opened or recorded, and the file is the other copy's.
+        if otherCopy != nil { return .terminateNow }
         // An MP4 being saved asks in its window first, and this quit (or logout or restart)
         // is cancelled, as document apps do. Stop and close quits again once the save has
         // ended, or after the save's close limit if it doesn't end; Keep saving stays open.
         if editors.askToQuit(then: { NSApp.terminate(nil) }) { return .terminateCancel }
         quitAnswered = false
+        onlyCopy?.willQuit()
         Task {
             // A recording keeps what was filmed, as Stop would; a save or discard under way
             // finishes first.
