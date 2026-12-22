@@ -54,13 +54,19 @@ final class TimelineModel {
     /// What the readout says for a few seconds after a cut or a removed zoom.
     private var notice: (readout: TimelineReadout, number: Int, change: Int, zoomChange: Int)?
     /// How far the film is zoomed in and where along it the strip is scrolled.
-    private(set) var viewport = TimelineViewport()
+    private(set) var viewport = TimelineViewport() {
+        didSet { if viewport != oldValue { viewMoved() } }
+    }
+    /// The same, as it was when the film last stood still. The zooms' buttons go by it:
+    /// there can be many, and moving them at every step of a scroll would slow it down.
+    private(set) var restingViewport = TimelineViewport()
     /// How wide the strip is on screen, in points. Zero until it is.
     private(set) var stripWidth = 0.0
     /// True while the pointer holds the playhead in the ruler. A playing playhead is not
     /// followed then: the pointer says where it is.
     @ObservationIgnored var isPlayheadHeld = false
     @ObservationIgnored private var notices = 0
+    @ObservationIgnored private var viewMoves = 0
     @ObservationIgnored private var cache: (change: Int, film: TimelineFilm)?
     @ObservationIgnored private var zoomCache: (change: Int, zoomChange: Int, zooms: [FilmZoom])?
     @ObservationIgnored private var zoomSettingsCache: (zoomChange: Int, settings: ZoomSettings)?
@@ -238,6 +244,20 @@ final class TimelineModel {
         case .move(let points): viewport.scroll(by: points, film: film, in: stripWidth)
         }
         return viewport != before
+    }
+
+    private func viewMoved() {
+        viewMoves += 1
+        let number = viewMoves
+        Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(150))
+            self?.viewStoodStill(number)
+        }
+    }
+
+    /// The film has not been scrolled or zoomed for a moment, unless it was again since.
+    func viewStoodStill(_ number: Int) {
+        if viewMoves == number { restingViewport = viewport }
     }
 
     /// Brings a place on the film into view, as when the keyboard goes to a handle.
