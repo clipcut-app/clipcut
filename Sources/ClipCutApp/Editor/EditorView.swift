@@ -387,7 +387,8 @@ struct EditorButtonStyle: ButtonStyle {
             configuration.label
                 .foregroundStyle(Color(text))
                 .frame(height: height)
-                .background(fill.map { Color($0) } ?? Color.clear)
+                // Kept to the button: by default a colour fills on into the title bar above the header.
+                .background(fill.map { Color($0) } ?? Color.clear, ignoresSafeAreaEdges: [])
                 .overlay {
                     if let edge {
                         Rectangle().strokeBorder(Color(edge), lineWidth: Strokes.hair)
