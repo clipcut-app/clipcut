@@ -377,6 +377,12 @@ final class TimelineModel {
         chosen = nil
     }
 
+    /// The keyboard is on a splice or a zoom, where ⌫ is for that one. Anything else that
+    /// is selected is let go, so the bar never names one thing while ⌫ takes another.
+    func keyboardReached(_ part: Selection) {
+        if let selection, selection != part { clearSelection() }
+    }
+
     private func select(_ selection: Selection?) {
         chosen = selection.map { ($0, editor.timelineChanges, editor.zoomChanges, editor.saver.saveNumber) }
     }

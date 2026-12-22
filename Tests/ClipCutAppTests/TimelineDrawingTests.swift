@@ -27,9 +27,9 @@ import Testing
             frames: Dictionary(
                 uniqueKeysWithValues: frames.map {
                     ($0, FilmPicture(image: $1, from: from ?? $0, earliest: from ?? $0))
-                }),
-            zooms: zooms, selectedZoom: chosenZoom
+                })
         )
+        .overlay { ZoomLaneDrawing(zooms: zooms, scale: TimelineScale(fitting: film, in: strip), selected: chosenZoom) }
         .padding(.horizontal, TimelineDrawing.bleed)
         .frame(width: strip + 2 * TimelineDrawing.bleed, height: 180)
         .background(Color(Palette.bench200))
@@ -73,7 +73,7 @@ import Testing
             FilmZoom(id: "zoom-2", span: range(102, 103), scale: 1.6),
         ]
         func hit(_ x: Double, selected: String? = nil) -> String? {
-            TimelineDrawing.zoom(at: x, of: zooms, selected: selected, scale: scale, within: 4)?.id
+            ZoomLaneDrawing.zoom(at: x, of: zooms, selected: selected, scale: scale, within: 4)?.id
         }
         #expect(hit(101) == "zoom-1")
         #expect(hit(103) == "zoom-2")
@@ -82,6 +82,23 @@ import Testing
         #expect(hit(106.5, selected: "zoom-1") == "zoom-1")
         #expect(hit(101, selected: "zoom-2") == "zoom-2")
         #expect(hit(120) == nil)
+    }
+
+    @Test func theSelectedZoomAndTheOneWithTheKeyboardFadeOnTheirOwn() {
+        let zooms = [
+            FilmZoom(id: "zoom-1", span: range(6, 9), scale: 1.6),
+            FilmZoom(id: "zoom-2", span: range(20, 21), scale: 1.6),
+        ]
+        func overlays(selected: String? = nil, focused: String? = nil) -> [String] {
+            let scale = TimelineScale(pointsPerSecond: 1, origin: 0)
+            return ZoomLaneDrawing(zooms: zooms, scale: scale, selected: selected, focused: focused).overlays.map(\.id)
+        }
+        #expect(overlays().isEmpty)
+        #expect(overlays(selected: "zoom-1") == ["zoom-1 filled"])
+        // The fill comes over the outline, so selecting the one with the keyboard fades too.
+        #expect(overlays(selected: "zoom-2", focused: "zoom-2") == ["zoom-2 outlined", "zoom-2 filled"])
+        // One that was removed has none, which fades its box out.
+        #expect(overlays(selected: "zoom-3", focused: "zoom-3").isEmpty)
     }
 
     @Test func zoomsAreBoxesUnderTheFilmAndTheSelectedOneIsFilled() throws {

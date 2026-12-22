@@ -763,6 +763,29 @@ import Testing
             scale: 1.6)
     }
 
+    @Test func theKeyboardReachingAnotherPartLetsTheSelectionGo() throws {
+        let timeline = try makeTimeline(zooms: zooms)
+        timeline.selectZoom("zoom-1")
+        timeline.keyboardReached(.zoom("zoom-1"))
+        #expect(timeline.selection == .zoom("zoom-1"))
+        // ⌫ is for zoom-2 now, so the bar no longer offers to remove zoom-1.
+        timeline.keyboardReached(.zoom("zoom-2"))
+        #expect(timeline.selection == nil)
+        #expect(!timeline.canRemoveZoom)
+        timeline.markSpan(from: seconds(10), to: seconds(14))
+        timeline.keyboardReached(.zoom("zoom-2"))
+        #expect(timeline.mark == nil)
+        #expect(!timeline.canCut)
+
+        try timeline.editor.apply(.cut(range(10, 12)))
+        let splice = try #require(timeline.film.splices.first)
+        timeline.selectSplice(splice.id)
+        timeline.keyboardReached(.splice(splice.id))
+        #expect(timeline.selectedSplice != nil)
+        timeline.keyboardReached(.zoom("zoom-1"))
+        #expect(timeline.selection == nil)
+    }
+
     @Test func ofTwoZoomsThatStartTogetherTheShorterIsLast() throws {
         let spans = [("zoom-1", 5.0, 7.0), ("zoom-2", 5, 15), ("zoom-3", 2, 3)]
         let zooms = spans.map { ZoomRegion(id: $0.0, range: range($0.1, $0.2), scale: 1.6) }

@@ -12,8 +12,6 @@ struct TimelineDrawing: View {
     static let handleTop = 30.0
     static let handleHeight = 84.0
     static let labelsTop = 116.0
-    static let zoomsTop = 138.0
-    static let zoomHeight = 28.0
     /// Room either side of the strip for the parts that reach past its ends: half a
     /// handle, a splice line, the playhead's head.
     static let bleed = 12.0
@@ -29,10 +27,6 @@ struct TimelineDrawing: View {
     var movingRuns: [TimelineFilm.Run]?
     /// The frames read from the recording so far, by the moment each shows.
     var frames: [MediaTime: FilmPicture] = [:]
-
-    /// The zooms on the lane under the film, in order.
-    var zooms: [FilmZoom] = []
-    var selectedZoom: String?
 
     static let rulerLabel = TypeStyle(family: .mono, size: 10, lineHeight: 12, weight: 400)
     static let removedLabel = TypeStyle(family: .mono, size: 10, lineHeight: 12, weight: 600)
@@ -68,7 +62,6 @@ struct TimelineDrawing: View {
             for (splice, x) in splices where labelled.contains(splice.id) {
                 drawSpliceLabel(&context, splice, at: x, labelRoom)
             }
-            drawZooms(&context, view)
             drawHandle(&context, at: scale.x(of: film.start))
             drawHandle(&context, at: scale.x(of: film.end))
         }
@@ -77,7 +70,7 @@ struct TimelineDrawing: View {
     }
 
     /// The part of the canvas that shows, in the strip's points.
-    private struct Shown {
+    struct Shown {
         let from: Double
         let to: Double
 
@@ -297,80 +290,6 @@ struct TimelineDrawing: View {
             let box = ground.insetBy(dx: -(1 + Strokes.mark / 2), dy: -(1 + Strokes.mark / 2))
             context.stroke(Path(box), with: .color(Color(Palette.marker)), lineWidth: Strokes.mark)
         }
-    }
-
-    /// The left and right edges of a zoom's box. On a long film a short zoom is a bar as
-    /// wide as the box's two lines.
-    static func zoomBox(_ zoom: FilmZoom, scale: TimelineScale) -> (left: Double, right: Double) {
-        let left = scale.x(of: zoom.span.start)
-        return (left, max(scale.x(of: zoom.span.end), left + 2 * Strokes.mark))
-    }
-
-    /// The selected zoom last, on top of its neighbours.
-    private static func drawingOrder(_ zooms: [FilmZoom], selected: String?) -> [FilmZoom] {
-        zooms.filter { $0.id != selected } + zooms.filter { $0.id == selected }
-    }
-
-    /// How far the second box round a selected bar reaches past the bar.
-    private static let barRing = 1 + Strokes.mark
-    private static func hasRing(_ box: (left: Double, right: Double)) -> Bool { box.right - box.left < 12 }
-
-    /// The zoom a click at `x` is on, or the nearest one closer than `reach`. Of several
-    /// there, the one drawn on top.
-    static func zoom(
-        at x: Double, of zooms: [FilmZoom], selected: String?, scale: TimelineScale, within reach: Double
-    ) -> FilmZoom? {
-        let zooms = drawingOrder(zooms, selected: selected)
-        let boxes = zooms.map { zoom -> (left: Double, right: Double) in
-            let box = zoomBox(zoom, scale: scale)
-            guard zoom.id == selected, hasRing(box) else { return box }
-            return (box.left - barRing, box.right + barRing)
-        }
-        return TimelineLayout.box(at: x, in: boxes, within: reach).map { zooms[$0] }
-    }
-
-    /// A marker box for each zoom with how close it goes, `1.6×`, where it fits. The
-    /// selected one is filled, and one too narrow for that to show has a second box round it.
-    private func drawZooms(_ context: inout GraphicsContext, _ view: Shown) {
-        var bars = Path()
-        var lastBar = -Double.infinity
-        for zoom in Self.drawingOrder(zooms, selected: selectedZoom) {
-            let (left, right) = Self.zoomBox(zoom, scale: scale)
-            let box = CGRect(x: left, y: Self.zoomsTop, width: right - left, height: Self.zoomHeight)
-            // An edge out of view stays out of view when the box is cut to what shows.
-            guard let shown = Shown(from: view.from - 4, to: view.to + 4).part(of: box) else { continue }
-            let isSelected = zoom.id == selectedZoom
-            guard right - left > 2 * Strokes.mark || isSelected else {
-                // A bar closer than a point to the last adds nothing to see.
-                if left - lastBar >= 1 {
-                    bars.addRect(shown)
-                    lastBar = left
-                }
-                continue
-            }
-            if isSelected {
-                context.fill(bars, with: .color(Color(Palette.marker)))
-                bars = Path()
-                if Self.hasRing((left, right)) {
-                    let round = shown.insetBy(dx: -Self.barRing, dy: -Self.barRing)
-                    context.fill(Path(round), with: .color(Color(Palette.marker)))
-                    context.fill(Path(shown.insetBy(dx: -1, dy: -1)), with: .color(Color(Palette.bench200)))
-                }
-                context.fill(Path(shown), with: .color(Color(Palette.marker)))
-            } else {
-                context.stroke(
-                    Path(shown.insetBy(dx: Strokes.mark / 2, dy: Strokes.mark / 2)),
-                    with: .color(Color(Palette.marker)), lineWidth: Strokes.mark)
-            }
-            // A box that starts out of view has its label where the strip starts.
-            let start = max(left, 0)
-            guard right - start >= 44 else { continue }
-            let label = text(
-                "\(InspectorSlider.number(zoom.scale))×", Self.removedLabel,
-                isSelected ? Palette.markerInk : Palette.marker)
-            context.draw(label, at: CGPoint(x: start + Strokes.mark + 6, y: box.midY), anchor: .leading)
-        }
-        context.fill(bars, with: .color(Color(Palette.marker)))
     }
 
     private func drawHandle(_ context: inout GraphicsContext, at x: Double) {
