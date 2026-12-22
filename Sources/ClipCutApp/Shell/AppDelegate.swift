@@ -14,7 +14,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let onlyCopy: OnlyCopy?
 
     override convenience init() {
-        self.init(engine: CaptureEngine(), onlyCopy: .ofThisApp())
+        self.init(engine: CaptureEngine(saveFolder: SaveFolder()), onlyCopy: .ofThisApp())
     }
 
     /// Tests pass an engine with a synthetic source and their own defaults, and run beside
