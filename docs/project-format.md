@@ -187,9 +187,12 @@ While recording, ClipCut writes at most one move and one scroll per video frame,
 and no move while the pointer is still, so a recording of any length makes a file
 within these limits. A recording that keeps the pointer moving for hours can still
 get near them. Once the file is nearly full, by size or by count, ClipCut stops
-recording moves and scrolls and keeps presses, releases and cursor changes. When
-it is full, it records no more pointer events. The video goes on either way, and
-the cursor stays where it was last recorded. The file is written as the recording
+recording moves and scrolls and keeps presses, releases and cursor changes. In
+place of the first move it leaves out it records one to -1, -1, so the cursor is
+not shown where the pointer no longer is. A press or release after that shows the
+cursor where it happened, until the pointer moves again and another move to -1, -1
+follows. When the file is full, ClipCut records no more pointer events. The video
+goes on either way. The file is written as the recording
 runs, so a recording that is cut short keeps the pointer data up to its last whole
 line.
 
