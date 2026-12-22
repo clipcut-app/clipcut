@@ -374,6 +374,7 @@ final class CaptureEngine: RecordingEngine {
             discards -= 1
             endingDone()
         }
+        recorded.willBeRemoved()
         // Cancelling ends a recording whose source has not started yet, which a stop alone
         // would miss.
         take.cancel()

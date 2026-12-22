@@ -312,7 +312,7 @@ import Testing
             let clock = ContinuousClock()
             let started = clock.now
 
-            await #expect(throws: RecordingError.writeFailed("the encoder stopped answering")) {
+            await #expect(throws: RecordingError.writeFailed("the encoder stopped answering", movieKept: true)) {
                 try await Recorder.record(source, to: package, settings: settings)
             }
             #expect(clock.now - started < .seconds(30))
@@ -332,12 +332,13 @@ import Testing
             // limits are also the longest a call into the encoder may take, on a busy Mac too.
             for index in 5..<45 { frames[index].time = .milliseconds(Int64(index - 4) * 1000) }
             let end = frames[44].time
-            let busy = Atomic(false)
+            let encoder = BusyEncoder()
             var scripted = ScriptedSource(frames: frames, hookBeforeFrame: 5)
-            scripted.hook = { busy.store(true, ordering: .relaxed) }
+            scripted.isReadyForHook = { encoder.hasTakenFirst }
+            scripted.hook = { encoder.isBusy.store(true, ordering: .relaxed) }
             let source = scripted
             var below = Recorder.Settings()
-            below.holdsEncoderBusy = { busy.load(ordering: .relaxed) }
+            below.holdsEncoderBusy = { encoder.isHeld() }
             below.encoderLimit = .milliseconds(60_000)
             var above = below
             above.encoderLimit = .milliseconds(20_000)
@@ -345,30 +346,22 @@ import Testing
 
             // Less than the limit: the frames are left out and the recording goes on to its end,
             // which is still the end of its last frame.
-            do {
-                let outcome = try await Recorder.record(
-                    source, to: folder.appendingPathComponent("busy.clipcut"), settings: settings.below)
-                #expect(outcome.droppedFrames >= 40)
-                #expect(outcome.project.timeline.sourceDuration > end)
-                let movie = AVURLAsset(url: folder.appendingPathComponent("busy.clipcut/\(videoPath)"))
-                let length = try await movie.load(.duration).seconds
-                #expect(abs(length - outcome.project.timeline.sourceDuration.seconds) < 0.001)
-            } catch RecordingError.noFrames {
-                // The encoder was not ready for any of the first five frames either.
-            }
+            let outcome = try await Recorder.record(
+                source, to: folder.appendingPathComponent("busy.clipcut"), settings: settings.below)
+            #expect(outcome.droppedFrames >= 40)
+            #expect(outcome.project.timeline.sourceDuration > end)
+            let movie = AVURLAsset(url: folder.appendingPathComponent("busy.clipcut/\(videoPath)"))
+            let length = try await movie.load(.duration).seconds
+            #expect(abs(length - outcome.project.timeline.sourceDuration.seconds) < 0.001)
 
             // Longer than the limit: the recording ends, and does not look finished.
-            busy.store(false, ordering: .relaxed)
+            encoder.reset()
             let package = folder.appendingPathComponent("stopped.clipcut")
-            await #expect(throws: RecordingError.writeFailed("the encoder stopped taking frames")) {
+            await #expect(throws: RecordingError.writeFailed("the encoder stopped taking frames", movieKept: true)) {
                 try await Recorder.record(source, to: package, settings: settings.above)
             }
-            // Its movie was not ended, so the writer may still write to it. There is no package
-            // if the encoder was not ready for any of the first five frames.
-            if let left = PackageFolder(opening: package) {
-                let isBeingWritten = left.isBeingWritten
-                #expect(isBeingWritten)
-            }
+            // Its movie was not ended, so the writer may still write to it.
+            #expect(try #require(PackageFolder(opening: package)).isBeingWritten)
             #expect(!FileManager.default.fileExists(atPath: package.appendingPathComponent("project.json").path))
         }
     }
@@ -383,24 +376,22 @@ import Testing
             // Three frames, a minute of nothing, then nine more. The encoder is too busy for
             // every frame after the first.
             for index in 3..<12 { frames[index].time = frames[index].time + .milliseconds(60_000) }
-            let busy = Atomic(false)
+            let encoder = BusyEncoder()
             var scripted = ScriptedSource(frames: frames, hookBeforeFrame: 1)
-            scripted.hook = { busy.store(true, ordering: .relaxed) }
+            scripted.isReadyForHook = { encoder.hasTakenFirst }
+            scripted.hook = { encoder.isBusy.store(true, ordering: .relaxed) }
             let source = scripted
             var limited = Recorder.Settings()
             limited.encoderLimit = .milliseconds(5000)
-            limited.holdsEncoderBusy = { busy.load(ordering: .relaxed) }
+            limited.holdsEncoderBusy = { encoder.isHeld() }
             let settings = limited
 
             // The frames arrived over a third of a second, well under the limit, so the
             // recording goes on to its end.
-            do {
-                let outcome = try await Recorder.record(
-                    source, to: folder.appendingPathComponent("still.clipcut"), settings: settings)
-                #expect(outcome.droppedFrames >= 11)
-            } catch RecordingError.noFrames {
-                // The encoder was not ready for the first frame either.
-            }
+            let outcome = try await Recorder.record(
+                source, to: folder.appendingPathComponent("still.clipcut"), settings: settings)
+            #expect(outcome.writtenFrames == 1)
+            #expect(outcome.droppedFrames == 11)
         }
     }
 
@@ -413,6 +404,131 @@ import Testing
         return frames
     }
 
+    @Test func theFirstFrameWaitsForABusyEncoder() async throws {
+        try await withFolder { folder in
+            let package = folder.appendingPathComponent("first.clipcut")
+            // Too busy the first 20 times it is asked.
+            let asked = Atomic(0)
+            var live = Recorder.Settings()
+            live.holdsEncoderBusy = { asked.add(1, ordering: .relaxed).newValue <= 20 }
+            let settings = live
+            let source = ScriptedSource(frames: Array(try await numberedFrames(1)))
+            let outcome = try await Recorder.record(source, to: package, settings: settings)
+            #expect(outcome.writtenFrames == 1)
+            #expect(outcome.droppedFrames == 0)
+            #expect(try await decode(package.appendingPathComponent(videoPath)).map(\.number) == [0])
+        }
+    }
+
+    @Test func framesThatComeWhileTheFirstWaitsDoNotTakeItsPlace() async throws {
+        try await withFolder { folder in
+            let package = folder.appendingPathComponent("first.clipcut")
+            let asked = Atomic(0)
+            var live = Recorder.Settings()
+            live.holdsEncoderBusy = { asked.add(1, ordering: .relaxed).newValue <= 5 }
+            let settings = live
+            let source = ScriptedSource(frames: try await numberedFrames(30))
+            let outcome = try await Recorder.record(source, to: package, settings: settings)
+            let decoded = try await decode(package.appendingPathComponent(videoPath))
+            #expect(decoded.count == outcome.writtenFrames)
+            #expect(outcome.writtenFrames + outcome.droppedFrames == 30)
+            #expect(outcome.droppedFrames >= 4)
+            #expect(decoded.first?.number == 0)
+            #expect(decoded.first?.seconds == 0)
+            #expect(decoded.last?.number == 29)
+        }
+    }
+
+    /// The first frame is taken as a pointer event comes, after the last frame has come.
+    @Test func aLastFrameThatCameWhileTheFirstWaitedIsWritten() async throws {
+        try await withFolder { folder in
+            let package = folder.appendingPathComponent("first.clipcut")
+            let asked = Atomic(0)
+            let hasTakenFirst = Atomic(false)
+            var live = Recorder.Settings()
+            live.holdsEncoderBusy = {
+                guard asked.add(1, ordering: .relaxed).newValue > 3 else { return true }
+                hasTakenFirst.store(true, ordering: .relaxed)
+                return false
+            }
+            let settings = live
+            var scripted = ScriptedSource(frames: try await numberedFrames(3), hookBeforeFrame: 2)
+            scripted.isReadyForHook = { hasTakenFirst.load(ordering: .relaxed) }
+            scripted.hook = { () throws(CaptureError) in throw .fellBehind }
+            let outcome = try await Recorder.record(scripted, to: package, settings: settings)
+            #expect(outcome.captureError == .fellBehind)
+            #expect(outcome.droppedFrames == 0)
+            #expect(try await decode(package.appendingPathComponent(videoPath)).map(\.number) == [0, 1])
+        }
+    }
+
+    @Test func pointerEventsAreKeptWhileTheFirstFrameWaits() async throws {
+        try await withFolder { folder in
+            let package = folder.appendingPathComponent("first.clipcut")
+            let isBusy = Atomic(true)
+            var live = Recorder.Settings()
+            live.holdsEncoderBusy = { isBusy.load(ordering: .relaxed) }
+            live.encoderLimit = .milliseconds(120_000)
+            let settings = live
+            let source = try SyntheticCaptureSource(
+                .init(
+                    width: 320, height: 180, framesPerSecond: 30,
+                    pointerEvents: [InputEvent(time: .milliseconds(50), kind: .press(.left, x: 10, y: 10))],
+                    pacing: .realTime))
+            let recording = Task { try await Recorder.record(source, to: package, settings: settings) }
+            // The file is made when the event is read.
+            let started = ContinuousClock.now
+            let events = package.appendingPathComponent("events.jsonl").path
+            while !FileManager.default.fileExists(atPath: events), ContinuousClock.now - started < .seconds(60) {
+                try await Task.sleep(for: .milliseconds(5))
+            }
+            #expect(FileManager.default.fileExists(atPath: events))
+            isBusy.store(false, ordering: .relaxed)
+            await source.stop()
+            let outcome = try await recording.value
+            #expect(outcome.pointerEvents == 1)
+        }
+    }
+
+    @Test func anEncoderThatNeverTakesTheFirstFrameEndsTheRecordingAndLeavesNothing() async throws {
+        try await withFolder { folder in
+            let package = folder.appendingPathComponent("never.clipcut")
+            var live = Recorder.Settings()
+            live.holdsEncoderBusy = { true }
+            // Also the longest that starting the encoder may take, on a busy Mac too.
+            live.encoderLimit = .milliseconds(10_000)
+            let settings = live
+            await #expect(throws: RecordingError.writeFailed("the encoder stopped taking frames")) {
+                try await Recorder.record(try source(), to: package, settings: settings)
+            }
+            #expect(!FileManager.default.fileExists(atPath: package.path))
+        }
+    }
+
+    /// Without its first frame there is no recording, so it may take longer than the last one.
+    @Test func aRecordingThatIsStoppedStillWaitsForItsFirstFrame() async throws {
+        try await withFolder { folder in
+            let package = folder.appendingPathComponent("stopped.clipcut")
+            let isBusy = Atomic(true)
+            let asked = Atomic(false)
+            var live = Recorder.Settings()
+            live.holdsEncoderBusy = {
+                asked.store(true, ordering: .relaxed)
+                return isBusy.load(ordering: .relaxed)
+            }
+            live.encoderLimit = .milliseconds(120_000)
+            let settings = live
+            let source = try source(frames: nil, pacing: .realTime)
+            let recording = Task { try await Recorder.record(source, to: package, settings: settings) }
+            while !asked.load(ordering: .relaxed) { try await Task.sleep(for: .milliseconds(5)) }
+            await source.stop()
+            try await Task.sleep(for: Recorder.lastFrameLimit + .seconds(1))
+            isBusy.store(false, ordering: .relaxed)
+            _ = try await recording.value
+            #expect(try await decode(package.appendingPathComponent(videoPath)).first?.number == 0)
+        }
+    }
+
     /// A screen that stopped changing is delivered once more as the source is stopped.
     @Test func theLastFrameIsWrittenOnceABusyEncoderIsReady() async throws {
         try await withFolder { folder in
@@ -421,27 +537,28 @@ import Testing
             frames[2].time = .milliseconds(3000)
             // Too busy the first 20 times it is asked to take the last frame.
             let timesBusy = Atomic(0)
+            let encoder = BusyEncoder()
             var scripted = ScriptedSource(frames: frames, hookBeforeFrame: 2)
+            scripted.isReadyForHook = { encoder.hasTakenFirst }
             scripted.hook = { timesBusy.store(20, ordering: .relaxed) }
             let source = scripted
             var live = Recorder.Settings()
             live.holdsEncoderBusy = {
-                timesBusy.load(ordering: .relaxed) > 0
-                    && timesBusy.subtract(1, ordering: .relaxed).oldValue > 0
+                encoder.isHeld()
+                    || timesBusy.load(ordering: .relaxed) > 0
+                        && timesBusy.subtract(1, ordering: .relaxed).oldValue > 0
             }
             let settings = live
-            do {
-                let outcome = try await Recorder.record(source, to: package, settings: settings)
-                let decoded = try await decode(package.appendingPathComponent(videoPath))
-                #expect(decoded.count == outcome.writtenFrames)
-                #expect(outcome.writtenFrames + outcome.droppedFrames == 3)
-                #expect(decoded.last?.number == 2)
-                #expect(decoded.last.map { ($0.seconds * 30).rounded() } == 90)
-                #expect(outcome.project.timeline.sourceDuration > .milliseconds(3000))
-                #expect(outcome.project.timeline.sourceDuration <= .milliseconds(3000) + Recorder.longestLastFrame)
-            } catch RecordingError.noFrames {
-                // The encoder was not ready for either of the first two frames.
-            }
+            let outcome = try await Recorder.record(source, to: package, settings: settings)
+            let decoded = try await decode(package.appendingPathComponent(videoPath))
+            // The encoder may not have been ready for the second.
+            #expect(decoded.count == outcome.writtenFrames)
+            #expect(outcome.writtenFrames + outcome.droppedFrames == 3)
+            #expect(decoded.first?.number == 0)
+            #expect(decoded.last?.number == 2)
+            #expect(decoded.last.map { ($0.seconds * 30).rounded() } == 90)
+            #expect(outcome.project.timeline.sourceDuration > .milliseconds(3000))
+            #expect(outcome.project.timeline.sourceDuration <= .milliseconds(3000) + Recorder.longestLastFrame)
         }
     }
 
@@ -453,6 +570,23 @@ import Testing
             let outcome = try await Recorder.record(
                 ScriptedSource(frames: frames), to: folder.appendingPathComponent("still.clipcut"), settings: patient)
             #expect(outcome.project.timeline.sourceDuration == .milliseconds(10_000) + Recorder.longestLastFrame)
+        }
+    }
+
+    @Test func aFirstFrameThatComesLateIsThePictureFromTheStart() async throws {
+        try await withFolder { folder in
+            let package = folder.appendingPathComponent("late.clipcut")
+            var frames = try await numberedFrames(3)
+            for index in frames.indices { frames[index].time = frameTime(index + 9) }
+            let outcome = try await Recorder.record(ScriptedSource(frames: frames), to: package, settings: patient)
+            let movie = package.appendingPathComponent(videoPath)
+            let decoded = try await decode(movie)
+            #expect(decoded.map(\.number) == [0, 1, 2])
+            #expect(decoded.map { ($0.seconds * 30).rounded() } == [0, 10, 11])
+            // An empty stretch would be a segment of the track with nothing behind it.
+            let track = try #require(try await AVURLAsset(url: movie).loadTracks(withMediaType: .video).first)
+            #expect(try await track.load(.segments).allSatisfy { !$0.isEmpty })
+            #expect(outcome.project.timeline.sourceDuration == frameTime(11) + (frameTime(11) - frameTime(10)))
         }
     }
 
@@ -474,7 +608,32 @@ import Testing
             let limited = try await Recorder.record(
                 ScriptedSource(frames: frames), to: folder.appendingPathComponent("full.clipcut"), settings: settings)
             #expect(limited.writtenFrames == 2)
+
+            // Nor is one with a time that nothing can be added to.
+            frames[2].time = MediaTime(nanoseconds: .max)
+            let endless = try await Recorder.record(
+                ScriptedSource(frames: frames), to: folder.appendingPathComponent("endless.clipcut"), settings: patient)
+            #expect(endless.writtenFrames == 2)
         }
+    }
+}
+
+/// An encoder that takes the first frame, and is too busy for the others while `isBusy`.
+final class BusyEncoder: Sendable {
+    let isBusy = Atomic(false)
+    private let tookFirst = Atomic(false)
+
+    var hasTakenFirst: Bool { tookFirst.load(ordering: .relaxed) }
+
+    /// For `Recorder.Settings.holdsEncoderBusy`, which is asked only once the encoder is ready.
+    func isHeld() -> Bool {
+        tookFirst.exchange(true, ordering: .relaxed) && isBusy.load(ordering: .relaxed)
+    }
+
+    /// For another recording.
+    func reset() {
+        tookFirst.store(false, ordering: .relaxed)
+        isBusy.store(false, ordering: .relaxed)
     }
 }
 
@@ -483,7 +642,19 @@ import Testing
 struct ScriptedSource: CaptureSource {
     var frames: [CaptureFrame]
     var hookBeforeFrame: Int?
-    var hook: @Sendable () throws(CaptureError) -> Void = {}
+    /// Pointer moves come before that frame until this is true.
+    var isReadyForHook: @Sendable () -> Bool = { true }
+    var hook: @Sendable () throws(CaptureError) -> Void
+
+    /// `isReadyForHook` is not here, so that a trailing closure is the hook.
+    init(
+        frames: [CaptureFrame], hookBeforeFrame: Int? = nil,
+        hook: @escaping @Sendable () throws(CaptureError) -> Void = {}
+    ) {
+        self.frames = frames
+        self.hookBeforeFrame = hookBeforeFrame
+        self.hook = hook
+    }
 
     func start() async throws(CaptureError) -> Samples {
         if hookBeforeFrame == nil { try hook() }
@@ -501,7 +672,13 @@ struct ScriptedSource: CaptureSource {
 
         mutating func next() async throws(CaptureError) -> CaptureSample? {
             guard index < source.frames.count else { return nil }
-            if index == source.hookBeforeFrame { try source.hook() }
+            if index == source.hookBeforeFrame {
+                if index > 0, !source.isReadyForHook() {
+                    try? await Task.sleep(for: .milliseconds(2))
+                    return .input(InputEvent(time: source.frames[index - 1].time, kind: .move(x: 1, y: 1)))
+                }
+                try source.hook()
+            }
             index += 1
             return .frame(source.frames[index - 1])
         }
