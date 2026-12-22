@@ -92,8 +92,6 @@ enum FilmFrameLayout {
             guard to > start, to >= left, start <= right else { continue }
             // The first moment of this piece: after the footage a splice here took out.
             let first = film.sourceTime(at: run.start, side: .latest) - (run.start - run.origin)
-            // While the film slides, the run can start with footage that is under the splice.
-            let uncutFrom = min(film.uncutStart(at: run.start), first)
             let last = max(film.sourceTime(at: run.end, side: .earliest), first)
             let numbers = TimelineLayout.repeats(
                 from: from, every: frameWidth, reach: 0...(frameWidth - gap), showingFrom: max(left, start),
@@ -120,8 +118,8 @@ enum FilmFrameLayout {
                 let near = max(onGrid - cover, first)...latest
                 places.append(
                     FilmFramePlace(
-                        x: shown, width: width, moment: onGrid, earliest: earliest, near: near, uncutFrom: uncutFrom,
-                        hidden: shown - x))
+                        x: shown, width: width, moment: onGrid, earliest: earliest, near: near,
+                        uncutFrom: run.uncutFrom, hidden: shown - x))
                 if places.count >= most { return places }
             }
         }

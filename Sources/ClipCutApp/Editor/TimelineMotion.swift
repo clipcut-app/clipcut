@@ -11,9 +11,14 @@ struct TimelineMotion: Equatable, Sendable {
     private let spans: [(id: String, range: TimeRange)]
     /// True after a cut: the spans close. False after a put back: they open.
     let closes: Bool
-    /// The moments of the recording at which the runs of film started before the change,
-    /// and at which they start after it.
-    private let starts: (old: [MediaTime], new: [MediaTime])
+    /// Where in the recording the runs of film started before the change, and start after it.
+    private let starts: (old: [Start], new: [Start])
+
+    private struct Start {
+        /// The moment at the run's start, and the one its footage starts at.
+        let moment: MediaTime
+        let uncutFrom: MediaTime
+    }
 
     /// Nil when the change is not footage going or footage coming: a trim, both at once,
     /// or nothing at all. Those are drawn without a move.
@@ -69,25 +74,28 @@ struct TimelineMotion: Equatable, Sendable {
             return zip(edges, edges.dropFirst()).map { from, to in
                 let start = run.start + (from - first)
                 let isGoing = closes && spans.contains { $0.range.start <= from && from < $0.range.end }
-                let counted = Self.last(in: isGoing ? starts.old : starts.new, upTo: from) ?? from
+                let counted =
+                    Self.last(in: isGoing ? starts.old : starts.new, upTo: from)
+                    ?? Start(moment: from, uncutFrom: from)
                 return TimelineFilm.Run(
-                    start: start, end: run.start + (to - first), origin: start - (from - counted))
+                    start: start, end: run.start + (to - first), origin: start - (from - counted.moment),
+                    uncutFrom: counted.uncutFrom)
             }
         }
     }
 
-    private static func starts(of film: TimelineFilm) -> [MediaTime] {
-        film.runs.map { film.sourceTime(at: $0.start, side: .latest) }
+    private static func starts(of film: TimelineFilm) -> [Start] {
+        film.runs.map { Start(moment: film.sourceTime(at: $0.start, side: .latest), uncutFrom: $0.uncutFrom) }
     }
 
-    /// The last of `moments`, which are in order, that is not after `moment`.
-    private static func last(in moments: [MediaTime], upTo moment: MediaTime) -> MediaTime? {
-        var (low, high) = (moments.startIndex, moments.endIndex)
+    /// The last of `starts`, which are in order, that is not after `moment`.
+    private static func last(in starts: [Start], upTo moment: MediaTime) -> Start? {
+        var (low, high) = (starts.startIndex, starts.endIndex)
         while low < high {
             let middle = low + (high - low) / 2
-            if moments[middle] <= moment { low = middle + 1 } else { high = middle }
+            if starts[middle].moment <= moment { low = middle + 1 } else { high = middle }
         }
-        return low > moments.startIndex ? moments[low - 1] : nil
+        return low > starts.startIndex ? starts[low - 1] : nil
     }
 
     /// What is left of `ranges` once `others` are taken out. Both are in order and do not overlap.
