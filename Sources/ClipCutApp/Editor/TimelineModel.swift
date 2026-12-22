@@ -57,8 +57,9 @@ final class TimelineModel {
     private(set) var viewport = TimelineViewport() {
         didSet { if viewport != oldValue { viewMoved() } }
     }
-    /// The same, as it was when the film last stood still. The zooms' buttons go by it:
-    /// there can be many, and moving them at every step of a scroll would slow it down.
+    /// The same, as it was when the film last stood still. The buttons of the splices and the
+    /// zooms go by it: there can be many, and moving them at every step of a scroll would
+    /// slow it down.
     private(set) var restingViewport = TimelineViewport()
     /// How wide the strip is on screen, in points. Zero until it is.
     private(set) var stripWidth = 0.0
