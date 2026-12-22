@@ -8,8 +8,9 @@ on:
   # It is also the run that tests on Apple silicon, see `runs-on` of the macos job.
   schedule:
     - cron: "41 3 * * *"
-  # For apple-silicon.yml, which starts the nightly run by hand.
-  workflow_call:
+  # The nightly run by hand, on any branch: before a release, or after a risky change to
+  # rendering or capture.
+  workflow_dispatch:
 
 permissions: {}
 

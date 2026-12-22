@@ -1,5 +1,6 @@
 import ClipCutCore
 import Foundation
+import Synchronization
 
 /// The folders of a package that is being recorded, held open from the moment they are made.
 ///
@@ -9,19 +10,25 @@ import Foundation
 /// descriptors, which always mean the folders this recording made. The movie is the
 /// exception, because AVAssetWriter only takes a path: the path is checked before the
 /// writer starts, and the movie is checked before the project that names it is saved.
+///
+/// A package that a recording cut short left behind is opened the same way, to write the
+/// project it is missing.
 final class PackageFolder: Sendable {
     static let mediaName = "media"
     static let movieName = "screen.mov"
     static let eventsName = "events.jsonl"
-    private static let partialProjectName = ".project.json.partial"
+    /// The packages this run of the app is recording into, and those whose movie writer
+    /// stopped answering and may still write.
+    private static let beingWritten = Mutex<Set<Identity>>([])
 
     let url: URL
     private let root: Int32
     private let media: Int32
+    private let identity: Identity
 
     enum MovieState { case missing, file, somethingElse }
 
-    private struct Identity: Equatable {
+    private struct Identity: Hashable {
         var device: UInt64
         var node: UInt64
 
@@ -29,6 +36,11 @@ final class PackageFolder: Sendable {
             guard status == 0 else { return nil }
             device = UInt64(truncatingIfNeeded: info.st_dev)
             node = UInt64(truncatingIfNeeded: info.st_ino)
+        }
+
+        init?(of descriptor: Int32) {
+            var info = stat()
+            self.init(fstat(descriptor, &info), info)
         }
     }
 
@@ -49,7 +61,8 @@ final class PackageFolder: Sendable {
         guard let root = Self.openOwnFolder(in: AT_FDCWD, url.path) else {
             throw .cannotCreatePackage("the new folder is not this user's own, or is open to other users")
         }
-        guard mkdirat(root, Self.mediaName, 0o700) == 0, let media = Self.openOwnFolder(in: root, Self.mediaName)
+        guard let identity = Identity(of: root), mkdirat(root, Self.mediaName, 0o700) == 0,
+            let media = Self.openOwnFolder(in: root, Self.mediaName)
         else {
             Self.removeFolders(root: root, path: url.path)
             close(root)
@@ -58,6 +71,25 @@ final class PackageFolder: Sendable {
         self.url = url
         self.root = root
         self.media = media
+        self.identity = identity
+        Self.beingWritten.withLock { _ = $0.insert(identity) }
+    }
+
+    /// Opens the folders of a package that is already there. `nil` if it is not a package's
+    /// folder with a media folder in it. The media folder may not be a link.
+    init?(opening package: URL) {
+        let url = package.resolvingSymlinksInPath()
+        guard url.isFileURL, url.pathExtension == ProjectFile.packageExtension,
+            let root = Self.openFolder(in: AT_FDCWD, url.path)
+        else { return nil }
+        guard let identity = Identity(of: root), let media = Self.openFolder(in: root, Self.mediaName) else {
+            close(root)
+            return nil
+        }
+        self.url = url
+        self.root = root
+        self.media = media
+        self.identity = identity
     }
 
     deinit {
@@ -68,13 +100,46 @@ final class PackageFolder: Sendable {
     /// The path handed to the movie writer.
     var movieURL: URL { url.appendingPathComponent(Self.mediaName).appendingPathComponent(Self.movieName) }
 
+    /// Whether a recording made by this run of the app is, or may still be, writing to the package.
+    var isBeingWritten: Bool { Self.beingWritten.withLock { $0.contains(identity) } }
+
+    /// The recording has ended, and its movie writer with it. Never called for a writer that
+    /// stopped answering, so its package counts as being written until the app quits.
+    func endWriting() {
+        Self.beingWritten.withLock { _ = $0.remove(identity) }
+    }
+
     /// Whether the package's path still leads to the folders this recording made.
     var isAtItsPath: Bool {
         var info = stat()
-        guard let atPath = Identity(lstat(url.path, &info), info), atPath == Identity(fstat(root, &info), info),
+        guard Self.isAt(url.path, root),
             let inPackage = Identity(fstatat(root, Self.mediaName, &info, AT_SYMLINK_NOFOLLOW), info)
         else { return false }
         return inPackage == Identity(fstat(media, &info), info)
+    }
+
+    /// Whether `path` leads to the folder held as `root`, and not through a link.
+    private static func isAt(_ path: String, _ root: Int32) -> Bool {
+        var info = stat()
+        guard let atPath = Identity(lstat(path, &info), info) else { return false }
+        return atPath == Identity(fstat(root, &info), info)
+    }
+
+    /// Where the package is now, also after it was moved or renamed. `nil` once it is gone.
+    var currentURL: URL? {
+        if Self.isAt(url.path, root) { return url }
+        #if canImport(Darwin)
+            var buffer = [CChar](repeating: 0, count: Int(MAXPATHLEN))
+            guard fcntl(root, F_GETPATH, &buffer) == 0 else { return errno == ENOENT ? nil : url }
+            let path = String(decoding: buffer.prefix { $0 != 0 }.map(UInt8.init(bitPattern:)), as: UTF8.self)
+            // For a folder that has been removed the system can still give its last path, which
+            // then leads nowhere or to something else. One that cannot be looked at is there.
+            var info = stat()
+            let exists = lstat(path, &info) == 0 ? Self.isAt(path, root) : errno != ENOENT && errno != ENOTDIR
+            return exists ? URL(filePath: path, directoryHint: .isDirectory) : nil
+        #else
+            return nil
+        #endif
     }
 
     /// What is in the movie's place in the media folder. A link counts as something else.
@@ -84,6 +149,12 @@ final class PackageFolder: Sendable {
             return errno == ENOENT ? .missing : .somethingElse
         }
         return info.st_mode & mode_t(S_IFMT) == mode_t(S_IFREG) ? .file : .somethingElse
+    }
+
+    /// Whether anything, also a link, is in the project's place.
+    var hasProject: Bool {
+        var info = stat()
+        return fstatat(root, ProjectFile.fileName, &info, AT_SYMLINK_NOFOLLOW) == 0 || errno != ENOENT
     }
 
     /// Lets only this user read the movie. The writer creates it with the default mode.
@@ -96,19 +167,39 @@ final class PackageFolder: Sendable {
     }
 
     /// Writes `project.json` into the package: a new file under another name first, then a
-    /// rename, so a reader never finds half a project.
-    func writeProject(_ data: Data) throws(RecordingError) {
+    /// rename, so a reader never finds half a project. Fails if there is a project already, unless
+    /// it is `replacing` one: a recording's own project is the right one for its movie.
+    ///
+    /// The other name is a new one each time, so a file that a crash left half-written is
+    /// never in the way. It is one that the editor clears up.
+    func writeProject(_ data: Data, replacing: Bool) throws(RecordingError) {
+        let partialName = ".\(ProjectFile.fileName).\(UUID().uuidString).partial"
         let flags = O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC
-        let descriptor = openat(root, Self.partialProjectName, flags, 0o600)
+        let descriptor = openat(root, partialName, flags, 0o600)
         guard descriptor >= 0 else { throw .writeFailed(String(cString: strerror(errno))) }
         var failure = Self.writeAll(data, to: descriptor)
         if failure == nil, fsync(descriptor) != 0 { failure = errno }
         close(descriptor)
-        if failure == nil, renameat(root, Self.partialProjectName, root, ProjectFile.fileName) != 0 { failure = errno }
+        if failure == nil { failure = putInPlace(partialName, replacing: replacing) }
         if let failure {
-            unlinkat(root, Self.partialProjectName, 0)
+            unlinkat(root, partialName, 0)
             throw .writeFailed(String(cString: strerror(failure)))
         }
+    }
+
+    /// Renames a file to `project.json`. Returns the error number if that fails, or if
+    /// something has that name and is not to be replaced.
+    private func putInPlace(_ name: String, replacing: Bool) -> Int32? {
+        if !replacing {
+            #if canImport(Darwin)
+                let flags = UInt32(RENAME_EXCL)
+                if renameatx_np(root, name, root, ProjectFile.fileName, flags) == 0 { return nil }
+                // Some volumes, such as exFAT drives, cannot check and rename in one step.
+                guard errno == ENOTSUP || errno == EINVAL else { return errno }
+            #endif
+            if hasProject { return EEXIST }
+        }
+        return renameat(root, name, root, ProjectFile.fileName) == 0 ? nil : errno
     }
 
     /// Writes all of `data`, and returns the error number if that fails.
@@ -133,6 +224,24 @@ final class PackageFolder: Sendable {
         return descriptor >= 0 ? EventsFile(descriptor: descriptor) : nil
     }
 
+    /// Cuts off the end of an events file that stops in the middle of a line, as one does when
+    /// the power goes during a write. `false` if it does not, or cannot be cut.
+    func cutEventsToWholeLines() -> Bool {
+        let descriptor = openat(root, Self.eventsName, O_RDWR | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
+        guard descriptor >= 0 else { return false }
+        defer { close(descriptor) }
+        var info = stat()
+        guard fstat(descriptor, &info) == 0, info.st_mode & mode_t(S_IFMT) == mode_t(S_IFREG) else { return false }
+        // No line is longer than this, so the break before the last one is in here.
+        var end = [UInt8](repeating: 0, count: InputEventLog.maxLineLength + 1)
+        let start = max(0, info.st_size - off_t(end.count))
+        let count = pread(descriptor, &end, end.count, start)
+        guard count > 0, off_t(count) == info.st_size - start,
+            let lineBreak = end[..<count].lastIndex(of: 0x0A), lineBreak < count - 1
+        else { return false }
+        return ftruncate(descriptor, start + off_t(lineBreak) + 1) == 0
+    }
+
     /// Removes the events file. Only for a recording that made one.
     func removeEvents() {
         unlinkat(root, Self.eventsName, 0)
@@ -141,6 +250,62 @@ final class PackageFolder: Sendable {
     /// Removes the movie. Only for a recording whose own writer made one.
     func removeMovie() {
         unlinkat(media, Self.movieName, 0)
+    }
+
+    /// Removes the files a recording writes, then the folders, and returns where the package
+    /// is if it is still there.
+    ///
+    /// Leaves the whole package as it is when it is no longer at its path, since whoever
+    /// moved it may want it, and when something that is not the recording's is in it. The
+    /// movie goes first, so one that cannot be removed leaves a whole recording as well.
+    func removeRecording() -> URL? {
+        guard isAtItsPath, holdsOnlyTheRecording, removeFiles() else { return currentURL }
+        removeFolders()
+        return currentURL
+    }
+
+    /// Removes the files a recording writes and leaves the folders. `false` if the movie
+    /// could not be removed, which leaves the other files as well.
+    @discardableResult func removeFiles() -> Bool {
+        guard unlinkat(media, Self.movieName, 0) == 0 || errno == ENOENT else { return false }
+        for name in [ProjectFile.fileName, Self.eventsName] { unlinkat(root, name, 0) }
+        for folder in [media, root] {
+            for name in Self.names(in: folder) ?? [] where Self.isTheSystems(name) { unlinkat(folder, name, 0) }
+        }
+        return true
+    }
+
+    private var holdsOnlyTheRecording: Bool {
+        guard let inRoot = Self.names(in: root), let inMedia = Self.names(in: media) else { return false }
+        let own = [Self.mediaName, ProjectFile.fileName, Self.eventsName]
+        return inRoot.allSatisfy { own.contains($0) || Self.isTheSystems($0) }
+            && inMedia.allSatisfy { $0 == Self.movieName || Self.isTheSystems($0) }
+    }
+
+    /// Files macOS adds by itself: the Finder's, when someone looks into the package, and
+    /// those that keep a file's attributes on a volume that has no room for them.
+    private static func isTheSystems(_ name: String) -> Bool { name == ".DS_Store" || name.hasPrefix("._") }
+
+    /// The names in a folder, or `nil` if it cannot be read.
+    private static func names(in folder: Int32) -> [String]? {
+        // Opened again, because reading moves a position that copies of a descriptor share.
+        let descriptor = openat(folder, ".", O_RDONLY | O_DIRECTORY | O_CLOEXEC)
+        guard descriptor >= 0 else { return nil }
+        guard let stream = fdopendir(descriptor) else {
+            close(descriptor)
+            return nil
+        }
+        defer { closedir(stream) }
+        var names: [String] = []
+        while let entry = readdir(stream) {
+            let name = withUnsafePointer(to: &entry.pointee.d_name) {
+                $0.withMemoryRebound(to: CChar.self, capacity: MemoryLayout.size(ofValue: $0.pointee)) {
+                    String(cString: $0)
+                }
+            }
+            if name != ".", name != ".." { names.append(name) }
+        }
+        return names
     }
 
     /// Removes the two folders if they are empty.
@@ -152,17 +317,20 @@ final class PackageFolder: Sendable {
         unlinkat(root, mediaName, AT_REMOVEDIR)
         // A folder can only be removed through the folder it is in, so this one goes by
         // path, and only while the path still means the folder made here.
-        var info = stat()
-        if let atPath = Identity(lstat(path, &info), info), atPath == Identity(fstat(root, &info), info) {
-            rmdir(path)
-        }
+        if isAt(path, root) { rmdir(path) }
+    }
+
+    /// Opens a folder without following a link.
+    private static func openFolder(in directory: Int32, _ name: String) -> Int32? {
+        // O_NONBLOCK keeps a FIFO at the path from blocking the open; it then fails O_DIRECTORY.
+        let descriptor = openat(directory, name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
+        return descriptor >= 0 ? descriptor : nil
     }
 
     /// Opens a folder without following a link, and keeps it only if it is this user's and
     /// closed to everyone else, as the folder just made is.
     private static func openOwnFolder(in directory: Int32, _ name: String) -> Int32? {
-        let descriptor = openat(directory, name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
-        guard descriptor >= 0 else { return nil }
+        guard let descriptor = openFolder(in: directory, name) else { return nil }
         var info = stat()
         guard fstat(descriptor, &info) == 0, info.st_mode & mode_t(S_IFMT) == mode_t(S_IFDIR),
             info.st_uid == geteuid(), info.st_mode & 0o077 == 0 || ignoresOwnership(descriptor)

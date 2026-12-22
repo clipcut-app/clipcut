@@ -86,20 +86,26 @@ import Testing
         let clock = RecordingClock()
         _ = clock.frameTime(at: DisplayCaptureSource.StreamOutput.now())
         let heard = Mutex<[InputEvent]>([])
-        let listener = PointerListener.start(mapping: Self.everywhere, interval: .milliseconds(16), clock: clock) {
-            event in heard.withLock { $0.append(event) }
+        // The listener asks for the place each time it reads the pointer.
+        let reads = Atomic(0)
+        let countRead: @Sendable () -> PointerPlacement? = {
+            reads.add(1, ordering: .sequentiallyConsistent)
+            return nil
         }
-        try await Task.sleep(for: .milliseconds(300))
+        let listener = PointerListener.start(
+            mapping: Self.everywhere, placement: countRead, interval: .milliseconds(16), clock: clock
+        ) { event in heard.withLock { $0.append(event) } }
+        while heard.withLock({ $0.isEmpty }) { try await Task.sleep(for: .milliseconds(10)) }
         listener.stop()
+        let readAtStop = reads.load(ordering: .sequentiallyConsistent)
         let first = try #require(heard.withLock { $0.first })
         #expect(first.time == .zero)
         if case .move = first.kind {} else { Issue.record("the first event is \(first)") }
         #expect(first.isValid)
-        // A read under way at the stop may still finish; after it, nothing comes.
-        try await Task.sleep(for: .milliseconds(50))
-        let count = heard.withLock { $0.count }
-        try await Task.sleep(for: .milliseconds(100))
-        #expect(heard.withLock { $0.count } == count)
+        // A read under way at the stop may still finish. After it the pointer is not read,
+        // where a listener that went on would read it about 25 times.
+        try await Task.sleep(for: .milliseconds(150))
+        #expect(reads.load(ordering: .sequentiallyConsistent) <= readAtStop + 1)
     }
 
     /// The pointer is read about 170 times a second at 60 frames a second.
@@ -179,9 +185,9 @@ import Testing
         // Its monitors are added and removed on the main thread, which other tests can keep
         // busy for seconds. This comes after both in the main thread's queue.
         await MainActor.run {}
-        // Nothing holds a stopped listener: its timer and its monitors have let it go.
-        for _ in 0..<40 where last != nil { try await Task.sleep(for: .milliseconds(50)) }
-        #expect(last == nil)
+        // Nothing holds a stopped listener: its timer and its monitors let it go. One that is
+        // still held keeps the test here until its time limit.
+        while last != nil { try await Task.sleep(for: .milliseconds(50)) }
     }
 }
 
@@ -268,8 +274,9 @@ private enum PostedInput {
         let listener = PointerListener.start(
             mapping: PointerListenerTests.everywhere, interval: MediaTime(nanoseconds: 16_666_666), clock: clock
         ) { event in heard.events.withLock { $0.append(event) } }
-        // Lets the listener add its monitors: the main queue stands still once the app runs.
-        try await Task.sleep(for: .milliseconds(200))
+        // The listener adds its monitors on the main queue, which stands still once the app
+        // runs. This comes after them in it.
+        await Task { @MainActor in }.value
 
         // On the system's global grid, from the main display's top left.
         let y = NSScreen.screens[0].frame.height - window.frame.midY
@@ -279,6 +286,15 @@ private enum PostedInput {
             let takes = places.map { place, point in
                 heard.events.withLock { $0 = [] }
                 post(at: point)
+                // The main thread hands events over late on a busy machine, and what is heard
+                // here must not count for the next place. This process is given 40 s, so 10 at
+                // most here leaves time to report what was heard if some of it never comes.
+                let end = ContinuousClock.now + .seconds(10)
+                while !heard.hasBothClicksAndTheScroll, ContinuousClock.now < end {
+                    Thread.sleep(forTimeInterval: 0.02)
+                }
+                // Time for a click that is heard twice.
+                Thread.sleep(forTimeInterval: 0.3)
                 return Take(place: place, x: point.x, y: point.y, events: heard.events.withLock { $0 })
             }
             listener.stop()
@@ -291,6 +307,13 @@ private enum PostedInput {
 
     private final class HeardEvents: Sendable {
         let events = Mutex<[InputEvent]>([])
+
+        var hasBothClicksAndTheScroll: Bool {
+            events.withLock { events in
+                let releases = events.count { if case .release = $0.kind { true } else { false } }
+                return releases >= 2 && events.contains { if case .scroll = $0.kind { true } else { false } }
+            }
+        }
     }
 
     /// A click held long enough to be read, one too short to be, and a scroll.
@@ -309,6 +332,5 @@ private enum PostedInput {
         }
         CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: -7, wheel2: 0, wheel3: 0)?
             .post(tap: .cghidEventTap)
-        Thread.sleep(forTimeInterval: 0.3)
     }
 }

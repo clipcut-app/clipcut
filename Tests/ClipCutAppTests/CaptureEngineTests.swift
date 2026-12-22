@@ -63,6 +63,33 @@ import Testing
         #expect(!FileManager.default.fileExists(atPath: package.appending(path: "project.json").path))
     }
 
+    @Test func eachRecordingGoesToTheSaveFolderAsItIsThen() async throws {
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let suite = "CaptureEngineTests-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let clips = folder.appending(path: "Clips", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: clips, withIntermediateDirectories: true)
+        let saveFolder = SaveFolder(
+            standard: folder, defaults: defaults, bookmarks: .files(creating: [], resolving: []))
+        let engine = CaptureEngine(folder: folder, saveFolder: saveFolder, ownWindows: ownWindows) {
+            _ throws(CaptureError) in
+            try SyntheticCaptureSource(.init(width: 320, height: 200, framesPerSecond: 30, pacing: .realTime))
+        }
+        func recordedIn() async throws -> String {
+            #expect(await engine.start(.display(1)))
+            try await Task.sleep(for: .milliseconds(300))
+            #expect(await engine.stop()?.isSaved == true)
+            return try #require(engine.package).deletingLastPathComponent().lastPathComponent
+        }
+        try saveFolder.choose(clips)
+        #expect(try await recordedIn() == "Clips")
+        #expect(engine.folder.lastPathComponent == "Clips")
+        // Gone by the next recording, which is saved all the same.
+        try FileManager.default.removeItem(at: clips)
+        #expect(try await recordedIn() == folder.lastPathComponent)
+    }
+
     @Test func measuresDiskSpaceOnlyWhileRecording() async throws {
         defer { try? FileManager.default.removeItem(at: folder) }
         let engine = engine()
@@ -298,12 +325,25 @@ import Testing
         }
     }
 
-    @Test func onlyAPackageTheTakeMadeIsItsToDelete() {
-        #expect(!CaptureEngine.madePackage(.failure(.destinationExists)))
-        #expect(!CaptureEngine.madePackage(.failure(.cannotCreatePackage("read-only"))))
-        #expect(!CaptureEngine.madePackage(.failure(.packageMoved)))
-        #expect(CaptureEngine.madePackage(.failure(.noFrames)))
-        #expect(CaptureEngine.madePackage(.failure(.writeFailed("disk full"))))
+    @Test func aDiscardedPackageThatWasRenamedIsReportedAndNothingAtItsOldPathIsTouched() async throws {
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let engine = engine()
+        #expect(await engine.start(.display(1)))
+        let package = try #require(engine.package)
+        // Renamed once its movie has started, and another recording put at its path.
+        let movie = package.appending(path: "media/screen.mov")
+        while !FileManager.default.fileExists(atPath: movie.path) { try await Task.sleep(for: .milliseconds(20)) }
+        let renamed = folder.appending(path: "renamed.clipcut", directoryHint: .isDirectory)
+        try FileManager.default.moveItem(at: package, to: renamed)
+        try FileManager.default.createDirectory(at: package, withIntermediateDirectories: false)
+        try Data("another".utf8).write(to: package.appending(path: "project.json"))
+
+        let left = try #require(await engine.discard())
+        #expect(left.resolvingSymlinksInPath().path == renamed.resolvingSymlinksInPath().path)
+        #expect(FileManager.default.fileExists(atPath: renamed.appending(path: "media/screen.mov").path))
+        #expect(try Data(contentsOf: package.appending(path: "project.json")) == Data("another".utf8))
+        #expect(engine.package == nil)
+        #expect(!engine.isRecording)
     }
 
     @Test func finishingDuringAStopWaitsForTheSave() async throws {
@@ -333,6 +373,21 @@ import Testing
         #expect(!FileManager.default.fileExists(atPath: package.path))
         #expect(!engine.isRecording)
         _ = await discarding.value
+    }
+
+    @Test func aDiscardDuringAStopStillRemovesTheRecording() async throws {
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let engine = engine()
+        #expect(await engine.start(.display(1)))
+        let package = try #require(engine.package)
+        try await Task.sleep(for: .milliseconds(200))
+        // The app quits, and Discard is pressed before it has.
+        let finishing = Task { await engine.finish() }
+        let discarding = Task { await engine.discard() }
+        #expect(await discarding.value == nil)
+        await finishing.value
+        #expect(!FileManager.default.fileExists(atPath: package.path))
+        #expect(!engine.isRecording)
     }
 
     @Test func finishingWhileRecordingStopsAndSaves() async throws {
