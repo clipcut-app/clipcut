@@ -40,10 +40,23 @@ func expected(_ kr: Double, _ kb: Double) -> [RGB] {
     patches.map { p in
         let (r, g, b) = (Double(p.0) / 255, Double(p.1) / 255, Double(p.2) / 255)
         let y = kr * r + (1 - kr - kb) * g + kb * b
-        return (Int((16 + 219 * y).rounded()), Int((128 + 224 * (b - y) / (2 * (1 - kb))).rounded()), Int((128 + 224 * (r - y) / (2 * (1 - kr))).rounded()))
+        let cb: Double = (b - y) / (2 * (1 - kb))
+        let cr: Double = (r - y) / (2 * (1 - kr))
+        let luma: Double = 16 + 219 * y
+        let blue: Double = 128 + 224 * cb
+        let red: Double = 128 + 224 * cr
+        return (Int(luma.rounded()), Int(blue.rounded()), Int(red.rounded()))
     }
 }
-func off(_ a: [RGB], _ b: [RGB]) -> Int { zip(a, b).map { max(abs($0.0 - $1.0), abs($0.1 - $1.1), abs($0.2 - $1.2)) }.max()! }
+func off(_ a: [RGB], _ b: [RGB]) -> Int {
+    var most = 0
+    for (m, n) in zip(a, b) {
+        most = max(most, abs(m.0 - n.0))
+        most = max(most, abs(m.1 - n.1))
+        most = max(most, abs(m.2 - n.2))
+    }
+    return most
+}
 func stored(_ v: [RGB]) -> String { "stored: off by \(off(v, expected(0.2126, 0.0722))) from 709, \(off(v, expected(0.299, 0.114))) from 601" }
 func shown(_ v: [RGB]) -> String { "worst \(off(v, patches)) \(v.map { "\($0.0),\($0.1),\($0.2)" }.joined(separator: " "))" }
 
