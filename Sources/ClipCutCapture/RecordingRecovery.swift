@@ -7,8 +7,8 @@ public enum RecoveryError: Error, Equatable, Sendable, CustomStringConvertible {
     case notARecording
     /// The package has a project already. A recovery never replaces one.
     case hasProject
-    /// The package is being recorded into, or its movie writer stopped answering in this run
-    /// of the app and may still write to it.
+    /// The package is being recorded into, or its movie writer was given up in this run of the
+    /// app and may still write to it.
     case beingWritten
     /// The recording was cut short before its first frame.
     case noMovie
@@ -31,28 +31,29 @@ public enum RecoveryError: Error, Equatable, Sendable, CustomStringConvertible {
 /// an encoder that stopped answering.
 ///
 /// Such a package holds a movie that plays up to its last whole fragment, mostly pointer
-/// events as well, and no `project.json`. The movie is never changed. Part of a line at the
-/// end of the events file is cut off, so that the rest of it loads.
+/// events as well, and no `project.json`. The movie is never changed. The events file is
+/// changed only if it ends in what is left of an unfinished write and loads without it:
+/// then that end is cut off.
 public enum RecordingRecovery {
     /// Makes a project for the movie in `package` and writes it there. No project is written
     /// when this throws.
     @discardableResult
     public static func recover(_ package: URL) async throws(RecoveryError) -> Project {
         let folder = try open(package)
-        let project = try await project(in: folder)
+        let events = Events(in: folder)
+        let project = try await project(in: folder, events: events.all)
         guard let data = try? ProjectFile.encode(project) else { throw .writeFailed("the project cannot be stored") }
+        if let cut = events.cut, !folder.cutEvents(from: cut.size, to: cut.length) {
+            throw .writeFailed("the unfinished end of the events file could not be cut off")
+        }
         do {
             try folder.writeProject(data, replacing: false)
         } catch {
             if folder.hasProject { throw .hasProject }
+            if Events.bug != "text", case .writeFailed(let detail) = error { throw .writeFailed(detail) }
             throw .writeFailed(error.description)
         }
         return project
-    }
-
-    /// The project `recover` would write, for a caller that writes it itself.
-    public static func project(for package: URL) async throws(RecoveryError) -> Project {
-        try await project(in: try open(package))
     }
 
     private static func open(_ package: URL) throws(RecoveryError) -> PackageFolder {
@@ -63,25 +64,22 @@ public enum RecordingRecovery {
         return folder
     }
 
-    private static func project(in folder: PackageFolder) async throws(RecoveryError) -> Project {
+    private static func project(
+        in folder: PackageFolder, events: [InputEvent]
+    ) async throws(RecoveryError) -> Project {
         switch folder.movie {
         case .missing: throw .noMovie
         case .somethingElse: throw .unreadableMovie("it is not a file")
         case .file: break
         }
         let movie = try await Movie(in: folder)
-        // As a recording does, only names an events file that has events. One that does not
-        // load is left where it is, and the recording opens without a pointer.
-        let file = folder.url.appendingPathComponent(Recorder.eventsPath)
-        var events = try? InputEventLog.load(file)
-        if events == nil, folder.cutEventsToWholeLines() { events = try? InputEventLog.load(file) }
-        let pointer = events ?? []
+        // As a recording does, only names an events file that has events.
         var project = Project(
             recording: Recording(
-                video: Recorder.videoPath, events: pointer.isEmpty ? nil : Recorder.eventsPath, pixelWidth: movie.width,
+                video: Recorder.videoPath, events: events.isEmpty ? nil : Recorder.eventsPath, pixelWidth: movie.width,
                 pixelHeight: movie.height),
             duration: movie.duration)
-        project.zoom.regions = ZoomPlanner.regions(for: pointer, in: project)
+        project.zoom.regions = ZoomPlanner.regions(for: events, in: project)
         // Both files were read by path, so the path must have led to this package throughout.
         guard folder.isAtItsPath, folder.movie == .file else {
             throw .unreadableMovie("the recording was moved while it was being read")
@@ -90,6 +88,58 @@ public enum RecordingRecovery {
             throw .unreadableMovie("it does not make a valid project")
         }
         return project
+    }
+
+    /// The pointer events a recording left.
+    private struct Events {
+        static let bug = ProcessInfo.processInfo.environment["BUG"] ?? ""
+        /// None if the file does not load, also without an unfinished end. The recording then
+        /// opens without a pointer, and the file is left as it is.
+        private(set) var all: [InputEvent] = []
+        /// Where to cut the file, and the size it had, if it loads only without its end.
+        private(set) var cut: (size: Int, length: Int)?
+
+        /// How far from the end of the file an unfinished write is looked for: about a minute
+        /// of a pointer that never rests, longer than the system waits to put data on disk.
+        private static let reach = 1024 * 1024
+
+        init(in folder: PackageFolder) {
+            let file = folder.url.appendingPathComponent(Recorder.eventsPath)
+            guard let data = try? BoundedFile.contents(of: file, limit: InputEventLog.maxSize) else { return }
+            if let events = try? InputEventLog.decode(data) {
+                all = events
+            } else if Self.bug == "nocut" {
+            } else if Self.bug == "anycut" {
+                let length = (data.lastIndex(of: 0x0A) ?? 0) + 1
+                all = (try? InputEventLog.decode(data.prefix(length))) ?? []
+                cut = (data.count, length)
+            } else if let length = Self.lengthOfWholeLines(in: data),
+                let events = try? InputEventLog.decode(data.prefix(length)), !events.isEmpty
+            {
+                all = events
+                cut = (data.count, length)
+            }
+        }
+
+        /// The length of the file up to the end of its last event, or `nil` if nothing
+        /// follows that event or there is none within `reach`.
+        private static func lengthOfWholeLines(in data: Data) -> Int? {
+            let decoder = JSONDecoder()
+            var end = data.endIndex
+            while data.endIndex - end <= reach {
+                let start = data[..<end].lastIndex(of: 0x0A).map { $0 + 1 } ?? data.startIndex
+                let line = data[start..<end]
+                if !line.isEmpty, line.count <= InputEventLog.maxLineLength,
+                    let event = try? decoder.decode(InputEvent.self, from: line), event.isValid
+                {
+                    // The line break belongs to the event. Without one, the event is the file's end.
+                    return end < data.endIndex - 1 ? end + 1 - data.startIndex : nil
+                }
+                guard start > data.startIndex else { return nil }
+                end = start - 1
+            }
+            return nil
+        }
     }
 
     /// What a movie says about itself.

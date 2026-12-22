@@ -339,7 +339,6 @@ final class CaptureEngine: RecordingEngine {
         }
         // Cancelling ends a recording whose source has not started yet, which a stop alone
         // would miss.
-        recorded.willBeRemoved()
         take.cancel()
         await source.stop()
         _ = await take.value

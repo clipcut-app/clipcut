@@ -23,5 +23,13 @@ jobs:
           persist-credentials: false
       - run: swift build --build-tests -Xswiftc -warnings-as-errors
       - run: python3 scripts/run-tests.py --limit 360 -- swift test --skip-build
-      - run: python3 scripts/run-tests.py --limit 360 -- swift test --skip-build
+      - run: "! BUG=nocut python3 scripts/run-tests.py --limit 200 -- swift test --skip-build --filter 'RecordingRecoveryTests|RecorderTests'"
+        if: always()
+      - run: "! BUG=anycut python3 scripts/run-tests.py --limit 200 -- swift test --skip-build --filter 'RecordingRecoveryTests|RecorderTests'"
+        if: always()
+      - run: "! BUG=text python3 scripts/run-tests.py --limit 200 -- swift test --skip-build --filter 'RecordingRecoveryTests|RecorderTests'"
+        if: always()
+      - run: "! BUG=race python3 scripts/run-tests.py --limit 200 -- swift test --skip-build --filter 'RecordingRecoveryTests|RecorderTests'"
+        if: always()
+      - run: "! BUG=open python3 scripts/run-tests.py --limit 200 -- swift test --skip-build --filter 'RecordingRecoveryTests|RecorderTests'"
         if: always()

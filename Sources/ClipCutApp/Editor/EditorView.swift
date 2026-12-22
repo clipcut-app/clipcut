@@ -52,7 +52,8 @@ struct EditorView: View {
     }
 }
 
-/// Mark, name, length, then Undo and Save MP4 at the far end.
+/// Mark, name, length, then Undo, the last saved file and Save MP4 at the far end.
+/// In a narrow window the recording's name gives way first, then the saved file's.
 private struct EditorHeader: View {
     let model: EditorModel
     let leadingInset: Double
@@ -60,18 +61,25 @@ private struct EditorHeader: View {
     var body: some View {
         HStack(spacing: Spacing.s4) {
             EditorMark()
-            Text(model.name)
-                .textStyle(Typography.title)
-                .foregroundStyle(Color(Palette.text))
-                .lineLimit(1)
-                .truncationMode(.tail)
-                .frame(maxWidth: 360, alignment: .leading)
-                .fixedSize(horizontal: false, vertical: true)
+                .allowsHitTesting(false)
+            WidthLimit(least: 120, most: 360) {
+                Text(model.name)
+                    .textStyle(Typography.title)
+                    .foregroundStyle(Color(Palette.text))
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+            }
+            .fixedSize(horizontal: false, vertical: true)
+            .layoutPriority(-1)
+            .allowsHitTesting(false)
             Text(model.lengthReadout)
                 .textStyle(Typography.mono)
                 .foregroundStyle(Color(Palette.textMuted))
                 .accessibilityLabel(model.lengthAccessibilityLabel)
+                .fixedSize()
+                .allowsHitTesting(false)
             Spacer(minLength: Spacing.s4)
+                .layoutPriority(-2)
 
             Button {
                 model.undo()
@@ -83,13 +91,20 @@ private struct EditorHeader: View {
                 .padding(.horizontal, 14)
             }
             .buttonStyle(EditorButtonStyle(kind: .quiet))
+            .fixedSize()
             .disabled(!model.canUndo)
             .help("Undo (⌘Z)")
 
+            // The save row and the question about closing take the chip's place too: a narrow
+            // window has no room for both. It comes back when the save ends.
+            if let chip = model.fileChip, !model.saver.isSaving {
+                FileChipView(chip: chip, show: model.saver.showLastSaved)
+            }
+
             if model.saver.isAskingToClose {
-                CloseWhileSavingRow(saver: model.saver)
+                CloseWhileSavingRow(saver: model.saver).fixedSize()
             } else if model.saver.isSaving {
-                SaveRow(saver: model.saver, stop: model.stopSaving)
+                SaveRow(saver: model.saver, stop: model.stopSaving).fixedSize()
             } else {
                 Button(action: model.saveMP4) {
                     HStack(spacing: 10) {
@@ -100,6 +115,7 @@ private struct EditorHeader: View {
                     .padding(.horizontal, Spacing.s4)
                 }
                 .buttonStyle(EditorButtonStyle(kind: .primary))
+                .fixedSize()
                 .disabled(!model.canSave)
                 .help("Save MP4 (⌘S)")
             }
@@ -107,8 +123,9 @@ private struct EditorHeader: View {
         .padding(.leading, leadingInset)
         .padding(.trailing, Spacing.s5)
         .frame(maxHeight: .infinity)
-        .contentShape(Rectangle())
-        .gesture(WindowDragGesture())
+        // Behind the header's parts, so dragging the file chip never moves the window. The
+        // mark and the text let the pointer through to it.
+        .background { Color.clear.contentShape(Rectangle()).gesture(WindowDragGesture()) }
     }
 
     /// Shortcuts after a button's label: mono, 11 pt.
@@ -252,6 +269,7 @@ private struct SaveRow: View {
                 context.fill(Path(filled), with: .color(Color(Palette.acetate800)))
             }
             .frame(width: 160, height: 22)
+            .allowsHitTesting(false)
             .accessibilityElement()
             .accessibilityLabel("Saving MP4")
             .accessibilityValue("\(percent) percent")
@@ -259,6 +277,7 @@ private struct SaveRow: View {
                 .textStyle(Self.percent)
                 .foregroundStyle(Color(Palette.text))
                 .frame(width: 44, alignment: .trailing)
+                .allowsHitTesting(false)
                 .accessibilityHidden(true)
             if saver.canStop {
                 Button(action: stop) {
@@ -289,6 +308,7 @@ private struct CloseWhileSavingRow: View {
             Text("Stop saving and close?")
                 .textStyle(Typography.label)
                 .foregroundStyle(Color(Palette.text))
+                .allowsHitTesting(false)
             Button(action: saver.stopAndClose) {
                 Text("Stop and close").textStyle(Typography.label).padding(.horizontal, 14)
             }
