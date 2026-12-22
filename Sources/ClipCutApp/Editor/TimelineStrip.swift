@@ -228,32 +228,23 @@ struct TimelineStrip: View {
                         }
                     })
 
-        let selected = timeline.selectedZoom?.id
-        ForEach(pressable(timeline.zooms, scale: scale, width: width)) { zoom in
-            // The part of its box that shows, or the edge of the strip it is past.
+        ZoomButtons(
+            timeline: timeline, viewport: timeline.restingViewport, width: width, selected: timeline.selectedZoom?.id,
+            near: [focusedZoom, spokenZoom], focused: $focusedZoom, spoken: $spokenZoom
+        )
+        .equatable()
+
+        // Drawn here and not by the button, which stays behind while the film moves.
+        if let zoom = timeline.zooms.first(where: { $0.id == focusedZoom }) {
             let box = ZoomLaneDrawing.box(zoom, scale: scale)
-            let (left, right) = (min(max(box.left, 0), width), min(max(box.right, 0), width))
-            Button {
-                timeline.selectZoom(zoom.id)
-            } label: {
-                Color.clear
-            }
+            let place = ZoomLaneDrawing.pressed(box, width: width)
             // Outside the second box of a selected bar, or it would hide it.
-            .buttonStyle(
-                TimelinePartStyle(
-                    reach: zoom.id == selected && ZoomLaneDrawing.hasRing(box) ? ZoomLaneDrawing.ring : 0)
-            )
-            .focused($focusedZoom, equals: zoom.id)
-            .accessibilityFocused($spokenZoom, equals: zoom.id)
-            .frame(width: max(right - left, 2 * Strokes.mark), height: ZoomLaneDrawing.height)
-            .onKeyPress(keys: [.delete, .deleteForward]) { _ in
-                timeline.remove(zoom: zoom.id)
-                return .handled
-            }
-            .position(x: (left + right) / 2, y: ZoomLaneDrawing.top + ZoomLaneDrawing.height / 2)
-            .allowsHitTesting(false)
-            .accessibilityLabel(timeline.spokenZoom(zoom))
-            .accessibilityAddTraits(zoom.id == selected ? .isSelected : [])
+            let hasRing = zoom.id == timeline.selectedZoom?.id && ZoomLaneDrawing.hasRing(box)
+            TimelineFocusBox(reach: hasRing ? ZoomLaneDrawing.ring : 0)
+                .frame(width: place.width, height: ZoomLaneDrawing.height)
+                .position(x: place.middle, y: ZoomLaneDrawing.top + ZoomLaneDrawing.height / 2)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
         }
     }
 
@@ -315,35 +306,12 @@ struct TimelineStrip: View {
         -> [TimelineFilm.Splice]
     {
         let kept = [timeline.selectedSplice?.id, focusedSplice]
-        return pressable(
-            splices.map(\.position), scale: scale, width: width,
-            keeping: kept.compactMap { id in splices.firstIndex { $0.id == id } }
+        return TimelineLayout.pressable(
+            splices.map(\.position), scale: scale, fit: timeline.viewport.fit(for: timeline.film, in: width),
+            from: -TimelineDrawing.bleed,
+            to: width + TimelineDrawing.bleed,
+            keeping: Set(kept.compactMap { id in splices.firstIndex { $0.id == id } })
         ).map { splices[$0] }
-    }
-
-    /// The same for the zooms, by where they start. A long film can have hundreds, and then
-    /// only those near the view, or near the one that has the keyboard or VoiceOver.
-    private func pressable(_ zooms: [FilmZoom], scale: TimelineScale, width: Double) -> [FilmZoom] {
-        func places(of ids: [String?]) -> [Int] { ids.compactMap { id in zooms.firstIndex { $0.id == id } } }
-        let (selected, near) = (places(of: [timeline.selectedZoom?.id]), places(of: [focusedZoom, spokenZoom]))
-        let starts = zooms.map(\.span.start)
-        let all = pressable(starts, scale: scale, width: width, keeping: selected + near)
-        return TimelineLayout.inReach(
-            all, at: starts.map { scale.x(of: $0) }, from: 0, to: width,
-            keeping: Set(selected), near: Set(near)
-        ).map { zooms[$0] }
-    }
-
-    private func pressable(
-        _ places: [MediaTime], scale: TimelineScale, width: Double, keeping kept: [Int]
-    ) -> [Int] {
-        let (left, right) = (-TimelineDrawing.bleed, width + TimelineDrawing.bleed)
-        let near = TimelineLayout.pressable(
-            places.map { scale.x(of: $0) }, from: left, to: right, apart: 4, keeping: Set(kept))
-        guard timeline.viewport.isZoomed else { return near }
-        let fit = TimelineScale(fitting: timeline.film, in: width)
-        let whole = TimelineLayout.pressable(places.map { fit.x(of: $0) }, from: left, to: right, apart: 4)
-        return Set(near).union(whole).sorted()
     }
 
     /// An edge snaps to the playhead and to splices within 6 pt, unless ⌘ is held.
@@ -451,26 +419,85 @@ private struct TimelineRuler: View {
     }
 }
 
+/// The zooms' buttons, for the keyboard and VoiceOver: what shows and what the pointer
+/// presses don't use them. They are laid out for `viewport`, where the film last stood
+/// still, so a scroll or a drag leaves them as they are.
+private struct ZoomButtons: View, Equatable {
+    let timeline: TimelineModel
+    let viewport: TimelineViewport
+    let width: Double
+    /// Handed over, because reading it here would lay the buttons out again at each step of
+    /// marking a span.
+    let selected: String?
+    /// The zoom that has the keyboard, and the one VoiceOver is on. Those around them get a
+    /// button too.
+    let near: [String?]
+    let focused: FocusState<String?>.Binding
+    let spoken: AccessibilityFocusState<String?>.Binding
+
+    /// The zooms are observed in the body.
+    nonisolated static func == (one: ZoomButtons, other: ZoomButtons) -> Bool {
+        one.timeline === other.timeline && one.viewport == other.viewport && one.width == other.width
+            && one.selected == other.selected && one.near == other.near
+    }
+
+    var body: some View {
+        let scale = viewport.scale(for: timeline.film, in: width)
+        ZStack(alignment: .topLeading) {
+            ForEach(pressable(timeline.zooms, scale: scale)) { zoom in
+                let place = ZoomLaneDrawing.pressed(ZoomLaneDrawing.box(zoom, scale: scale), width: width)
+                Button {
+                    timeline.selectZoom(zoom.id)
+                } label: {
+                    Color.clear
+                }
+                .buttonStyle(TimelinePartStyle(drawsFocus: false))
+                .focused(focused, equals: zoom.id)
+                .accessibilityFocused(spoken, equals: zoom.id)
+                .frame(width: place.width, height: ZoomLaneDrawing.height)
+                .onKeyPress(keys: [.delete, .deleteForward]) { _ in
+                    timeline.remove(zoom: zoom.id)
+                    return .handled
+                }
+                .position(x: place.middle, y: ZoomLaneDrawing.top + ZoomLaneDrawing.height / 2)
+                .allowsHitTesting(false)
+                .accessibilityLabel(timeline.spokenZoom(zoom))
+                .accessibilityAddTraits(zoom.id == selected ? .isSelected : [])
+            }
+        }
+    }
+
+    /// The zooms that get a button, by where they start. A long film can have hundreds, and
+    /// then only some near the view, or near the one that has the keyboard or VoiceOver.
+    private func pressable(_ zooms: [FilmZoom], scale: TimelineScale) -> [FilmZoom] {
+        func places(of ids: [String?]) -> [Int] { ids.compactMap { id in zooms.firstIndex { $0.id == id } } }
+        return TimelineLayout.inReach(
+            zoomsAt: zooms.map(\.span.start), scale: scale, fit: viewport.fit(for: timeline.film, in: width),
+            width: width, selected: Set(places(of: [selected])),
+            near: Set(places(of: near))
+        ).map { zooms[$0] }
+    }
+}
+
 /// A part of the timeline that is pressed where it is drawn: no look of its own, apart
 /// from the focus box.
 private struct TimelinePartStyle: ButtonStyle {
-    /// How far what is drawn reaches past the part, on every side.
-    var reach = 0.0
+    var drawsFocus = true
 
     func makeBody(configuration: Configuration) -> some View {
-        Styled(configuration: configuration, reach: reach)
+        Styled(configuration: configuration, drawsFocus: drawsFocus)
     }
 
     private struct Styled: View {
         let configuration: Configuration
-        let reach: Double
+        let drawsFocus: Bool
         @Environment(\.isFocused) private var isFocused
 
         var body: some View {
             configuration.label
                 .contentShape(Rectangle())
                 .overlay {
-                    if isFocused { TimelineFocusBox(reach: reach) }
+                    if isFocused, drawsFocus { TimelineFocusBox() }
                 }
         }
     }
@@ -478,6 +505,7 @@ private struct TimelinePartStyle: ButtonStyle {
 
 /// The focus box round a part of the timeline, 2 pt outside what is drawn of it.
 struct TimelineFocusBox: View {
+    /// How far what is drawn reaches past the part, on every side.
     var reach = 0.0
 
     var body: some View {

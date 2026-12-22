@@ -8,14 +8,14 @@ import Testing
 /// TEMPORARY: how often an arrow or a cursor goes missing, and where.
 extension ExporterTests {
     @Test func trialArrows() async throws {
-        let first = try await MainActor.run { try CursorBitmap.systemArrow() }
+        let first = try await MainActor.run { try CursorBitmap.readSystemArrow() }
         var (reads, different) = (0, 0)
         var failures: [String: Int] = [:]
         let began = ContinuousClock.now
         while ContinuousClock.now - began < .seconds(40) {
             reads += 1
             do {
-                let arrow = try await MainActor.run { try CursorBitmap.systemArrow() }
+                let arrow = try await MainActor.run { try CursorBitmap.readSystemArrow() }
                 if arrow.pixels != first.pixels { different += 1 }
             } catch {
                 failures["\(error)", default: 0] += 1

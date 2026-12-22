@@ -429,7 +429,7 @@ import Testing
     /// Reads the pointer as the preview does: the arrow here, the rest off the main actor.
     func loadPointer(_ project: Project, in package: URL, for renderer: PreviewRenderer) async throws -> PreviewPointer
     {
-        let arrow = try CursorBitmap.systemArrow()
+        let arrow = try await CursorBitmap.systemArrow()
         nonisolated(unsafe) let device = renderer.compositor.renderDevice
         return await Task.detached {
             PreviewPointer.load(project: project, package: package, arrow: arrow, device: device)
@@ -522,7 +522,7 @@ import Testing
         let package = made.package
         var project = made.project
         let renderer = try PreviewRenderer()
-        let metrics = try CursorBitmap.systemArrow().metrics
+        let metrics = try await CursorBitmap.systemArrow().metrics
         func hasCursor(_ project: Project) async throws -> Bool {
             let pointer = try await loadPointer(project, in: package, for: renderer)
             let frame = pointer.plan(for: project).cursorFrame(

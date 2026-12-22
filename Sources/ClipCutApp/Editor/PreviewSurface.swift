@@ -156,16 +156,17 @@ final class PreviewLayerView: NSView {
         guard let renderer, model.project.recording.events != nil else { return }
         let project = model.project
         let package = model.package.currentURL
-        // AppKit is read here, on the main actor. Without the arrow no cursor is drawn.
-        var arrow: CursorBitmap?
-        do {
-            arrow = try CursorBitmap.systemArrow()
-        } catch {
-            Self.log.error("No cursor is drawn in the preview: \(String(describing: error), privacy: .public)")
-        }
         // Only used to make the picture, which Metal allows from any thread.
         nonisolated(unsafe) let device = renderer.compositor.renderDevice
-        Task { [weak self, arrow] in
+        Task { [weak self] in
+            // AppKit is read here, on the main actor. Without the arrow no cursor is drawn.
+            var read: CursorBitmap?
+            do {
+                read = try await CursorBitmap.systemArrow()
+            } catch {
+                Self.log.error("No cursor is drawn in the preview: \(String(describing: error), privacy: .public)")
+            }
+            let arrow = read
             // Up to 64 MiB to read and check, and a wait for the GPU, so never on the main actor.
             let loaded = await Task.detached(priority: .userInitiated) {
                 PreviewPointer.load(project: project, package: package, arrow: arrow, device: device)
