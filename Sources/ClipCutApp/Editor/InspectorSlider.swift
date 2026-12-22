@@ -82,12 +82,13 @@ enum InspectorSlider: CaseIterable, Sendable {
     }
 
     /// `steps` steps up or down from `value`, inside the range. From between two steps,
-    /// the first goes only as far as the next one: 1.1× goes up to 1.25×. A value beyond
-    /// the end it is moved towards stays, so more never makes it less.
+    /// the first goes only as far as the next one: 1.1× goes up to 1.25×. From beyond an
+    /// end, the first goes to that end: 4× goes down to 3×. A value beyond the end it is
+    /// moved towards stays, so more never makes it less.
     func value(_ value: Double, movedBy steps: Int) -> Double {
         guard steps > 0 ? value < range.upperBound : value > range.lowerBound else { return value }
-        let inside = min(max(value, range.lowerBound), range.upperBound)
-        let at = (inside - range.lowerBound) / step
+        let near = min(max(value, range.lowerBound - step), range.upperBound + step)
+        let at = (near - range.lowerBound) / step
         let from = steps > 0 ? (at + 1e-6).rounded(.down) : (at - 1e-6).rounded(.up)
         return nearestStep(to: range.lowerBound + (from + Double(steps)) * step)
     }

@@ -68,8 +68,12 @@ import Testing
         #expect(size.value(1.1, movedBy: 1) == 1.25)
         #expect(size.value(1.1, movedBy: -1) == 1)
         #expect(size.value(1, movedBy: 10) == 3)
-        #expect(size.value(0.5, movedBy: 1) == 1.25)
-        #expect(size.value(4, movedBy: -1) == 2.75)
+        // From beyond the range, the first step stops at its end.
+        #expect(size.value(0.5, movedBy: 1) == 1)
+        #expect(size.value(0.9, movedBy: 1) == 1)
+        #expect(size.value(4, movedBy: -1) == 3)
+        #expect(size.value(3.1, movedBy: -1) == 3)
+        #expect(size.value(4, movedBy: -3) == 2.5)
         // More never makes it less, nor less more.
         #expect(size.value(4, movedBy: 1) == 4)
         #expect(size.value(0.5, movedBy: -1) == 0.5)
