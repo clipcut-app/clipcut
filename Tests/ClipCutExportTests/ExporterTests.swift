@@ -238,6 +238,28 @@ import Testing
         }
     }
 
+    @Test(arguments: 0..<60) func firstFrameProbe(round: Int) async throws {
+        try await withTemporaryFolder { folder in
+            var recording = try await TestRecording.make(in: folder, frames: 24, rate: 120)
+            recording.project.style = bare
+            let movies = try destination(in: folder)
+            let result = try await Exporter.export(
+                recording.project, in: recording.package, toFolder: movies, name: "fast")
+            let exported = try await open(result.url)
+            let recorded = try await open(recording.package.appendingPathComponent("media/screen.mov"))
+            func levels(_ frame: ExportedFrame) -> String {
+                stride(from: 5, to: 320, by: 10).map { x in frame.pixel(x: x, y: 5).prefix(3).map(String.init).joined(separator: "/") }
+                    .joined(separator: " ")
+            }
+            for (name, movie) in [("export", exported), ("recording", recorded)] {
+                for (index, frame) in movie.frames.enumerated() where frame.number == nil {
+                    print("PROBE \(name) round \(round) frame \(index) at \(frame.seconds): \(levels(frame)) low \(frame.pixel(x: 160, y: 120))")
+                }
+            }
+            print("PROBE done \(round) \(exported.frames.first?.number ?? -1) \(recorded.frames.first?.number ?? -1) \(recorded.frames.count)")
+        }
+    }
+
     @Test func aRecordingFasterThan60IsExportedAt60() async throws {
         try await withTemporaryFolder { folder in
             var recording = try await TestRecording.make(in: folder, frames: 24, rate: 120)

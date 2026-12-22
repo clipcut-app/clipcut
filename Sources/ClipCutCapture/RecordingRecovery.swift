@@ -2,8 +2,6 @@ import AVFoundation
 import ClipCutCore
 import Foundation
 
-let bug = ProcessInfo.processInfo.environment["BUG"] ?? ""
-
 public enum RecoveryError: Error, Equatable, Sendable, CustomStringConvertible {
     /// There is no package with a recording's folders at the path.
     case notARecording
@@ -60,7 +58,7 @@ public enum RecordingRecovery {
     private static func open(_ package: URL) throws(RecoveryError) -> PackageFolder {
         guard let folder = PackageFolder(opening: package) else { throw .notARecording }
         // Asked first, because a recording's project is written before the recording ends.
-        if folder.isBeingWritten, bug != "writing" { throw .beingWritten }
+        if folder.isBeingWritten { throw .beingWritten }
         if folder.hasProject { throw .hasProject }
         return folder
     }
@@ -76,11 +74,11 @@ public enum RecordingRecovery {
         // load is left where it is, and the recording opens without a pointer.
         let file = folder.url.appendingPathComponent(Recorder.eventsPath)
         var events = try? InputEventLog.load(file)
-        if events == nil, bug != "torn", folder.cutEventsToWholeLines() { events = try? InputEventLog.load(file) }
+        if events == nil, folder.cutEventsToWholeLines() { events = try? InputEventLog.load(file) }
         let pointer = events ?? []
         var project = Project(
             recording: Recording(
-                video: Recorder.videoPath, events: pointer.isEmpty && bug != "events" ? nil : Recorder.eventsPath, pixelWidth: movie.width,
+                video: Recorder.videoPath, events: pointer.isEmpty ? nil : Recorder.eventsPath, pixelWidth: movie.width,
                 pixelHeight: movie.height),
             duration: movie.duration)
         project.zoom.regions = ZoomPlanner.regions(for: pointer, in: project)
@@ -116,7 +114,7 @@ public enum RecordingRecovery {
                 let track = try await asset.loadTracks(withMediaType: .video).first
                 guard let track else { throw RecoveryError.unreadableMovie("it has no video") }
                 let (size, isSelfContained) = try await track.load(.naturalSize, .isSelfContained)
-                guard isSelfContained || bug == "reference" else { throw RecoveryError.unreadableMovie("it keeps frames in another file") }
+                guard isSelfContained else { throw RecoveryError.unreadableMovie("it keeps frames in another file") }
                 let sizes = 1.0...Double(ProjectLimits.maxPixelDimension)
                 guard sizes.contains(Double(size.width)), sizes.contains(Double(size.height)) else {
                     throw RecoveryError.unreadableMovie(

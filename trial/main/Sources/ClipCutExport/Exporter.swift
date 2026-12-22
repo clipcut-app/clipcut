@@ -1,0 +1,438 @@
+import AVFoundation
+import ClipCutCore
+import ClipCutRender
+import CoreVideo
+import Foundation
+import Metal
+import os
+
+public struct ExportProgress: Hashable, Sendable {
+    public var framesDone: Int
+    public var frameCount: Int
+
+    /// From 0 to 1.
+    public var fraction: Double { frameCount > 0 ? Double(framesDone) / Double(frameCount) : 1 }
+
+    public init(framesDone: Int, frameCount: Int) {
+        self.framesDone = framesDone
+        self.frameCount = frameCount
+    }
+}
+
+/// The file an export saved.
+public struct ExportResult: Hashable, Sendable {
+    /// Where the file is, in the destination folder as it is named now.
+    public var url: URL
+    /// The file's name. It ends in a number when the name asked for was taken.
+    public var fileName: String
+    /// In pixels.
+    public var width: Int
+    public var height: Int
+    public var framesPerSecond: Int
+    public var frameCount: Int
+    /// The timeline's output duration. The file is this long to within one frame.
+    public var duration: MediaTime
+    public var bytes: Int
+}
+
+/// Saves a project as an MP4: H.264 video, no sound.
+///
+/// Every frame is drawn by `Compositor`, the renderer the preview uses, straight into the
+/// encoder's buffer. The file is written under a hidden name and moved to its real name
+/// when it is complete, so a failed or cancelled export leaves nothing, and an export
+/// never replaces a file.
+public enum Exporter {
+    /// What an export of `project` would write, without writing it: for showing the saved
+    /// size and checking free space first. Reads the recording's frame rate from its movie.
+    public static func plan(
+        _ project: Project, in package: URL, settings: ExportSettings = ExportSettings()
+    ) async throws(ExportError) -> ExportPlan {
+        let issues = project.validate()
+        guard issues.isEmpty else { throw .invalidProject(issues) }
+        let movie = try await RecordingMovie.open(project, in: package)
+        return try ExportPlan(project: project, recordingFramesPerSecond: movie.framesPerSecond, settings: settings)
+    }
+
+    /// Exports `project` to `name.mp4` in `folder`, or to `name-2.mp4` and so on if that
+    /// name is taken.
+    ///
+    /// Cancel the task to stop: the export then throws `ExportError.cancelled` and leaves
+    /// no file, unless the video was already complete and only being moved into place,
+    /// which is not stopped. The project is a value, so edits made while the export runs
+    /// do not reach it.
+    ///
+    /// An export that completes no frame for a minute, because this Mac's decoder or
+    /// encoder has stopped answering, throws `ExportError.stalled` and leaves no file.
+    ///
+    /// - Parameters:
+    ///   - package: Where the project's package is now. Its movie is read from here.
+    ///   - folder: An existing folder to save into.
+    ///   - name: The file's name without `.mp4`.
+    ///   - progress: Called from the export's own thread about once for each percent done.
+    ///     It must return at once: the export does not go on until it has, and time spent
+    ///     in it counts as time without a frame.
+    public static func export(
+        _ project: Project, in package: URL, toFolder folder: URL, name: String,
+        settings: ExportSettings = ExportSettings(), progress: (@Sendable (ExportProgress) -> Void)? = nil
+    ) async throws(ExportError) -> ExportResult {
+        try await export(
+            project, in: package, toFolder: folder, name: name, settings: settings, limits: ExportPulse.Limits(),
+            progress: progress)
+    }
+
+    /// The export, with its limits and the call that asks the writer to complete the file,
+    /// which tests replace.
+    static func export(
+        _ project: Project, in package: URL, toFolder folder: URL, name: String,
+        settings: ExportSettings = ExportSettings(), limits: ExportPulse.Limits,
+        finish: @escaping @Sendable (AVAssetWriter, @escaping @Sendable () -> Void) -> Void = {
+            $0.finishWriting(completionHandler: $1)
+        },
+        progress: (@Sendable (ExportProgress) -> Void)? = nil
+    ) async throws(ExportError) -> ExportResult {
+        let issues = project.validate()
+        guard issues.isEmpty else { throw .invalidProject(issues) }
+        guard OutputFile.isValid(name) else { throw .invalidFileName }
+        let movie = try await RecordingMovie.open(project, in: package)
+        let plan = try ExportPlan(
+            project: project, recordingFramesPerSecond: movie.framesPerSecond, settings: settings)
+        let file = try OutputFile(in: folder, name: name)
+        let session = ExportSession()
+        let ended = await ExportPulse.watch(limits) { pulse -> Result<ExportResult, ExportError> in
+            do throws(ExportError) {
+                return .success(
+                    try await session.run(
+                        project: project, package: package, movie: movie, plan: plan, file: file, pulse: pulse,
+                        finish: finish, progress: progress))
+            } catch {
+                return .failure(error)
+            }
+        }
+        guard let ended else {
+            // The session is stuck in a call that may never return, and is left there with
+            // its writer, which cannot be cancelled from here: that call waits as well.
+            // The file loses its name now, but its space on the disk is only free when the
+            // session goes on or the app quits. If the session goes on, the pulse and its
+            // cancelled task tell it to stop, and it saves nothing.
+            file.discard()
+            if Task.isCancelled { throw .cancelled }
+            throw .stalled
+        }
+        // A session can learn that it was given up before the watch says so.
+        if ended == .failure(.stalled), Task.isCancelled { throw .cancelled }
+        return try ended.get()
+    }
+
+    /// The recording's pointer events, as export reads them. The editor's preview reads
+    /// them through this too, so the saved video and the preview follow the same pointer.
+    ///
+    /// The events file is named by the project, a file anyone could have written, so its
+    /// path may not leave the package, also through a link. A project that names no events
+    /// file, or one whose file is outside the package, missing or unreadable, has no
+    /// events: nothing is thrown, no cursor is drawn, and a zoom that follows the pointer
+    /// stays on the middle of the picture, as `CompositionPlan` draws it without events.
+    ///
+    /// This reads and checks a file of up to `InputEventLog.maxSize` bytes. Call it once
+    /// for a recording and keep the result, and never call it on the main actor.
+    ///
+    /// - Parameter package: Where the project's package is now.
+    public static func loadPointerEvents(of project: Project, in package: URL) -> [InputEvent] {
+        guard let path = project.recording.events, let url = try? ProjectFile.resolve(path, in: package) else {
+            return []
+        }
+        return (try? InputEventLog.load(url)) ?? []
+    }
+}
+
+private let exportLog = Logger(subsystem: "io.github.clipcut-app.ClipCut", category: "export")
+
+/// One export's drawing and encoding.
+///
+/// Decoding, waiting for the GPU and handing frames to the encoder all block, so a session
+/// runs on a queue of its own and never holds up the threads shared by every other task.
+/// It notes each frame on `pulse`, and stops when the pulse says nobody is waiting any more.
+private actor ExportSession {
+    private let queue = DispatchSerialQueue(label: "io.github.clipcut-app.export", qos: .userInitiated)
+
+    nonisolated var unownedExecutor: UnownedSerialExecutor { queue.asUnownedSerialExecutor() }
+
+    func run(
+        project: Project, package: URL, movie: RecordingMovie, plan: ExportPlan, file: OutputFile,
+        pulse: ExportPulse, finish: @Sendable (AVAssetWriter, @escaping @Sendable () -> Void) -> Void,
+        progress: (@Sendable (ExportProgress) -> Void)?
+    ) async throws(ExportError) -> ExportResult {
+        var encoder: Encoder?
+        do throws(ExportError) {
+            let stage = try await makeStage(project: project, package: package, movie: movie, plan: plan)
+            let started = try Encoder(plan: plan, file: file)
+            encoder = started
+            var reported = 0
+            for index in 0..<plan.frameCount {
+                guard !Task.isCancelled else { throw .cancelled }
+                // Decoding and drawing leave autoreleased objects that hold frame buffers.
+                // Nothing else empties them on this queue while the loop runs.
+                let drawn: Result<CVPixelBuffer, ExportError> = autoreleasepool {
+                    do throws(ExportError) {
+                        let buffer = try started.makeBuffer()
+                        try stage.draw(frame: index, into: buffer)
+                        return .success(buffer)
+                    } catch {
+                        return .failure(error)
+                    }
+                }
+                try await append(drawn.get(), frame: index, to: started)
+                guard pulse.beat() else { throw .stalled }
+                // One report for each whole percent, so a long export does not flood its listener.
+                let percent = (index + 1) * 100 / plan.frameCount
+                if percent > reported {
+                    reported = percent
+                    progress?(ExportProgress(framesDone: index + 1, frameCount: plan.frameCount))
+                }
+            }
+            guard !Task.isCancelled else { throw .cancelled }
+            try await self.finish(started, by: finish)
+            // The writer may have taken until after the export was stopped or given up.
+            guard !Task.isCancelled else { throw .cancelled }
+            guard pulse.keep() else { throw .stalled }
+            // Flushing the file to disk can take a second or more after a long export,
+            // and as long as the disk needs, so the pulse no longer counts.
+            // It blocks this session's own queue, like the rest of the export.
+            let saved = try file.moveIntoPlace()
+            return ExportResult(
+                url: saved.url, fileName: saved.name, width: plan.width, height: plan.height,
+                framesPerSecond: plan.framesPerSecond, frameCount: plan.frameCount, duration: plan.duration,
+                bytes: saved.bytes)
+        } catch {
+            encoder?.cancel()
+            file.discard()
+            throw error
+        }
+    }
+
+    /// Hands frame `index` to the encoder, waiting until it can take it.
+    private func append(_ buffer: CVPixelBuffer, frame index: Int, to encoder: Encoder) async throws(ExportError) {
+        // The writer raises an exception for a frame it is not ready for, so this check
+        // comes before every append.
+        while !encoder.input.isReadyForMoreMediaData {
+            guard encoder.writer.status == .writing else { throw .encoding(encoder.writer.error) }
+            guard !Task.isCancelled else { throw .cancelled }
+            try? await Task.sleep(for: .milliseconds(1))
+        }
+        try encoder.append(buffer, frame: index)
+    }
+
+    /// Reads the pointer events and the arrow and makes the stage from them. The events
+    /// are only held here: the stage keeps what it made from them, so a long recording's
+    /// events are gone before the first frame is drawn.
+    private func makeStage(
+        project: Project, package: URL, movie: RecordingMovie, plan: ExportPlan
+    ) async throws(ExportError) -> Stage {
+        // The cursor is drawn from the events in every project, so they are always read.
+        // Reading them blocks, which is fine here: this runs on the export's own queue.
+        let events = Exporter.loadPointerEvents(of: project, in: package)
+        var arrow: CursorBitmap?
+        if !events.isEmpty {
+            // AppKit is read on the main actor; the picture goes to the GPU on this queue.
+            // A video without a cursor is better than no video, so an arrow that cannot
+            // be read is logged and the export goes on.
+            do {
+                arrow = try await MainActor.run { try CursorBitmap.systemArrow() }
+            } catch {
+                exportLog.error("No cursor is drawn: \(String(describing: error), privacy: .public)")
+            }
+            guard !Task.isCancelled else { throw .cancelled }
+        }
+        return try Stage(project: project, events: events, arrow: arrow, movie: movie, plan: plan)
+    }
+
+    /// Ends the video after its last frame and waits until the file is complete.
+    private func finish(
+        _ encoder: Encoder, by finish: @Sendable (AVAssetWriter, @escaping @Sendable () -> Void) -> Void
+    ) async throws(ExportError) {
+        try encoder.end()
+        let writer = encoder.writer
+        await withCheckedContinuation { done in
+            finish(writer) { done.resume() }
+        }
+        guard writer.status == .completed else { throw .encoding(writer.error) }
+    }
+}
+
+/// The renderer and the recording's frames for one export.
+private struct Stage {
+    let plan: ExportPlan
+    let composition: CompositionPlan
+    let device: RenderDevice
+    let compositor: Compositor
+    /// The picture drawn where the pointer was. None for a recording without pointer events.
+    let cursor: CursorPicture?
+    let reader: FrameReader
+    /// Makes render targets over the encoder's buffers.
+    let targets: CVMetalTextureCache
+
+    init(
+        project: Project, events: [InputEvent], arrow: CursorBitmap?, movie: RecordingMovie, plan: ExportPlan
+    ) throws(ExportError) {
+        self.plan = plan
+        composition = CompositionPlan(project: project, events: events)
+        do {
+            device = try RenderDevice()
+            compositor = try Compositor(device: device, pixelFormat: .bgra8Unorm)
+        } catch {
+            throw .renderFailed(String(describing: error))
+        }
+        if let arrow {
+            do {
+                cursor = try CursorPicture(arrow, device: device)
+            } catch {
+                exportLog.error("No cursor is drawn: \(String(describing: error), privacy: .public)")
+                cursor = nil
+            }
+        } else {
+            cursor = nil
+        }
+        reader = try FrameReader(movie: movie, keptSegments: plan.keptSegments, device: device.device)
+        var cache: CVMetalTextureCache?
+        guard CVMetalTextureCacheCreate(kCFAllocatorDefault, nil, device.device, nil, &cache) == kCVReturnSuccess,
+            let cache
+        else { throw .renderFailed("could not make a texture cache") }
+        targets = cache
+    }
+
+    /// Draws output frame `index` into one of the encoder's buffers and waits for the GPU,
+    /// so the buffer holds the finished picture when this returns.
+    func draw(frame index: Int, into buffer: CVPixelBuffer) throws(ExportError) {
+        guard let sourceTime = plan.sourceTime(ofFrame: index) else {
+            throw .renderFailed("frame \(index) is outside the video")
+        }
+        let frame = try reader.frame(at: sourceTime)
+        CVMetalTextureCacheFlush(targets, 0)
+        let usage = [kCVMetalTextureUsage as String: NSNumber(value: MTLTextureUsage.renderTarget.rawValue)]
+        var backing: CVMetalTexture?
+        let status = CVMetalTextureCacheCreateTextureFromImage(
+            kCFAllocatorDefault, targets, buffer, usage as CFDictionary, .bgra8Unorm, plan.width, plan.height, 0,
+            &backing)
+        guard status == kCVReturnSuccess, let backing, let target = CVMetalTextureGetTexture(backing),
+            let commands = device.queue.makeCommandBuffer()
+        else { throw .renderFailed("could not make a render target for a frame") }
+        do {
+            try compositor.encode(
+                composition, frame: frame.texture, cursor: cursor, at: plan.time(ofFrame: index), into: target,
+                on: commands)
+        } catch {
+            throw .renderFailed(String(describing: error))
+        }
+        commands.commit()
+        commands.waitUntilCompleted()
+        guard commands.status == .completed else {
+            throw .renderFailed(commands.error.map(ExportError.brief) ?? "the GPU did not finish a frame")
+        }
+    }
+}
+
+/// The MP4 being written.
+private struct Encoder {
+    /// The longest stretch between key frames, in seconds, so seeking never decodes more than this.
+    static let keyFrameInterval = 2.0
+
+    let writer: AVAssetWriter
+    let input: AVAssetWriterInput
+    let adaptor: AVAssetWriterInputPixelBufferAdaptor
+    let plan: ExportPlan
+
+    /// Starts the file at the output file's hidden name.
+    init(plan: ExportPlan, file: OutputFile) throws(ExportError) {
+        // The compositor writes sRGB values. Like other screen recordings, the video is
+        // marked Rec. 709 and the values go in as they are.
+        let color = [
+            AVVideoColorPrimariesKey: AVVideoColorPrimaries_ITU_R_709_2,
+            AVVideoTransferFunctionKey: AVVideoTransferFunction_ITU_R_709_2,
+            AVVideoYCbCrMatrixKey: AVVideoYCbCrMatrix_ITU_R_709_2,
+        ]
+        let compression: [String: Any] = [
+            AVVideoAverageBitRateKey: plan.bitRate,
+            AVVideoProfileLevelKey: AVVideoProfileLevelH264HighAutoLevel,
+            AVVideoExpectedSourceFrameRateKey: plan.framesPerSecond,
+            AVVideoMaxKeyFrameIntervalDurationKey: Self.keyFrameInterval,
+        ]
+        let settings: [String: Any] = [
+            AVVideoCodecKey: AVVideoCodecType.h264,
+            AVVideoWidthKey: plan.width,
+            AVVideoHeightKey: plan.height,
+            AVVideoColorPropertiesKey: color,
+            AVVideoCompressionPropertiesKey: compression,
+        ]
+        let buffers: [String: Any] = [
+            kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
+            kCVPixelBufferWidthKey as String: plan.width,
+            kCVPixelBufferHeightKey as String: plan.height,
+            kCVPixelBufferMetalCompatibilityKey as String: true,
+        ]
+        do {
+            writer = try AVAssetWriter(outputURL: file.temporaryURL, fileType: .mp4)
+        } catch {
+            throw .encoding(error)
+        }
+        // `shouldOptimizeForNetworkUse` stays off. With it the writer makes a second whole
+        // copy of the video in a temporary folder, outside the folder this export holds open.
+        guard writer.canApply(outputSettings: settings, forMediaType: .video) else {
+            throw .encodeFailed("this Mac cannot encode H.264 at \(plan.width)x\(plan.height) pixels")
+        }
+        input = AVAssetWriterInput(mediaType: .video, outputSettings: settings)
+        // Not live: the encoder takes each frame when it is ready, and none is dropped.
+        input.expectsMediaDataInRealTime = false
+        // A multiple of the frame rate, so frame times are exact in the file.
+        input.mediaTimeScale = CMTimeScale(plan.framesPerSecond * 1000)
+        adaptor = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: input, sourcePixelBufferAttributes: buffers)
+        self.plan = plan
+        guard writer.canAdd(input) else { throw .encodeFailed("the file cannot hold H.264 video") }
+        writer.add(input)
+        guard writer.startWriting() else { throw .encoding(writer.error) }
+        // The writer opened its file by path. If that file is not in the folder the export
+        // holds open, it went somewhere else.
+        guard file.temporary == .file else {
+            writer.cancelWriting()
+            throw .destinationChanged
+        }
+        writer.startSession(atSourceTime: .zero)
+    }
+
+    /// A buffer from the encoder's own pool for the next frame to be drawn into.
+    func makeBuffer() throws(ExportError) -> CVPixelBuffer {
+        var buffer: CVPixelBuffer?
+        guard let pool = adaptor.pixelBufferPool,
+            CVPixelBufferPoolCreatePixelBuffer(kCFAllocatorDefault, pool, &buffer) == kCVReturnSuccess, let buffer
+        else {
+            throw writer.status == .failed
+                ? ExportError.encoding(writer.error) : ExportError.encodeFailed("no buffer for a frame")
+        }
+        for (key, value) in [
+            (kCVImageBufferColorPrimariesKey, kCVImageBufferColorPrimaries_ITU_R_709_2),
+            (kCVImageBufferTransferFunctionKey, kCVImageBufferTransferFunction_ITU_R_709_2),
+            (kCVImageBufferYCbCrMatrixKey, kCVImageBufferYCbCrMatrix_ITU_R_709_2),
+        ] {
+            CVBufferSetAttachment(buffer, key, value, .shouldPropagate)
+        }
+        return buffer
+    }
+
+    /// Hands frame `index` to the encoder, which must be ready for it.
+    func append(_ buffer: CVPixelBuffer, frame index: Int) throws(ExportError) {
+        // Whole frames on a clock that counts in frames, so every frame lasts exactly as long.
+        let time = CMTime(value: Int64(index), timescale: CMTimeScale(plan.framesPerSecond))
+        guard adaptor.append(buffer, withPresentationTime: time) else { throw .encoding(writer.error) }
+    }
+
+    /// Ends the video one frame after the start of its last frame.
+    func end() throws(ExportError) {
+        guard writer.status == .writing else { throw .encoding(writer.error) }
+        input.markAsFinished()
+        writer.endSession(
+            atSourceTime: CMTime(value: Int64(plan.frameCount), timescale: CMTimeScale(plan.framesPerSecond)))
+    }
+
+    /// Stops writing. The writer removes the file it made, which has a name only this export uses.
+    func cancel() {
+        if writer.status == .writing { writer.cancelWriting() }
+    }
+}

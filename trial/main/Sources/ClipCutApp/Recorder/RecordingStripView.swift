@@ -1,0 +1,222 @@
+import ClipCutDesign
+import SwiftUI
+
+/// What the toolbar becomes while recording: grip, lamp, time, Stop and Discard, or the
+/// Discard confirm row. It has the toolbar's body and height; its width fits its parts.
+struct RecordingStripView: View {
+    let model: RecorderToolbarModel
+    let actions: StripActions
+    let onMoved: () -> Void
+
+    var body: some View {
+        HStack(spacing: Self.groupGap) {
+            ZStack {
+                GripHandle(onMoved: onMoved)
+                ToolbarIcon(glyph: .grip).allowsHitTesting(false)
+            }
+            .frame(width: 34, height: 60)
+            .padding(.trailing, -Self.groupGap)
+            .help("Move strip")
+
+            // The lamp stays in the confirm row too: capture is still running.
+            Lamp(lit: model.lampLit)
+
+            ZStack(alignment: .leading) {
+                if let notice = model.stopNotice {
+                    noticeRow(notice).transition(.opacity)
+                } else if model.phase == .confirmingDiscard {
+                    confirmRow.transition(.opacity)
+                } else {
+                    stripParts.transition(.opacity)
+                }
+            }
+            .animation(reduceMotion ? nil : Self.crossFade, value: model.phase == .confirmingDiscard)
+            .animation(reduceMotion ? nil : Self.crossFade, value: model.stopNotice)
+        }
+        .padding(.trailing, Self.groupGap)
+        .frame(height: ToolbarPlacement.barSize.height)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("ClipCut recording strip")
+    }
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private var stripParts: some View {
+        HStack(spacing: Self.groupGap) {
+            time
+            Color(Palette.divider).frame(width: Strokes.hair, height: 44)
+            Button(action: actions.stop) {
+                HStack(spacing: 10) {
+                    ToolbarIcon(glyph: .stop, size: 16)
+                    Text("Stop").textStyle(QuietLabel.style)
+                    Text(RecordingShortcut.label)
+                        .textStyle(Typography.tag)
+                        // Goes dark with the label when Stop is off.
+                        .foregroundStyle(Color(model.phase == .recording ? Palette.textMuted : Palette.bench700))
+                }
+                .quietButton(height: 56, isDefault: true)
+            }
+            .toolbarButton(focused: model.keyFocus == .stop)
+            .disabled(model.phase != .recording)
+            .help("Stop")
+            Button(action: actions.discard) {
+                Text("Discard").textStyle(QuietLabel.style).quietButton(height: 40)
+            }
+            .toolbarButton(focused: model.keyFocus == .discard)
+            .disabled(model.phase != .recording)
+            .help("Discard")
+        }
+    }
+
+    /// hh:mm:ss, or Saving… while a slow stop writes the last fragment. With low disk the
+    /// time turns marker and says what is free in a line under it.
+    @ViewBuilder private var time: some View {
+        if model.phase == .stopping(showsSaving: true) {
+            Text(RecordingFlow.saving)
+                .textStyle(Typography.timecodeLarge)
+                .foregroundStyle(Color(Palette.text))
+                .oneLine()
+        } else {
+            let warning = model.diskWarning
+            VStack(alignment: .leading, spacing: 4) {
+                TimelineView(.periodic(from: model.recordingStartedAt ?? .now, by: 1)) { context in
+                    let time = elapsed(at: context.date)
+                    Text(Timecode.strip(time))
+                        .textStyle(Typography.timecodeLarge)
+                        .foregroundStyle(Color(warning == nil ? Palette.text : Palette.marker))
+                        .oneLine()
+                        // Read on focus only, not every second; the warning comes after the time.
+                        .accessibilityLabel(
+                            [Timecode.spoken(time), warning?.sentence].compactMap { $0 }.joined(separator: ". "))
+                }
+                if let warning {
+                    Text(warning.sentence)
+                        .textStyle(Typography.label)
+                        .foregroundStyle(Color(Palette.textSecondary))
+                        .oneLine()
+                        // Read with the time, and announced once when it appears.
+                        .accessibilityHidden(true)
+                }
+            }
+            // The strip only grows while the line shows: spare width goes after the time,
+            // so Stop and Discard stay where they are as the numbers change.
+            .frame(maxWidth: warning == nil ? nil : .infinity, alignment: .leading)
+        }
+    }
+
+    /// Capture stopped by itself: why, in place of the time and buttons, while the editor opens.
+    private func noticeRow(_ notice: StopNotice) -> some View {
+        HStack(spacing: Self.groupGap) {
+            Text(notice.sentence)
+                .textStyle(Typography.body)
+                .foregroundStyle(Color(Palette.text))
+                .oneLine()
+            if let title = notice.buttonTitle {
+                Button(action: actions.showInFinder) {
+                    Text(title).textStyle(QuietLabel.style).quietButton(height: 40, isDefault: true)
+                }
+                .toolbarButton(focused: model.keyFocus == .noticeButton)
+            }
+        }
+    }
+
+    private var confirmRow: some View {
+        HStack(spacing: Self.groupGap) {
+            // Capture carries on while the row shows, so the time it names keeps counting.
+            TimelineView(.periodic(from: model.recordingStartedAt ?? .now, by: 1)) { context in
+                Text(Timecode.discardQuestion(elapsed(at: context.date)))
+                    .textStyle(Typography.label)
+                    .foregroundStyle(Color(Palette.text))
+                    .oneLine()
+            }
+            Button(action: actions.keep) {
+                Text("Keep").textStyle(QuietLabel.style).quietButton(height: 40, isDefault: true)
+            }
+            .toolbarButton(focused: model.keyFocus == .keep)
+            Button(action: actions.confirmDiscard) {
+                Text("Discard")
+                    .textStyle(QuietLabel.strong)
+                    .foregroundStyle(Color(Palette.spliceInk))
+                    .oneLine()
+                    .padding(.horizontal, 16)
+                    .frame(height: 40)
+                    .background(Color(Palette.splice))
+            }
+            .toolbarButton(focused: model.keyFocus == .confirmDiscard)
+        }
+    }
+
+    /// Time recorded at `now`. It stops counting at Stop.
+    private func elapsed(at now: Date) -> Duration {
+        guard let start = model.recordingStartedAt else { return .zero }
+        let end = min(now, model.recordingStoppedAt ?? now)
+        return .milliseconds(Int64(max(0, end.timeIntervalSince(start)) * 1000))
+    }
+
+    static let groupGap: CGFloat = 16
+    /// The confirm row's cross-fade, on the clamp curve like all motion.
+    static let crossFade = Animation.timingCurve(
+        Motion.clampCurve.x1, Motion.clampCurve.y1, Motion.clampCurve.x2, Motion.clampCurve.y2, duration: Motion.clamp)
+}
+
+/// The strip's presses, carried out by the controller.
+struct StripActions {
+    var stop: () -> Void = {}
+    var discard: () -> Void = {}
+    var keep: () -> Void = {}
+    var confirmDiscard: () -> Void = {}
+    var showInFinder: () -> Void = {}
+}
+
+/// A steady splice square with a splice-ink diamond. Until the fold ends it is not lit.
+private struct Lamp: View {
+    let lit: Bool
+
+    var body: some View {
+        ToolbarIcon(glyph: .recordDiamond, size: 14)
+            .foregroundStyle(Color(lit ? Palette.spliceInk : Palette.bench700))
+            .frame(width: 44, height: 44)
+            .background(Color(lit ? Palette.splice : Palette.bench400))
+            .accessibilityHidden(true)
+    }
+}
+
+/// Quiet buttons: a 1 pt border edge and acetate-600 text, or acetate-800 for the strip's
+/// main action and the confirm row's default.
+enum QuietLabel {
+    static let style = TypeStyle(family: .sans, size: 13, lineHeight: 18, weight: 500)
+    static let strong = TypeStyle(family: .sans, size: 13, lineHeight: 18, weight: 700)
+}
+
+extension View {
+    fileprivate func quietButton(height: CGFloat, isDefault: Bool = false) -> some View {
+        modifier(QuietButtonBody(height: height, isDefault: isDefault))
+    }
+
+    /// Keeps every label at full size on its one line, whatever width it is offered. The
+    /// strip's width is measured before it is shown, and text laid out in exactly its
+    /// measured width can still wrap.
+    fileprivate func oneLine() -> some View {
+        lineLimit(1).fixedSize()
+    }
+}
+
+private struct QuietButtonBody: ViewModifier {
+    let height: CGFloat
+    let isDefault: Bool
+    @Environment(\.isEnabled) private var isEnabled
+
+    func body(content: Content) -> some View {
+        content
+            .foregroundStyle(
+                Color(isEnabled ? (isDefault ? Palette.acetate800 : Palette.acetate600) : Palette.bench700)
+            )
+            .oneLine()
+            .padding(.horizontal, 16)
+            .frame(height: height)
+            .overlay {
+                Rectangle().strokeBorder(Color(isEnabled ? Palette.border : Palette.divider), lineWidth: Strokes.hair)
+            }
+            .contentShape(Rectangle())
+    }
+}

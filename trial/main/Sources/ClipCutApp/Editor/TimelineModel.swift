@@ -1,0 +1,467 @@
+import ClipCutCore
+import Foundation
+import Observation
+
+/// What the timeline shows and does in one editor window: the film, what is selected on
+/// it, and the trims, cuts and put backs. Every edit goes through the editor's model, so
+/// each is one step for Undo.
+@MainActor @Observable
+final class TimelineModel {
+    let editor: EditorModel
+
+    /// One thing is selected at a time.
+    enum Selection: Equatable {
+        case mark(TimelineMark)
+        case splice(String)
+    }
+
+    /// The selection, the change to the trim or cuts it was made at, and the number of
+    /// saves started by then. A later change lets go of it; an edit to the look does not.
+    private var chosen: (selection: Selection, change: Int, save: Int)?
+    /// The handle being dragged, how many changes the drag has made so far, and where
+    /// the playhead was on the film when the handle was pressed.
+    private var dragged: (end: TimelineRules.End, changes: Int, place: MediaTime)?
+    /// The last thing VoiceOver was told, and its number: the same words twice are two.
+    private(set) var said: (speech: TimelineSpeech, number: Int)?
+    /// The last cut or put back as a move of the film, its number, and the count of
+    /// timeline changes it left.
+    private var moved: (motion: TimelineMotion, number: Int, change: Int)?
+    /// What the readout says for a few seconds after a cut.
+    private var notice: (readout: TimelineReadout, number: Int, change: Int)?
+    /// How far the film is zoomed in and where along it the strip is scrolled.
+    private(set) var viewport = TimelineViewport()
+    /// How wide the strip is on screen, in points. Zero until it is.
+    private(set) var stripWidth = 0.0
+    /// True while the pointer holds the playhead in the ruler. A playing playhead is not
+    /// followed then: the pointer says where it is.
+    @ObservationIgnored var isPlayheadHeld = false
+    @ObservationIgnored private var notices = 0
+    @ObservationIgnored private var cache: (change: Int, film: TimelineFilm)?
+    @ObservationIgnored private let noticeTime: Duration
+
+    /// Width over height of the recording, for the frames' places on the film. It is read
+    /// once, since a recording keeps its size, so the strip that draws with it is not drawn
+    /// again for every edit to the look.
+    let frameAspect: Double
+
+    init(editor: EditorModel, noticeTime: Duration = .seconds(4)) {
+        self.editor = editor
+        self.noticeTime = noticeTime
+        let recording = editor.project.recording
+        let hasSize = recording.pixelWidth > 0 && recording.pixelHeight > 0
+        frameAspect =
+            hasSize ? min(max(Double(recording.pixelWidth) / Double(recording.pixelHeight), 0.25), 4) : 16.0 / 9
+    }
+
+    // MARK: What shows
+
+    /// The project's timeline as a strip of film.
+    var film: TimelineFilm {
+        let change = editor.timelineChanges
+        if let cache, cache.change == change { return cache.film }
+        let film = TimelineFilm(editor.project.timeline)
+        cache = (change, film)
+        return film
+    }
+
+    var selection: Selection? {
+        guard let chosen, chosen.change == editor.timelineChanges else { return nil }
+        return chosen.selection
+    }
+
+    var mark: TimelineMark? {
+        if case .mark(let mark) = selection { mark } else { nil }
+    }
+
+    var selectedSplice: TimelineFilm.Splice? {
+        guard case .splice(let id) = selection else { return nil }
+        return film.splices.first { $0.id == id }
+    }
+
+    /// Where the playhead is on the film.
+    var playhead: MediaTime {
+        film.position(ofOutput: editor.playback?.playhead ?? .zero)
+    }
+
+    /// `00:12.40`, the playhead's time in the finished video.
+    var timecode: String { TimelineText.timecode(editor.playback?.playhead ?? .zero) }
+    /// `00:31.00`, the finished video's length.
+    var total: String { TimelineText.timecode(film.finished) }
+
+    /// The timeline takes trims, marks and cuts: not while an MP4 saves, and not for a
+    /// recording too short to trim or cut.
+    var takesEdits: Bool { editor.takesEdits && !TimelineRules.isTooShort(film) }
+
+    /// The handle being dragged, if any.
+    var trimming: TimelineRules.End? { dragged?.end }
+
+    var readout: TimelineReadout {
+        let film = film
+        if let dragged {
+            let length = dragged.end == .start ? film.trimmedFromStart : film.trimmedFromEnd
+            // A trim that would read "0.0 s" says nothing yet.
+            if length >= .milliseconds(50) { return .trimmed(dragged.end, length: length) }
+        }
+        if let mark {
+            return .marked(length: mark.length, from: mark.start - film.start, to: mark.end - film.start)
+        }
+        if let selectedSplice { return .splice(removed: selectedSplice.removed.duration) }
+        if let notice, notice.change == editor.timelineChanges { return notice.readout }
+        return TimelineRules.isTooShort(film) ? .tooShort : .hint
+    }
+
+    /// Cut is on: a span is marked and cutting it leaves enough film.
+    var canCut: Bool {
+        guard takesEdits, let mark else { return false }
+        return TimelineRules.cut(mark, on: film) != nil
+    }
+
+    /// Cut is off although a span is marked: cutting it would leave too little film. The
+    /// status line says so until an MP4 is saved, which has news of its own; marking again
+    /// brings it back.
+    var cutLeavesTooLittle: Bool {
+        guard takesEdits, let chosen, chosen.save == editor.saver.saveNumber, let mark else { return false }
+        return TimelineRules.leavesTooLittle(mark, on: film)
+    }
+
+    /// The one message under the preview: edits that could not be kept, then why Cut is
+    /// off, then what the last save said.
+    var status: EditorStatus? {
+        editor.status ?? (cutLeavesTooLittle ? .tooLittleLeft : nil) ?? editor.saver.status
+    }
+
+    /// What the Cut button says when the pointer rests on it.
+    var cutTip: String {
+        if mark == nil { return "Mark a span on the film first." }
+        return takesEdits && !canCut ? EditorStatus.tooLittleLeft.text : "Cut (C)"
+    }
+
+    /// Put back is there: a splice is selected.
+    var canPutBack: Bool { editor.takesEdits && selectedSplice != nil }
+
+    // MARK: Zoom
+
+    /// The scale the strip is drawn with: the whole film, or closer once it is zoomed.
+    var scale: TimelineScale { viewport.scale(for: film, in: stripWidth) }
+
+    /// Zoom In is on until the film is as close as it gets.
+    var canZoomIn: Bool { stripWidth > 0 && scale.pointsPerSecond < TimelineScale.mostPointsPerSecond }
+
+    /// Zoom Out and Fit Timeline are on while the film is closer than the fit.
+    var canZoomOut: Bool {
+        stripWidth > 0 && scale.pointsPerSecond > TimelineScale(fitting: film, in: stripWidth).pointsPerSecond
+    }
+
+    /// The strip was laid out `width` points wide.
+    func stripResized(to width: Double) {
+        stripWidth = width.isFinite ? max(width, 0) : 0
+    }
+
+    /// ⌘= and ⌘−: twice or half as close, around the playhead.
+    func zoomIn() { viewport.zoomIn(around: playhead, film: film, in: stripWidth) }
+    func zoomOut() { viewport.zoomOut(around: playhead, film: film, in: stripWidth) }
+
+    /// ⌘0: the whole film again.
+    func fitTimeline() { viewport.fit() }
+
+    /// A scroll or a pinch with the pointer `x` points across the strip. A pinch, or a
+    /// scroll with ⌘, zooms around the pointer; a plain scroll moves along a zoomed film.
+    /// False when the film had nowhere to go, so the event can carry on.
+    func scrolled(_ scroll: TimelineScroll, atX x: Double) -> Bool {
+        let before = viewport
+        switch scroll {
+        case .zoom(let factor): viewport.zoom(by: factor, around: x, film: film, in: stripWidth)
+        case .move(let points): viewport.scroll(by: points, film: film, in: stripWidth)
+        }
+        return viewport != before
+    }
+
+    /// Brings a place on the film into view, as when the keyboard goes to a handle.
+    func reveal(_ place: MediaTime) {
+        viewport.reveal(place, film: film, in: stripWidth, isPlaying: false)
+    }
+
+    /// The playhead jumped by a key, a cut or a put back: if that took it out of view, it
+    /// is brought to the middle. A pointer in the strip moves the playhead without this,
+    /// and so does an edit that only shifts it by part of a frame.
+    func revealPlayhead() {
+        viewport.reveal(playhead, film: film, in: stripWidth, isPlaying: false)
+    }
+
+    /// Playing started: the playhead is brought into view, wherever the film was scrolled.
+    func playingChanged(_ isPlaying: Bool) {
+        if isPlaying { revealPlayhead() }
+    }
+
+    /// The playhead moved on from `old` while playing: the view turns a page when it runs
+    /// off the right edge. A playhead that was already out of view is left there, since
+    /// the film was scrolled away from it and stays where it was put.
+    /// Nor is one the pointer moves, in the ruler or with a trim handle that carries it.
+    func playheadPlayed(from old: MediaTime) {
+        guard editor.playback?.isPlaying == true, !isPlayheadHeld, trimming == nil else { return }
+        let x = scale.x(of: old)
+        guard x >= -0.5, x < stripWidth else { return }
+        viewport.reveal(playhead, film: film, in: stripWidth, isPlaying: true)
+    }
+
+    /// The place on the film under a pointer `x` points across the strip. A pointer past
+    /// either end of the strip counts as on that end, so a drag never asks for film that
+    /// is out of view.
+    func place(atX x: Double) -> MediaTime {
+        scale.position(atX: min(max(x, 0), stripWidth))
+    }
+
+    // MARK: Playhead
+
+    /// Moves the playhead to a place on the film, as a click or drag in the ruler does.
+    func movePlayhead(to position: MediaTime) {
+        guard editor.canPlay else { return }
+        editor.playback?.seek(to: film.outputTime(at: position))
+    }
+
+    /// A click on the film: lets go of the selection and moves the playhead there.
+    func clickFilm(at position: MediaTime) {
+        clearSelection()
+        movePlayhead(to: position)
+    }
+
+    /// ↑ and ↓: the playhead goes to the previous or next splice or handle.
+    func stepToStop(forward: Bool) {
+        guard editor.canPlay, let playback = editor.playback else { return }
+        let frame = MediaTime(nanoseconds: 1_000_000_000 / Int64(max(playback.plan.framesPerSecond, 1)))
+        let stop =
+            forward
+            ? TimelineRules.stop(after: playback.playhead, frame: frame, on: film)
+            : TimelineRules.stop(before: playback.playhead, on: film)
+        if let stop { playback.seek(to: stop) }
+        revealPlayhead()
+    }
+
+    /// `position` moved onto the playhead or a splice closer than `distance`. While a
+    /// handle is dragged it is the playhead's place at the press: a handle that passes
+    /// the playhead carries it, and would otherwise snap to the playhead on itself.
+    func snapped(_ position: MediaTime, within distance: MediaTime) -> MediaTime {
+        let film = film
+        let playhead = dragged?.place ?? playhead
+        return TimelineRules.snap(position, to: [playhead] + film.splices.map(\.position), within: distance)
+    }
+
+    // MARK: Mark
+
+    /// A drag across the film marks the span between its two ends.
+    func markSpan(from one: MediaTime, to other: MediaTime) {
+        guard takesEdits else { return }
+        select(TimelineRules.mark(from: one, to: other, on: film).map(Selection.mark))
+        holdMarkEdge(at: other)
+    }
+
+    /// A drag on an edge of the mark moves that edge.
+    func moveMark(_ end: TimelineRules.End, to position: MediaTime) {
+        guard takesEdits, let mark else { return }
+        let moved = TimelineRules.mark(mark, moving: end, to: position, on: film)
+        select(.mark(moved))
+        holdMarkEdge(at: end == .start ? moved.start : moved.end)
+    }
+
+    /// While an end of the mark is dragged the preview shows the frame under it, unless
+    /// the video is playing. A span too short to be a mark shows the playhead.
+    private func holdMarkEdge(at place: MediaTime) {
+        guard let playback = editor.playback, !playback.isPlaying else { return }
+        playback.hold(mark == nil ? nil : .frame(film.outputTime(at: place)))
+    }
+
+    /// The drag on the film ended or was cancelled: the preview shows the playhead again.
+    func markReleased() {
+        guard dragged == nil else { return }
+        editor.playback?.hold(nil)
+    }
+
+    /// I and O: starts or ends the mark at the playhead.
+    func markAtPlayhead(_ end: TimelineRules.End) {
+        guard takesEdits else { return }
+        let place = playheadPlace(for: end)
+        if let mark = TimelineRules.mark(mark, setting: end, at: place, on: film) {
+            select(.mark(mark))
+            markSettled()
+        }
+    }
+
+    /// A drag that marked a span, or moved an edge of the mark, was let go: VoiceOver is
+    /// told the span as it is now, not at every step on the way.
+    func markSettled() {
+        guard let mark else { return }
+        let film = film
+        say(.marked(length: mark.length, from: mark.start - film.start, to: mark.end - film.start, canCut: canCut))
+    }
+
+    private func say(_ speech: TimelineSpeech) {
+        said = (speech, (said?.number ?? 0) + 1)
+    }
+
+    /// The playhead's place for O and `]`. It rests on the last frame, a frame short of
+    /// the right handle; there it counts as the handle, so neither takes a frame off the
+    /// end of the video.
+    private func playheadPlace(for end: TimelineRules.End) -> MediaTime {
+        guard end == .end, let playback = editor.playback, playback.playhead >= playback.lastFrameTime else {
+            return playhead
+        }
+        return film.end
+    }
+
+    /// Esc: lets go of the mark or the splice. Nothing was changed.
+    func clearSelection() {
+        chosen = nil
+    }
+
+    private func select(_ selection: Selection?) {
+        chosen = selection.map { ($0, editor.timelineChanges, editor.saver.saveNumber) }
+    }
+
+    // MARK: Cut and put back
+
+    /// C, or the Cut button: removes the marked span. The film closes up, a splice marks
+    /// the join and the playhead lands on the first frame after it, the one that plays
+    /// from there.
+    func cut() {
+        guard takesEdits, let mark else { return }
+        let before = film
+        let was = editor.project.timeline
+        guard let range = TimelineRules.cut(mark, on: before), apply(.cut(range)) else { return }
+        move(from: was)
+        editor.playback?.seek(atOrAfter: mark.start - before.start)
+        revealPlayhead()
+        let after = film
+        notices += 1
+        let number = notices
+        let line = TimelineReadout.cutDone(length: before.finished - after.finished, left: after.finished)
+        say(.cut(length: before.finished - after.finished, left: after.finished))
+        notice = (line, number, editor.timelineChanges)
+        Task { [weak self, noticeTime] in
+            try? await Task.sleep(for: noticeTime)
+            self?.noticeEnded(number)
+        }
+    }
+
+    /// The line about a cut goes after a few seconds, unless a later cut replaced it.
+    func noticeEnded(_ number: Int) {
+        if notice?.number == number { notice = nil }
+    }
+
+    /// A click on a splice selects it and moves the playhead there. A second click lets go.
+    func selectSplice(_ id: String) {
+        guard editor.takesEdits, let splice = film.splices.first(where: { $0.id == id }) else { return }
+        guard selection != .splice(id) else { return clearSelection() }
+        select(.splice(id))
+        movePlayhead(to: splice.position)
+    }
+
+    /// The Put back button: the footage returns, the film opens up and the playhead sits
+    /// at the start of what came back. One step for Undo, however many cuts made the splice.
+    func putBack() {
+        guard editor.takesEdits, let splice = selectedSplice else { return }
+        var changed = false
+        let was = editor.project.timeline
+        for cut in splice.cuts {
+            if apply(.removeCut(id: cut), mergingWithLast: changed) { changed = true }
+        }
+        guard changed else { return }
+        move(from: was)
+        say(.putBack(length: splice.removed.duration))
+        let film = film
+        editor.playback?.seek(to: film.outputTime(at: film.position(ofSource: splice.removed.start)))
+        revealPlayhead()
+    }
+
+    /// The film slides from how it was to how it is, when footage went or came.
+    private func move(from old: Timeline) {
+        guard let motion = TimelineMotion(from: old, to: editor.project.timeline) else { return }
+        moved = (motion, (moved?.number ?? 0) + 1, editor.timelineChanges)
+    }
+
+    /// The film closing up after the last cut or opening after the last put back, with a
+    /// number: two moves the same are two. The strip slides the film once for each. Nil
+    /// once the timeline has changed again in another way, an Undo or a trim: the film is
+    /// then drawn where it is, also if it was still sliding.
+    var motion: (motion: TimelineMotion, number: Int)? {
+        guard let moved, moved.change == editor.timelineChanges else { return nil }
+        return (moved.motion, moved.number)
+    }
+
+    /// ⌫: cuts the marked span, or puts back the selected splice.
+    func delete() {
+        if mark != nil { cut() } else if selectedSplice != nil { putBack() }
+    }
+
+    // MARK: Trim
+
+    /// A handle is pressed. Until `endTrim`, every move is part of one step for Undo.
+    func beginTrim(_ end: TimelineRules.End) {
+        guard takesEdits else { return }
+        clearSelection()
+        editor.playback?.pause()
+        dragged = (end, 0, playhead)
+        // The preview shows the frame under the edge until the handle is let go.
+        editor.playback?.hold(end == .start ? .firstFrame : .lastFrame)
+    }
+
+    /// The pressed handle follows the pointer to `position`. A handle that passes the
+    /// playhead takes it along, and lets it go back to its place when it returns.
+    func dragTrim(to position: MediaTime) {
+        guard takesEdits, let dragged else { return }
+        guard trim(TimelineRules.trim(dragged.end, movedTo: position, on: film), mergingWithLast: dragged.changes > 0)
+        else { return }
+        self.dragged?.changes += 1
+        editor.playback?.seek(nearest: film.outputTime(at: dragged.place))
+    }
+
+    /// The handle is let go. VoiceOver is told what the drag trimmed, if it moved.
+    func endTrim() {
+        if let dragged, dragged.changes > 0 { sayTrimmed(dragged.end) }
+        dragged = nil
+        editor.playback?.hold(nil)
+    }
+
+    private func sayTrimmed(_ end: TimelineRules.End) {
+        let film = film
+        say(.trimmed(end, length: end == .start ? film.trimmedFromStart : film.trimmedFromEnd))
+    }
+
+    /// `[` and `]`: the handle jumps to the playhead.
+    func trimToPlayhead(_ end: TimelineRules.End) {
+        guard takesEdits else { return }
+        if trim(TimelineRules.trim(end, movedTo: playheadPlace(for: end), on: film)) { sayTrimmed(end) }
+    }
+
+    /// A double-click on a handle: that end returns to the edge of the recording.
+    func resetTrim(_ end: TimelineRules.End) {
+        guard editor.takesEdits else { return }
+        if trim(TimelineRules.trimReset(end, on: film)) { sayTrimmed(end) }
+    }
+
+    /// ← and → on a focused handle: one frame, or one second with Shift, for which the
+    /// caller passes the frame rate.
+    func nudgeTrim(_ end: TimelineRules.End, frames: Int) {
+        guard takesEdits, let rate = editor.playback?.plan.framesPerSecond, rate > 0 else { return }
+        let frames = Int64(min(max(frames, -600), 600))
+        let step = MediaTime(nanoseconds: frames * 1_000_000_000 / Int64(rate))
+        let film = film
+        trim(TimelineRules.trim(end, movedTo: (end == .start ? film.start : film.end) + step, on: film))
+        // A handle moved by the keyboard stays in sight.
+        reveal(end == .start ? self.film.start : self.film.end)
+    }
+
+    /// Applies a trim. The editor keeps the playhead on its frame of the recording; when
+    /// the trim passes it, it moves to the handle, since it cannot be in a trimmed end.
+    @discardableResult
+    private func trim(_ range: TimeRange?, mergingWithLast: Bool = false) -> Bool {
+        guard let range else { return false }
+        return apply(.trim(range), mergingWithLast: mergingWithLast)
+    }
+
+    /// Whether the edit changed the project. An edit the project refuses changes nothing.
+    private func apply(_ command: EditCommand, mergingWithLast: Bool = false) -> Bool {
+        let change = editor.timelineChanges
+        try? editor.apply(command, mergingWithLast: mergingWithLast)
+        return editor.timelineChanges != change
+    }
+}

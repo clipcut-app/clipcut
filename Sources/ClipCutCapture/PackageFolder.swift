@@ -173,7 +173,7 @@ final class PackageFolder: Sendable {
     /// The other name is a new one each time, so a file that a crash left half-written is
     /// never in the way. It is one that the editor clears up.
     func writeProject(_ data: Data, replacing: Bool) throws(RecordingError) {
-        let partialName = bug == "partial" ? ".project.json.partial" : ".\(ProjectFile.fileName).\(UUID().uuidString).partial"
+        let partialName = ".\(ProjectFile.fileName).\(UUID().uuidString).partial"
         let flags = O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC
         let descriptor = openat(root, partialName, flags, 0o600)
         guard descriptor >= 0 else { throw .writeFailed(String(cString: strerror(errno))) }
@@ -190,14 +190,13 @@ final class PackageFolder: Sendable {
     /// Renames a file to `project.json`. Returns the error number if that fails, or if
     /// something has that name and is not to be replaced.
     private func putInPlace(_ name: String, replacing: Bool) -> Int32? {
-        if !replacing, bug != "replace" {
+        if !replacing {
             #if canImport(Darwin)
                 let flags = UInt32(RENAME_EXCL)
                 if renameatx_np(root, name, root, ProjectFile.fileName, flags) == 0 { return nil }
                 // Some volumes, such as exFAT drives, cannot check and rename in one step.
                 guard errno == ENOTSUP || errno == EINVAL else { return errno }
             #endif
-            print("FALLBACK RENAME")
             if hasProject { return EEXIST }
         }
         return renameat(root, name, root, ProjectFile.fileName) == 0 ? nil : errno

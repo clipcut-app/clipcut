@@ -1,5 +1,5 @@
-# Temporary, for #69: on a branch that is never merged.
-name: Recovery trial
+# Temporary: on a branch that is never merged.
+name: First frame probe
 
 on:
   push:
@@ -8,41 +8,41 @@ on:
 permissions: {}
 
 jobs:
-  trial:
-    name: Trial
+  probe:
+    name: Probe ${{ matrix.code }}
     runs-on: macos-26-intel
-    timeout-minutes: 40
+    timeout-minutes: 25
     permissions:
       contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        code: [branch, main]
     env:
       DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
-      CLIPCUT_REAL_CAPTURE: "1"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - id: build
-        run: swift build --build-tests -Xswiftc -warnings-as-errors
-      - name: Recovery tests
-        run: python3 scripts/run-tests.py --limit 200 -- swift test --skip-build --filter "RecordingRecoveryTests|RecordedPackageTests|RecorderTests"
-      - name: On an exFAT volume
-        if: always() && steps.build.outcome == 'success'
+      - name: Exclusive rename on other volumes
+        if: matrix.code == 'branch'
         run: |
-          hdiutil create -size 300m -fs ExFAT -volname CLIPEX /tmp/ex.dmg
-          hdiutil attach /tmp/ex.dmg
-          TMPDIR=/Volumes/CLIPEX/ python3 scripts/run-tests.py --limit 200 -- swift test --skip-build --filter "RecordingRecoveryTests|RecordedPackageTests|RecorderTests" || true
-      - name: With each bug
-        if: always() && steps.build.outcome == 'success'
-        shell: bash
+          swiftc trial/probe.swift -o /tmp/probe
+          for fs in ExFAT "MS-DOS FAT32" "HFS+" APFS; do
+            hdiutil create -quiet -size 100m -fs "$fs" -volname PROBE /tmp/p.dmg
+            hdiutil attach -quiet /tmp/p.dmg
+            echo "PROBE $fs"; /tmp/probe /Volumes/PROBE
+            hdiutil detach -quiet /Volumes/PROBE; rm /tmp/p.dmg
+          done
+      - name: Use main's sources
+        if: matrix.code == 'main'
         run: |
-          for b in writing reference events replace partial torn; do
-            echo "=== BUG $b"
-            BUG=$b python3 scripts/run-tests.py --limit 100 -- swift test --skip-build --filter "RecordingRecoveryTests" || true
-          done
-          for b in length first gap short long cancel; do
-            echo "=== BUG $b"
-            BUG=$b python3 scripts/run-tests.py --limit 100 -- swift test --skip-build --filter "RecorderTests" || true
-          done
-      - name: Whole suite
-        if: always() && steps.build.outcome == 'success'
-        run: python3 scripts/run-tests.py --limit 360 -- swift test --skip-build
+          rm -rf Sources Tests/ClipCutCaptureTests Tests/ClipCutAppTests
+          mv trial/main/Sources Sources; mv trial/main/ClipCutCaptureTests trial/main/ClipCutAppTests Tests/
+      - run: swift build --build-tests
+      - run: python3 scripts/run-tests.py --limit 300 -- swift test --skip-build --filter "ExporterTests|FrameReaderTests|GPUTests"
+      - name: Under load
+        if: always()
+        run: |
+          for i in 1 2 3 4 5 6 7 8; do yes > /dev/null & done
+          python3 scripts/run-tests.py --limit 400 -- swift test --skip-build --filter "ExporterTests|FrameReaderTests|GPUTests"

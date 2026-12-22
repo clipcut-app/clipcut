@@ -1,0 +1,517 @@
+import AVFoundation
+import AppKit
+import ClipCutCore
+import ClipCutExport
+import ClipCutRender
+import CoreVideo
+import Metal
+import Testing
+
+@testable import ClipCutApp
+
+/// Plays a real movie: 20 frames at 10 FPS, frame `i` a flat grey of `i × 12`.
+@MainActor @Suite(.movieTurn) struct PreviewMovieTests {
+    let movieURL: URL
+    static let frameCount = 20
+
+    init() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(
+            "PreviewMovieTests-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        movieURL = folder.appendingPathComponent("screen.mov")
+        try await Self.writeMovie(to: movieURL)
+    }
+
+    static func grey(ofFrame index: Int) -> Int { index * 12 }
+
+    static func writeMovie(to url: URL) async throws {
+        let writer = try AVAssetWriter(outputURL: url, fileType: .mov)
+        let input = AVAssetWriterInput(
+            mediaType: .video,
+            outputSettings: [
+                AVVideoCodecKey: AVVideoCodecType.h264, AVVideoWidthKey: 128, AVVideoHeightKey: 128,
+            ])
+        input.expectsMediaDataInRealTime = false
+        let adaptor = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: input, sourcePixelBufferAttributes: nil)
+        writer.add(input)
+        #expect(writer.startWriting())
+        writer.startSession(atSourceTime: .zero)
+        for index in 0..<frameCount {
+            while !input.isReadyForMoreMediaData { try await Task.sleep(for: .milliseconds(1)) }
+            let buffer = try makeBuffer(grey: UInt8(grey(ofFrame: index)))
+            #expect(adaptor.append(buffer, withPresentationTime: CMTime(value: Int64(index), timescale: 10)))
+        }
+        input.markAsFinished()
+        writer.endSession(atSourceTime: CMTime(value: Int64(frameCount), timescale: 10))
+        await writer.finishWriting()
+        #expect(writer.status == .completed)
+    }
+
+    static func makeBuffer(grey: UInt8) throws -> CVPixelBuffer {
+        var buffer: CVPixelBuffer?
+        CVPixelBufferCreate(nil, 128, 128, kCVPixelFormatType_32BGRA, nil, &buffer)
+        let pixels = try #require(buffer)
+        CVPixelBufferLockBaseAddress(pixels, [])
+        let base = try #require(CVPixelBufferGetBaseAddress(pixels))
+        let bytes = CVPixelBufferGetBytesPerRow(pixels) * 128
+        memset(base, Int32(grey), bytes)
+        CVPixelBufferUnlockBaseAddress(pixels, [])
+        return pixels
+    }
+
+    /// The grey in the middle of a decoded BGRA frame.
+    static func centre(of buffer: CVPixelBuffer) -> Int {
+        CVPixelBufferLockBaseAddress(buffer, .readOnly)
+        defer { CVPixelBufferUnlockBaseAddress(buffer, .readOnly) }
+        let row = CVPixelBufferGetBytesPerRow(buffer)
+        let base = CVPixelBufferGetBaseAddress(buffer)!.assumingMemoryBound(to: UInt8.self)
+        let height = CVPixelBufferGetHeight(buffer)
+        let width = CVPixelBufferGetWidth(buffer)
+        return Int(base[(height / 2) * row + (width / 2) * 4 + 1])
+    }
+
+    /// Seeks the paused movie to `time` and waits up to 10 s for it to hand over that frame.
+    /// The one from before can still be there for a moment after the seek has finished. A
+    /// frame of the recording lasts 100 ms.
+    func frame(of movie: PreviewMovie, at time: MediaTime) async throws -> (buffer: CVPixelBuffer, time: MediaTime) {
+        let sought = Flag()
+        movie.seek(to: time) { sought.isSet = true }
+        for _ in 0..<10_000 {
+            if sought.isSet, let frame = movie.frame(forHostTime: CACurrentMediaTime()), frame.time <= time,
+                time - frame.time < .milliseconds(100)
+            {
+                return frame
+            }
+            try await Task.sleep(for: .milliseconds(1))
+        }
+        Issue.record("no frame after 10 s")
+        throw CancellationError()
+    }
+
+    @MainActor final class Flag {
+        var isSet = false
+    }
+
+    func show(_ timeline: Timeline, in movie: PreviewMovie) throws {
+        try movie.show(timeline, at: .zero) {}
+    }
+
+    func timeline(cutting start: Int64, _ end: Int64) -> Timeline {
+        Timeline(
+            sourceDuration: .milliseconds(2_000),
+            cuts: [.init(id: "cut-1", range: TimeRange(start: .milliseconds(start), end: .milliseconds(end)))])
+    }
+
+    @Test func readsTheRecordingsOwnFrameRate() async throws {
+        let movie = try await PreviewMovie(url: movieURL)
+        #expect(abs(movie.framesPerSecond - 10) < 0.01)
+    }
+
+    @Test func joinsTheKeptSpansIntoTheFinishedVideo() async throws {
+        let movie = try await PreviewMovie(url: movieURL)
+        try show(timeline(cutting: 500, 1_000), in: movie)
+        #expect(movie.duration == .milliseconds(1_500))
+        // The same spans again change nothing; new ones join again on the same output.
+        #expect(try !movie.show(timeline(cutting: 500, 1_000), at: .zero) {})
+        #expect(try movie.show(timeline(cutting: 500, 1_500), at: .zero) {})
+        #expect(movie.duration == .milliseconds(1_000))
+    }
+
+    @Test func showsTheRecordingFrameAfterACut() async throws {
+        let movie = try await PreviewMovie(url: movieURL)
+        try show(timeline(cutting: 500, 1_000), in: movie)
+        // 0.75 s into the finished video is 1.25 s into the recording: frame 12.
+        let frame = try await frame(of: movie, at: .milliseconds(750))
+        #expect(abs(Self.centre(of: frame.buffer) - Self.grey(ofFrame: 12)) <= 5)
+        // The frame shown at 0.75 s started at 0.7 s in the finished video.
+        #expect(frame.time == .milliseconds(700))
+    }
+
+    @Test func scrubbingBackOverAFrameShowsItAtOnce() async throws {
+        let movie = try await PreviewMovie(url: movieURL)
+        try show(Timeline(sourceDuration: .milliseconds(2_000)), in: movie)
+        let first = try await frame(of: movie, at: .milliseconds(1_250))
+        #expect(first.time == .milliseconds(1_200))
+        #expect(movie.keptFrames >= 1)
+        _ = try await frame(of: movie, at: .milliseconds(1_550))
+        // Back to a time the first frame was shown for, or one between it and its start.
+        let sought = Flag()
+        #expect(movie.seek(to: .milliseconds(1_220)) { sought.isSet = true })
+        let kept = try #require(movie.frame(forHostTime: CACurrentMediaTime()))
+        #expect(kept.buffer === first.buffer)
+        #expect(kept.time == .milliseconds(1_200))
+        // A time past what it was shown for is sought as before, and shows its own frame.
+        #expect(!movie.seek(to: .milliseconds(1_300)) {})
+        let next = try await frame(of: movie, at: .milliseconds(1_300))
+        #expect(abs(Self.centre(of: next.buffer) - Self.grey(ofFrame: 13)) <= 5)
+        // What was kept after a frame shown lately stood in is the sought frame, not one
+        // left waiting from before.
+        #expect(movie.seek(to: .milliseconds(1_300)) {})
+        let keptNext = try #require(movie.frame(forHostTime: CACurrentMediaTime()))
+        #expect(keptNext.time == .milliseconds(1_300))
+        #expect(abs(Self.centre(of: keptNext.buffer) - Self.grey(ofFrame: 13)) <= 5)
+        // From a frame shown lately back to where the player still is, it shows that again.
+        #expect(movie.seek(to: .milliseconds(1_220)) {})
+        let again = try await frame(of: movie, at: .milliseconds(1_350))
+        #expect(abs(Self.centre(of: again.buffer) - Self.grey(ofFrame: 13)) <= 5)
+        // New spans put other frames at those times: nothing kept is shown for them.
+        try show(timeline(cutting: 500, 1_000), in: movie)
+        #expect(movie.keptFrames == 0)
+        #expect(!movie.seek(to: .milliseconds(1_220)) {})
+        // The first one kept for them is from the new video: 1.7 s into the recording.
+        _ = try await frame(of: movie, at: .milliseconds(1_220))
+        _ = try await frame(of: movie, at: .milliseconds(1_450))
+        #expect(movie.seek(to: .milliseconds(1_220)) {})
+        let new = try #require(movie.frame(forHostTime: CACurrentMediaTime()))
+        #expect(new.time == .milliseconds(1_200))
+        #expect(abs(Self.centre(of: new.buffer) - Self.grey(ofFrame: 17)) <= 5)
+    }
+
+    @Test func aJumpPastAKeptFrameShowsTheLastDecodedOneAtOnce() async throws {
+        let movie = try await PreviewMovie(url: movieURL)
+        try show(Timeline(sourceDuration: .milliseconds(2_000)), in: movie)
+        _ = try await frame(of: movie, at: .milliseconds(1_250))
+        let last = try await frame(of: movie, at: .milliseconds(1_520))
+        #expect(movie.seek(to: .milliseconds(1_220)) {})
+        // Past the time the last frame was asked for, but still inside it.
+        #expect(!movie.seek(to: .milliseconds(1_580)) {})
+        #expect(movie.frame?.time == last.time)
+        // Also when a seek to a place before it came in between and never finished.
+        #expect(movie.seek(to: .milliseconds(1_220)) {})
+        #expect(!movie.seek(to: .milliseconds(1_350)) {})
+        #expect(!movie.seek(to: .milliseconds(1_590)) {})
+        #expect(movie.frame?.time == last.time)
+    }
+
+    @Test func playingGivesTheKeptFramesBack() async throws {
+        let movie = try await PreviewMovie(url: movieURL)
+        try show(Timeline(sourceDuration: .milliseconds(2_000)), in: movie)
+        _ = try await frame(of: movie, at: .milliseconds(1_250))
+        #expect(movie.keptFrames >= 1)
+        movie.play(from: .milliseconds(100)) {}
+        #expect(movie.keptFrames == 0)
+        #expect(movie.frame != nil)
+        movie.pause()
+    }
+
+    @Test func aPreviewBehindAnotherWindowOrStoppedKeepsNoFrames() async throws {
+        let folder = movieURL.deletingLastPathComponent()
+        let package = folder.appendingPathComponent("Recording.clipcut")
+        try ProjectFile.save(
+            Project(
+                recording: Recording(video: "screen.mov", pixelWidth: 128, pixelHeight: 128),
+                duration: .milliseconds(2_000)), package: package)
+        try FileManager.default.copyItem(at: movieURL, to: package.appendingPathComponent("screen.mov"))
+        let model = EditorModel(try EditorPackage.open(package))
+        let view = PreviewLayerView(model: model, playback: try #require(model.playback))
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 160, height: 90), styleMask: .titled, backing: .buffered,
+            defer: true)
+        window.isReleasedWhenClosed = false
+        window.contentView = view
+        for _ in 0..<10_000 where view.movie == nil { try await Task.sleep(for: .milliseconds(1)) }
+        let movie = try #require(view.movie)
+        _ = try await frame(of: movie, at: .milliseconds(1_250))
+        #expect(movie.keptFrames >= 1)
+        NotificationCenter.default.post(name: NSWindow.didResignKeyNotification, object: window)
+        #expect(movie.keptFrames == 0)
+        _ = try await frame(of: movie, at: .milliseconds(1_450))
+        #expect(movie.keptFrames >= 1)
+        view.stop()
+        #expect(movie.keptFrames == 0)
+    }
+
+    @Test func aFrameHeldInAnIOSurfaceIsCountedByItsRows() throws {
+        var made: CVPixelBuffer?
+        let attributes = [kCVPixelBufferIOSurfacePropertiesKey as String: [String: Any]()] as CFDictionary
+        let status = CVPixelBufferCreate(nil, 64, 32, kCVPixelFormatType_32BGRA, attributes, &made)
+        let buffer = try #require(status == kCVReturnSuccess ? made : nil)
+        #expect(PreviewMovie.bytes(of: buffer) >= 64 * 32 * 4)
+        var planar: CVPixelBuffer?
+        let planarStatus = CVPixelBufferCreate(
+            nil, 64, 32, kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange, attributes, &planar)
+        let twoPlanes = try #require(planarStatus == kCVReturnSuccess ? planar : nil)
+        #expect(PreviewMovie.bytes(of: twoPlanes) >= 64 * 32 * 3 / 2)
+    }
+
+    @Test func keptSpansPastTheEndOfTheMovieAreClipped() async throws {
+        let movie = try await PreviewMovie(url: movieURL)
+        try show(Timeline(sourceDuration: .milliseconds(2_500)), in: movie)
+        #expect(movie.duration == .milliseconds(2_000))
+    }
+
+    @Test func neverFollowsMediaInOtherFiles() {
+        #expect(PreviewMovie.asset(at: movieURL).referenceRestrictions == .forbidAll)
+    }
+
+    @Test func refusesAMovieWhoseFramesAreInAnotherFile() async throws {
+        let outside = AVURLAsset(url: movieURL)
+        let whole = CMTimeRange(start: .zero, duration: try await outside.load(.duration))
+        let inside = movieURL.deletingLastPathComponent().appendingPathComponent("reference.mov")
+        // A movie that is only a list of where the other movie keeps its frames.
+        let reference = try AVMutableMovie(settingsFrom: nil, options: nil)
+        try reference.insertTimeRange(whole, of: outside, at: .zero, copySampleData: false)
+        try reference.writeHeader(to: inside, fileType: .mov, options: .truncateDestinationToMovieHeaderOnly)
+        let track = try #require(try await AVURLAsset(url: inside).loadTracks(withMediaType: .video).first)
+        #expect(try await !track.load(.isSelfContained))
+
+        await #expect(throws: CocoaError(.fileReadCorruptFile)) { try await PreviewMovie(url: inside) }
+    }
+
+    @Test func refusesAFileWithNoVideo() async throws {
+        let text = movieURL.deletingLastPathComponent().appendingPathComponent("notes.mov")
+        try Data("not a movie".utf8).write(to: text)
+        await #expect(throws: (any Error).self) { try await PreviewMovie(url: text) }
+    }
+
+    @Test func thePreviewDrawsWhatTheCompositorDraws() async throws {
+        let movie = try await PreviewMovie(url: movieURL)
+        try show(timeline(cutting: 500, 1_000), in: movie)
+        let frame = try await frame(of: movie, at: .milliseconds(250)).buffer
+        let renderer = try PreviewRenderer()
+        let project = Project(
+            recording: Recording(video: "media/screen.mov", pixelWidth: 128, pixelHeight: 128),
+            duration: .milliseconds(2_000))
+        let plan = CompositionPlan(project: project)
+        let compositor = renderer.compositor
+
+        let preview = try compositor.makeTarget(width: 160, height: 90)
+        try await Self.finish(try renderer.draw(frame, plan: plan, cursor: nil, at: .milliseconds(250), into: preview))
+        let direct = try compositor.makeTarget(width: 160, height: 90)
+        let texture = try #require(renderer.texture(for: frame))
+        let commands = try #require(compositor.renderDevice.queue.makeCommandBuffer())
+        try compositor.encode(plan, frame: texture.texture, at: .milliseconds(250), into: direct, on: commands)
+        commands.commit()
+        try await Self.finish(commands)
+
+        let previewBytes = try await read(preview, on: compositor.renderDevice)
+        let directBytes = try await read(direct, on: compositor.renderDevice)
+        #expect(previewBytes == directBytes)
+    }
+
+    @Test func thePreviewShowsWhatSaveMP4Saves() async throws {
+        let package = movieURL.deletingLastPathComponent()
+        var project = Project(
+            recording: Recording(video: movieURL.lastPathComponent, pixelWidth: 128, pixelHeight: 128),
+            duration: .milliseconds(2_000))
+        // The default style, so the background, padding, corners and shadow are all drawn.
+        project.timeline.cuts = [
+            .init(id: "cut-1", range: TimeRange(start: .milliseconds(500), end: .milliseconds(1_000)))
+        ]
+        let movies = package.appendingPathComponent("Movies")
+        try FileManager.default.createDirectory(at: movies, withIntermediateDirectories: false)
+        let saved = try await Exporter.export(project, in: package, toFolder: movies, name: "check")
+
+        // 0.75 s into the finished video shows the frame from 0.7 s, recording frame 12.
+        let movie = try await PreviewMovie(url: movieURL)
+        try show(project.timeline, in: movie)
+        let frame = try await frame(of: movie, at: .milliseconds(750))
+        #expect(frame.time == .milliseconds(700))
+        let renderer = try PreviewRenderer()
+        let target = try renderer.compositor.makeTarget(width: saved.width, height: saved.height)
+        try await Self.finish(
+            try renderer.draw(
+                frame.buffer, plan: CompositionPlan(project: project), cursor: nil, at: frame.time, into: target))
+        let preview = try await read(target, on: renderer.compositor.renderDevice)
+
+        let file = try await Self.savedFrame(of: saved.url, at: 0.7)
+        try #require(file.count == preview.count)
+        // Video compression moves values by a few levels, most at the corners' edges. The
+        // frame next to this one is 12 levels apart over most of the picture, so a preview
+        // showing the wrong frame, or drawn another way, is far outside these.
+        let differences = zip(preview, file).map { abs(Int($0) - Int($1)) }
+        let mean = Double(differences.reduce(0, +)) / Double(differences.count)
+        let far = differences.count { $0 > 16 }
+        #expect(mean <= 3, "mean difference \(mean)")
+        #expect(far * 100 <= differences.count, "\(far) of \(differences.count) values differ by more than 16")
+        let middle = (saved.height / 2 * saved.width + saved.width / 2) * 4 + 1
+        #expect(abs(Int(preview[middle]) - Self.grey(ofFrame: 12)) <= 5)
+        #expect(abs(Int(file[middle]) - Self.grey(ofFrame: 12)) <= 5)
+    }
+
+    /// The movie's folder as a package with pointer events in it, and a project that names
+    /// them. The pointer rests at (40, 48) of the recording's 128 x 128 pixels.
+    func projectWithPointer() throws -> (project: Project, package: URL) {
+        let package = movieURL.deletingLastPathComponent()
+        let events = [InputEvent(time: .zero, kind: .move(x: 40, y: 48))]
+        try InputEventLog.encode(events).write(to: package.appendingPathComponent("pointer.jsonl"))
+        var project = Project(
+            recording: Recording(video: movieURL.lastPathComponent, pixelWidth: 128, pixelHeight: 128),
+            duration: .milliseconds(2_000))
+        project.recording.events = "pointer.jsonl"
+        return (project, package)
+    }
+
+    /// Reads the pointer as the preview does: the arrow here, the rest off the main actor.
+    func loadPointer(_ project: Project, in package: URL, for renderer: PreviewRenderer) async throws -> PreviewPointer
+    {
+        let arrow = try CursorBitmap.systemArrow()
+        nonisolated(unsafe) let device = renderer.compositor.renderDevice
+        return await Task.detached {
+            PreviewPointer.load(project: project, package: package, arrow: arrow, device: device)
+        }.value
+    }
+
+    /// The pixels a cursor changed between two BGRA pictures of one frame: how many, and
+    /// their middle. The arrow is black and white on a grey of 60, far more than video
+    /// compression moves a value; its soft shadow is not counted.
+    static func cursorPixels(_ with: [UInt8], _ without: [UInt8], width: Int) -> (count: Int, x: Double, y: Double) {
+        var count = 0
+        var sum = (x: 0, y: 0)
+        for pixel in 0..<min(with.count, without.count) / 4
+        where abs(Int(with[pixel * 4 + 1]) - Int(without[pixel * 4 + 1])) > 40 {
+            count += 1
+            sum.x += pixel % width
+            sum.y += pixel / width
+        }
+        return (count, Double(sum.x) / Double(max(count, 1)), Double(sum.y) / Double(max(count, 1)))
+    }
+
+    @Test func thePreviewShowsTheCursorSaveMP4Saves() async throws {
+        // Zoom is off, as in a new project: the cursor does not depend on one.
+        let made = try projectWithPointer()
+        let package = made.package
+        var project = made.project
+        project.cursor.scale = 2
+        var noEvents = project
+        noEvents.recording.events = nil
+        let movies = package.appendingPathComponent("Movies")
+        try FileManager.default.createDirectory(at: movies, withIntermediateDirectories: false)
+        let saved = try await Exporter.export(project, in: package, toFolder: movies, name: "cursor")
+        let savedPlain = try await Exporter.export(noEvents, in: package, toFolder: movies, name: "plain")
+
+        let movie = try await PreviewMovie(url: movieURL)
+        try show(project.timeline, in: movie)
+        let frame = try await frame(of: movie, at: .milliseconds(500))
+        let renderer = try PreviewRenderer()
+        let pointer = try await loadPointer(project, in: package, for: renderer)
+        let picture = try #require(pointer.picture)
+        let target = try renderer.compositor.makeTarget(width: saved.width, height: saved.height)
+        try await Self.finish(
+            try renderer.draw(
+                frame.buffer, plan: pointer.plan(for: project), cursor: picture, at: frame.time, into: target))
+        let preview = try await read(target, on: renderer.compositor.renderDevice)
+        try await Self.finish(
+            try renderer.draw(
+                frame.buffer, plan: CompositionPlan(project: project), cursor: nil, at: frame.time, into: target))
+        let plain = try await read(target, on: renderer.compositor.renderDevice)
+
+        let shown = Self.cursorPixels(preview, plain, width: saved.width)
+        let file = try await Self.savedFrame(of: saved.url, at: 0.5)
+        let filePlain = try await Self.savedFrame(of: savedPlain.url, at: 0.5)
+        let inFile = Self.cursorPixels(file, filePlain, width: saved.width)
+        // The same arrow in the same place: as many pixels, give or take the edges that
+        // compression softens, around the same middle.
+        #expect(shown.count > 150, "the preview's cursor covers \(shown.count) pixels")
+        #expect(abs(inFile.count - shown.count) * 5 <= shown.count, "\(inFile.count) saved, \(shown.count) shown")
+        #expect(abs(inFile.x - shown.x) <= 1.5 && abs(inFile.y - shown.y) <= 1.5, "\(inFile) saved, \(shown) shown")
+    }
+
+    @Test func aPlanForAnEditComesFromThePointerReadOnce() async throws {
+        let made = try projectWithPointer()
+        let package = made.package
+        var project = made.project
+        let renderer = try PreviewRenderer()
+        let pointer = try await loadPointer(project, in: package, for: renderer)
+        let metrics = try #require(pointer.picture).metrics
+        let events = Exporter.loadPointerEvents(of: project, in: package)
+        func frame(_ plan: CompositionPlan) -> CursorFrame? {
+            plan.cursorFrame(atOutput: .milliseconds(500), width: 256, height: 256, metrics: metrics)
+        }
+        // The same cursor as a plan made from the events, which is what Save MP4 makes.
+        let first = try #require(frame(pointer.plan(for: project)))
+        #expect(first == frame(CompositionPlan(project: project, events: events)))
+        // An edit of the cursor's size makes a plan with a cursor of that size, and of the
+        // zoom one that follows the pointer, without the events being read again.
+        project.cursor.scale = 2
+        let larger = try #require(frame(pointer.plan(for: project)))
+        #expect(larger.width == first.width * 2 && larger.height == first.height * 2)
+        let range = TimeRange(start: .zero, end: .milliseconds(1_500))
+        project.zoom = ZoomSettings(isEnabled: true, regions: [ZoomRegion(id: "zoom-1", range: range, scale: 2)])
+        try FileManager.default.removeItem(at: package.appendingPathComponent("pointer.jsonl"))
+        let zoomed = try #require(frame(pointer.plan(for: project)))
+        #expect(zoomed == frame(CompositionPlan(project: project, events: events)))
+    }
+
+    @Test func aRecordingWithoutPointerEventsPreviewsWithoutACursor() async throws {
+        let made = try projectWithPointer()
+        let package = made.package
+        var project = made.project
+        let renderer = try PreviewRenderer()
+        let metrics = try CursorBitmap.systemArrow().metrics
+        func hasCursor(_ project: Project) async throws -> Bool {
+            let pointer = try await loadPointer(project, in: package, for: renderer)
+            let frame = pointer.plan(for: project).cursorFrame(
+                atOutput: .milliseconds(500), width: 256, height: 256, metrics: metrics)
+            #expect((frame != nil) == (pointer.picture != nil))
+            return frame != nil
+        }
+        #expect(try await hasCursor(project))
+        // An events file that cannot be read, one outside the package, and none named.
+        try Data("not an events file".utf8).write(to: package.appendingPathComponent("pointer.jsonl"))
+        #expect(try await !hasCursor(project))
+        project.recording.events = "../outside.jsonl"
+        #expect(try await !hasCursor(project))
+        project.recording.events = nil
+        #expect(try await !hasCursor(project))
+    }
+
+    /// The saved video's frame shown at `seconds`, as tightly packed BGRA, top row first.
+    static func savedFrame(of url: URL, at seconds: Double) async throws -> [UInt8] {
+        let asset = AVURLAsset(url: url)
+        // Handed to the decoding task and not used here again.
+        nonisolated(unsafe) let track = try #require(try await asset.loadTracks(withMediaType: .video).first)
+        return try await Task.detached { () throws -> [UInt8] in
+            let reader = try AVAssetReader(asset: asset)
+            let output = AVAssetReaderTrackOutput(
+                track: track, outputSettings: [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA])
+            reader.add(output)
+            guard reader.startReading() else { throw reader.error ?? CocoaError(.fileReadUnknown) }
+            while let sample = output.copyNextSampleBuffer() {
+                let time = CMSampleBufferGetPresentationTimeStamp(sample).seconds
+                guard abs(time - seconds) < 0.001, let picture = CMSampleBufferGetImageBuffer(sample) else { continue }
+                CVPixelBufferLockBaseAddress(picture, .readOnly)
+                defer { CVPixelBufferUnlockBaseAddress(picture, .readOnly) }
+                let width = CVPixelBufferGetWidth(picture)
+                let height = CVPixelBufferGetHeight(picture)
+                let row = CVPixelBufferGetBytesPerRow(picture)
+                guard let base = CVPixelBufferGetBaseAddress(picture)?.assumingMemoryBound(to: UInt8.self) else {
+                    break
+                }
+                return (0..<height).flatMap { y in UnsafeBufferPointer(start: base + y * row, count: width * 4) }
+            }
+            throw CocoaError(.fileReadCorruptFile)
+        }.value
+    }
+
+    /// Waits for the GPU without blocking the main actor, which the other tests on it
+    /// (and AVFoundation's callbacks) need. Fails after 5 s.
+    static func finish(_ commands: any MTLCommandBuffer) async throws {
+        for _ in 0..<5_000 {
+            switch commands.status {
+            case .completed: return
+            case .error: throw commands.error ?? CocoaError(.featureUnsupported)
+            default: try await Task.sleep(for: .milliseconds(1))
+            }
+        }
+        Issue.record("the GPU did not finish in 5 s")
+        throw CancellationError()
+    }
+
+    func read(_ texture: any MTLTexture, on renderDevice: RenderDevice) async throws -> [UInt8] {
+        let row = texture.width * 4
+        let buffer = try #require(
+            renderDevice.device.makeBuffer(length: row * texture.height, options: .storageModeShared))
+        let commands = try #require(renderDevice.queue.makeCommandBuffer())
+        let blit = try #require(commands.makeBlitCommandEncoder())
+        blit.copy(
+            from: texture, sourceSlice: 0, sourceLevel: 0, sourceOrigin: MTLOrigin(x: 0, y: 0, z: 0),
+            sourceSize: MTLSize(width: texture.width, height: texture.height, depth: 1), to: buffer,
+            destinationOffset: 0, destinationBytesPerRow: row, destinationBytesPerImage: row * texture.height)
+        blit.endEncoding()
+        commands.commit()
+        try await Self.finish(commands)
+        let bytes = buffer.contents().bindMemory(to: UInt8.self, capacity: row * texture.height)
+        return Array(UnsafeBufferPointer(start: bytes, count: row * texture.height))
+    }
+}

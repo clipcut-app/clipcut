@@ -1,0 +1,332 @@
+import AppKit
+import ClipCutCapture
+import ClipCutCore
+import Foundation
+import Testing
+
+@testable import ClipCutApp
+
+@MainActor @Suite struct EditorWindowTests {
+    let folder: URL
+    let package: URL
+
+    init() throws {
+        folder = FileManager.default.temporaryDirectory.appendingPathComponent("EditorWindowTests-\(UUID().uuidString)")
+        package = folder.appendingPathComponent("Recording 2026-12-19 14.12.clipcut")
+        let project = Project(
+            recording: Recording(video: "media/screen.mov", pixelWidth: 1920, pixelHeight: 1080),
+            duration: .milliseconds(42_000))
+        try ProjectFile.save(project, package: package)
+        let media = package.appendingPathComponent("media")
+        try FileManager.default.createDirectory(at: media, withIntermediateDirectories: true)
+        try Data([0]).write(to: media.appendingPathComponent("screen.mov"))
+    }
+
+    @Test func opensAtTheDefaultSizeAndNeverSmallerThanTheMinimum() throws {
+        let controller = EditorWindowController(model: EditorModel(try EditorPackage.open(package)))
+        let window = controller.window
+        #expect(window.contentRect(forFrameRect: window.frame).size == NSSize(width: 1440, height: 900))
+        #expect(window.contentMinSize == NSSize(width: 1120, height: 760))
+        #expect(window.titleVisibility == .hidden)
+        #expect(window.styleMask.contains(.fullSizeContentView))
+    }
+
+    /// A recording under way must not show it, not even as it appears.
+    @Test func aWindowMadeWhileRecordingIsNotShared() throws {
+        // Named apart from the windows of other tests, which are the same app's.
+        let own = folder.appendingPathComponent("\(UUID().uuidString).clipcut")
+        try FileManager.default.moveItem(at: package, to: own)
+        let model = EditorModel(try EditorPackage.open(own))
+        let sharing = OwnWindowSharing { NSApplication.shared.windows.filter { $0.title == model.name } }
+        sharing.stop()
+        let controller = EditorWindowController(model: model)
+        #expect(controller.window.sharingType == .none)
+        sharing.resume()
+        #expect(controller.window.sharingType == .readOnly)
+    }
+
+    @Test func theWindowHasATimelineForItsOwnEditor() throws {
+        let controller = EditorWindowController(model: EditorModel(try EditorPackage.open(package)))
+        #expect(controller.timeline.editor === controller.model)
+        // A marked span that is too long to cut says why under the preview.
+        #expect(!controller.timeline.cutLeavesTooLittle)
+        controller.timeline.markSpan(from: .zero, to: .milliseconds(41_800))
+        #expect(controller.timeline.cutLeavesTooLittle)
+        #expect(EditorStatus.tooLittleLeft.text == "At least 0.5 s has to stay.")
+    }
+
+    @Test func theHeaderStartsAtItsMarginInFullScreen() throws {
+        let controller = EditorWindowController(model: EditorModel(try EditorPackage.open(package)))
+        let windowed = controller.chrome.leadingInset
+        #expect(windowed > 20)
+        controller.windowWillEnterFullScreen(Notification(name: NSWindow.willEnterFullScreenNotification))
+        #expect(controller.chrome.leadingInset == 20)
+        controller.windowWillExitFullScreen(Notification(name: NSWindow.willExitFullScreenNotification))
+        #expect(controller.chrome.leadingInset == windowed)
+
+        controller.windowWillEnterFullScreen(Notification(name: NSWindow.willEnterFullScreenNotification))
+        controller.windowDidFailToEnterFullScreen(controller.window)
+        #expect(controller.chrome.leadingInset == windowed)
+    }
+
+    @Test func keysNothingElseTookMoveThePreview() throws {
+        let controller = EditorWindowController(model: EditorModel(try EditorPackage.open(package)))
+        let playback = try #require(controller.model.playback)
+        func press(
+            _ code: UInt16, _ characters: String, _ modifiers: NSEvent.ModifierFlags = [], isARepeat: Bool = false
+        ) throws {
+            let event = try #require(
+                NSEvent.keyEvent(
+                    with: .keyDown, location: .zero, modifierFlags: modifiers, timestamp: 0,
+                    windowNumber: controller.window.windowNumber, context: nil, characters: characters,
+                    charactersIgnoringModifiers: characters, isARepeat: isARepeat, keyCode: code))
+            controller.window.keyDown(with: event)
+        }
+        try press(124, "\u{F703}", [.function, .numericPad])
+        #expect(playback.frameIndex == 1)
+        try press(124, "\u{F703}", [.shift, .function, .numericPad])
+        #expect(playback.frameIndex == 1 + playback.plan.framesPerSecond)
+        try press(115, "\u{F729}", [.function])
+        #expect(playback.playhead == .zero)
+        // ⌘→ belongs to the menus, not the preview.
+        try press(124, "\u{F703}", [.command, .function, .numericPad])
+        #expect(playback.playhead == .zero)
+        try press(49, " ")
+        #expect(playback.isPlaying)
+        // Holding Space down repeats the key: that neither pauses nor plays again.
+        try press(49, " ", isARepeat: true)
+        #expect(playback.isPlaying)
+        try press(49, " ")
+        #expect(!playback.isPlaying)
+    }
+
+    @Test func keysNothingElseTookWorkTheTimeline() throws {
+        let controller = EditorWindowController(model: EditorModel(try EditorPackage.open(package)))
+        let timeline = controller.timeline
+        func press(_ code: UInt16, _ characters: String, _ modifiers: NSEvent.ModifierFlags = []) throws {
+            let event = try #require(
+                NSEvent.keyEvent(
+                    with: .keyDown, location: .zero, modifierFlags: modifiers, timestamp: 0,
+                    windowNumber: controller.window.windowNumber, context: nil, characters: characters,
+                    charactersIgnoringModifiers: characters, isARepeat: false, keyCode: code))
+            controller.window.keyDown(with: event)
+        }
+        let span = TimeRange(start: .milliseconds(10_000), end: .milliseconds(14_000))
+        timeline.movePlayhead(to: span.start)
+        try press(34, "i")
+        timeline.movePlayhead(to: span.end)
+        try press(31, "o")
+        #expect(timeline.mark == TimelineMark(start: span.start, end: span.end))
+        // ⌘C belongs to the menus, not the timeline.
+        try press(8, "c", [.command])
+        #expect(controller.model.project.timeline.cuts.isEmpty)
+        try press(8, "c")
+        #expect(controller.model.project.timeline.cuts.map(\.range) == [span])
+
+        timeline.selectSplice(try #require(timeline.film.splices.first).id)
+        try press(53, "\u{1B}")
+        #expect(timeline.selection == nil)
+        timeline.selectSplice(try #require(timeline.film.splices.first).id)
+        try press(51, "\u{7F}")
+        #expect(controller.model.project.timeline.cuts.isEmpty)
+    }
+
+    @Test func keysDoNothingWhileAnMP4Saves() async throws {
+        let fake = MP4SaverTests.FakeExport()
+        let model = EditorModel(
+            try EditorPackage.open(package), exporting: fake.make(),
+            saveFolder: (URL(fileURLWithPath: "/Users/someone/Movies/ClipCut"), "~/Movies/ClipCut"))
+        let controller = EditorWindowController(model: model)
+        let playback = try #require(model.playback)
+        model.saveMP4()
+        for (code, characters) in [(UInt16(49), " "), (124, "\u{F703}"), (119, "\u{F72B}")] {
+            let event = try #require(
+                NSEvent.keyEvent(
+                    with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+                    windowNumber: controller.window.windowNumber, context: nil, characters: characters,
+                    charactersIgnoringModifiers: characters, isARepeat: false, keyCode: code))
+            controller.window.keyDown(with: event)
+        }
+        #expect(!playback.isPlaying)
+        #expect(playback.playhead == .zero)
+        for _ in 0..<20 { await Task.yield() }
+        fake.end(.failure(.cancelled))
+        for _ in 0..<20 { await Task.yield() }
+    }
+
+    func savingController(_ fake: MP4SaverTests.FakeExport) throws -> EditorWindowController {
+        let model = EditorModel(
+            try EditorPackage.open(package), exporting: fake.make(),
+            saveFolder: (URL(fileURLWithPath: "/Users/someone/Movies/ClipCut"), "~/Movies/ClipCut"))
+        return EditorWindowController(model: model)
+    }
+
+    func settle() async {
+        for _ in 0..<20 { await Task.yield() }
+    }
+
+    @Test func closingWhileAnMP4SavesAsksAndKeepSavingStaysOpen() async throws {
+        let fake = MP4SaverTests.FakeExport()
+        let controller = try savingController(fake)
+        #expect(controller.windowShouldClose(controller.window))
+        controller.model.saveMP4()
+        await settle()
+        #expect(!controller.windowShouldClose(controller.window))
+        #expect(controller.model.saver.isAskingToClose)
+        controller.model.saver.keepSaving()
+        fake.end(.success(MP4SaverTests().saved()))
+        await settle()
+        #expect(controller.window.contentView != nil)
+    }
+
+    /// SwiftUI puts a changed view in place when the run loop turns.
+    func turnRunLoop() {
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
+    }
+
+    @Test func escWhileAskedToCloseKeepsSaving() async throws {
+        let fake = MP4SaverTests.FakeExport()
+        let controller = try savingController(fake)
+        controller.model.saveMP4()
+        await settle()
+        #expect(!controller.windowShouldClose(controller.window))
+        #expect(controller.model.saver.isAskingToClose)
+        turnRunLoop()
+        let esc = try #require(
+            NSEvent.keyEvent(
+                with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+                windowNumber: controller.window.windowNumber, context: nil, characters: "\u{1B}",
+                charactersIgnoringModifiers: "\u{1B}", isARepeat: false, keyCode: 53))
+        controller.window.keyDown(with: esc)
+        #expect(!controller.model.saver.isAskingToClose)
+        #expect(controller.model.saver.isSaving)
+        fake.end(.success(MP4SaverTests().saved()))
+        await settle()
+        #expect(controller.window.contentView != nil)
+    }
+
+    @Test func stopAndCloseClosesTheWindowOnceTheSaveHasEnded() async throws {
+        let fake = MP4SaverTests.FakeExport()
+        let controller = try savingController(fake)
+        var closed = 0
+        controller.onClose = { closed += 1 }
+        var quit = 0
+        controller.model.saveMP4()
+        await settle()
+        let asked = controller.askToClose(then: { quit += 1 })
+        #expect(asked)
+        controller.model.saver.stopAndClose()
+        #expect(closed == 0)
+        fake.end(.failure(.cancelled))
+        await settle()
+        #expect(closed == 1)
+        #expect(quit == 1)
+    }
+
+    @Test func closingTheWindowTakesDownItsViews() throws {
+        let controller = EditorWindowController(model: EditorModel(try EditorPackage.open(package)))
+        #expect(controller.window.contentView != nil)
+        controller.windowWillClose(Notification(name: NSWindow.willCloseNotification))
+        #expect(controller.window.contentView == nil)
+    }
+
+    @Test func isNamedForTheRecording() throws {
+        let window = EditorWindowController(model: EditorModel(try EditorPackage.open(package))).window
+        #expect(window.title == "Recording 2026-12-19 14.12")
+        #expect(window.accessibilityTitle() == "ClipCut editor, Recording 2026-12-19 14.12")
+    }
+
+    @Test func openingARecordingTwiceGivesOneWindow() async throws {
+        let windows = EditorWindows(showsWindows: false)
+        await windows.open(package)
+        let first = try #require(windows.controller(for: package))
+        defer { first.window.close() }
+
+        let link = folder.appendingPathComponent("link.clipcut")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: package)
+        await windows.open(link)
+        #expect(windows.controller(for: link) === first)
+    }
+
+    @Test func openingClearsHalfWrittenProjectsACrashLeft() async throws {
+        let leftover = package.appendingPathComponent(".project.json.\(UUID().uuidString).partial")
+        try Data("{".utf8).write(to: leftover)
+        try FileManager.default.setAttributes(
+            [.modificationDate: Date(timeIntervalSinceNow: -7200)], ofItemAtPath: leftover.path)
+        let windows = EditorWindows(showsWindows: false)
+        await windows.open(package)
+        let controller = try #require(windows.controller(for: package))
+        defer { controller.window.close() }
+        #expect(!FileManager.default.fileExists(atPath: leftover.path))
+    }
+
+    @Test func undoInTheMenuGoesToTheEditorInFront() async throws {
+        let windows = EditorWindows(showsWindows: false)
+        await windows.open(package)
+        let controller = try #require(windows.controller(for: package))
+        #expect(windows.focus.model == nil)
+        controller.windowDidBecomeKey(Notification(name: NSWindow.didBecomeKeyNotification))
+        #expect(windows.focus.model === controller.model)
+        #expect(windows.focus.timeline === controller.timeline)
+        controller.windowDidResignKey(Notification(name: NSWindow.didResignKeyNotification))
+        #expect(windows.focus.model == nil)
+        #expect(windows.focus.timeline == nil)
+
+        controller.windowDidBecomeKey(Notification(name: NSWindow.didBecomeKeyNotification))
+        controller.window.close()
+        #expect(windows.focus.model == nil)
+        #expect(windows.focus.timeline == nil)
+    }
+
+    @Test func reopeningRightAfterClosingStartsFromTheLastEdit() async throws {
+        let windows = EditorWindows(showsWindows: false)
+        await windows.open(package)
+        let first = try #require(windows.controller(for: package))
+        try first.model.apply(.setPadding(0))
+        first.window.close()
+        #expect(windows.controller(for: package) == nil)
+
+        await windows.open(package)
+        let second = try #require(windows.controller(for: package))
+        defer { second.window.close() }
+        #expect(second !== first)
+        #expect(second.model.project == first.model.project)
+    }
+
+    @Test func quittingWaitsForEverySaveOfAPackageClosedTwice() async throws {
+        let windows = EditorWindows(showsWindows: false)
+        await windows.open(package)
+        let first = try #require(windows.controller(for: package))
+        try first.model.apply(.setPadding(0))
+        first.window.close()
+        await windows.open(package)
+        let second = try #require(windows.controller(for: package))
+        try second.model.apply(.setPadding(10 / Style.referenceSize))
+        second.window.close()
+
+        await windows.saveAll()
+        #expect(try ProjectFile.load(package: package) == second.model.project)
+    }
+
+    @Test func aRenamedRecordingIsStillTheOpenOne() async throws {
+        let windows = EditorWindows(showsWindows: false)
+        await windows.open(package)
+        let first = try #require(windows.controller(for: package))
+        defer { first.window.close() }
+
+        let renamed = folder.appendingPathComponent("Renamed.clipcut")
+        try FileManager.default.moveItem(at: package, to: renamed)
+        await windows.open(renamed)
+        #expect(windows.controller(for: renamed) === first)
+    }
+
+    @Test func quittingWaitsForTheSaveOfAWindowThatJustClosed() async throws {
+        let windows = EditorWindows(showsWindows: false)
+        await windows.open(package)
+        let controller = try #require(windows.controller(for: package))
+        try controller.model.apply(.setPadding(0))
+        controller.window.close()
+        await windows.saveAll()
+        #expect(try ProjectFile.load(package: package) == controller.model.project)
+    }
+}

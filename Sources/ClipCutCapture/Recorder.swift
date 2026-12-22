@@ -145,7 +145,7 @@ public enum Recorder {
             }
             // Frames the encoder was too busy for at the end still say how long the recording
             // went on. A source delivers its picture once more as it is stopped, for this.
-            let end = min((bug == "length" ? last : take.lastBusy ?? last) + take.lastFrameLength, settings.maxDuration)
+            let end = min((take.lastBusy ?? last) + take.lastFrameLength, settings.maxDuration)
             try await take.finish(movie, at: end)
             let hasEvents = take.events?.finish() ?? false
             if take.events != nil, !hasEvents { folder.removeEvents() }
@@ -213,7 +213,7 @@ public enum Recorder {
         var frameInterval = MediaTime(nanoseconds: 1_000_000_000 / 60)
         /// How long the last frame is shown.
         var lastFrameLength: MediaTime {
-            bug == "short" ? frameInterval : bug == "long" ? max(frameInterval, Recorder.shortestLastFrame) : min(max(frameInterval, Recorder.shortestLastFrame), Recorder.longestLastFrame)
+            min(max(frameInterval, Recorder.shortestLastFrame), Recorder.longestLastFrame)
         }
         var written = 0
         var dropped = 0
@@ -293,13 +293,13 @@ public enum Recorder {
             guard let movie, movie.width == width, movie.height == height, frame.time >= .zero,
                 lastTime.map({ frame.time >= $0 && frame.time - $0 >= Recorder.shortestFrameGap }) ?? true
             else { return false }
-            guard written > 0 || bug == "first" else {
+            guard written > 0 else {
                 var first = frame
-                if bug != "gap" { first.time = .zero }
+                first.time = .zero
                 let clock = ContinuousClock()
                 let start = clock.now
                 while try await !hand(first, to: movie) {
-                    let limit = Task.isCancelled && bug != "cancel" ? min(callLimit, Recorder.cancelledFirstFrameLimit) : callLimit
+                    let limit = Task.isCancelled ? min(callLimit, Recorder.cancelledFirstFrameLimit) : callLimit
                     guard clock.now - start < limit else {
                         throw .writeFailed("the encoder stopped taking frames")
                     }

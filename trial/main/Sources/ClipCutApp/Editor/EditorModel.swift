@@ -1,0 +1,264 @@
+import ClipCutCore
+import ClipCutExport
+import Foundation
+import Observation
+
+/// A message in the status line under the preview. One shows at a time.
+enum EditorStatus: Equatable {
+    /// Writing the project failed. Shown with Try again until a write succeeds.
+    case editsNotKept(folder: String)
+    case saving(file: String, folder: String)
+    case saved(length: String, width: Int, height: Int, size: String)
+    case stopped
+    case noSpace(needed: String, free: String)
+    case diskFull(needed: String)
+    case cantWrite(folder: String)
+    case encoderFailed
+    case recordingUnreadable
+    case stalled
+    /// A span is marked on the timeline, and cutting it would leave too little film.
+    case tooLittleLeft
+
+    var text: String {
+        switch self {
+        case .editsNotKept(let folder):
+            "Could not save your edits to \(folder). They stay in this window until it closes."
+        case .saving(let file, let folder): "Saving \(file) to \(folder)"
+        case .saved(let length, let width, let height, let size): "Saved. \(length), \(width) × \(height), \(size)."
+        case .stopped: "Stopped. No file was saved."
+        case .noSpace(let needed, let free): "Not enough space to save. Needs about \(needed), \(free) free."
+        case .diskFull(let needed): "Save stopped: the disk is full. Free about \(needed) and try again."
+        case .cantWrite(let folder): "Could not write to \(folder). Nothing was saved."
+        case .encoderFailed: "Save stopped: the video could not be encoded. Try again."
+        case .recordingUnreadable: "Save stopped: the recording in this project can't be read."
+        // The stuck export keeps the encoder until ClipCut quits, so a retry alone may stall too.
+        case .stalled: "Save stopped: no progress for a minute. Quit and reopen ClipCut, then try again."
+        case .tooLittleLeft: "At least 0.5 s has to stay."
+        }
+    }
+
+    /// The line comes with Show in Finder.
+    var showsInFinder: Bool {
+        if case .cantWrite = self { true } else { false }
+    }
+}
+
+/// State behind one editor window: the project being edited and what the header and
+/// status line show about it.
+@MainActor @Observable
+final class EditorModel {
+    let package: EditorPackage
+    /// The project with every edit so far. Undo and redo step through `history`.
+    private(set) var project: Project
+    /// The recording's movie is gone. The preview says so, and nothing can be edited.
+    let isMediaMissing: Bool
+    /// The movie is there but the preview could not open it: not a movie, refused, or
+    /// unreadable. The preview says so, and nothing can be edited, as with a missing one.
+    private(set) var isMovieUnreadable = false
+    /// The recording has pointer events, so there is a cursor to size and follow. The
+    /// project says so until the preview has read them.
+    private(set) var hasPointerData: Bool
+    private(set) var status: EditorStatus?
+    /// Counts each change to the trim or the cuts, by an edit, Undo or Redo. A selection
+    /// made on the timeline holds only for the count it was made at. An edit to the look
+    /// leaves the count, and so the selection, alone.
+    private(set) var timelineChanges = 0
+    /// Counts every change to the project, by an edit, Undo or Redo.
+    @ObservationIgnored private(set) var edits = 0
+    /// Save MP4, and what the status line says about it.
+    let saver: MP4Saver
+    /// Counts each time the status line has news to read out, including the same
+    /// message again after Try again fails.
+    private(set) var statusNews = 0
+
+    /// The preview's playhead and what saving would write. Nil only if the project could
+    /// not be planned, which validation rules out.
+    let playback: PreviewPlayback?
+    /// The recording's own frame rate, once the movie has been read. Until then saving is
+    /// planned at the highest rate allowed.
+    private(set) var recordingFramesPerSecond = 0.0
+
+    @ObservationIgnored private let autosave: ProjectAutosave
+    /// Kept in memory only: closing the window ends it.
+    private var history: EditHistory
+    /// Tests name the folder; otherwise it is where the package is when saving fails.
+    @ObservationIgnored private let folderName: String?
+    /// Where Save MP4 writes, and how the status line names it.
+    @ObservationIgnored private let saveFolder: (url: URL, name: String)
+
+    init(
+        _ opened: EditorPackage.Opened, autosave: ProjectAutosave? = nil, folderName: String? = nil,
+        exporting: MP4Saver.Exporting? = nil, saveFolder: (url: URL, name: String)? = nil
+    ) {
+        package = opened.package
+        project = opened.project
+        history = EditHistory(project: opened.project)
+        playback = (try? ExportPlan(project: opened.project, recordingFramesPerSecond: 0)).map {
+            PreviewPlayback(plan: $0, isRateKnown: false)
+        }
+        isMediaMissing = opened.isMediaMissing
+        hasPointerData = opened.project.recording.events != nil
+        self.autosave = autosave ?? ProjectAutosave(write: { [package = opened.package] in try package.write($0) })
+        self.folderName = folderName
+        saver = MP4Saver(
+            exporting: exporting ?? .exporter(package: { [package = opened.package] in package.currentURL }))
+        self.saveFolder = saveFolder ?? MP4Saver.Exporting.saveFolder
+        self.autosave.onFailingChange = { [weak self] failing in self?.savingFailed(failing) }
+    }
+
+    /// The recording's name, read-only in v1.
+    var name: String { package.name }
+
+    var canEdit: Bool { !isMediaMissing && !isMovieUnreadable }
+
+    /// The preview could not open the recording's movie.
+    func movieCouldNotBeRead() {
+        isMovieUnreadable = true
+    }
+
+    /// The preview read the recording's pointer events and found none it can use.
+    func pointerDataWasEmpty() {
+        hasPointerData = false
+    }
+
+    /// Edits are held while an MP4 saves, so the file matches what was on screen when
+    /// Save was pressed.
+    var takesEdits: Bool { canEdit && !saver.isSaving }
+
+    var canUndo: Bool { takesEdits && history.canUndo }
+    var canRedo: Bool { takesEdits && history.canRedo }
+
+    var canSave: Bool { canEdit && !saver.isSaving }
+
+    /// Playback stops for a save, and stays stopped until it ends. Without the movie
+    /// there is nothing to play.
+    var canPlay: Bool { canEdit && !saver.isSaving }
+
+    /// Save MP4: stops playback and saves the project as it is now.
+    func saveMP4() {
+        guard canSave else { return }
+        playback?.pause()
+        saver.save(project, named: name, to: saveFolder.url, folderName: saveFolder.name)
+    }
+
+    /// Stops a save, unless the file is already being moved into place.
+    func stopSaving() {
+        saver.stop()
+    }
+
+    /// `0:42` for an untouched recording, `0:42 → 0:31` once anything is trimmed or cut.
+    var lengthReadout: String {
+        let recorded = Self.length(project.timeline.sourceDuration)
+        return isUntouched ? recorded : "\(recorded) → \(Self.length(project.timeline.outputDuration))"
+    }
+
+    /// What VoiceOver reads for the length: "42 seconds", or "42 seconds, 31 seconds after
+    /// edits", since the arrow would be read as "right arrow".
+    var lengthAccessibilityLabel: String {
+        let recorded = Self.spokenLength(project.timeline.sourceDuration)
+        return isUntouched
+            ? recorded : "\(recorded), \(Self.spokenLength(project.timeline.outputDuration)) after edits"
+    }
+
+    private var isUntouched: Bool {
+        let timeline = project.timeline
+        return timeline.cuts.isEmpty && timeline.trim == TimeRange(start: .zero, end: timeline.sourceDuration)
+    }
+
+    /// Applies an edit as one step for Undo and saves it shortly after. Throws, changing
+    /// nothing, if the edit would make the project invalid.
+    ///
+    /// Pass `mergingWithLast: true` for each change after the first in one gesture, such
+    /// as a slider drag, so the whole gesture is undone at once.
+    func apply(_ command: EditCommand, mergingWithLast: Bool = false) throws(EditError) {
+        guard takesEdits else { return }
+        try history.apply(command, mergingWithLast: mergingWithLast)
+        projectChanged()
+    }
+
+    /// Takes back the last edit, and saves the project as it was before it.
+    func undo() {
+        guard takesEdits, history.undo() != nil else { return }
+        projectChanged()
+    }
+
+    /// Applies the last undone edit again.
+    func redo() {
+        guard takesEdits, history.redo() != nil else { return }
+        projectChanged()
+    }
+
+    private func projectChanged() {
+        guard history.project != project else { return }
+        // A trim or a cut moves every later moment of the finished video. The playhead
+        // stays on the moment of the recording it shows, also through Undo and Redo, and
+        // playing stops: the film has moved under it.
+        let timelineChanged = history.project.timeline != project.timeline
+        let shown = timelineChanged ? playback?.sourceTime : nil
+        project = history.project
+        edits += 1
+        if timelineChanged { timelineChanges += 1 }
+        saver.clearStatus()
+        autosave.edited(project)
+        replan()
+        if let shown {
+            let film = TimelineFilm(project.timeline)
+            playback?.seek(nearest: film.outputTime(at: film.position(ofSource: shown)))
+        }
+    }
+
+    /// Records the movie's frame rate, read when the preview opens it.
+    func setRecordingFramesPerSecond(_ rate: Double) {
+        guard rate != recordingFramesPerSecond else { return }
+        recordingFramesPerSecond = rate
+        replan()
+    }
+
+    private func replan() {
+        if let plan = try? ExportPlan(project: project, recordingFramesPerSecond: recordingFramesPerSecond) {
+            playback?.update(plan, isRateKnown: recordingFramesPerSecond > 0)
+        }
+    }
+
+    /// Try again, after the project could not be written.
+    func retrySaving() async {
+        await autosave.saveNow()
+        // Failing again leaves the same message, which still has to be read out.
+        if autosave.isFailing { statusNews += 1 }
+    }
+
+    /// Saves anything not yet written, for when the window closes.
+    func close() async {
+        await autosave.saveNow()
+    }
+
+    /// Waits until every pending save has finished.
+    func settle() async {
+        await autosave.settle()
+    }
+
+    private func savingFailed(_ failing: Bool) {
+        if failing {
+            status = .editsNotKept(folder: folderName ?? EditorPackage.folderName(of: package.currentURL))
+            statusNews += 1
+        } else if case .editsNotKept = status {
+            status = nil
+        }
+    }
+
+    /// A length as VoiceOver reads it: "42 seconds", "1 minute 5 seconds", "2 minutes".
+    static func spokenLength(_ time: MediaTime) -> String {
+        let seconds = Int((max(time.seconds, 0)).rounded())
+        let (minutes, rest) = (seconds / 60, seconds % 60)
+        func count(_ n: Int, _ unit: String) -> String { "\(n) \(unit)\(n == 1 ? "" : "s")" }
+        if minutes == 0 { return count(rest, "second") }
+        return rest == 0 ? count(minutes, "minute") : "\(count(minutes, "minute")) \(count(rest, "second"))"
+    }
+
+    /// A length as the header shows it: `0:42`, `12:05`. Rounded to the nearest second.
+    static func length(_ time: MediaTime) -> String {
+        let seconds = Int((max(time.seconds, 0)).rounded())
+        let rest = seconds % 60
+        return "\(seconds / 60):\(rest < 10 ? "0" : "")\(rest)"
+    }
+}
