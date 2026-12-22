@@ -229,8 +229,8 @@ struct TimelineStrip: View {
                     })
 
         ZoomButtons(
-            timeline: timeline, viewport: timeline.restingViewport, width: width, focused: $focusedZoom,
-            spoken: $spokenZoom
+            timeline: timeline, viewport: timeline.restingViewport, width: width,
+            near: [focusedZoom, spokenZoom], focused: $focusedZoom, spoken: $spokenZoom
         )
         .equatable()
 
@@ -426,13 +426,16 @@ private struct ZoomButtons: View, Equatable {
     let timeline: TimelineModel
     let viewport: TimelineViewport
     let width: Double
-    /// The zoom that has the keyboard, and the one VoiceOver is on.
+    /// The zoom that has the keyboard, and the one VoiceOver is on. Those around them get a
+    /// button too.
+    let near: [String?]
     let focused: FocusState<String?>.Binding
     let spoken: AccessibilityFocusState<String?>.Binding
 
-    /// The zooms, and which of them is selected or focused, are observed in the body.
+    /// The zooms, and which of them is selected, are observed in the body.
     nonisolated static func == (one: ZoomButtons, other: ZoomButtons) -> Bool {
         one.timeline === other.timeline && one.viewport == other.viewport && one.width == other.width
+            && one.near == other.near
     }
 
     var body: some View {
@@ -469,7 +472,7 @@ private struct ZoomButtons: View, Equatable {
         return TimelineLayout.inReach(
             zoomsAt: zooms.map(\.span.start), scale: scale, fit: viewport.fit(for: timeline.film, in: width),
             width: width, selected: Set(places(of: [timeline.selectedZoom?.id])),
-            near: Set(places(of: [focused.wrappedValue, spoken.wrappedValue]))
+            near: Set(places(of: near))
         ).map { zooms[$0] }
     }
 }
