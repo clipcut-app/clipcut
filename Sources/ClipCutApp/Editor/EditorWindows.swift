@@ -83,6 +83,9 @@ final class EditorWindows {
         }
     }
 
+    /// Whether any recording is open, counting windows that are minimised or hidden with ⌘H.
+    var hasOpenWindow: Bool { !windows.isEmpty }
+
     /// The window showing the recording at `url`, if one is open. Any path to the package
     /// finds it: a link, another letter case, or its new name after a rename.
     func controller(for url: URL) -> EditorWindowController? {
