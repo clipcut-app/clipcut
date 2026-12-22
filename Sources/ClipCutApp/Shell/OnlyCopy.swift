@@ -64,25 +64,44 @@ extension OnlyCopy {
         return OnlyCopy(folder: URL.applicationSupportDirectory.appending(path: name))
     }
 
+    /// How long the other copy has to answer.
+    static let answerLimit = Duration.seconds(3)
+
     /// Brings the other copy to the front, as opening it from the Dock would, and has it
     /// open `recordings`. Whether it could be asked to.
-    static func handOver(_ recordings: [URL], to other: Other) async -> Bool {
-        guard let id = other.processID, let app = NSRunningApplication(processIdentifier: id), let url = app.bundleURL
-        else { return false }
-        defer {
-            NSApp.yieldActivation(to: app)
-            app.activate(from: .current)
-        }
+    static func handOver(_ recordings: [URL], to app: NSRunningApplication) async -> Bool {
+        guard let url = app.bundleURL else { return false }
+        let (answers, answer) = AsyncStream.makeStream(of: Bool.self)
         let configuration = NSWorkspace.OpenConfiguration()
-        do {
-            if recordings.isEmpty {
-                _ = try await NSWorkspace.shared.openApplication(at: url, configuration: configuration)
-            } else {
-                _ = try await NSWorkspace.shared.open(recordings, withApplicationAt: url, configuration: configuration)
+        if recordings.isEmpty {
+            NSWorkspace.shared.openApplication(at: url, configuration: configuration) { answer.yield($1 == nil) }
+        } else {
+            NSWorkspace.shared.open(recordings, withApplicationAt: url, configuration: configuration) {
+                answer.yield($1 == nil)
             }
-            return true
-        } catch {
-            return false
         }
+        Task {
+            try? await Task.sleep(for: answerLimit)
+            answer.yield(false)
+        }
+        var isAsked = false
+        for await first in answers {
+            isAsked = first
+            break
+        }
+        NSApp.yieldActivation(to: app)
+        app.activate(from: .current)
+        return isAsked
+    }
+}
+
+extension OnlyCopy.Other {
+    /// The copy itself. `nil` while the file still holds what an earlier run left there: macOS
+    /// may have given that number to another app since.
+    @MainActor var app: NSRunningApplication? {
+        guard let processID, processID != getpid(), let app = NSRunningApplication(processIdentifier: processID),
+            app.bundleIdentifier == Bundle.main.bundleIdentifier
+        else { return nil }
+        return app
     }
 }

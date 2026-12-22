@@ -12,8 +12,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let engine = CaptureEngine()
 
     private let onlyCopy = OnlyCopy.ofThisApp()
-    /// Another copy of ClipCut that was open already. While it is set this copy shows nothing
-    /// and never reads the screen.
+    /// Another copy of ClipCut that was open already. While it is set this copy shows only its
+    /// menu bar icon and never reads the screen.
     private var otherCopy: OnlyCopy.Other?
     /// Recordings this copy was asked to open while there was another one.
     private var recordingsWaiting: [URL] = []
@@ -28,44 +28,59 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if otherCopy == nil { start() } else { Task { await makeWayForOtherCopy() } }
     }
 
-    /// Hands over to the copy that was open already, and quits. If that one is quitting
-    /// itself, this one waits for it to end and then opens as usual.
+    /// Hands over to the copy that was open already, and quits. If that one ends first, this
+    /// one opens as usual.
     private func makeWayForOtherCopy() async {
-        // Quitting takes at most `quitWaitLimit`. After twice that the other copy is stuck.
         let clock = ContinuousClock()
-        let limit = clock.now + Self.quitWaitLimit * 2
-        while otherCopy?.isQuitting == true || otherCopy?.processID == nil, clock.now < limit {
-            try? await Task.sleep(for: .milliseconds(100))
-            otherCopy = onlyCopy?.claim()
-            if otherCopy == nil {
-                start()
-                let recordings = recordingsWaiting
-                recordingsWaiting = []
-                application(NSApp, open: recordings)
-                return
+        let began = clock.now
+        var passedOn: [URL] = []
+        while let other = otherCopy {
+            guard !other.isQuitting, let app = other.app else {
+                // Quitting takes at most `quitWaitLimit`. After twice that the other copy is
+                // stuck. One that isn't quitting has only to say which process it is.
+                let limit = other.isQuitting ? Self.quitWaitLimit * 2 : OnlyCopy.answerLimit
+                guard clock.now - began < limit else { return giveUp(leaving: recordingsWaiting) }
+                try? await Task.sleep(for: .milliseconds(100))
+                otherCopy = onlyCopy?.claim()
+                continue
             }
-        }
-        guard let otherCopy else { return }
-        var tried: Set<String> = []
-        var notOpened = false
-        repeat {
-            // macOS can bring a recording back here, when both copies are the same app on
-            // the disk and it picks this one. Another can also be opened meanwhile.
-            let recordings = recordingsWaiting.filter { !tried.contains($0.standardizedFileURL.path) }
-            if recordings.count < recordingsWaiting.count { notOpened = true }
+            let recordings = recordingsWaiting
             recordingsWaiting = []
-            tried.formUnion(recordings.map(\.standardizedFileURL.path))
-            let isAsked = await OnlyCopy.handOver(recordings, to: otherCopy)
-            if !isAsked, !recordings.isEmpty { notOpened = true }
+            let isAsked = await OnlyCopy.handOver(recordings, to: app)
+            passedOn += recordings
+            // macOS can bring a recording back here, when both copies are the same app on the
+            // disk and it picks this one. Another can also be opened meanwhile.
             if !recordings.isEmpty { try? await Task.sleep(for: .milliseconds(300)) }
-        } while !recordingsWaiting.isEmpty
-        if notOpened {
-            let alert = NSAlert()
-            alert.alertStyle = .informational
-            alert.messageText = "Another copy of ClipCut is open. Quit it, then open the recording again."
-            alert.addButton(withTitle: "OK")
-            alert.runModal()
+            otherCopy = onlyCopy?.claim()
+            guard let otherCopy, !otherCopy.isQuitting else {
+                // It ended, or is about to, and may not have opened them.
+                recordingsWaiting = passedOn + recordingsWaiting
+                passedOn = []
+                continue
+            }
+            let paths = Set(passedOn.map(\.standardizedFileURL.path))
+            let cameBack = recordingsWaiting.filter { paths.contains($0.standardizedFileURL.path) }
+            guard isAsked, cameBack.isEmpty else { return giveUp(leaving: passedOn) }
+            if recordingsWaiting.isEmpty { return NSApp.terminate(nil) }
         }
+        start()
+        let recordings = recordingsWaiting
+        recordingsWaiting = []
+        application(NSApp, open: recordings)
+    }
+
+    /// Says that the other copy could not be asked, and quits.
+    private func giveUp(leaving recordings: [URL]) {
+        let alert = NSAlert()
+        alert.alertStyle = .informational
+        alert.messageText =
+            recordings.isEmpty
+            ? "Another copy of ClipCut is open but isn’t answering. Quit it, then open this one again."
+            : "Another copy of ClipCut is open. Quit it, then open the recording again."
+        alert.addButton(withTitle: "OK")
+        // The other copy may have come to the front.
+        NSApp.activate()
+        alert.runModal()
         NSApp.terminate(nil)
     }
 

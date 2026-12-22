@@ -142,3 +142,16 @@ for other in "$app" "$scratch/Other.app"; do
     fi
 done
 echo "A second copy of ClipCut quits and leaves the first running."
+
+# A first copy that crashed leaves its process number behind. The next one opens all the same.
+kill -9 "$pid"
+wait "$pid" 2>/dev/null || true
+"$app/Contents/MacOS/ClipCut" &
+pid=$!
+status=0
+xcrun swift "$scratch/windows.swift" "$pid" || status=$?
+if [ "$status" -ne 0 ]; then
+    echo "::error::ClipCut did not open to its toolbar after a copy of it was killed (exit status $status)."
+    exit 1
+fi
+echo "ClipCut opens after a copy of it was killed."

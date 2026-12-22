@@ -1,4 +1,4 @@
-import Foundation
+import AppKit
 import Testing
 
 @testable import ClipCutApp
@@ -34,6 +34,16 @@ import Testing
             let third = try #require(OnlyCopy(folder: folder))
             #expect(third.claim() == .init(processID: getpid()))
         }
+    }
+
+    /// After a crash the file holds an old number, which macOS may have given to another app.
+    @Test func aNumberThatIsNotClipCutsIsNoCopyOfIt() throws {
+        let finder = try #require(
+            NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.finder").first)
+        #expect(OnlyCopy.Other(processID: finder.processIdentifier).app == nil)
+        #expect(OnlyCopy.Other(processID: 1).app == nil)
+        #expect(OnlyCopy.Other(processID: getpid()).app == nil)
+        #expect(OnlyCopy.Other(processID: nil).app == nil)
     }
 
     /// ClipCut must open all the same.
