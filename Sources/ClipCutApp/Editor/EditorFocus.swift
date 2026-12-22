@@ -17,6 +17,9 @@ final class EditorFocus {
     func redo() { model?.redo() }
     func save() { model?.saveMP4() }
 
+    var canShowMP4: Bool { model?.saver.lastSaved != nil }
+    func showMP4() { model?.saver.showLastSaved() }
+
     var canCut: Bool { timeline?.canCut ?? false }
     var canPutBack: Bool { timeline?.canPutBack ?? false }
     var canTrim: Bool { timeline?.takesEdits ?? false }
