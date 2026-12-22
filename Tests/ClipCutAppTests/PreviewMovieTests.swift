@@ -6,6 +6,7 @@ import ClipCutRender
 import ClipCutTestSupport
 import CoreVideo
 import Metal
+import Synchronization
 import Testing
 
 @testable import ClipCutApp
@@ -398,6 +399,12 @@ import Testing
         for _ in 0..<10_000 where view.renderer == nil { try await Task.sleep(for: .milliseconds(1)) }
         #expect(view.renderer != nil)
         view.stop()
+    }
+
+    @Test func theShaderIsCompiledOffTheMainThread() async throws {
+        let threads = Mutex<[Bool]>([])
+        _ = try await PreviewRenderer.make { threads.withLock { $0.append(Thread.isMainThread) } }
+        #expect(threads.withLock { $0 } == [false])
     }
 
     @Test func aPreviewBehindAnotherWindowOrStoppedKeepsNoFrames() async throws {

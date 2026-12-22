@@ -90,6 +90,26 @@ func makeProject(
         #expect(abs(position(end) - 1) < 1e-5)
     }
 
+    /// The largest number a project file can hold is 128 degrees past a whole number of turns.
+    @Test(arguments: [
+        (Double.greatestFiniteMagnitude, 128.0), (-Double.greatestFiniteMagnitude, -128.0), (765.0, 45.0),
+        (-450.0, -90.0),
+    ])
+    func anAngleOfMoreThanATurnIsTheSameAsTheRestOfIt(angle: Double, rest: Double) {
+        func gradient(_ angle: Double) -> SIMD4<Float> {
+            let style = Style(background: .linearGradient(from: black, to: white, angle: angle))
+            return CompositionPlan(project: makeProject(style: style))
+                .uniforms(
+                    width: 200, height: 100, sourceWidth: 1, sourceHeight: 1, decodeSource: true, encodeOutput: true
+                )
+                .gradient
+        }
+        let found = gradient(angle)
+        #expect((0..<4).allSatisfy { found[$0].isFinite })
+        #expect(found != .zero)
+        #expect(found == gradient(rest))
+    }
+
     @Test func solidBackgroundHasNoGradient() {
         let plan = CompositionPlan(project: makeProject(style: Style(background: .solid(white))))
         let uniforms = plan.uniforms(

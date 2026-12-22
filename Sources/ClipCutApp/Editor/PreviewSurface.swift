@@ -14,14 +14,18 @@ final class PreviewRenderer {
     let textures: FrameTextures
 
     /// Makes a renderer once the shader is compiled, which happens off the main actor: the
-    /// first editor window since launch would stall for it.
-    static func make() async throws -> PreviewRenderer {
-        try await compileShader()
+    /// first editor window since launch would stall for it. Tests pass their own `compile`.
+    static func make(
+        compile: @escaping @Sendable () throws -> Void = {
+            try Compositor.prepare(for: RenderDevice(), pixelFormat: .bgra8Unorm)
+        }
+    ) async throws -> PreviewRenderer {
+        try await inBackground(compile)
         return try PreviewRenderer()
     }
 
-    @concurrent nonisolated private static func compileShader() async throws {
-        try Compositor.prepare(for: RenderDevice(), pixelFormat: .bgra8Unorm)
+    @concurrent nonisolated private static func inBackground(_ work: @Sendable () throws -> Void) async throws {
+        try work()
     }
 
     init() throws {
@@ -119,6 +123,7 @@ final class PreviewLayerView: NSView {
         metalLayer.framebufferOnly = true
         layer = metalLayer
         setAccessibilityElement(false)
+        loadPointer()
         Task { await prepareRenderer() }
         Task { await openMovie() }
     }
@@ -135,7 +140,6 @@ final class PreviewLayerView: NSView {
             Self.log.error("Could not make the preview's renderer: \(String(describing: error), privacy: .public)")
         }
         isPrepared = true
-        loadPointer()
         redraw.invalidate()
         changed()
     }
@@ -163,12 +167,14 @@ final class PreviewLayerView: NSView {
     }
 
     /// Reads the pointer events and makes the cursor's picture, once, in the background.
+    /// It needs the GPU but not the shader, so it doesn't wait for the renderer: the
+    /// inspector's cursor and zoom controls wait for this.
     private func loadPointer() {
-        guard let renderer, model.project.recording.events != nil else { return }
+        guard model.project.recording.events != nil, let made = try? RenderDevice() else { return }
         let project = model.project
         let package = model.package.currentURL
         // Only used to make the picture, which Metal allows from any thread.
-        nonisolated(unsafe) let device = renderer.compositor.renderDevice
+        nonisolated(unsafe) let device = made
         Task { [weak self] in
             // AppKit is read here, on the main actor. Without the arrow no cursor is drawn.
             var read: CursorBitmap?

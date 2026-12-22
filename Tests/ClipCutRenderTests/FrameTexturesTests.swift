@@ -70,16 +70,18 @@ extension GPUTests.CompositorTests {
         let buffers = try (0..<3).map { _ in
             try makeBuffer(width: 16, height: 16, pixels: [UInt8](repeating: 128, count: 16 * 16 * 4))
         }
-        func take(_ count: Int) throws -> Int {
-            try DeviceAllocationCounter.counting(on: device) {
-                for index in 0..<count { _ = try textures.texture(for: buffers[index % 3]) }
-            }
+        // Held, so that a busy Mac that takes a second between two frames changes nothing: the
+        // cache lets go of textures nobody has held for that long.
+        var held: [FrameTextures.Texture] = []
+        let first = try DeviceAllocationCounter.counting(on: device) {
+            for buffer in buffers { held.append(try textures.texture(for: buffer)) }
         }
-        let first = try take(3)
-        let later = try take(60)
-        print("QA textures: \(first) made for the first 3 frames, \(later) for the next 60")
+        let later = try DeviceAllocationCounter.counting(on: device) {
+            for index in 0..<60 { _ = try textures.texture(for: buffers[index % 3]) }
+        }
         #expect(first == 3)
         #expect(later == 0)
+        withExtendedLifetime(held) {}
     }
 
     @Test func aFrameThatIsNotBGRAIsRefused() throws {

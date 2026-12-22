@@ -10,9 +10,9 @@ permissions: {}
 
 jobs:
   tests:
-    name: Trial (frame textures)
+    name: Trial (no network, allocation counter)
     runs-on: macos-26-intel
-    timeout-minutes: 20
+    timeout-minutes: 25
     permissions:
       contents: read
     env:
@@ -22,5 +22,16 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
+      - name: Ways to use the network, blocked
+        run: bash trial/net.sh
       - run: swift build --build-tests -Xswiftc -warnings-as-errors
-      - run: python3 scripts/run-tests.py --limit 360 --keep "$RUNNER_TEMP/crash-reports" -- swift test --skip-build
+      - name: All tests without the network
+        if: always()
+        env:
+          SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH: "24"
+          CLIPCUT_REAL_CAPTURE: "1"
+        run: |
+          python3 scripts/run-tests.py --limit 360 --keep "$RUNNER_TEMP/crash-reports" -- scripts/without-network.sh swift test --skip-build --disable-sandbox
+      - name: What the sandbox refused
+        if: always()
+        run: log show --last 8m --style compact --predicate 'sender == "Sandbox"' 2>&1 | grep -iE "deny.*(network|nsurlsession)" | grep -vE "net\(" | cut -c1-240 | sort | uniq -c | sort -rn | head -40
