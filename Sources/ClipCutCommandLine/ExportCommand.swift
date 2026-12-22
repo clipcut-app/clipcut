@@ -35,7 +35,7 @@ extension CommandLineTool {
             if let size = request.size { (settings.maxWidth, settings.maxHeight) = size }
             // Over ssh there may be no screen to ask. The export then goes on without one.
             if project.recording.events != nil,
-                (try? await MainActor.run { _ = try CursorBitmap.systemArrow() }) == nil
+                (try? await CursorBitmap.systemArrow()) == nil
             {
                 progress("Warning: the system's arrow can't be read, so the video has no cursor")
             }
