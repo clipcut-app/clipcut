@@ -21,7 +21,7 @@ final class FrameReader {
         let texture: any MTLTexture
         let pixelBuffer: CVPixelBuffer
         /// Keeps the texture valid. A frame must outlive every GPU command that reads it.
-        fileprivate let backing: CVMetalTexture
+        let backing: CVMetalTexture
     }
 
     /// Frame times in a movie are rounded to its clock, 90,000 ticks a second in a
@@ -90,6 +90,14 @@ final class FrameReader {
         let frame = try makeFrame(decoded)
         shown = frame
         return frame
+    }
+
+    /// The frame showing at `time`, decoded again, for when the picture `frame(at:)` gave
+    /// turned out to be empty.
+    func frameDecodedAgain(at time: MediaTime) throws(ExportError) -> Frame {
+        segmentIndex = nil
+        shown = nil
+        return try frame(at: time)
     }
 
     /// The kept span `time` is in, or the nearest one before it. Spans are in order, and

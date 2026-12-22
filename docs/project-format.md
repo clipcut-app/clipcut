@@ -92,7 +92,7 @@ resolves outside the package, including through a symbolic link, is refused.
 
 | Key | Type | Notes |
 | --- | --- | --- |
-| `video` | path | The recorded video. ClipCut stores sRGB values with the Rec. 709 matrix and names both in the movie. |
+| `video` | path | The recorded video. |
 | `events` | path, optional | The pointer event log. Without it the cursor cannot be redrawn or followed. |
 | `pixelWidth`, `pixelHeight` | integer | Size of the recording in pixels, 1 to 16384. |
 
@@ -192,10 +192,10 @@ recording moves and scrolls and keeps presses, releases and cursor changes. In
 place of the first move it leaves out it records one to -1, -1, so the cursor is
 not shown where the pointer no longer is. A press or release after that shows the
 cursor where it happened, until the pointer moves again and another move to -1, -1
-follows. When the file is full, ClipCut records no more pointer events. The video
-goes on either way. The file is written as the recording
-runs, so a recording that is cut short keeps the pointer data up to its last whole
-line.
+follows. When the file is full, one last move to -1, -1 stands for the next event
+with a position, and ClipCut records no more pointer events. The video goes on
+either way. The file is written as the recording runs, so a recording that is cut
+short keeps the pointer data up to its last whole line.
 
 ## Versions and migration
 

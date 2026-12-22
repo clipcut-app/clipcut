@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 
 #if canImport(Darwin)
     import Darwin
@@ -40,8 +41,10 @@ final class OutputFile: Sendable {
     let temporaryName: String
     private let name: String
     private let openedAt: URL
-    private let folder: Int32
+    let folder: Int32
     private let usesExclusiveRename: Bool
+    /// The unfinished file, open to hold the lock on it. See `lockAndMark(_:in:)`.
+    private let locked = Mutex<Int32?>(nil)
 
     /// - Parameters:
     ///   - folder: An existing folder. A link to one is followed.
@@ -74,6 +77,7 @@ final class OutputFile: Sendable {
     }
 
     deinit {
+        unlock()
         close(folder)
     }
 
@@ -87,6 +91,22 @@ final class OutputFile: Sendable {
             return errno == ENOENT ? .missing : .somethingElse
         }
         return info.st_mode & mode_t(S_IFMT) == mode_t(S_IFREG) ? .file : .somethingElse
+    }
+
+    /// Marks the unfinished file as ClipCut's, for a later export to remove if this one never
+    /// gets to. Call it once the encoder has made the file.
+    func markAsUnfinished() {
+        locked.withLock { file in
+            if file == nil { file = Self.lockAndMark(temporaryName, in: folder) }
+        }
+    }
+
+    /// Closes the file, which gives back the lock and, once the file is removed, its space.
+    private func unlock() {
+        locked.withLock { file in
+            if let file { close(file) }
+            file = nil
+        }
     }
 
     /// Moves the finished file to its name, or to the first numbered name that is free.
@@ -121,6 +141,8 @@ final class OutputFile: Sendable {
                 guard fstatat(folder, candidate, &moved, AT_SYMLINK_NOFOLLOW) == 0, moved.st_dev == info.st_dev,
                     moved.st_ino == info.st_ino
                 else { throw .destinationChanged }
+                Self.removeMark(from: descriptor)
+                unlock()
                 // Best effort: the new name reaches the drive too. Not every volume can do this.
                 fsync(folder)
                 let url = folderURL.appendingPathComponent(candidate)
@@ -139,6 +161,7 @@ final class OutputFile: Sendable {
     /// Removes the unfinished file. Does nothing once it has been moved into place.
     func discard() {
         unlinkat(folder, temporaryName, 0)
+        unlock()
     }
 
     /// One plain file name: not empty, not hidden, no path separator, control character or

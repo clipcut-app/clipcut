@@ -230,7 +230,8 @@ import Testing
             }
             // The arrow's body is below and right of its tip: 3 and 10 pixels at two pixels
             // to a point. Up and left of the tip, and far from it, the picture is the recording.
-            #expect(difference(frame: 15, x: 103, y: 90) > 90, "\(with.frames[15].pixel(x: 103, y: 90))")
+            let cursorless = (0..<30).filter { difference(frame: $0, x: 103, y: 90) <= 90 }
+            #expect(cursorless.isEmpty, "\(with.frames[15].pixel(x: 103, y: 90))")
             #expect(difference(frame: 15, x: 80, y: 60) < 30)
             #expect(difference(frame: 15, x: 250, y: 150) < 30)
             // After the pointer left there is no cursor.
@@ -413,6 +414,51 @@ import Testing
             }
             try await Task.sleep(for: .milliseconds(200))
             #expect(try names(in: movies).isEmpty)
+        }
+    }
+
+    @Test func aSaveRemovesWhatACrashLeft() async throws {
+        try await withTemporaryFolder { folder in
+            let recording = try await TestRecording.make(in: folder, frames: 6, rate: 30)
+            let movies = try destination(in: folder)
+            // The file of a save that ended without a word, two hours ago.
+            let left = movies.appendingPathComponent(try LeftoversTests().leaveBehind("crashed", in: movies))
+            try FileManager.default.setAttributes(
+                [.modificationDate: Date(timeIntervalSinceNow: -7200)], ofItemAtPath: left.path)
+
+            _ = try await Exporter.export(recording.project, in: recording.package, toFolder: movies, name: "demo")
+
+            // The save does not wait for it.
+            let clock = ContinuousClock()
+            let latest = clock.now + .seconds(10)
+            while clock.now < latest, try names(in: movies) != ["demo.mp4"] {
+                try await Task.sleep(for: .milliseconds(20))
+            }
+            #expect(try names(in: movies) == ["demo.mp4"])
+        }
+    }
+
+    @Test func theFileBeingSavedIsMarkedAndNoOtherSaveRemovesIt() async throws {
+        try await withTemporaryFolder { folder in
+            let recording = try await TestRecording.make(in: folder, frames: 6, rate: 30)
+            let movies = try destination(in: folder)
+            let marked = Mutex<[String]>([])
+
+            let result = try await Exporter.export(
+                recording.project, in: recording.package, toFolder: movies, name: "demo",
+                limits: ExportPulse.Limits(),
+                finish: { writer, done in
+                    // The file as the encoder has it, with every frame handed over.
+                    let another = LeftoversTests()
+                    if let name = another.mark(at: writer.outputURL.path) { marked.withLock { $0.append(name) } }
+                    another.removeLeftovers(in: movies, now: another.later)
+                    writer.finishWriting(completionHandler: done)
+                })
+
+            #expect(marked.withLock { $0.count } == 1)
+            #expect(marked.withLock { $0.allSatisfy { $0.hasPrefix(".demo.") } })
+            #expect(result.fileName == "demo.mp4")
+            #expect(try names(in: movies) == ["demo.mp4"])
         }
     }
 
