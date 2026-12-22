@@ -1,4 +1,4 @@
 ---
 kind: fixed
 ---
-Discard removes only the recording it was asked to, even if its file was renamed or replaced while recording, and says so when something is left.
+Discard deletes only what the recording made. A recording that was moved or renamed while recording is kept, and ClipCut says so.

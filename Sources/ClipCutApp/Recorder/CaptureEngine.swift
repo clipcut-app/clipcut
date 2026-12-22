@@ -355,7 +355,7 @@ final class CaptureEngine: RecordingEngine {
         // Nothing to stop if a stop or discard is under way. A discard can also begin during
         // this one, and end after it.
         _ = await stop()
-        guard ending || (discards > 0 && ProcessInfo.processInfo.environment["BUG"] != "quit") else { return }
+        guard ending || (discards > 0 && ProcessInfo.processInfo.environment["BUG"] != "on") else { return }
         await withCheckedContinuation { waitingForEnd.append($0) }
     }
 

@@ -2,6 +2,7 @@ import AVFoundation
 import ClipCutCore
 import CoreVideo
 import Foundation
+import Synchronization
 
 /// Encodes frames as HEVC into a QuickTime movie that is written in fragments.
 ///
@@ -28,6 +29,8 @@ actor MovieWriter {
     private let holdsEncoderBusy: (@Sendable () -> Bool)?
     private let queue = DispatchSerialQueue(label: "io.github.clipcut-app.movie-writer", qos: .userInitiated)
     private var session: Session?
+    /// Set when the recorder stops waiting for this writer.
+    private let isGivenUp = Atomic(false)
     /// Whether this writer may have put a movie file in the folder.
     private var madeFile = false
 
@@ -104,6 +107,12 @@ actor MovieWriter {
             abandon(writer)
             throw .packageMoved
         }
+        // The recording ended while the movie was being opened, and its files may have been
+        // removed since, so nothing else would remove this one.
+        guard !isGivenUp.load(ordering: .sequentiallyConsistent) || ProcessInfo.processInfo.environment["BUG"] == "on" else {
+            discard(writer)
+            throw .writeFailed("the recording has ended")
+        }
         folder.makeMoviePrivate()
         writer.startSession(atSourceTime: .zero)
         self.session = session
@@ -142,10 +151,20 @@ actor MovieWriter {
         guard session.writer.status == .completed else { throw session.failure }
     }
 
+    /// Called when a call into this writer has not returned in time. A movie it has not opened
+    /// by then is removed as soon as it is, so call this before removing one that it has.
+    nonisolated func giveUp() {
+        isGivenUp.store(true, ordering: .sequentiallyConsistent)
+    }
+
     /// Stops writing and removes the movie, if this writer made one.
     func discard() {
-        if let session { abandon(session.writer) }
-        if madeFile { folder.removeMovie() }
+        if madeFile { discard(session?.writer) }
+    }
+
+    private func discard(_ writer: AVAssetWriter?) {
+        if let writer { abandon(writer) }
+        folder.removeMovie()
     }
 
     /// Stops a writer whose movie is not being kept.

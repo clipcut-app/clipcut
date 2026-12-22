@@ -22,8 +22,8 @@ jobs:
         with:
           persist-credentials: false
       - run: swift build --build-tests -Xswiftc -warnings-as-errors
-      - run: python3 scripts/run-tests.py --limit 360 -- swift test --skip-build --filter "CaptureEngineTests|RecordedPackageTests|StatusMessageTests"
+      - run: python3 scripts/run-tests.py --limit 360 -- swift test --skip-build
       - if: always()
         env:
-          BUG: quit
-        run: python3 scripts/run-tests.py --limit 360 -- swift test --skip-build --filter "CaptureEngineTests"
+          BUG: "on"
+        run: python3 scripts/run-tests.py --limit 360 -- swift test --skip-build --filter "RecordedPackageTests|CaptureEngineTests"
