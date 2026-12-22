@@ -38,11 +38,6 @@ public enum ProjectFile {
     public static let packageExtension = "clipcut"
     public static let maxSize = 4 * 1024 * 1024
 
-    /// Migrations from each older format version to the next, keyed by the older version.
-    static let migrations: [Int: @Sendable ([String: Any]) throws -> [String: Any]] = [
-        1: ProjectMigration.version1To2
-    ]
-
     public static func decode(_ data: Data) throws(ProjectFileError) -> Project {
         guard data.count <= maxSize else { throw .tooLarge(bytes: data.count) }
 
@@ -64,28 +59,24 @@ public enum ProjectFile {
         if version > Project.currentFormatVersion { throw .newerVersion(version) }
         if version < 1 { throw .unsupportedVersion(version) }
 
-        let project: Project
+        var steps: [ProjectMigration.Step] = []
+        for from in version..<Project.currentFormatVersion {
+            guard let step = ProjectMigration.steps[from] else { throw .unsupportedVersion(version) }
+            steps.append(step)
+        }
+
+        var project: Project
         do {
-            var migrated = object
-            for from in version..<Project.currentFormatVersion {
-                guard let step = migrations[from] else { throw ProjectFileError.unsupportedVersion(version) }
-                migrated = try step(migrated)
-                migrated["formatVersion"] = from + 1
-            }
-            // Writing an object JSON can't hold ends the process on some platforms, so check first.
-            guard version == Project.currentFormatVersion || JSONSerialization.isValidJSONObject(migrated) else {
-                throw ProjectFileError.malformed("not valid JSON")
-            }
-            let current =
-                version == Project.currentFormatVersion ? data : try JSONSerialization.data(withJSONObject: migrated)
-            project = try makeDecoder().decode(Project.self, from: current)
-        } catch let error as ProjectFileError {
-            throw error
+            project = try makeDecoder().decode(Project.self, from: data)
         } catch let error as DecodingError {
             throw .malformed(error.summary)
         } catch {
             throw .malformed(String(describing: error))
         }
+        // Two parsers read the file, and may each take another one of two repeated keys.
+        guard project.formatVersion == version else { throw .malformed("formatVersion has more than one value") }
+        for step in steps { step(&project) }
+        project.formatVersion = Project.currentFormatVersion
 
         let issues = project.validate()
         guard issues.isEmpty else { throw .invalid(issues) }
