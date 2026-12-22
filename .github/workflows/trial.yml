@@ -1,0 +1,26 @@
+# Temporary: on a branch that is never merged.
+name: Trial
+
+on:
+  push:
+    branches: [claude/project-thread-ieb4q4]
+    paths: [trial/**, .github/workflows/trial.yml]
+
+permissions: {}
+
+jobs:
+  decoder:
+    name: Trial (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-26-intel, macos-26, macos-15]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 12
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: sysctl -n machdep.cpu.brand_string hw.ncpu; swiftc -O -swift-version 5 trial/probe.swift -o probe && ./probe
