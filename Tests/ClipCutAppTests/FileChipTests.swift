@@ -1,6 +1,7 @@
 import ClipCutCore
 import ClipCutExport
 import Foundation
+import Synchronization
 import Testing
 
 @testable import ClipCutApp
@@ -31,9 +32,11 @@ import Testing
     }
 
     /// Saves `saved` through a stand-in export, with the real look for the file on disk.
-    func saver(with saved: MP4Saver.Saved) async -> MP4Saver {
+    func saver(with saved: MP4Saver.Saved, look: (@Sendable () -> Bool)? = nil) async -> MP4Saver {
         let fake = MP4SaverTests.FakeExport()
-        let saver = MP4Saver(exporting: fake.make())
+        var exporting = fake.make()
+        if let look { exporting.isInPlace = { _ in look() } }
+        let saver = MP4Saver(exporting: exporting)
         saver.save(
             MP4SaverTests().project, named: "Signup bug", to: saved.url.deletingLastPathComponent(), folderName: "Saved"
         )
@@ -41,6 +44,24 @@ import Testing
         fake.end(.success(saved))
         while saver.isSaving { await Task.yield() }
         return saver
+    }
+
+    @Test func aSlowDiskIsAskedOnceAtATime() async {
+        let looks = Mutex(0)
+        let answer = DispatchSemaphore(value: 0)
+        let saver = await saver(with: file()) {
+            looks.withLock { $0 += 1 }
+            answer.wait()
+            return false
+        }
+        let first = Task { await saver.checkLastSaved() }
+        while looks.withLock({ $0 }) == 0 { await Task.yield() }
+        await saver.checkLastSaved()
+        #expect(looks.withLock { $0 } == 1)
+        #expect(saver.lastSaved != nil)
+        answer.signal()
+        await first.value
+        #expect(saver.lastSaved == nil)
     }
 
     @Test(arguments: ["deleted", "moved", "replaced", "folder"])

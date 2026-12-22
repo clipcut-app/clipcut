@@ -269,6 +269,7 @@ private struct SaveRow: View {
                 context.fill(Path(filled), with: .color(Color(Palette.acetate800)))
             }
             .frame(width: 160, height: 22)
+            .allowsHitTesting(false)
             .accessibilityElement()
             .accessibilityLabel("Saving MP4")
             .accessibilityValue("\(percent) percent")
@@ -276,6 +277,7 @@ private struct SaveRow: View {
                 .textStyle(Self.percent)
                 .foregroundStyle(Color(Palette.text))
                 .frame(width: 44, alignment: .trailing)
+                .allowsHitTesting(false)
                 .accessibilityHidden(true)
             if saver.canStop {
                 Button(action: stop) {
@@ -306,6 +308,7 @@ private struct CloseWhileSavingRow: View {
             Text("Stop saving and close?")
                 .textStyle(Typography.label)
                 .foregroundStyle(Color(Palette.text))
+                .allowsHitTesting(false)
             Button(action: saver.stopAndClose) {
                 Text("Stop and close").textStyle(Typography.label).padding(.horizontal, 14)
             }

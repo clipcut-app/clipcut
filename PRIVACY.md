@@ -25,6 +25,10 @@ Only an update check, and only if you allow it on first launch. It downloads a
 signed list of releases from GitHub and sends nothing about you or your
 recordings. You can turn it off in Settings.
 
+When you copy a saved MP4, it goes on the clipboard like any file you copy in Finder.
+Other apps can read it there, and with Handoff on, macOS lets you paste it on your
+other Apple devices.
+
 There is no account and no sign-in.
 
 ## What macOS asks

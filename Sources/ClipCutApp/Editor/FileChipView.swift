@@ -42,7 +42,8 @@ struct FileChipView: View {
                 .accessibilityHidden(true)
         }
         .pointerStyle(.grabIdle)
-        .onCopyCommand { [NSItemProvider(object: chip.file.url as NSURL)] }
+        // Not onCopyCommand: SwiftUI may put a copy of the file on the clipboard instead.
+        .onCommand(#selector(NSText.copy(_:))) { Self.copy(chip.file.url, to: .general) }
         .accessibilityLabel(chip.spoken)
         // ⌘C needs the keyboard on the chip, which only Keyboard navigation allows. VoiceOver
         // can copy without it.
@@ -153,6 +154,8 @@ final class FileDragView: NSView, NSDraggingSource {
     var onClick: (() -> Void)?
     /// Called with true as the button goes down, and false as it goes up or a drag starts.
     var onHold: ((Bool) -> Void)?
+    /// Takes the place of the drag session, which a test can't end.
+    var onDrag: ((NSDraggingItem) -> Void)?
     private var pressedAt: NSPoint?
 
     /// How far the pointer moves before a press is a drag.
@@ -170,7 +173,8 @@ final class FileDragView: NSView, NSDraggingSource {
         let now = event.locationInWindow
         guard hypot(now.x - start.x, now.y - start.y) >= Self.slop else { return }
         letGo()
-        beginDraggingSession(with: [draggingItem(for: file, at: convert(start, from: nil))], event: event, source: self)
+        let item = draggingItem(for: file, at: convert(start, from: nil))
+        if let onDrag { onDrag(item) } else { beginDraggingSession(with: [item], event: event, source: self) }
     }
 
     override func mouseUp(with event: NSEvent) {

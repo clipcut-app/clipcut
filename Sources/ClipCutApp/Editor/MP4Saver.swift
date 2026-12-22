@@ -52,6 +52,7 @@ final class MP4Saver {
     /// The last file saved from this window, for the file chip. Nil once it has been moved
     /// or deleted.
     private(set) var lastSaved: Saved?
+    @ObservationIgnored private var isLooking = false
     /// The project as it was in that file.
     @ObservationIgnored private(set) var savedProject: Project?
     /// Shows a saved file in Finder.
@@ -175,10 +176,13 @@ final class MP4Saver {
     }
 
     /// Lets go of the last saved file if it has been moved or deleted. Looks for it off the
-    /// main thread, since the disk may be slow to answer.
+    /// main thread, since the disk may be slow to answer, and once at a time, so a disk that
+    /// has stopped answering holds one thread and no more.
     func checkLastSaved() async {
-        guard let file = lastSaved else { return }
+        guard let file = lastSaved, !isLooking else { return }
+        isLooking = true
         let isInPlace = await Task.detached { [look = exporting.isInPlace] in look(file) }.value
+        isLooking = false
         // Another save may have ended in the meantime.
         if !isInPlace, lastSaved == file { lastSaved = nil }
     }

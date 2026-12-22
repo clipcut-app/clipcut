@@ -38,6 +38,27 @@ import Testing
         #expect(held == [true, false])
     }
 
+    @Test func aPressThatMovesFourPointsIsADragAndNotAClick() throws {
+        var clicks = 0
+        var held: [Bool] = []
+        var dragged: [NSDraggingItem] = []
+        view.onClick = { clicks += 1 }
+        view.onHold = { held.append($0) }
+        view.onDrag = { dragged.append($0) }
+        view.mouseDown(with: try event(.leftMouseDown, x: 20))
+        view.mouseDragged(with: try event(.leftMouseDragged, x: 23))
+        #expect(dragged.isEmpty)
+        view.mouseDragged(with: try event(.leftMouseDragged, x: 24))
+        #expect(dragged.map { $0.item as? NSURL } == [file as NSURL])
+        #expect(held == [true, false])
+        // One drag for a press, however far it goes, and no click at its end.
+        view.mouseDragged(with: try event(.leftMouseDragged, x: 60))
+        view.mouseUp(with: try event(.leftMouseUp, x: 60))
+        #expect(dragged.count == 1)
+        #expect(clicks == 0)
+        #expect(held == [true, false])
+    }
+
     @Test func lettingGoOutsideTheChipIsNotAClick() throws {
         var clicks = 0
         view.onClick = { clicks += 1 }
