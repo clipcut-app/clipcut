@@ -54,6 +54,7 @@ import Testing
         let pictures = try await pictures(2)
         let channel = SampleChannel {}
         let output = DisplayCaptureSource.StreamOutput(channel: channel)
+        output.pixelsPerPoint.withLock { $0 = 1.5 }
         var iterator = LiveSamples(channel).makeAsyncIterator()
         let start = DisplayCaptureSource.StreamOutput.nanoseconds(CMClockGetTime(CMClockGetHostTimeClock()))
         func stamp(_ milliseconds: Int64) -> Int64 { start - 2_000_000_000 + milliseconds * 1_000_000 }
@@ -68,7 +69,9 @@ import Testing
         output.receive(.blank, at: stamp(8), picture: pictures[0])
         output.receive(nil, at: stamp(9), picture: pictures[0])
         output.receive(.complete, at: stamp(10), picture: pictures[0])
-        #expect(try await nextFrame()?.time == .zero)
+        let first = try #require(try await nextFrame())
+        #expect(first.time == .zero)
+        #expect(first.pixelsPerPoint == 1.5)
 
         // A frame timed far ahead of the present is left out, and so does not hide the frames after it.
         output.receive(.complete, at: stamp(600_000), picture: pictures[0])
@@ -82,6 +85,7 @@ import Testing
         let again = try #require(try await nextFrame())
         #expect(again.time == .milliseconds(390))
         #expect(again.pixelBuffer === pictures[1])
+        #expect(again.pixelsPerPoint == 1.5)
 
         // Stopping delivers it once more, at the present, about two seconds after the first frame.
         output.stop()
@@ -89,6 +93,7 @@ import Testing
         #expect(last.time >= .milliseconds(1990))
         #expect(last.time < .milliseconds(60_000))
         #expect(last.pixelBuffer === pictures[1])
+        #expect(last.pixelsPerPoint == 1.5)
         #expect(try await iterator.next() == nil)
     }
 
@@ -411,6 +416,9 @@ struct RealDisplayCaptureTests {
         let size = try #require(Self.pixelSize(of: display))
         #expect(take.outcome.project.recording.pixelWidth == size.width)
         #expect(take.outcome.project.recording.pixelHeight == size.height)
+        #expect(
+            take.outcome.project.recording.pixelsPerPoint == Double(size.width) / Double(CGDisplayBounds(display).width)
+        )
         let length = take.outcome.project.timeline.sourceDuration.seconds
         print(
             """
@@ -477,6 +485,7 @@ struct RealDisplayCaptureTests {
             #expect(frame.time == .zero)
             #expect(CVPixelBufferGetWidth(frame.pixelBuffer) == size.width)
             #expect(CVPixelBufferGetHeight(frame.pixelBuffer) == size.height)
+            #expect(frame.pixelsPerPoint == Double(size.width) / Double(CGDisplayBounds(display).width))
             print(
                 "QA display \(display): \(size.width)x\(size.height), started in \(started - begun), "
                     + "first frame \(clock.now - started) later")
@@ -505,6 +514,7 @@ struct RealDisplayCaptureTests {
         let frame = try #require(first)
         #expect(CVPixelBufferGetWidth(frame.pixelBuffer) == Int(400 * scale / 2) * 2)
         #expect(CVPixelBufferGetHeight(frame.pixelBuffer) == Int(300 * scale / 2) * 2)
+        #expect(frame.pixelsPerPoint == scale)
         print(
             "QA area: \(CVPixelBufferGetWidth(frame.pixelBuffer))x\(CVPixelBufferGetHeight(frame.pixelBuffer)) at @\(scale)x"
         )

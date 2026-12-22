@@ -113,6 +113,7 @@ struct OwnWindowCaptureTests {
                     guard case .frame(let frame) = sample else { continue }
                     frames += 1
                     size = (CVPixelBufferGetWidth(frame.pixelBuffer), CVPixelBufferGetHeight(frame.pixelBuffer))
+                    if frames == 1 { #expect(frame.pixelsPerPoint == Double(scale)) }
                     if Self.markerSamples(in: frame.pixelBuffer) > Self.markerMinimum { marked += 1 }
                     if marked > 0 { seen.finish() }
                 }
