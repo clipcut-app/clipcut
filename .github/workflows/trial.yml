@@ -10,7 +10,7 @@ permissions: {}
 
 jobs:
   tests:
-    name: Trial (colours and styles)
+    name: Trial (colours, styles and shader)
     runs-on: macos-26-intel
     timeout-minutes: 20
     permissions:
