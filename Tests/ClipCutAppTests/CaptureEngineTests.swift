@@ -396,7 +396,8 @@ import Testing
         let discarding = Task { await engine.discard() }
         while engine.isRecording { try await Task.sleep(for: .milliseconds(5)) }
         try await Task.sleep(for: .milliseconds(100))
-        #expect(!finished.load(ordering: .relaxed))
+        let finishedEarly = finished.load(ordering: .relaxed)
+        #expect(!finishedEarly)
         mayRemove.signal()
         await finishing.value
         #expect(!FileManager.default.fileExists(atPath: package.path))
