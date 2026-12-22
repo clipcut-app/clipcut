@@ -159,7 +159,9 @@ jobs:
     # Intel, because GitHub is often short of Apple silicon runners and this is the longest macOS
     # job. It has the same Xcode and CodeQL, and the scan does not depend on the processor.
     runs-on: macos-26-intel
-    timeout-minutes: 45
+    # The slowest good run took 26 minutes. A runner that stops answering during the build is
+    # only taken back once this has passed.
+    timeout-minutes: 35
     permissions:
       contents: read
       security-events: write
