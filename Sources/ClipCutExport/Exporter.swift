@@ -97,6 +97,7 @@ public enum Exporter {
         let plan = try ExportPlan(
             project: project, recordingFramesPerSecond: movie.framesPerSecond, settings: settings)
         let file = try OutputFile(in: folder, name: name)
+        file.removeLeftoversSoon()
         let session = ExportSession()
         let ended = await ExportPulse.watch(limits) { pulse -> Result<ExportResult, ExportError> in
             do throws(ExportError) {
@@ -121,6 +122,13 @@ public enum Exporter {
         // A session can learn that it was given up before the watch says so.
         if ended == .failure(.stalled), Task.isCancelled { throw .cancelled }
         return try ended.get()
+    }
+
+    /// Removes the unfinished files that crashed exports left in a folder. Every export into
+    /// the folder does so in the background: call this before one that has no room, and
+    /// look again. Returns after `limit` at the latest, however slow the drive is.
+    public static func removeLeftovers(in folder: URL, limit: Duration = .seconds(3)) async {
+        await OutputFile.removeLeftovers(in: folder, limit: limit)
     }
 
     /// The recording's pointer events, as export reads them. The editor's preview reads
@@ -394,6 +402,7 @@ private struct Encoder {
             writer.cancelWriting()
             throw .destinationChanged
         }
+        file.markAsUnfinished()
         writer.startSession(atSourceTime: .zero)
     }
 
