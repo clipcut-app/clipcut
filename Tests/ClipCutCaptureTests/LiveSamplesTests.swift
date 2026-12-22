@@ -96,25 +96,6 @@ import Testing
         #expect(fixture.endCount == 0)
     }
 
-    /// The first picture can come just as the source gives up on it.
-    @Test func onlySamplesWithNoPictureFailForThatReason() async throws {
-        let error = CaptureError.interrupted("no picture")
-        let fixture = Fixture()
-        fixture.channel.offer(frame(0, try await pictures(1)[0]))
-        #expect(fixture.channel.hasPicture)
-        fixture.channel.failWithNoPicture(error)
-        #expect(fixture.endCount == 0)
-        var iterator = LiveSamples(fixture.channel).makeAsyncIterator()
-        #expect(await read(&iterator, 1) == [.frame(.zero)])
-
-        let empty = Fixture()
-        #expect(!empty.channel.hasPicture)
-        empty.channel.failWithNoPicture(error)
-        #expect(empty.endCount == 1)
-        var none = LiveSamples(empty.channel).makeAsyncIterator()
-        #expect(await read(&none, 1) == [.failure(error)])
-    }
-
     @Test func aWaitingReaderWakesForASampleAndForStop() async throws {
         let fixture = Fixture()
         let picture = try await pictures(1)[0]

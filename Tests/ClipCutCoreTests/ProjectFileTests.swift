@@ -95,12 +95,54 @@ import Testing
         }
     }
 
-    @Test func version1MigrationLeavesStylesItCannotWriteUnchanged() throws {
-        let style: [String: Any] = ["padding": 0.1, "cornerRadius": 0.03, "extra": Double.infinity]
-        let migrated = try ProjectMigration.version1To2(["style": style])
-        let result = try #require(migrated["style"] as? [String: Any])
-        #expect(result["cornerRadius"] as? Double == 0.03)
-        #expect(result["padding"] as? Double == 0.1)
+    /// A step works on a project that is not validated yet.
+    @Test(arguments: [
+        (Double.infinity, 0.03), (-Double.infinity, 0.03), (0.1, Double.infinity), (0.1, -1), (0.41, 0.03),
+    ])
+    func version1MigrationLeavesStylesVersion1RefusedUnchanged(padding: Double, cornerRadius: Double) throws {
+        var project = try ProjectFile.decode(fixture("project-v1"))
+        project.style.padding = padding
+        project.style.cornerRadius = cornerRadius
+        let before = project
+        ProjectMigration.version1To2(&project)
+        #expect(project == before)
+    }
+
+    @Test func notANumberInAVersion1StyleIsStillRefusedAfterMigration() throws {
+        for keyPath in [\Style.padding, \Style.cornerRadius] {
+            var project = try ProjectFile.decode(fixture("project-v1"))
+            project.style[keyPath: keyPath] = .nan
+            ProjectMigration.version1To2(&project)
+            #expect(project.style[keyPath: keyPath].isNaN)
+            #expect(!project.validate().isEmpty)
+        }
+    }
+
+    @Test func everyOlderVersionHasAStep() {
+        #expect(Set(ProjectMigration.steps.keys) == Set(1..<Project.currentFormatVersion))
+    }
+
+    /// A migration changes only what its version changed.
+    @Test func migrationKeepsEverythingElseInTheProject() throws {
+        let old = try ProjectFile.decode(fixture("project-v1"))
+        var current = try ProjectFile.decode(fixture("project-v2"))
+        #expect(abs(old.style.cornerRadius - current.style.cornerRadius) < 1e-12)
+        current.style.cornerRadius = old.style.cornerRadius
+        #expect(old == current)
+    }
+
+    @Test(arguments: [(1, 2), (2, 1), (1, 99), (99, 1)])
+    func aVersionGivenTwiceIsRefusedOrReadAsOne(first: Int, second: Int) throws {
+        let text = try #require(String(data: fixture("project-v1"), encoding: .utf8))
+        let edited = text.replacingOccurrences(
+            of: #""formatVersion" : 1"#, with: #""formatVersion" : \#(first), "formatVersion" : \#(second)"#)
+        #expect(edited != text)
+        do {
+            let project = try ProjectFile.decode(Data(edited.utf8))
+            #expect(project.formatVersion == Project.currentFormatVersion)
+        } catch {
+            // Refused: also fine.
+        }
     }
 
     @Test func encodingRoundTrips() throws {

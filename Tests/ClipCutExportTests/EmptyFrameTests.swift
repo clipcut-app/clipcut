@@ -1,6 +1,7 @@
 import ClipCutCapture
 import ClipCutCore
 import ClipCutRender
+import ClipCutTestSupport
 import Foundation
 import Metal
 import Synchronization
@@ -24,26 +25,48 @@ extension ExporterTests {
             time: frame.time, texture: texture, pixelBuffer: frame.pixelBuffer, backing: frame.backing)
     }
 
+    /// Gives frames of a recording at 30 a second without their picture, as many times in a row
+    /// as told, and counts how often a frame was read.
+    private final class Emptying: Sendable {
+        /// Frame numbers, and how many times each is empty.
+        private let times: [Int: Int]
+        private let counts = Mutex((reads: 0, given: [Int: Int](), byItself: 0))
+
+        init(_ times: [Int: Int]) { self.times = times }
+
+        var reads: Int { counts.withLock { $0.reads } }
+        /// The system's decoder does this too, now and then. Each such frame is one more to read.
+        var emptyByItself: Int { counts.withLock { $0.byItself } }
+
+        func callAsFunction(_ frame: FrameReader.Frame) -> FrameReader.Frame {
+            let number = Int((frame.time.seconds * 30).rounded())
+            let isEmpty = counts.withLock { counts in
+                counts.reads += 1
+                counts.given[number, default: 0] += 1
+                return counts.given[number, default: 0] <= times[number, default: 0]
+            }
+            if isEmpty { return ExporterTests.empty(frame) }
+            if MovieFrames.isEmpty(frame.pixelBuffer) {
+                counts.withLock { $0.byItself += 1 }
+                print("Frame \(number) of the recording was decoded without a picture")
+            }
+            return frame
+        }
+    }
+
     @Test func anEmptyFrameIsReadAgain() async throws {
         try await withTemporaryFolder { folder in
             var recording = try await TestRecording.make(in: folder, frames: 12, rate: 30)
             recording.project.style = bare
             let movies = try destination(in: folder)
-            let reads = Mutex(0)
-
-            // The first frame is empty once. The sixth, read after it, is empty twice.
+            // The first frame is empty once and the sixth twice, so 3 more are read than there are.
+            let emptying = Emptying([0: 1, 5: 2])
             let result = try await Exporter.export(
                 recording.project, in: recording.package, toFolder: movies, name: "again",
                 limits: ExportPulse.Limits(),
-                pictures: ExportPictures(recorded: { frame in
-                    let read = reads.withLock { reads in
-                        reads += 1
-                        return reads
-                    }
-                    return [1, 7, 8].contains(read) ? Self.empty(frame) : frame
-                }))
+                pictures: ExportPictures(recorded: { emptying($0) }))
 
-            #expect(reads.withLock { $0 } == 15)
+            #expect(emptying.reads == 15 + emptying.emptyByItself)
             await expectNumbers(Array(0..<12), in: try open(result.url), at: result.url, from: recording)
         }
     }
@@ -52,25 +75,20 @@ extension ExporterTests {
         try await withTemporaryFolder { folder in
             let recording = try await TestRecording.make(in: folder, frames: 6, rate: 30)
             let movies = try destination(in: folder)
-            let reads = Mutex(0)
+            let emptying = Emptying([3: .max])
 
             let error = await #expect(throws: ExportError.self) {
                 try await Exporter.export(
                     recording.project, in: recording.package, toFolder: movies, name: "empty",
                     limits: ExportPulse.Limits(),
-                    pictures: ExportPictures(recorded: { frame in
-                        let read = reads.withLock { reads in
-                            reads += 1
-                            return reads
-                        }
-                        return read > 3 ? Self.empty(frame) : frame
-                    }))
+                    pictures: ExportPictures(recorded: { emptying($0) }))
             }
             guard case .renderFailed = error else {
                 Issue.record("ended with \(String(describing: error))")
                 return
             }
-            #expect(reads.withLock { $0 } == 6)
+            // Three frames once each, and the fourth three times.
+            #expect(emptying.reads == 6 + emptying.emptyByItself)
             #expect(try names(in: movies).isEmpty)
         }
     }

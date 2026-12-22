@@ -1,3 +1,4 @@
+import AVFoundation
 import ClipCutCore
 import CoreVideo
 import Synchronization
@@ -44,7 +45,18 @@ import Testing
             #expect(CVPixelBufferGetWidth(frame.pixelBuffer) == 96)
             #expect(CVPixelBufferGetHeight(frame.pixelBuffer) == 64)
             #expect(CVPixelBufferGetPixelFormatType(frame.pixelBuffer) == kCVPixelFormatType_32BGRA)
+            #expect(Self.colorNames(on: frame.pixelBuffer) == RecordedColors.movieSettings)
         }
+    }
+
+    /// The primaries, the curve and the matrix a frame names, by the movie writer's keys.
+    static func colorNames(on buffer: CVPixelBuffer) -> [String: String] {
+        let names = [
+            AVVideoColorPrimariesKey: kCVImageBufferColorPrimariesKey,
+            AVVideoTransferFunctionKey: kCVImageBufferTransferFunctionKey,
+            AVVideoYCbCrMatrixKey: kCVImageBufferYCbCrMatrixKey,
+        ]
+        return names.compactMapValues { CVBufferCopyAttachment(buffer, $0, nil) as? String }
     }
 
     @Test func eachFrameShowsItsNumber() async throws {

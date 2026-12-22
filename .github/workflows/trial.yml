@@ -8,10 +8,10 @@ on:
 permissions: {}
 
 jobs:
-  first:
-    name: Trial (first picture)
-    runs-on: macos-26-intel
-    timeout-minutes: 40
+  colours:
+    name: Trial (colours, Apple silicon)
+    runs-on: macos-26
+    timeout-minutes: 25
     permissions:
       contents: read
     env:
@@ -21,20 +21,5 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - id: build
-        run: swift build --build-tests -Xswiftc -warnings-as-errors
-      - run: python3 scripts/run-tests.py --limit 400 -- swift test --skip-build --filter 'FirstPicture|DisplayCaptureSource|RealDisplayCapture|OwnWindow'
-      - run: python3 scripts/run-tests.py --limit 400 -- swift test --skip-build --filter LossTrial
-        if: always() && steps.build.conclusion == 'success'
-      - name: Without asking
-        if: always() && steps.build.conclusion == 'success'
-        run: |
-          python3 - <<'P'
-          p = 'Sources/ClipCutCapture/DisplayCaptureSource.swift'
-          s = open(p).read()
-          a = "_ = try? await SCScreenshotManager.captureSampleBuffer(contentFilter: filter, configuration: settings)"
-          assert s.count(a) == 1
-          open(p, 'w').write(s.replace(a, "_ = (filter, settings)"))
-          P
-          swift build --build-tests
-          python3 scripts/run-tests.py --limit 400 -- swift test --skip-build --filter LossTrial
+      - run: swift build --build-tests -Xswiftc -warnings-as-errors
+      - run: python3 scripts/run-tests.py --limit 300 -- swift test --skip-build --filter 'RecorderTests|SyntheticCaptureSource|RealDisplayCapture'

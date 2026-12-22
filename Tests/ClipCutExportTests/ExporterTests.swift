@@ -1,6 +1,7 @@
 import AVFoundation
 import ClipCutCapture
 import ClipCutCore
+import ClipCutTestSupport
 import CoreVideo
 import Foundation
 import Synchronization
@@ -41,21 +42,11 @@ import Testing
         let (size, formats) = try await track.load(.naturalSize, .formatDescriptions)
         let duration = try await asset.load(.duration)
         let frames = try await onItsOwnThread { () throws -> [ExportedFrame] in
-            let reader = try AVAssetReader(asset: asset)
-            let output = AVAssetReaderTrackOutput(
-                track: track, outputSettings: [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA])
-            reader.add(output)
-            guard reader.startReading() else { throw reader.error ?? CocoaError(.fileReadUnknown) }
-            var frames: [ExportedFrame] = []
-            while let sample = output.copyNextSampleBuffer() {
-                guard let picture = CMSampleBufferGetImageBuffer(sample) else { continue }
-                frames.append(
-                    ExportedFrame(
-                        seconds: CMSampleBufferGetPresentationTimeStamp(sample).seconds,
-                        number: SyntheticPattern.frameNumber(in: picture),
-                        pixels: SyntheticPattern.pixels(of: picture) ?? [], width: CVPixelBufferGetWidth(picture)))
+            let frames = try MovieFrames.read(track, of: asset) { picture, seconds in
+                ExportedFrame(
+                    seconds: seconds, number: SyntheticPattern.frameNumber(in: picture),
+                    pixels: SyntheticPattern.pixels(of: picture) ?? [], width: CVPixelBufferGetWidth(picture))
             }
-            guard reader.status == .completed else { throw reader.error ?? CocoaError(.fileReadUnknown) }
             // In the order a player shows them, whatever order the file stores them in.
             return frames.sorted { $0.seconds < $1.seconds }
         }
