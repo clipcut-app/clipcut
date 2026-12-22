@@ -109,7 +109,7 @@ actor MovieWriter {
         }
         // The recording ended while the movie was being opened, and its files may have been
         // removed since, so nothing else would remove this one.
-        guard !isGivenUp.load(ordering: .sequentiallyConsistent) || ProcessInfo.processInfo.environment["BUG"] == "on" else {
+        guard !isGivenUp.load(ordering: .sequentiallyConsistent) else {
             discard(writer)
             throw .writeFailed("the recording has ended")
         }
