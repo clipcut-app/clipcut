@@ -108,7 +108,23 @@ import Testing
         view.icon = bitmap.cgImage
         let shown = try #require(view.draggingItem(for: file, at: .zero).imageComponents?.first)
         #expect((shown.contents as? NSImage)?.size == NSSize(width: 48, height: 48))
-        #expect(FileChipView.finderIcon(of: file) == nil)
+    }
+
+    @Test func aFilmStandsInForAnIconThatHasNotBeenRead() async throws {
+        let icon = FinderIcon()
+        await icon.read(from: file)
+        // The file is not there, so there is nothing to ask for.
+        #expect(icon.image == nil)
+        let shown = try #require(view.draggingItem(for: file, at: .zero).imageComponents?.first)
+        let picture = try #require(shown.contents as? NSImage)
+        #expect(picture.size == NSSize(width: 48, height: 48))
+        // Filled to its edges, with the film's lighter lines in the middle.
+        let bitmap = try #require(picture.tiffRepresentation.flatMap(NSBitmapImageRep.init(data:)))
+        let edge = try #require(bitmap.colorAt(x: 1, y: 1))
+        #expect(edge.alphaComponent == 1)
+        let middle = bitmap.pixelsHigh / 2
+        let across = (0..<bitmap.pixelsWide).compactMap { bitmap.colorAt(x: $0, y: middle)?.brightnessComponent }
+        #expect(try #require(across.max()) > edge.brightnessComponent + 0.4)
     }
 
     @Test func aDragCarriesTheFileItself() throws {

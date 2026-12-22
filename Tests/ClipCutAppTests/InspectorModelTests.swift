@@ -128,9 +128,21 @@ import Testing
         inspector.jump(.padding, toEnd: true)
         #expect(inspector.value(of: .padding) == 128)
         inspector.step(.padding, by: 1)
-        inspector.type("12", into: .padding)
+        inspector.beginTyping(.padding)
+        #expect(inspector.typing == .padding)
+        #expect(inspector.typed == "128")
+        inspector.typed = "12"
+        inspector.endTyping()
+        #expect(inspector.typing == nil)
         #expect(inspector.value(of: .padding) == 12)
-        inspector.type("soon", into: .padding)
+        inspector.beginTyping(.padding)
+        inspector.typed = "soon"
+        inspector.endTyping()
+        // Esc drops the number, and it does not come back with the focus that leaves next.
+        inspector.beginTyping(.padding)
+        inspector.typed = "90"
+        inspector.cancelTyping()
+        inspector.endTyping()
         #expect(inspector.value(of: .padding) == 12)
         inspector.editor.undo()
         inspector.editor.undo()
@@ -163,6 +175,8 @@ import Testing
         #expect(!without.isEnabled(.cursorSize))
         #expect(without.isEnabled(.padding))
         without.step(.cursorSize, by: 1)
+        without.beginTyping(.cursorSize)
+        #expect(without.typing == nil)
         without.drag(.cursorSize, toX: 200, width: width)
         #expect(without.value(of: .cursorSize) == 1)
 
@@ -232,9 +246,74 @@ import Testing
     @Test func returnOnTheValueAsItWasChangesNothing() throws {
         for scale in [1.1, 4] {
             let inspector = try makeInspector(cursor: CursorSettings(scale: scale))
-            inspector.type(InspectorSlider.number(scale), into: .cursorSize)
+            inspector.beginTyping(.cursorSize)
+            inspector.endTyping()
             #expect(inspector.value(of: .cursorSize) == scale)
             #expect(!inspector.editor.canUndo)
         }
+    }
+
+    @Test func aFieldNobodyTypedInDoesNotBringBackAnUndoneValue() throws {
+        let inspector = try makeInspector()
+        inspector.jump(.padding, toEnd: true)
+        inspector.beginTyping(.padding)
+        // The header's Undo, pressed through VoiceOver, leaves the field open.
+        inspector.editor.undo()
+        inspector.endTyping()
+        #expect(inspector.value(of: .padding) == 56)
+        #expect(inspector.editor.canRedo)
+    }
+
+    @Test func aSaveHasTheValueStillBeingTyped() async throws {
+        let fake = MP4SaverTests.FakeExport()
+        let editor = try TimelineModelTests().makeTimeline(exporting: fake.make()).editor
+        let inspector = InspectorModel(editor: editor)
+        inspector.beginTyping(.padding)
+        inspector.typed = "80"
+        editor.saveMP4()
+        #expect(editor.saver.isSaving)
+        #expect(inspector.typing == nil)
+        #expect(inspector.value(of: .padding) == 80)
+        while !fake.isRunning { await Task.yield() }
+        #expect(fake.projects == [editor.project])
+
+        // Applied once: the field losing its focus afterwards adds no step.
+        inspector.endTyping()
+        fake.end(.failure(.cancelled))
+        while editor.saver.isSaving { await Task.yield() }
+        editor.undo()
+        #expect(inspector.value(of: .padding) == 56)
+        #expect(!editor.canUndo)
+    }
+
+    @Test func closingKeepsTheValueStillBeingTyped() async throws {
+        let inspector = try makeInspector()
+        inspector.beginTyping(.corners)
+        inspector.typed = "20"
+        await inspector.editor.close()
+        #expect(inspector.typing == nil)
+        #expect(inspector.value(of: .corners) == 20)
+    }
+
+    @Test func undoWhileTypingIsTheFieldsOwn() throws {
+        let inspector = try makeInspector()
+        inspector.choose(.rust)
+        let focus = EditorFocus()
+        (focus.model, focus.inspector) = (inspector.editor, inspector)
+        var sent: [Bool] = []
+        focus.undoTyping = { sent.append($0) }
+
+        inspector.beginTyping(.padding)
+        #expect(focus.canRedo)
+        focus.undo()
+        focus.redo()
+        #expect(sent == [false, true])
+        #expect(inspector.swatch == .rust)
+
+        inspector.endTyping()
+        #expect(!focus.canRedo)
+        focus.undo()
+        #expect(sent.count == 2)
+        #expect(inspector.swatch == .leader)
     }
 }

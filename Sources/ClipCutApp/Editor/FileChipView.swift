@@ -14,8 +14,8 @@ struct FileChipView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var isHeld = false
     @State private var hasSettled = false
-    /// The file's Finder icon, for a drag.
-    @State private var icon: CGImage?
+    /// The Finder icon of a saved file, for a drag.
+    private let icon = FinderIcon.shared
 
     var body: some View {
         Button(action: show) {
@@ -40,7 +40,7 @@ struct FileChipView: View {
         // The button keeps the keys and VoiceOver. The pointer goes to the view on top,
         // which can tell a click from the start of a drag.
         .overlay {
-            FileDragArea(file: chip.file.url, icon: icon, click: show, hold: { isHeld = $0 })
+            FileDragArea(file: chip.file.url, icon: icon.image, click: show, hold: { isHeld = $0 })
                 .accessibilityHidden(true)
         }
         .pointerStyle(.grabIdle)
@@ -54,18 +54,7 @@ struct FileChipView: View {
         .opacity(hasSettled ? 1 : 0)
         .offset(x: hasSettled || reduceMotion ? 0 : 4)
         .onAppear { withAnimation(.clamp()) { hasSettled = true } }
-        .task(id: chip.file.url) {
-            icon = await Task.detached { [file = chip.file.url] in Self.finderIcon(of: file) }.value
-        }
-    }
-
-    /// The icon Finder shows for a file, drawn once, or nil if the file is gone. macOS gets
-    /// icons from a service that can take minutes to answer, so never on the main thread.
-    nonisolated static func finderIcon(of file: URL) -> CGImage? {
-        guard FileManager.default.fileExists(atPath: file.path) else { return nil }
-        // Twice the size it is shown at, for a Retina display.
-        var place = CGRect(x: 0, y: 0, width: FileDragView.iconSide * 2, height: FileDragView.iconSide * 2)
-        return NSWorkspace.shared.icon(forFile: file.path).cgImage(forProposedRect: &place, context: nil, hints: nil)
+        .task(id: chip.file.url) { await icon.read(from: chip.file.url) }
     }
 
     /// Puts the file on a pasteboard, so it pastes as a file.
@@ -126,6 +115,32 @@ private struct ChipStyle: ButtonStyle {
     }
 }
 
+/// The icon Finder shows for an MP4. One saved file's icon does for all of them, so it is
+/// read once.
+@MainActor @Observable final class FinderIcon {
+    static let shared = FinderIcon()
+
+    private(set) var image: CGImage?
+    @ObservationIgnored private var isReading = false
+
+    /// macOS gets icons from a service that can take minutes to answer, so this waits off the
+    /// main thread, and one thread at a time waits.
+    func read(from file: URL) async {
+        guard image == nil, !isReading else { return }
+        isReading = true
+        image = await Task.detached { Self.icon(of: file) }.value
+        isReading = false
+    }
+
+    /// Drawn once, at twice the size it is shown at for a Retina display. Nil if the file is
+    /// gone.
+    private nonisolated static func icon(of file: URL) -> CGImage? {
+        guard FileManager.default.fileExists(atPath: file.path) else { return nil }
+        var place = CGRect(x: 0, y: 0, width: FileDragView.iconSide * 2, height: FileDragView.iconSide * 2)
+        return NSWorkspace.shared.icon(forFile: file.path).cgImage(forProposedRect: &place, context: nil, hints: nil)
+    }
+}
+
 /// Holds a name between two widths, and is never wider than the name needs. A frame with a
 /// `maxWidth` would take the whole width for a short name, and leave a gap after it.
 struct WidthLimit: Layout {
@@ -167,7 +182,7 @@ private struct FileDragArea: NSViewRepresentable {
 /// up without having moved.
 final class FileDragView: NSView, NSDraggingSource {
     var file: URL?
-    /// What the pointer carries. A symbol of a film stands in until the icon has been read.
+    /// What the pointer carries. `standIn` takes its place until it has been read.
     var icon: CGImage?
     var onClick: (() -> Void)?
     /// Called with true as the button goes down, and false as it goes up or a drag starts.
@@ -208,7 +223,10 @@ final class FileDragView: NSView, NSDraggingSource {
         guard hypot(now.x - start.x, now.y - start.y) >= Self.slop else { return }
         letGo()
         let item = draggingItem(for: file, at: convert(start, from: nil))
-        if let onDrag { onDrag(item) } else { beginDraggingSession(with: [item], event: event, source: self) }
+        if let onDrag { return onDrag(item) }
+        // Without this the window would come forward at the drop, over the app the file is for.
+        NSApp.preventWindowOrdering()
+        beginDraggingSession(with: [item], event: event, source: self)
     }
 
     override func mouseUp(with event: NSEvent) {
@@ -226,12 +244,28 @@ final class FileDragView: NSView, NSDraggingSource {
     func draggingItem(for file: URL, at point: NSPoint) -> NSDraggingItem {
         let item = NSDraggingItem(pasteboardWriter: file as NSURL)
         let side = Self.iconSide
-        let picture =
-            icon.map { NSImage(cgImage: $0, size: NSSize(width: side, height: side)) }
-            ?? NSImage(systemSymbolName: "film", accessibilityDescription: nil)
         item.setDraggingFrame(
-            NSRect(x: point.x - side / 2, y: point.y - side / 2, width: side, height: side), contents: picture)
+            NSRect(x: point.x - side / 2, y: point.y - side / 2, width: side, height: side),
+            contents: icon.map { NSImage(cgImage: $0, size: NSSize(width: side, height: side)) } ?? Self.standIn)
         return item
+    }
+
+    /// A film in the header's own colours.
+    private static var standIn: NSImage {
+        let look = NSImage.SymbolConfiguration(pointSize: iconSide / 2, weight: .regular)
+            .applying(.init(paletteColors: [NSColor(Color(Palette.acetate800))]))
+        let film = NSImage(systemSymbolName: "film", accessibilityDescription: nil)?.withSymbolConfiguration(look)
+        return NSImage(size: NSSize(width: iconSide, height: iconSide), flipped: false) { square in
+            NSColor(Color(Palette.bench300)).setFill()
+            square.fill()
+            guard let film else { return true }
+            let size = film.size
+            film.draw(
+                in: NSRect(
+                    x: square.midX - size.width / 2, y: square.midY - size.height / 2, width: size.width,
+                    height: size.height))
+            return true
+        }
     }
 
     /// Always a copy: the saved file stays in its folder, also when dropped in Finder.
