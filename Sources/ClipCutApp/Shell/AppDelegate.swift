@@ -6,6 +6,7 @@ import ClipCutCore
 final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Shared with the menu bar menu.
     let toolbarModel: RecorderToolbarModel
+    let loginItem = LoginItem()
     private(set) var toolbar: RecorderToolbarController?
     private var hotKeys: GlobalHotKeys?
     let editors = EditorWindows()
@@ -39,7 +40,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApp.appearance = NSAppearance(named: .darkAqua)
     }
 
+    /// Opened by macOS at login, ClipCut waits in the menu bar.
+    private var openedAtLogin = false
+    /// The event that opened ClipCut, there to read until launching has finished. Tests
+    /// replace it.
+    var launchEvent: () -> NSAppleEventDescriptor? = { NSAppleEventManager.shared().currentAppleEvent }
+
     func applicationDidFinishLaunching(_ notification: Notification) {
+        openedAtLogin = LoginItem.opened(by: launchEvent())
         if otherCopy == nil { start() } else { Task { await makeWayForOtherCopy() } }
     }
 
@@ -103,7 +111,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func start() {
-        // The recording toolbar is the first thing ClipCut shows.
+        loginItem.followMenus()
+        // The recording toolbar is the first thing ClipCut shows, except at login.
         let toolbar = RecorderToolbarController(model: toolbarModel, defaults: defaults)
         toolbar.engine = engine
         // Stop opens the recording just saved.
@@ -111,7 +120,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             guard let self, let package = engine.package else { return }
             openInFront(package, takingKeyboard: wasPressed)
         }
-        toolbar.show(takingFocus: false)
+        if !openedAtLogin { toolbar.show(takingFocus: false) }
         self.toolbar = toolbar
 
         let hotKeys = GlobalHotKeys { [weak self] shortcut in

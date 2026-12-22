@@ -58,9 +58,9 @@ extension TimelineModel {
     }
 
     /// ← and → on a focused handle: one frame, or one second with Shift.
-    func pressArrow(on end: TimelineRules.End, forward: Bool, wholeSecond: Bool) {
+    func pressArrow(on end: TimelineRules.End, forward: Bool, wholeSecond: Bool, isRepeat: Bool = false) {
         let frames = wholeSecond ? editor.playback?.plan.framesPerSecond ?? 0 : 1
-        nudgeTrim(end, frames: forward ? frames : -frames)
+        nudgeTrim(end, frames: forward ? frames : -frames, isRepeat: isRepeat)
     }
 
     /// ⌫ on a focused splice puts it back, chosen or not.

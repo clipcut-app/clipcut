@@ -1,4 +1,5 @@
 import AppKit
+import Carbon
 import ClipCutCapture
 import ClipCutCore
 import Foundation
@@ -8,8 +9,9 @@ import Testing
 
 /// Opening a recording brings ClipCut and its editor to the front. It opens real windows and
 /// takes the keyboard, so it runs only where `CLIPCUT_APP_TESTS` is set: a CI step of its own,
-/// after the capture tests, which would film those windows.
-@Suite struct EditorInFrontTests {
+/// after the capture tests, which would film those windows. One at a time: only one app can
+/// be in front.
+@Suite(.serialized) struct EditorInFrontTests {
     static var isAskedFor: Bool { ProcessInfo.processInfo.environment["CLIPCUT_APP_TESTS"] != nil }
 
     /// An app only becomes active, and its windows key, while it runs, and running an app
@@ -20,7 +22,7 @@ import Testing
         if let path = ProcessInfo.processInfo.environment[RecordingApp.fileKey] {
             try await RecordingApp.run(savingTo: URL(fileURLWithPath: path))
         }
-        let seen = try await RecordingApp.runInItsOwnProcess()
+        let seen: RecordingApp.Seen = try await RecordingApp.runInItsOwnProcess()
         print("QA editor in front: \(seen)")
         #expect(seen.toolbarAtLaunch)
         #expect(seen.recorded)
@@ -37,6 +39,17 @@ import Testing
         #expect(seen.otherAppInFront)
         #expect(seen.editorAfterStoppingByItself)
         #expect(!seen.isActiveAfterStoppingByItself)
+    }
+
+    @Test(.enabled(if: isAskedFor), .timeLimit(.minutes(1)))
+    func theToolbarWaitsToBeAskedForAtLogin() async throws {
+        if let path = ProcessInfo.processInfo.environment[RecordingApp.fileKey] {
+            try await RecordingApp.runAtLogin(savingTo: URL(fileURLWithPath: path))
+        }
+        let seen: RecordingApp.SeenAtLogin = try await RecordingApp.runInItsOwnProcess()
+        print("QA opened at login: \(seen)")
+        #expect(!seen.toolbarAtLaunch)
+        #expect(seen.toolbarOnceAskedFor)
     }
 }
 
@@ -58,10 +71,15 @@ private enum RecordingApp {
         var isActiveAfterStoppingByItself = true
     }
 
+    struct SeenAtLogin: Codable, Sendable {
+        var toolbarAtLaunch = true
+        var toolbarOnceAskedFor = false
+    }
+
     /// Names the file, in the process that is the app.
     static let fileKey = "CLIPCUT_EDITOR_IN_FRONT_FILE"
 
-    static func runInItsOwnProcess() async throws -> Seen {
+    static func runInItsOwnProcess<Report: Decodable>(_ test: String = #function) async throws -> Report {
         let file = FileManager.default.temporaryDirectory.appending(path: "editor-in-front-\(UUID().uuidString).json")
         defer { try? FileManager.default.removeItem(at: file) }
         // The same test run, with only this test in it.
@@ -72,7 +90,7 @@ private enum RecordingApp {
         }
         let process = Process()
         process.executableURL = URL(fileURLWithPath: CommandLine.arguments[0])
-        process.arguments = arguments + ["--filter", "editorComesToTheFrontWhenARecordingEnds"]
+        process.arguments = arguments + ["--filter", String(test.prefix { $0 != "(" })]
         process.environment = ProcessInfo.processInfo.environment.merging([fileKey: file.path]) { $1 }
         // Kept out of the log, where its lines would read as this run's own.
         let log = file.appendingPathExtension("log")
@@ -94,7 +112,7 @@ private enum RecordingApp {
                 \(lines.map { "| \($0)" }.joined(separator: "\n"))
                 """)
         }
-        return try JSONDecoder().decode(Seen.self, from: Data(contentsOf: file))
+        return try JSONDecoder().decode(Report.self, from: Data(contentsOf: file))
     }
 
     @MainActor private final class Takes {
@@ -123,17 +141,7 @@ private enum RecordingApp {
         defaults.set(true, forKey: RecorderToolbarModel.screenAskSeenKey)
         let app = AppDelegate(engine: engine, defaults: defaults)
         app.toolbarModel.countdownOn = false
-        NSApplication.shared.setActivationPolicy(.regular)
-        NSApp.delegate = app
-        // Runs from the run loop, not from this function, which the main queue is busy with
-        // until it waits: the app's own tasks need that queue.
-        RunLoop.main.perform {
-            MainActor.assumeIsolated {
-                NSApp.run()
-                note("NSApp.run returned")
-                exit(3)
-            }
-        }
+        launch(app)
         await wait { app.toolbar != nil && toolbarIsOnScreen }
         guard let toolbar = app.toolbar else { exit(4) }
         toolbar.readScreen = { .allowed }
@@ -188,6 +196,41 @@ private enum RecordingApp {
         try? FileManager.default.removeItem(at: folder)
         try JSONEncoder().encode(seen).write(to: file, options: .atomic)
         exit(0)
+    }
+
+    /// ClipCut as macOS opens it at login, until ⇧⌘1.
+    @MainActor static func runAtLogin(savingTo file: URL) async throws -> Never {
+        let suite = "EditorInFrontTests-\(UUID().uuidString)"
+        guard let defaults = UserDefaults(suiteName: suite) else { exit(2) }
+        let app = AppDelegate(engine: CaptureEngine(folder: file.deletingPathExtension()), defaults: defaults)
+        app.launchEvent = { .opening(Int(kAEOpenApplication), reason: Int(keyAELaunchedAsLogInItem)) }
+        launch(app)
+        await wait { app.toolbar != nil }
+        guard app.toolbar != nil else { exit(4) }
+        // Longer than the toolbar takes to show.
+        try await Task.sleep(for: .milliseconds(500))
+        var seen = SeenAtLogin()
+        seen.toolbarAtLaunch = toolbarIsOnScreen
+        app.toggleToolbar()
+        await wait { toolbarIsOnScreen }
+        seen.toolbarOnceAskedFor = toolbarIsOnScreen
+        defaults.removePersistentDomain(forName: suite)
+        try JSONEncoder().encode(seen).write(to: file, options: .atomic)
+        exit(0)
+    }
+
+    @MainActor private static func launch(_ app: AppDelegate) {
+        NSApplication.shared.setActivationPolicy(.regular)
+        NSApp.delegate = app
+        // Runs from the run loop, not from this function, which the main queue is busy with
+        // until it waits: the app's own tasks need that queue.
+        RunLoop.main.perform {
+            MainActor.assumeIsolated {
+                NSApp.run()
+                note("NSApp.run returned")
+                exit(3)
+            }
+        }
     }
 
     @MainActor private static var toolbarIsOnScreen: Bool {
