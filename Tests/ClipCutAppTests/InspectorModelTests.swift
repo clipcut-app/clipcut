@@ -354,12 +354,15 @@ import Testing
     }
 
     @Test func aRecordingWithNoClicksSaysSo() throws {
-        let inspector = try makeInspector()
-        inspector.setZoom(true)
+        let inspector = try makeInspector(isZoomOn: true)
+        // Not before the clicks have been read: every zoom may have been removed.
+        #expect(inspector.zoomLine == nil)
+        inspector.editor.pointerDataRead(isEmpty: false, hasClicks: false)
         #expect(inspector.zoomLine == "No clicks in this recording, so nothing zooms.")
-        // One whose zooms were all removed before it was opened had clicks.
-        inspector.editor.pointerDataRead(isEmpty: false, hasClicks: true)
-        #expect(inspector.zoomLine == "No zooms")
+
+        let removed = try makeInspector(isZoomOn: true)
+        removed.editor.pointerDataRead(isEmpty: false, hasClicks: true)
+        #expect(removed.zoomLine == "No zooms")
     }
 
     @Test func theLineNamesTheScalesOfTheZooms() throws {

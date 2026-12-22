@@ -4,7 +4,7 @@ import Observation
 @MainActor @Observable
 final class EditorFocus {
     var model: EditorModel?
-    /// That editor's timeline, for the Edit menu's cut, put back and trims.
+    /// That editor's timeline, for the Edit menu's cut, put back, zoom and trims.
     var timeline: TimelineModel?
     /// That editor's inspector. While a value is typed there, Undo and Redo are the
     /// field's own.
@@ -35,10 +35,12 @@ final class EditorFocus {
 
     var canCut: Bool { timeline?.canCut ?? false }
     var canPutBack: Bool { timeline?.canPutBack ?? false }
+    var canRemoveZoom: Bool { timeline?.canRemoveZoom ?? false }
     var canTrim: Bool { timeline?.takesEdits ?? false }
 
     func cut() { timeline?.cut() }
     func putBack() { timeline?.putBack() }
+    func removeZoom() { timeline?.removeZoom() }
     func trimToPlayhead(_ end: TimelineRules.End) { timeline?.trimToPlayhead(end) }
 
     var canZoomIn: Bool { timeline?.canZoomIn ?? false }

@@ -66,8 +66,27 @@ import Testing
         #expect(atStart > 3 * thumb - 60 + box)
     }
 
+    @Test func zoomOnFillsTheOtherSideOfItsSwitchAndMovesNothing() throws {
+        let zooms = [InspectorModelTests().zoom(1, 2_000, 4_000)]
+        let off = try draw(InspectorModelTests().makeInspector(zooms: zooms))
+        let on = try draw(InspectorModelTests().makeInspector(zooms: zooms, isZoomOn: true))
+        // On is the right half, 44 × 30 pt, against the inspector's right padding.
+        let right = off.width - Int(Spacing.s6) - 44
+        #expect(on.count(Palette.acetate800, from: right) - off.count(Palette.acetate800, from: right) > 1000)
+        // The line that counts the zooms had its place already.
+        #expect(on.height == off.height)
+    }
+
     @Test func everySectionFitsTheSmallestWindow() throws {
         let room = EditorWindowController.minimumSize.height - EditorView.headerHeight - EditorView.timelineHeight
-        #expect(try Double(draw(InspectorModelTests().makeInspector(events: nil)).height) <= room)
+        let counted = try InspectorModelTests().makeInspector(
+            zooms: [InspectorModelTests().zoom(1, 2_000, 4_000)], isZoomOn: true)
+        // Its sentence takes two lines.
+        let noClicks = try InspectorModelTests().makeInspector(isZoomOn: true)
+        noClicks.editor.pointerDataRead(isEmpty: false, hasClicks: false)
+        let noPointer = try InspectorModelTests().makeInspector(events: nil)
+        for inspector in [counted, noClicks, noPointer] {
+            #expect(try Double(draw(inspector).height) <= room)
+        }
     }
 }

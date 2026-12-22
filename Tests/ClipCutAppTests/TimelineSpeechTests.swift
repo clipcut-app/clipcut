@@ -185,4 +185,14 @@ extension TimelineModelTests {
         timeline.stepPlayhead(seconds: -1)
         #expect(timeline.spokenPlayhead == "1 second of 42 seconds")
     }
+
+    @Test func aZoomIsNamedAndRemovingItIsSaid() throws {
+        let span = TimeRange(start: .milliseconds(7_900), end: .milliseconds(10_500))
+        let timeline = try TimelineModelTests().makeTimeline(zooms: [ZoomRegion(id: "zoom-1", range: span, scale: 1.6)])
+        let zoom = try #require(timeline.zooms.first)
+        #expect(timeline.spokenZoom(zoom) == "Zoom at 7.9 seconds, 2.6 seconds long. Press Delete to remove it.")
+        timeline.remove(zoom: "zoom-1")
+        #expect(timeline.said?.speech.text == "Zoom removed. None left.")
+        #expect(TimelineSpeech.zoomRemoved(left: 4).text == "Zoom removed. 4 left.")
+    }
 }
