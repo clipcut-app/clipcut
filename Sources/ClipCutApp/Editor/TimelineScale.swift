@@ -165,6 +165,30 @@ enum TimelineLayout {
         return spaced.filter { keeping.contains($0) || (places[$0] >= left && places[$0] <= right) }
     }
 
+    /// Which of `numbers`, marks in order, get a view when there are many: those that show
+    /// and the next few past either end, for Tab and VoiceOver to go on to. So do the next
+    /// few around those in `near`, where the keyboard or VoiceOver is, and the first and the
+    /// last, where they come in. Views cost far more than drawing, and a film scrolls with
+    /// all of them.
+    static func inReach(
+        _ numbers: [Int], at places: [Double], from left: Double, to right: Double, most: Int = 60, beyond: Int = 10,
+        keeping: Set<Int> = [], near: Set<Int> = []
+    ) -> [Int] {
+        guard numbers.count > most else { return numbers }
+        let first = numbers.firstIndex { places[$0] >= left } ?? numbers.count
+        let end = numbers.lastIndex { places[$0] <= right }.map { $0 + 1 } ?? 0
+        var reach = Set(max(first - beyond, 0)..<min(max(first, end) + beyond, numbers.count))
+        reach.formUnion([0, numbers.count - 1])
+        for (index, number) in numbers.enumerated() {
+            if near.contains(number) {
+                reach.formUnion(max(index - beyond, 0)...min(index + beyond, numbers.count - 1))
+            } else if keeping.contains(number) {
+                reach.insert(index)
+            }
+        }
+        return reach.sorted().map { numbers[$0] }
+    }
+
     /// Which repeats of a pattern show. The pattern is one mark every `period` points,
     /// counted from `start`, and each reaches `reach` either side of its own place. The
     /// answer is the numbers of the marks that touch `left...right`, none before the first,
@@ -184,6 +208,18 @@ enum TimelineLayout {
         let last = min(((right - reach.lowerBound - start) / period).rounded(.down), first + most)
         guard first <= last, first < 1e15 else { return 0..<0 }
         return Int(first)..<Int(last) + 1
+    }
+
+    /// The box at `x`, or the nearest one closer than `reach`. Of several there, the last,
+    /// which is drawn on top. The boxes are given by their left and right edges.
+    static func box(at x: Double, in boxes: [(left: Double, right: Double)], within reach: Double) -> Int? {
+        guard x.isFinite else { return nil }
+        var found: (index: Int, distance: Double)?
+        for (index, box) in boxes.enumerated() {
+            let distance = max(box.left - x, x - box.right, 0)
+            if distance < reach, distance <= found?.distance ?? .infinity { found = (index, distance) }
+        }
+        return found?.index
     }
 
     /// The index of the place in `places`, in order, nearest `x`, if it is closer than
