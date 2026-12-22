@@ -237,7 +237,7 @@ private actor ExportSession {
             // A video without a cursor is better than no video, so an arrow that cannot
             // be read is logged and the export goes on.
             do {
-                arrow = try await MainActor.run { try CursorBitmap.systemArrow() }
+                arrow = try await CursorBitmap.systemArrow()
             } catch {
                 exportLog.error("No cursor is drawn: \(String(describing: error), privacy: .public)")
             }

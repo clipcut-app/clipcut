@@ -248,8 +248,46 @@ import Testing
         #expect(inReach(from: 10, to: 40) == [0, 19, 20, 21, 22, 99])
         #expect(inReach(from: 9000, to: 9100) == [0, 98, 99])
         #expect(inReach(from: -9100, to: -9000) == [0, 1, 99])
+        // With more than 60 in view, only those 24 pt apart, so at most 58 across 1400 pt.
+        let close = (0..<300).map { Double($0) * 4.6 }
+        let spaced = TimelineLayout.inReach(Array(close.indices), at: close, from: 0, to: 1400)
+        #expect(spaced == Array(stride(from: 0, to: 300, by: 6)) + [299])
+        // Tab still goes to each one: the next few around the keyboard's are there.
+        let around = TimelineLayout.inReach(Array(close.indices), at: close, from: 0, to: 1400, near: [100])
+        #expect(around.filter { (85...115).contains($0) } == Array(90...110) + [114])
         // Few enough are all in reach.
         #expect(TimelineLayout.inReach(all, at: places, from: 0, to: 1000, most: 100) == all)
+    }
+
+    /// Tab goes from one zoom to the next that has a button, and brings it into view.
+    @Test(arguments: [(400, 40.0), (400, 1), (300, 8), (61, 1)])
+    func tabStepsThroughEveryZoomBothWays(count: Int, closer: Double) {
+        let film = TimelineFilm(Timeline(sourceDuration: .milliseconds(3_600_000)))
+        let starts = (0..<count).map { MediaTime.milliseconds(Int64($0) * 3_600_000 / Int64(count) + 500) }
+        var viewport = TimelineViewport()
+        viewport.zoom(by: closer, around: 700, film: film, in: 1400)
+        let fit = closer > 1 ? TimelineScale(fitting: film, in: 1400) : nil
+        func buttons(near zoom: Int?) -> [Int] {
+            TimelineLayout.inReach(
+                zoomsAt: starts, scale: viewport.scale(for: film, in: 1400), fit: fit, width: 1400, selected: [],
+                near: zoom.map { [$0] } ?? [])
+        }
+        let every = TimelineLayout.pressable(
+            starts, scale: viewport.scale(for: film, in: 1400), fit: fit, from: 0, to: 1400, most: .max)
+        for order in [every, every.reversed()] {
+            var reached: [Int] = []
+            var zoom = order.first == 0 ? buttons(near: nil).first : buttons(near: nil).last
+            while let now = zoom, reached.count <= count {
+                reached.append(now)
+                viewport.reveal(starts[now], film: film, in: 1400, isPlaying: false)
+                let shown = buttons(near: now)
+                #expect(shown.count <= 60 + 45)
+                zoom = order.first == 0 ? shown.first { $0 > now } : shown.last { $0 < now }
+            }
+            // At the fit some share a place, and one that has the keyboard gives its up.
+            #expect(Set(reached).isSuperset(of: every))
+            if closer > 1 { #expect(reached == Array(0..<count) || reached == (0..<count).reversed()) }
+        }
     }
 
     @Test func aPatternIsCountedOnlyWhereItShows() {

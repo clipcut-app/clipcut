@@ -178,7 +178,13 @@ import Testing
         #expect(movie.frame?.time == last.time)
         // Also when a seek to a place before it came in between and never finished.
         #expect(movie.seek(to: .milliseconds(1_220)) {})
+        // Held back: a decoder can also be quick enough to have its frame ready at once.
+        let sendSeek = movie.sendSeek
+        var held: [CMTime] = []
+        movie.sendSeek = { _, time, _ in held.append(time) }
         #expect(!movie.seek(to: .milliseconds(1_350)) {})
+        #expect(held == [CMTime(value: 1_350, timescale: 1_000)])
+        movie.sendSeek = sendSeek
         #expect(!movie.seek(to: .milliseconds(1_590)) {})
         #expect(movie.frame?.time == last.time)
     }
@@ -345,7 +351,7 @@ import Testing
     /// Reads the pointer as the preview does: the arrow here, the rest off the main actor.
     func loadPointer(_ project: Project, in package: URL, for renderer: PreviewRenderer) async throws -> PreviewPointer
     {
-        let arrow = try CursorBitmap.systemArrow()
+        let arrow = try await CursorBitmap.systemArrow()
         nonisolated(unsafe) let device = renderer.compositor.renderDevice
         return await Task.detached {
             PreviewPointer.load(project: project, package: package, arrow: arrow, device: device)
@@ -438,7 +444,7 @@ import Testing
         let package = made.package
         var project = made.project
         let renderer = try PreviewRenderer()
-        let metrics = try CursorBitmap.systemArrow().metrics
+        let metrics = try await CursorBitmap.systemArrow().metrics
         func hasCursor(_ project: Project) async throws -> Bool {
             let pointer = try await loadPointer(project, in: package, for: renderer)
             let frame = pointer.plan(for: project).cursorFrame(
