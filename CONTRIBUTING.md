@@ -115,8 +115,9 @@ on any branch under Actions, CI, Run workflow.
 | gates | Every `requires:` label has a matching `passed:` label |
 
 Labels are added by path. `requires:review` is on every pull request, and `gates` fails
-without it or when labelling failed. Changes to file parsing, capture, export, the
-editor's package reading, the save folder, workflows or dependencies also get
+without it or when labelling failed. Changes to file parsing, zooms, the cursor's path,
+capture, export, the command-line tool, the editor, the recorder, how the app opens
+files, the save folder, scripts, workflows or dependencies also get
 `requires:security`, and so does any pull request that renames or moves a file; UI
 changes get `requires:design`; capture, render and export get
 `requires:perf`. A reviewer adds `passed:<kind>` or `changes:<kind>` and leaves the
