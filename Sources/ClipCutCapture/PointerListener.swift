@@ -30,7 +30,7 @@ final class PointerListener: Sendable {
     private let heard = Mutex<[PointerFeed.Heard]>([])
     /// Where the recorded picture is now, to follow it if it moves or changes size while
     /// recording.
-    private let placement: (@Sendable () -> PointerPlacement?)?
+    private let placement: (@Sendable () -> PlacementReading?)?
     private let clock: RecordingClock
     private let offer: @Sendable (InputEvent) -> Void
     private let isStopped = Atomic(false)
@@ -40,7 +40,7 @@ final class PointerListener: Sendable {
 
     /// Starts listening. Runs until `stop()`.
     static func start(
-        mapping: PointerTracker.Mapping, placement: (@Sendable () -> PointerPlacement?)? = nil,
+        mapping: PointerTracker.Mapping, placement: (@Sendable () -> PlacementReading?)? = nil,
         interval: MediaTime,
         clock: RecordingClock, offer: @escaping @Sendable (InputEvent) -> Void
     ) -> PointerListener {
@@ -69,7 +69,7 @@ final class PointerListener: Sendable {
     }
 
     private init(
-        tracker: PointerTracker, placement: (@Sendable () -> PointerPlacement?)?, clock: RecordingClock,
+        tracker: PointerTracker, placement: (@Sendable () -> PlacementReading?)?, clock: RecordingClock,
         offer: @escaping @Sendable (InputEvent) -> Void
     ) {
         self.feed = Mutex(PointerFeed(tracker: tracker))
@@ -98,9 +98,10 @@ final class PointerListener: Sendable {
         }
         let (pointer, buttons) = Self.read()
         let time = clock.time(at: DisplayCaptureSource.StreamOutput.now())
-        let place = placement?()
+        let reading = placement?()
+        let placeReadAt = reading?.readAt.flatMap { clock.time(at: $0) }
         let events = feed.withLock { feed in
-            if let place {
+            if let place = reading?.placement {
                 feed.tracker.mapping.originX = place.originX
                 feed.tracker.mapping.originY = place.originY
                 feed.tracker.mapping.scale = place.scale
@@ -108,7 +109,7 @@ final class PointerListener: Sendable {
                     place.visibleHeight.map { (width, $0) }
                 }
             }
-            return feed.tick(heard: heard, pointer: pointer, buttons: buttons, at: time)
+            return feed.tick(heard: heard, pointer: pointer, buttons: buttons, at: time, placeReadAt: placeReadAt)
         }
         // Offered outside the lock: an offer can end the recording, which stops this listener.
         for event in events { offer(event) }

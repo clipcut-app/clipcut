@@ -26,7 +26,7 @@ struct PointerFeed: Sendable {
         var time: MediaTime
     }
 
-    /// Where the recorded picture was, up to when it was last seen there.
+    /// Where the recorded picture was, up to when it was last read to be there.
     private struct Place {
         var mapping: PointerTracker.Mapping
         var lastSeen: MediaTime
@@ -57,9 +57,11 @@ struct PointerFeed: Sendable {
 
     /// The events to deliver at recording time `time`: for what was heard since the last
     /// call, oldest first, then for the pointer's global position and the buttons that are
-    /// down, both read after `heard` was collected.
+    /// down, both read after `heard` was collected. `placeReadAt` is when the tracker's
+    /// mapping was read, `nil` for now.
     mutating func tick(
-        heard: [Heard], pointer: (x: Double, y: Double)?, buttons: Set<InputEvent.MouseButton>, at time: MediaTime?
+        heard: [Heard], pointer: (x: Double, y: Double)?, buttons: Set<InputEvent.MouseButton>, at time: MediaTime?,
+        placeReadAt: MediaTime? = nil
     ) -> [InputEvent] {
         var out: [InputEvent] = []
         var justHeard: Set<InputEvent.MouseButton> = []
@@ -83,7 +85,7 @@ struct PointerFeed: Sendable {
             out += tracker.take(item.input, at: item.time)
         }
         tracker.mapping = current
-        remember(current, at: time)
+        remember(current, at: placeReadAt ?? time)
         out += tracker.tick(at: time, pointer: pointer)
         guard let pointer else { return out }
         guard let time, time >= .zero else {
@@ -106,7 +108,7 @@ struct PointerFeed: Sendable {
     }
 
     /// Where the recorded picture was at `time`, or the oldest place kept if that is later.
-    /// `nil` for a time since the last call: the picture is where it is now.
+    /// `nil` for a time since the last reading: the picture is where it is now.
     private func place(at time: MediaTime?) -> PointerTracker.Mapping? {
         guard let time else { return nil }
         return places.first { $0.lastSeen >= time }?.mapping

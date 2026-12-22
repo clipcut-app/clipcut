@@ -278,6 +278,21 @@ import Testing
             ])
     }
 
+    /// A window's place is not read at every call. A click made after the old place was last
+    /// read goes by the next reading, which is nearer to where the window was.
+    @Test func aClickMadeAfterThePlaceWasReadUsesTheNextReading() {
+        var feed = feed(width: 100, height: 100)
+        feed.tracker.mapping.originX = 500
+        _ = feed.tick(heard: [], pointer: Self.rest, buttons: [], at: .zero, placeReadAt: .zero)
+        _ = feed.tick(heard: [], pointer: Self.rest, buttons: [], at: ms(90), placeReadAt: .zero)
+        feed.tracker.mapping.originX = 0
+        _ = feed.tick(heard: [], pointer: Self.rest, buttons: [], at: ms(100), placeReadAt: ms(100))
+        let events = feed.tick(
+            heard: [press(ms(50)), release(ms(60))], pointer: Self.rest, buttons: [], at: ms(110),
+            placeReadAt: ms(100))
+        #expect(events.count == 2)
+    }
+
     /// Made since the last read, it is placed as the window is read now, as the pointer is.
     @Test func aClickHeardOnTimeIsPlacedWhereTheWindowIsNow() {
         var feed = resting()
