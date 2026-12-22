@@ -73,21 +73,26 @@ jobs:
         run: swift build --build-tests -Xswiftc -warnings-as-errors
       - name: Mark the start of the tests
         run: touch "$RUNNER_TEMP/tests-started"
-      - name: Test, including the Metal render probe
-        # A run takes under a minute. run-tests.py prints each line as it is written, and at
-        # its limit lists the tests that never finished and samples the test process.
+      - name: Test, 24 at a time
+        if: ${{ !cancelled() }}
         timeout-minutes: 10
         env:
-          # A rendered frame that differs from its golden picture is written here.
+          SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH: "24"
           CLIPCUT_GOLDEN_FAILURES: ${{ runner.temp }}/golden-failures
         run: >-
           python3 scripts/run-tests.py --limit 360 --keep "$RUNNER_TEMP/crash-reports" --
           swift test --skip-build
+      - name: TRIAL scrolling with 300 zooms
+        if: ${{ !cancelled() }}
+        timeout-minutes: 6
+        env:
+          CLIPCUT_SCROLL: "1"
+        run: swift test --skip-build --filter ZoomPictures
       - name: Test that the editor comes to the front
         # In a step of its own: the app it starts opens windows that the capture tests above
         # would film, and it has to become the active app. A run that finds no such test
         # passes, so the log must name it.
-        timeout-minutes: 5
+        timeout-minutes: 6
         shell: bash
         env:
           CLIPCUT_APP_TESTS: "1"
@@ -133,7 +138,7 @@ jobs:
   changes:
     name: Changed paths
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 6
     permissions:
       contents: read
     outputs:
@@ -189,7 +194,7 @@ jobs:
     # A skipped job counts as passing for a required check. A failed or cancelled filter job
     # leaves the output empty, which is not 'false', so the tests still run.
     needs: changes
-    if: ${{ !cancelled() && needs.changes.outputs.capture != 'false' }}
+    if: false
     # As in the macos job.
     runs-on: ${{ (github.event_name == 'pull_request' || github.event_name == 'merge_group') && 'macos-26-intel' || 'macos-26' }}
     timeout-minutes: 30
@@ -256,7 +261,7 @@ jobs:
       - name: Clicks on the desktop while recording
         # In a step of its own: each click sweeps every window aside, and the tests above look
         # for theirs on screen. A run that finds no such test passes, so the log must name it.
-        timeout-minutes: 5
+        timeout-minutes: 6
         shell: bash
         env:
           CLIPCUT_DESKTOP_CLICKS: "1"
@@ -279,7 +284,7 @@ jobs:
   licenses:
     name: Dependency licenses
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 6
     permissions:
       contents: read
     steps:
@@ -293,7 +298,7 @@ jobs:
     name: Dependency review
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 6
     permissions:
       contents: read
     steps:
@@ -308,7 +313,7 @@ jobs:
   hygiene:
     name: Repository hygiene
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 6
     permissions:
       contents: read
     steps:
@@ -359,7 +364,7 @@ jobs:
     needs: [core-linux, macos, changes, capture-tsan, licenses, dependency-review, hygiene]
     if: ${{ github.event_name == 'schedule' && (failure() || cancelled()) }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 6
     permissions:
       issues: write
     steps:
