@@ -21,6 +21,8 @@ public struct CompositionPlan: Sendable {
     let cursorPath: CursorPath?
     /// The project's cursor size, clamped to its documented range.
     let cursorScale: Double
+    /// How much the cursor's path is smoothed, clamped to its documented range.
+    let cursorSmoothing: Double
 
     /// Pixels in a point of the recorded display, which sets the size of the cursor at a
     /// scale of 1. Recordings do not store it yet, so this is the value of every Mac
@@ -64,6 +66,8 @@ public struct CompositionPlan: Sendable {
         let isSameSize = cursor?.pixelWidth == recording.pixelWidth && cursor?.pixelHeight == recording.pixelHeight
         cursorPath = isSameSize ? cursor : nil
         cursorScale = project.cursor.scale.isNaN ? 1 : project.cursor.scale.clamped(to: CursorSettings.scaleRange)
+        cursorSmoothing =
+            project.cursor.smoothing.isNaN ? 0 : project.cursor.smoothing.clamped(to: CursorSettings.smoothingRange)
         var style = project.style
         style.padding = style.padding.clamped(to: Style.paddingRange)
         style.cornerRadius = style.cornerRadius.clamped(to: Style.cornerRadiusRange)

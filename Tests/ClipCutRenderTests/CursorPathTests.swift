@@ -134,6 +134,7 @@ import Testing
         // Twice the size around (0.25, 0.75) from 1 s: the lower left quarter fills the frame.
         var project = makeProject(style: edgeToEdge)
         project.zoom = ZoomSettings(isEnabled: true, regions: [zoomRegion(1000, 5000)])
+        project.cursor.smoothing = 0
         let events = [
             move(0, 480, 810), move(3500, 0, 540), move(3600, 1440, 810), move(3800, 480, 270),
             move(4000, 1440, 270),
@@ -151,6 +152,7 @@ import Testing
 
     @Test func theCursorIsWhereThePointerWasInTheFootageShown() {
         var project = makeProject(style: edgeToEdge)
+        project.cursor.smoothing = 0
         project.timeline.cuts = [
             Timeline.Cut(id: "cut-1", range: TimeRange(start: .milliseconds(2000), end: .milliseconds(4000)))
         ]
