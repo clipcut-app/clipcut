@@ -9,9 +9,9 @@ permissions: {}
 
 jobs:
   windows:
-    name: Trial (still windows)
+    name: Trial (still windows, busy app)
     runs-on: macos-26-intel
-    timeout-minutes: 30
+    timeout-minutes: 40
     permissions:
       contents: read
     env:
@@ -21,3 +21,5 @@ jobs:
         with:
           persist-credentials: false
       - run: swiftc -swift-version 5 trial/window.swift -o window && ./window
+      - if: always()
+        run: swiftc -swift-version 5 trial/deaf.swift -o deaf && ./deaf
