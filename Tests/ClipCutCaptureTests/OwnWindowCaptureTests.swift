@@ -4,6 +4,7 @@ import CoreMedia
 import CoreVideo
 import Foundation
 import ScreenCaptureKit
+import Synchronization
 import Testing
 
 @testable import ClipCutCapture
@@ -35,14 +36,18 @@ struct OwnWindowCaptureTests {
         let source = try DisplayCaptureSource(.init(displayID: display, framesPerSecond: 30))
         let samples = try await source.start()
         let started = ContinuousClock.now
-        let watching = Task { try await Self.markerFrames(in: samples, since: started) }
+        let isFilming = Atomic(false)
+        let watching = Task {
+            try await Self.markerFrames(in: samples, since: started) { isFilming.store(true, ordering: .relaxed) }
+        }
+        try await Self.wait { isFilming.load(ordering: .relaxed) }
         try await Task.sleep(for: .milliseconds(300))
 
         let window = await MarkerWindow(on: display)
         let opened = ContinuousClock.now - started
         try await Task.sleep(for: .milliseconds(600))
         let asked = ContinuousClock.now - started
-        let shown = try await Self.markerInScreenshot(of: display)
+        let shown = try await Self.waitForMarker(on: display)
         let taken = ContinuousClock.now - started
         print("QA own windows: marker in a screenshot of the display: \(shown)")
         #expect(shown > Self.markerMinimum, "the marker window is not on screen, so this test proves nothing")
@@ -63,10 +68,14 @@ struct OwnWindowCaptureTests {
         let source = try DisplayCaptureSource(.init(displayID: display, framesPerSecond: 30))
         let samples = try await source.start()
         let started = ContinuousClock.now
-        let watching = Task { try await Self.markerFrames(in: samples, since: started) }
+        let isFilming = Atomic(false)
+        let watching = Task {
+            try await Self.markerFrames(in: samples, since: started) { isFilming.store(true, ordering: .relaxed) }
+        }
+        try await Self.wait { isFilming.load(ordering: .relaxed) }
         try await Task.sleep(for: .milliseconds(800))
         let asked = ContinuousClock.now - started
-        let shown = try await Self.markerInScreenshot(of: display)
+        let shown = try await Self.waitForMarker(on: display)
         let taken = ContinuousClock.now - started
         #expect(shown > Self.markerMinimum, "the marker window is not on screen, so this test proves nothing")
         await window.close()
@@ -154,19 +163,17 @@ struct OwnWindowCaptureTests {
         try await Task.sleep(for: .milliseconds(300))
         let source = try DisplayCaptureSource(Self.ownWindow(window))
         let samples = try await source.start()
-        let watching = Task { () -> (size: (Int, Int)?, marker: CGRect?) in
-            var last: CaptureFrame?
+        let newest = Mutex<MarkerPicture?>(nil)
+        let watching = Task {
             for try await sample in samples {
-                if case .frame(let frame) = sample { last = frame }
+                guard case .frame(let frame) = sample else { continue }
+                let picture = MarkerPicture(frame.pixelBuffer)
+                newest.withLock { $0 = picture }
             }
-            return (
-                last.map { (CVPixelBufferGetWidth($0.pixelBuffer), CVPixelBufferGetHeight($0.pixelBuffer)) },
-                last.flatMap { Self.markerBounds(in: $0.pixelBuffer) }
-            )
         }
-        try await Task.sleep(for: .milliseconds(600))
+        try await Self.wait { newest.withLock { $0?.marker } != nil }
         // Half the scale, with room on the right or below.
-        await MainActor.run {
+        let side = await MainActor.run {
             var frame = marker.window.frame
             frame.origin.x -= frame.width * (wider - 1) / 2
             frame.origin.y -= frame.height * (taller - 1) / 2
@@ -174,24 +181,56 @@ struct OwnWindowCaptureTests {
             frame.size.height *= taller
             marker.window.setFrame(frame, display: true)
             CATransaction.flush()
+            return frame.size
         }
-        try await Task.sleep(for: .milliseconds(800))
-        let bounds = try #require(DisplayCaptureSource.windowBounds(window))
+        // The new picture is sent once macOS has drawn it, which takes a while on a busy Mac.
+        // One that never comes leaves the old size in the last frame.
+        let resized = ContinuousClock.now
+        try await Self.wait {
+            let bounds = DisplayCaptureSource.windowBounds(window)
+            return bounds?.size == side && newest.withLock { $0?.showsWindow(at: bounds) } == true
+        }
+        let waited = ContinuousClock.now - resized
+        let now = DisplayCaptureSource.windowBounds(window)
         await source.stop()
         await marker.close()
-        let result = try await watching.value
-        let size = try #require(result.size)
-        let seen = try #require(result.marker, "the window's green is in the last frame")
-        let place = try #require(CaptureRegion.placement(of: bounds, width: size.0, height: size.1))
-        // Where pointer positions put the window's corners.
-        let expected = CGRect(
-            x: (Double(bounds.minX) - place.originX) * place.scale,
-            y: (Double(bounds.minY) - place.originY) * place.scale,
-            width: Double(bounds.width) * place.scale, height: Double(bounds.height) * place.scale)
-        print("QA resized window: frame \(size), marker at \(seen), pointer maths says \(expected)")
-        let slack = Double(size.1) / 25
-        #expect(abs(seen.minX - expected.minX) < slack && abs(seen.maxX - expected.maxX) < slack)
-        #expect(abs(seen.minY - expected.minY) < slack && abs(seen.maxY - expected.maxY) < slack)
+        try await watching.value
+        let bounds = try #require(now)
+        let last = try #require(newest.withLock { $0 })
+        let expected = try #require(last.place(of: bounds))
+        print("QA resized window: after \(waited), \(last), pointer maths says \(expected)")
+        #expect(bounds.size == side)
+        #expect(last.showsWindow(at: bounds), "\(last), expected \(expected), \(waited) after the resize")
+    }
+
+    /// The size of a frame, and where the marker window is in it.
+    struct MarkerPicture: Sendable {
+        let width: Int
+        let height: Int
+        let marker: CGRect?
+
+        init(_ picture: CVPixelBuffer) {
+            width = CVPixelBufferGetWidth(picture)
+            height = CVPixelBufferGetHeight(picture)
+            marker = OwnWindowCaptureTests.markerBounds(in: picture)
+        }
+
+        /// Where pointer positions put the corners of a window at `bounds`.
+        func place(of bounds: CGRect) -> CGRect? {
+            guard let place = CaptureRegion.placement(of: bounds, width: width, height: height) else { return nil }
+            return CGRect(
+                x: (Double(bounds.minX) - place.originX) * place.scale,
+                y: (Double(bounds.minY) - place.originY) * place.scale,
+                width: Double(bounds.width) * place.scale, height: Double(bounds.height) * place.scale)
+        }
+
+        /// Whether each side of the marker is where pointer positions put it.
+        func showsWindow(at bounds: CGRect?) -> Bool {
+            guard let marker, let expected = bounds.flatMap(place) else { return false }
+            let slack = Double(height) / 25
+            return abs(marker.minX - expected.minX) < slack && abs(marker.maxX - expected.maxX) < slack
+                && abs(marker.minY - expected.minY) < slack && abs(marker.maxY - expected.maxY) < slack
+        }
     }
 
     /// The smallest rectangle around the marker green, in pixels, or `nil` with none.
@@ -294,8 +333,9 @@ struct OwnWindowCaptureTests {
     }
 
     /// Frames read until the samples end, and those that hold a patch of the marker.
+    /// `onFrame` is called after each frame.
     static func markerFrames(
-        in samples: LiveSamples, since started: ContinuousClock.Instant
+        in samples: LiveSamples, since started: ContinuousClock.Instant, onFrame: () -> Void = {}
     ) async throws -> (frames: Int, marked: [MarkedFrame]) {
         var frames = 0
         var marked: [MarkedFrame] = []
@@ -307,8 +347,27 @@ struct OwnWindowCaptureTests {
             if green > markerMinimum {
                 marked.append(MarkedFrame(number: frames, time: frame.time, read: read, samples: green))
             }
+            onFrame()
         }
         return (frames, marked)
+    }
+
+    /// Waits until `holds`, for up to 20 seconds. A test checks what it waited for once it has
+    /// stopped the recording and closed its window, so neither is left for the next test.
+    static func wait(until holds: () -> Bool) async throws {
+        let asked = ContinuousClock.now
+        while !holds(), ContinuousClock.now - asked < .seconds(20) { try await Task.sleep(for: .milliseconds(20)) }
+    }
+
+    /// Takes screenshots until the marker is in one, for up to 20 seconds: a window can take
+    /// a while to be on screen. Returns how much of it the last one showed.
+    static func waitForMarker(on display: CGDirectDisplayID) async throws -> Int {
+        let asked = ContinuousClock.now
+        while true {
+            let shown = try await markerInScreenshot(of: display)
+            if shown > markerMinimum || ContinuousClock.now - asked > .seconds(20) { return shown }
+            try await Task.sleep(for: .milliseconds(100))
+        }
     }
 
     /// The marker in a picture of everything on the display, taken in the recording's own
