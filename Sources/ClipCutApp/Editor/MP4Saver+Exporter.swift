@@ -15,10 +15,7 @@ extension MP4Saver.Exporting {
             estimate: { @MainActor (project: Project) async throws(ExportError) -> Int in
                 try await Exporter.plan(project, in: package()).estimatedFileSize
             },
-            freeSpace: { (folder: URL) -> Int64? in
-                let values = try? folder.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey])
-                return values?.volumeAvailableCapacityForImportantUsage
-            },
+            freeSpace: { FreeSpace.bytes(at: $0) },
             export: {
                 @MainActor
                 (project: Project, folder: URL, name: String, progress: @escaping @Sendable (ExportProgress) -> Void)
