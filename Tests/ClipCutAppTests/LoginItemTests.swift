@@ -85,20 +85,10 @@ import Testing
     }
 
     @Test func tellsALaunchAtLoginFromOneByHand() {
-        func event(_ id: Int, reason: Int?) -> NSAppleEventDescriptor {
-            let event = NSAppleEventDescriptor(
-                eventClass: AEEventClass(kCoreEventClass), eventID: AEEventID(id), targetDescriptor: nil,
-                returnID: AEReturnID(kAutoGenerateReturnID), transactionID: AETransactionID(kAnyTransactionID))
-            if let reason {
-                event.setParam(
-                    NSAppleEventDescriptor(enumCode: OSType(reason)), forKeyword: AEKeyword(keyAEPropData))
-            }
-            return event
-        }
         let login = Int(keyAELaunchedAsLogInItem)
-        #expect(LoginItem.opened(by: event(Int(kAEOpenApplication), reason: login)))
-        #expect(!LoginItem.opened(by: event(Int(kAEOpenApplication), reason: nil)))
-        #expect(!LoginItem.opened(by: event(Int(kAEOpenDocuments), reason: login)))
+        #expect(LoginItem.opened(by: .opening(Int(kAEOpenApplication), reason: login)))
+        #expect(!LoginItem.opened(by: .opening(Int(kAEOpenApplication), reason: nil)))
+        #expect(!LoginItem.opened(by: .opening(Int(kAEOpenDocuments), reason: login)))
         #expect(!LoginItem.opened(by: nil))
     }
 
@@ -108,5 +98,18 @@ import Testing
         item.set(true)
         #expect(item.state == .on)
         #expect(fake.calls.isEmpty)
+    }
+}
+
+extension NSAppleEventDescriptor {
+    /// The event macOS opens an app with, and the reason it gives.
+    static func opening(_ id: Int, reason: Int?) -> NSAppleEventDescriptor {
+        let event = NSAppleEventDescriptor(
+            eventClass: AEEventClass(kCoreEventClass), eventID: AEEventID(id), targetDescriptor: nil,
+            returnID: AEReturnID(kAutoGenerateReturnID), transactionID: AETransactionID(kAnyTransactionID))
+        if let reason {
+            event.setParam(NSAppleEventDescriptor(enumCode: OSType(reason)), forKeyword: AEKeyword(keyAEPropData))
+        }
+        return event
     }
 }

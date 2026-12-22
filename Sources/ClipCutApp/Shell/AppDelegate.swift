@@ -42,9 +42,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// Opened by macOS at login, ClipCut waits in the menu bar.
     private var openedAtLogin = false
+    /// The event that opened ClipCut, there to read until launching has finished. Tests
+    /// replace it.
+    var launchEvent: () -> NSAppleEventDescriptor? = { NSAppleEventManager.shared().currentAppleEvent }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        openedAtLogin = LoginItem.opened(by: NSAppleEventManager.shared().currentAppleEvent)
+        openedAtLogin = LoginItem.opened(by: launchEvent())
         if otherCopy == nil { start() } else { Task { await makeWayForOtherCopy() } }
     }
 
