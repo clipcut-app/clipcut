@@ -69,4 +69,4 @@ jobs:
         timeout-minutes: 12
         run: |
           export CLIPCUT_PROBE_HELPER="$RUNNER_TEMP/helper"
-          swift test --skip-build ${FLAGS:+"$FLAGS"} --filter OwnWindowProbe
+          swift test --skip-build ${FLAGS:+"$FLAGS"} --filter lookForOwnWindows

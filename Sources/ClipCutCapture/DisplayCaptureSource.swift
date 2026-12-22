@@ -320,6 +320,9 @@ public final class DisplayCaptureSource: CaptureSource {
         return settings
     }
 
+    /// Temporary, for the probe: more applications to leave out.
+    static let probeAlso = Mutex<(@Sendable (SCRunningApplication) -> Bool)?>(nil)
+
     /// This process, as the application the filter leaves out, so its windows are never
     /// recorded, including ones it opens after the start. The system lists a process only
     /// while it has a window, and nothing else names it: asking for this process's own
@@ -331,6 +334,7 @@ public final class DisplayCaptureSource: CaptureSource {
         guard let app = apps.first(where: { $0.processID == own }) else {
             throw .ownWindowsNotHidden
         }
+        if let extra = probeAlso.withLock({ $0 }) { return [app] + apps.filter { $0.processID != own && extra($0) } }
         return [app]
     }
 

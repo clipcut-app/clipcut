@@ -1,122 +1,149 @@
 import AppKit
 import ClipCutCore
 import Foundation
+import ScreenCaptureKit
 import Synchronization
 import Testing
 
 @testable import ClipCutCapture
 
 /// Temporary, for #264: looks for frames that hold one of this process's windows while
-/// different things happen beside the recording.
+/// another copy of the same program has a window of its own.
 @Suite(.serialized, .enabled(if: RealCapture.environment["CLIPCUT_PROBE_HELPER"] != nil)) struct OwnWindowProbe {
-    static let helper = RealCapture.environment["CLIPCUT_PROBE_HELPER"]
+    static let holdKey = "CLIPCUT_PROBE_HOLD"
 
-    final class Events: Sendable {
-        let list = Mutex<[(name: String, at: ContinuousClock.Instant)]>([])
-        func mark(_ name: String) { list.withLock { $0.append((name, .now)) } }
-        func before(_ time: ContinuousClock.Instant) -> String {
-            list.withLock { all in
-                all.filter { $0.at <= time }.suffix(3).map { "\($0.name) \(time - $0.at) ago" }.joined(separator: ", ")
-            }
+    /// A copy of this program with a gray window, open until it is ended.
+    static func copy() async throws -> Process {
+        var arguments: [String] = []
+        var rest = CommandLine.arguments.dropFirst()
+        while let argument = rest.popFirst() {
+            if argument == "--filter" { _ = rest.popFirst() } else { arguments.append(argument) }
         }
-    }
-
-    static func launch(_ mode: String) throws -> Process {
         let process = Process()
-        process.executableURL = URL(fileURLWithPath: helper!)
-        process.arguments = [mode]
+        process.executableURL = URL(fileURLWithPath: CommandLine.arguments[0])
+        process.arguments = arguments + ["--filter", "holdAWindow"]
+        var environment = RealCapture.environment.merging([holdKey: "1"]) { $1 }
+        let images = (0..<_dyld_image_count()).compactMap { _dyld_get_image_name($0).map { String(cString: $0) } }
+        environment["DYLD_INSERT_LIBRARIES"] = images.first { $0.contains("/libclang_rt.") }
+        process.environment = environment
+        process.standardOutput = FileHandle.nullDevice
+        process.standardError = FileHandle.nullDevice
         try process.run()
         return process
     }
 
-    /// One long recording with `action` over and over.
-    static func long(
-        _ name: String, seconds: Int = 24, _ action: @escaping @Sendable (Events) async throws -> Void
-    ) async throws {
-        let source = try DisplayCaptureSource(.init(displayID: CGMainDisplayID(), framesPerSecond: 30))
-        let samples = try await source.start()
-        let started = ContinuousClock.now
-        let events = Events()
-        let watching = Task { try await OwnWindowCaptureTests.markerFrames(in: samples, since: started) }
-        var rounds = 0
-        while ContinuousClock.now - started < .seconds(seconds) {
-            try await action(events)
-            rounds += 1
+    /// Waits until the system lists `process`, and says what it lists it as.
+    static func wait(for process: Process, _ name: String) async throws {
+        for _ in 0..<200 {
+            let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
+            if content.applications.contains(where: { $0.processID == process.processIdentifier }) { return }
+            try await Task.sleep(for: .milliseconds(50))
         }
-        await source.stop()
-        let (frames, marked) = try await watching.value
-        print("PROBE \(name): \(rounds) rounds, \(frames) frames, \(marked.count) marked")
-        for frame in marked.prefix(12) { print("PROBE   \(frame); after \(events.before(started + frame.read))") }
+        print("PROBE \(name): the copy was never listed")
     }
 
-    /// Many short recordings.
-    static func starts(_ name: String, count: Int = 40, beside: @Sendable () async throws -> Void = {}) async throws {
+    static func end(_ process: pid_t) async throws {
+        kill(process, SIGKILL)
+        for _ in 0..<200 where kill(process, 0) == 0 { try await Task.sleep(for: .milliseconds(20)) }
+        try await Task.sleep(for: .milliseconds(300))
+    }
+
+    /// `rounds` recordings; `during` runs while each is under way.
+    static func record(
+        _ name: String, rounds: Int = 8, during: @Sendable () async throws -> Void = {}
+    ) async throws {
         var (all, bad) = (0, 0)
-        for round in 1...count {
+        var lines: [String] = []
+        for round in 1...rounds {
             let source = try DisplayCaptureSource(.init(displayID: CGMainDisplayID(), framesPerSecond: 30))
-            try await beside()
             let samples = try await source.start()
             let started = ContinuousClock.now
             let watching = Task { try await OwnWindowCaptureTests.markerFrames(in: samples, since: started) }
-            try await Task.sleep(for: .milliseconds(350))
+            try await Task.sleep(for: .milliseconds(600))
+            let began = ContinuousClock.now - started
+            try await during()
+            let ended = ContinuousClock.now - started
+            try await Task.sleep(for: .milliseconds(600))
             await source.stop()
             let (frames, marked) = try await watching.value
             all += frames
             bad += marked.count
-            for frame in marked { print("PROBE   \(name) round \(round) of \(frames) frames: \(frame)") }
-        }
-        print("PROBE \(name): \(count) starts, \(all) frames, \(bad) marked")
-    }
-
-    @Test func lookForOwnWindows() async throws {
-        print("PROBE allowed \(RealCapture.isAllowed)")
-        await KeeperWindow.ensure()
-        let display = CGMainDisplayID()
-        let marker = await MarkerWindow(on: display)
-        try await Task.sleep(for: .milliseconds(500))
-        let shown = try await OwnWindowCaptureTests.markerInScreenshot(of: display)
-        print("PROBE marker in a screenshot: \(shown)")
-        // Changes the picture all the time, so that frames keep coming.
-        let animation = try Self.launch("animate")
-        defer { animation.terminate() }
-        try await Task.sleep(for: .seconds(1))
-
-        try await Self.long("nothing else") { _ in try await Task.sleep(for: .milliseconds(500)) }
-        try await Self.long("screenshots") { events in
-            events.mark("shot")
-            _ = try await OwnWindowCaptureTests.markerInScreenshot(of: display)
-            events.mark("shot done")
-            try await Task.sleep(for: .milliseconds(200))
-        }
-        for mode in ["flash", "flash-regular"] {
-            try await Self.long("another app, \(mode)") { events in
-                events.mark("launch")
-                let app = try Self.launch(mode)
-                while app.isRunning { try await Task.sleep(for: .milliseconds(20)) }
-                events.mark("exit")
-                try await Task.sleep(for: .milliseconds(200))
+            if let first = marked.first, let last = marked.last {
+                lines.append(
+                    "round \(round): \(marked.count) of \(frames), first \(first), last \(last); "
+                        + "beside it from \(began) to \(ended)")
             }
         }
-        try await Self.long("own windows open and close") { events in
-            events.mark("open")
-            let other = await MarkerWindow(on: display)
-            try await Task.sleep(for: .milliseconds(150))
-            await other.close()
-            events.mark("closed")
-            try await Task.sleep(for: .milliseconds(150))
-        }
-        try await Self.long("the same program again", seconds: 30) { events in
-            events.mark("launch")
-            _ = try await PostedInput.runInItsOwnProcess()
-            events.mark("exit")
-        }
-        try await Self.starts("starts")
-        try await Self.starts("starts beside launches") { _ = try Self.launch("flash") }
+        print("PROBE \(name): \(rounds) recordings, \(all) frames, \(bad) marked")
+        for line in lines.prefix(8) { print("PROBE   \(line)") }
+    }
 
+    @Test(.enabled(if: RealCapture.environment["CLIPCUT_PROBE_HOLD"] == nil)) func lookForOwnWindows() async throws {
+        await KeeperWindow.ensure()
+        let marker = await MarkerWindow(on: CGMainDisplayID())
+        let animation = Process()
+        animation.executableURL = URL(fileURLWithPath: RealCapture.environment["CLIPCUT_PROBE_HELPER"]!)
+        animation.arguments = ["animate"]
+        try animation.run()
+        defer { animation.terminate() }
+        try await Task.sleep(for: .seconds(1))
+        let also = { (match: (@Sendable (SCRunningApplication) -> Bool)?) in
+            DisplayCaptureSource.probeAlso.withLock { $0 = match }
+        }
+
+        try await Self.record("alone")
+        var other = try await Self.copy()
+        try await Self.wait(for: other, "copy")
+        let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
+        for app in content.applications where [getpid(), other.processIdentifier].contains(app.processID) {
+            print(
+                "PROBE listed \(app.processID == getpid() ? "this" : "copy") '\(app.applicationName)' "
+                    + "bundle '\(app.bundleIdentifier)'")
+        }
+        for app in content.applications where app.processID == animation.processIdentifier {
+            print("PROBE listed animation '\(app.applicationName)' bundle '\(app.bundleIdentifier)'")
+        }
+        let name = content.applications.first { $0.processID == getpid() }!.bundleIdentifier
+
+        try await Self.record("copy open before the start")
+        also { $0.bundleIdentifier == name }
+        try await Self.record("copy open before the start, both left out")
+        also(nil)
         await MainActor.run { marker.window.sharingType = .none }
-        try await Task.sleep(for: .milliseconds(300))
-        let hidden = try await OwnWindowCaptureTests.markerInScreenshot(of: display)
-        print("PROBE marker in a screenshot, sharing none: \(hidden)")
+        try await Self.record("copy open before the start, window not shared")
+        await MainActor.run { marker.window.sharingType = .readOnly }
+        try await Self.end(other.processIdentifier)
+
+        try await Self.record("copy ended before the start")
+        for both in [false, true] {
+            if both { also { $0.bundleIdentifier == name } }
+            try await Self.record("copy opened and ended while recording, both \(both)") {
+                let copy = try await Self.copy()
+                try await Self.wait(for: copy, "during")
+                try await Task.sleep(for: .milliseconds(500))
+                try await Self.end(copy.processIdentifier)
+            }
+        }
+        // The copy is open at the start and ends while recording.
+        for both in [false, true] {
+            if both { also { $0.bundleIdentifier == name } } else { also(nil) }
+            for _ in 0..<4 {
+                other = try await Self.copy()
+                try await Self.wait(for: other, "ends")
+                let ending = other.processIdentifier
+                try await Self.record("copy open before the start ends while recording, both \(both)", rounds: 1) {
+                    try await Self.end(ending)
+                }
+            }
+        }
+        also(nil)
         await marker.close()
+    }
+}
+
+@Suite struct OwnWindowHolder {
+    @Test(.enabled(if: RealCapture.environment["CLIPCUT_PROBE_HOLD"] != nil)) func holdAWindow() async throws {
+        await KeeperWindow.ensure()
+        try await Task.sleep(for: .seconds(120))
     }
 }
