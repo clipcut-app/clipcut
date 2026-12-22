@@ -432,7 +432,7 @@ import Testing
     }
 
     /// Discard cancels the recording, and must not wait as long as a recording may.
-    @Test(.timeLimit(.minutes(1))) func cancellingEndsTheWaitForTheFirstFrame() async throws {
+    @Test func cancellingEndsTheWaitForTheFirstFrame() async throws {
         try await withFolder { folder in
             let package = folder.appendingPathComponent("cancelled.clipcut")
             let asked = Atomic(false)
@@ -441,15 +441,18 @@ import Testing
                 asked.store(true, ordering: .relaxed)
                 return true
             }
-            live.encoderLimit = .milliseconds(600_000)
+            live.encoderLimit = .milliseconds(120_000)
             let settings = live
             let source = try source()
             let recording = Task { try await Recorder.record(source, to: package, settings: settings) }
             while !asked.load(ordering: .relaxed) { try await Task.sleep(for: .milliseconds(5)) }
+            let cancelledAt = ContinuousClock.now
             recording.cancel()
             await #expect(throws: RecordingError.writeFailed("the encoder stopped taking frames")) {
                 try await recording.value
             }
+            // It takes a second. The room is for a busy Mac, and the encoder's limit is twice this.
+            #expect(ContinuousClock.now - cancelledAt < .seconds(60))
             #expect(!FileManager.default.fileExists(atPath: package.path))
         }
     }
