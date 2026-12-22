@@ -9,9 +9,9 @@ The Info.plist must not carry any *UsageDescription key: ClipCut never asks for 
 microphone, camera or anything else that needs one. Screen Recording has no
 usage-description key on macOS.
 
-No code under Sources may name an API that needs Input Monitoring or Accessibility.
-macOS asks for the first with a prompt about receiving keystrokes, even for an event
-tap that only hears the mouse.
+No code under Sources may name an API that needs Input Monitoring or Accessibility, or
+one that tells which keys are pressed or how often. macOS asks for Input Monitoring with
+a prompt about receiving keystrokes, even for an event tap that only hears the mouse.
 
 The app icon is App/AppIcon.icon, an Icon Composer file that build-app.sh compiles
 with actool. Every layer it names must be in its Assets folder, and nothing else may be.
@@ -34,11 +34,14 @@ REQUIRED_INFO = {
     "LSMinimumSystemVersion": "15.0",
 }
 
-# Event taps, HID access, posting events to other apps, and other apps' accessibility
-# elements. Matched anywhere in a line, comments included.
+# Event taps, HID access, posting events to other apps, other apps' accessibility elements,
+# and the state, count and time of key presses. Matched anywhere in a line, comments included.
 PERMISSION_APIS = re.compile(
     r"tapCreate|CGEventTap|(?:CG)?(?:Request|Preflight)(?:Listen|Post)EventAccess"
     r"|IOHID\w*|AXIsProcessTrusted|AXUIElement|AXObserver|CGEventPost|\bpostToPid\b|\.post\(\s*tap:"
+    r"|\b(?:CGEventSourceK|k)eyState\b|(?:CGEventSourceC|\bc)ounterForEventType\b"
+    r"|(?:CGEventSourceS|\bs)econdsSinceLastEventType\b"
+    r"|\bGetKeys\b|\bGetEventMonitorTarget\b"
 )
 # A global monitor hears other apps, so it stays in the one file whose tests check that
 # it asks for no key events.
@@ -120,7 +123,7 @@ def permission_problems(sources: pathlib.Path) -> list[str]:
         # A call split over lines, as in .post(\n tap:, is found too.
         lines = {text.count("\n", 0, match.start()) + 1: match.group() for match in PERMISSION_APIS.finditer(text)}
         for line, api in lines.items():
-            found.append(f"{name}:{line}: {' '.join(api.split())} needs Input Monitoring or Accessibility")
+            found.append(f"{name}:{line}: {' '.join(api.split())} needs Input Monitoring or Accessibility, or reads keys")
         if GLOBAL_MONITOR in text and name != GLOBAL_MONITOR_FILE:
             found.append(f"{name}: {GLOBAL_MONITOR} belongs in {GLOBAL_MONITOR_FILE}")
         elif text.count(GLOBAL_MONITOR) != text.count(GLOBAL_MONITOR_CALL):
