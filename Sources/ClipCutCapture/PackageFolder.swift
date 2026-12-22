@@ -1,5 +1,6 @@
 import ClipCutCore
 import Foundation
+import Synchronization
 
 /// The folders of a package that is being recorded, held open from the moment they are made.
 ///
@@ -9,19 +10,25 @@ import Foundation
 /// descriptors, which always mean the folders this recording made. The movie is the
 /// exception, because AVAssetWriter only takes a path: the path is checked before the
 /// writer starts, and the movie is checked before the project that names it is saved.
+///
+/// A package that a recording cut short left behind is opened the same way, to write the
+/// project it is missing.
 final class PackageFolder: Sendable {
     static let mediaName = "media"
     static let movieName = "screen.mov"
     static let eventsName = "events.jsonl"
-    private static let partialProjectName = ".project.json.partial"
+    /// The packages this run of the app is recording into, and those whose movie writer
+    /// stopped answering and may still write.
+    private static let beingWritten = Mutex<Set<Identity>>([])
 
     let url: URL
     private let root: Int32
     private let media: Int32
+    private let identity: Identity
 
     enum MovieState { case missing, file, somethingElse }
 
-    private struct Identity: Equatable {
+    private struct Identity: Hashable {
         var device: UInt64
         var node: UInt64
 
@@ -29,6 +36,11 @@ final class PackageFolder: Sendable {
             guard status == 0 else { return nil }
             device = UInt64(truncatingIfNeeded: info.st_dev)
             node = UInt64(truncatingIfNeeded: info.st_ino)
+        }
+
+        init?(of descriptor: Int32) {
+            var info = stat()
+            self.init(fstat(descriptor, &info), info)
         }
     }
 
@@ -49,7 +61,8 @@ final class PackageFolder: Sendable {
         guard let root = Self.openOwnFolder(in: AT_FDCWD, url.path) else {
             throw .cannotCreatePackage("the new folder is not this user's own, or is open to other users")
         }
-        guard mkdirat(root, Self.mediaName, 0o700) == 0, let media = Self.openOwnFolder(in: root, Self.mediaName)
+        guard let identity = Identity(of: root), mkdirat(root, Self.mediaName, 0o700) == 0,
+            let media = Self.openOwnFolder(in: root, Self.mediaName)
         else {
             Self.removeFolders(root: root, path: url.path)
             close(root)
@@ -58,6 +71,25 @@ final class PackageFolder: Sendable {
         self.url = url
         self.root = root
         self.media = media
+        self.identity = identity
+        Self.beingWritten.withLock { _ = $0.insert(identity) }
+    }
+
+    /// Opens the folders of a package that is already there. `nil` if it is not a package's
+    /// folder with a media folder in it. The media folder may not be a link.
+    init?(opening package: URL) {
+        let url = package.resolvingSymlinksInPath()
+        guard url.isFileURL, url.pathExtension == ProjectFile.packageExtension,
+            let root = Self.openFolder(in: AT_FDCWD, url.path)
+        else { return nil }
+        guard let identity = Identity(of: root), let media = Self.openFolder(in: root, Self.mediaName) else {
+            close(root)
+            return nil
+        }
+        self.url = url
+        self.root = root
+        self.media = media
+        self.identity = identity
     }
 
     deinit {
@@ -67,6 +99,15 @@ final class PackageFolder: Sendable {
 
     /// The path handed to the movie writer.
     var movieURL: URL { url.appendingPathComponent(Self.mediaName).appendingPathComponent(Self.movieName) }
+
+    /// Whether a recording made by this run of the app is, or may still be, writing to the package.
+    var isBeingWritten: Bool { Self.beingWritten.withLock { $0.contains(identity) } }
+
+    /// The recording has ended, and its movie writer with it. Never called for a writer that
+    /// stopped answering, so its package counts as being written until the app quits.
+    func endWriting() {
+        Self.beingWritten.withLock { _ = $0.remove(identity) }
+    }
 
     /// Whether the package's path still leads to the folders this recording made.
     var isAtItsPath: Bool {
@@ -110,6 +151,12 @@ final class PackageFolder: Sendable {
         return info.st_mode & mode_t(S_IFMT) == mode_t(S_IFREG) ? .file : .somethingElse
     }
 
+    /// Whether anything, also a link, is in the project's place.
+    var hasProject: Bool {
+        var info = stat()
+        return fstatat(root, ProjectFile.fileName, &info, AT_SYMLINK_NOFOLLOW) == 0 || errno != ENOENT
+    }
+
     /// Lets only this user read the movie. The writer creates it with the default mode.
     func makeMoviePrivate() {
         // Opened without following a link, so the mode is set on the file in this folder or on nothing.
@@ -120,19 +167,35 @@ final class PackageFolder: Sendable {
     }
 
     /// Writes `project.json` into the package: a new file under another name first, then a
-    /// rename, so a reader never finds half a project.
+    /// rename, so a reader never finds half a project. Fails if there is a project already.
+    ///
+    /// The other name is a new one each time, so a file that a crash left half-written is
+    /// never in the way. It is one that the editor clears up.
     func writeProject(_ data: Data) throws(RecordingError) {
+        let partialName = ".\(ProjectFile.fileName).\(UUID().uuidString).partial"
         let flags = O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC
-        let descriptor = openat(root, Self.partialProjectName, flags, 0o600)
+        let descriptor = openat(root, partialName, flags, 0o600)
         guard descriptor >= 0 else { throw .writeFailed(String(cString: strerror(errno))) }
         var failure = Self.writeAll(data, to: descriptor)
         if failure == nil, fsync(descriptor) != 0 { failure = errno }
         close(descriptor)
-        if failure == nil, renameat(root, Self.partialProjectName, root, ProjectFile.fileName) != 0 { failure = errno }
+        if failure == nil { failure = putInPlace(partialName) }
         if let failure {
-            unlinkat(root, Self.partialProjectName, 0)
+            unlinkat(root, partialName, 0)
             throw .writeFailed(String(cString: strerror(failure)))
         }
+    }
+
+    /// Renames a file to `project.json` unless something has that name. Returns the error
+    /// number if that fails.
+    private func putInPlace(_ name: String) -> Int32? {
+        #if canImport(Darwin)
+            if renameatx_np(root, name, root, ProjectFile.fileName, UInt32(RENAME_EXCL)) == 0 { return nil }
+            // Some volumes, such as exFAT drives, cannot check and rename in one step.
+            guard errno == ENOTSUP || errno == EINVAL else { return errno }
+        #endif
+        if hasProject { return EEXIST }
+        return renameat(root, name, root, ProjectFile.fileName) == 0 ? nil : errno
     }
 
     /// Writes all of `data`, and returns the error number if that fails.
@@ -235,11 +298,17 @@ final class PackageFolder: Sendable {
         if isAt(path, root) { rmdir(path) }
     }
 
+    /// Opens a folder without following a link.
+    private static func openFolder(in directory: Int32, _ name: String) -> Int32? {
+        // O_NONBLOCK keeps a FIFO at the path from blocking the open; it then fails O_DIRECTORY.
+        let descriptor = openat(directory, name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
+        return descriptor >= 0 ? descriptor : nil
+    }
+
     /// Opens a folder without following a link, and keeps it only if it is this user's and
     /// closed to everyone else, as the folder just made is.
     private static func openOwnFolder(in directory: Int32, _ name: String) -> Int32? {
-        let descriptor = openat(directory, name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
-        guard descriptor >= 0 else { return nil }
+        guard let descriptor = openFolder(in: directory, name) else { return nil }
         var info = stat()
         guard fstat(descriptor, &info) == 0, info.st_mode & mode_t(S_IFMT) == mode_t(S_IFDIR),
             info.st_uid == geteuid(), info.st_mode & 0o077 == 0 || ignoresOwnership(descriptor)

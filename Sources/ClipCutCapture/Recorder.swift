@@ -35,6 +35,7 @@ public enum RecordingError: Error, Equatable, Sendable, CustomStringConvertible 
 /// fragment at a time and the events about every two seconds, so a recording that is cut
 /// short, by a crash or a full disk, leaves a movie that plays up to its last fragment and
 /// events that load up to their last whole line, in a package without a `project.json`.
+/// `RecordingRecovery` writes one for it.
 /// Pointer events that cannot be written are left out; the recording goes on without them.
 /// When it ends, zooms are planned from the presses in the events file with
 /// `ZoomPlanner`, and saved with zoom turned off.
@@ -118,9 +119,11 @@ public enum Recorder {
         } catch {
             // Not stopped here: if the source was already running, that recording is someone else's.
             folder.removeFolders()
+            folder.endWriting()
             throw .capture(error)
         }
         var take = Take(folder: folder, settings: settings)
+        defer { if !take.writerIsStuck { folder.endWriting() } }
         do throws(RecordingError) {
             let captureError = try await take.write(samples)
             if !take.sourceEnded {
