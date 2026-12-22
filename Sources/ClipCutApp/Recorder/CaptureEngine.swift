@@ -132,7 +132,8 @@ final class CaptureEngine: RecordingEngine {
         self.source = source
         self.package = package
         self.target = target
-        ownWindows.stop()
+        // A recording of one window holds nothing else, wherever other windows move.
+        if case .window = target {} else { ownWindows.stop() }
         let take = Task.detached {
             let result = await Self.record(source, to: package) { report.yield($0) }
             // A recording that failed before its source started never reported.

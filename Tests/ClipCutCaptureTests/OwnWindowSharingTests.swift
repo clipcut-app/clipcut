@@ -29,13 +29,14 @@ import Testing
         }
     }
 
-    @Test func aWindowThatComesOnScreenLaterIsNotSharedEither() {
+    @Test(arguments: OwnWindowSharing.windowsMayHaveOpened)
+    func aWindowThatOpensLaterIsNotSharedEither(name: Notification.Name) {
         let later = Self.window(.readOnly)
         let app = App()
         let sharing = OwnWindowSharing { app.windows }
         sharing.stop()
         app.windows = [later]
-        let shown = Notification(name: NSWindow.didChangeOcclusionStateNotification, object: later)
+        let shown = Notification(name: name)
         NotificationCenter.default.post(shown)
         #expect(later.sharingType == .none)
         sharing.resume()

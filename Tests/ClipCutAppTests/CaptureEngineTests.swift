@@ -369,6 +369,11 @@ import Testing
             #expect(window.sharingType == shared, "after the \(ending)")
         }
 
+        // A recording of one window holds nothing else.
+        #expect(await engine.start(.window(.init(id: 42, processID: 100))))
+        #expect(atStart == shared)
+        await engine.discard()
+
         let failing = CaptureEngine(folder: folder, ownWindows: OwnWindowSharing { [window] }) { _ in FailingStart() }
         #expect(await failing.start(.display(1)) == false)
         #expect(window.sharingType == shared, "after a failed start")

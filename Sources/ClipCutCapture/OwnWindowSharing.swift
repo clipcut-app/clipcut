@@ -10,7 +10,7 @@ import AppKit
     private let windows: @MainActor () -> [NSWindow]
     /// The windows to share again, as they were.
     private var stopped: [(window: Weak, sharing: NSWindow.SharingType)] = []
-    private var watcher: (any NSObjectProtocol)?
+    private var watchers: [any NSObjectProtocol] = []
 
     private struct Weak { weak var window: NSWindow? }
 
@@ -19,23 +19,27 @@ import AppKit
         self.windows = windows
     }
 
+    /// The second also comes after a window has opened behind others, where the first does not.
+    static let windowsMayHaveOpened = [
+        NSWindow.didChangeOcclusionStateNotification, NSApplication.didUpdateNotification,
+    ]
+
     /// Stops sharing every window, and each one that comes on screen, until `resume`.
     public func stop() {
-        guard watcher == nil else { return }
+        guard watchers.isEmpty else { return }
         stopSharing()
-        watcher = NotificationCenter.default.addObserver(
-            forName: NSWindow.didChangeOcclusionStateNotification, object: nil, queue: nil
-        ) { [weak self] _ in
-            // AppKit posts it on the main thread.
-            MainActor.assumeIsolated { self?.stopSharing() }
+        watchers = Self.windowsMayHaveOpened.map { name in
+            NotificationCenter.default.addObserver(forName: name, object: nil, queue: nil) { [weak self] _ in
+                // AppKit posts them on the main thread.
+                MainActor.assumeIsolated { self?.stopSharing() }
+            }
         }
     }
 
     /// Shares the windows again.
     public func resume() {
-        guard let watcher else { return }
-        NotificationCenter.default.removeObserver(watcher)
-        self.watcher = nil
+        for watcher in watchers { NotificationCenter.default.removeObserver(watcher) }
+        watchers = []
         for (entry, sharing) in stopped { entry.window?.sharingType = sharing }
         stopped = []
     }
