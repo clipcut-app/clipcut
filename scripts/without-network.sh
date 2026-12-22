@@ -6,6 +6,7 @@
 #
 # ClipCut promises that nothing leaves the Mac, so its tests run through this. Being killed
 # rather than refused means that code which ignores a failed connection still fails the run.
+# Services of macOS that work for a program are not covered: they are not started by it.
 set -euo pipefail
 profile='
 (version 1)
