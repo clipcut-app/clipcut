@@ -12,18 +12,19 @@ filmed=aWindowIsFilmedUntilItCloses
 owner=aWindowNumberOwnedByAnotherProcessIsNotFilmed
 sized=aResizedWindowIsScaledToFitFromTheTopLeft
 new="$stop|$read|$still|$any|$filmed|$owner|$sized"
-beside="$stop|$still|$any"
-one close-missed $filmed
-one centred $sized
-for _ in 1 2 3; do LIMIT=25 one "" "$beside|$filmed"; grep -A60 "Sample of" out.log | head -0; done
-awk '/::group::Sample/,/::endgroup::/' out.log | head -500 > sample.txt
-for _ in 1 2 3; do LIMIT=25 one "" "$beside|oldFilmed"; done
-for _ in 1 2; do one "" $filmed; done
-echo "TRIAL sample"; cat sample.txt
-one "" ClipCutCaptureTests
+posted=postedClicksAndScrollsAreHeard
+touch started
+one "" $posted
+one no-monitors $posted
+one heard-twice $posted
+one timer-kept $any
 cores=$(sysctl -n hw.ncpu)
 echo "TRIAL busy: $((cores * 6)) spinning processes on $cores cores"
 pids=()
 for _ in $(seq $((cores * 6))); do yes > /dev/null & pids+=($!); done
-for _ in 1 2 3 4; do LIMIT=300 one "" ClipCutCaptureTests; done
+for _ in 1 2 3 4 5 6 7; do
+  LIMIT=300 one "" ClipCutCaptureTests
+  grep -q "Test run with" out.log || { echo "TRIAL cut short"; grep -v "◇\|✔" out.log | tail -40; }
+done
 kill "${pids[@]}"
+python3 scripts/show-crash-reports.py started crash-reports

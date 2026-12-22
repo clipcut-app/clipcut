@@ -123,6 +123,7 @@ final class PointerListener: Sendable {
     }
 
     @MainActor private func addMonitors() {
+        if bug("no-monitors") { return }
         guard !isStopped.load(ordering: .sequentiallyConsistent) else { return }
         // Other apps' events, then those of ClipCut's own windows.
         monitors.add(NSEvent.addGlobalMonitorForEvents(matching: Self.eventsOfInterest) { [self] in hear($0) })
@@ -146,6 +147,7 @@ final class PointerListener: Sendable {
         heard.withLock { heard in
             guard heard.count < Self.mostHeard else { return }
             heard.append(item)
+            if bug("heard-twice") { heard.append(PointerFeed.Heard(input: input, time: item.time + .milliseconds(1), slack: item.slack)) }
         }
     }
 
