@@ -12,6 +12,9 @@ and is kept up to date as the code lands.
   frame while it records, and Discard deletes it.
 - Projects you open and exports you save, where you choose.
 - Settings, in the app's preferences.
+- Whether ClipCut opens at login, if you turn it on. macOS keeps this, in its list of
+  login items. At login ClipCut waits in the menu bar and doesn't read the screen until
+  you press Record.
 
 Nothing else. No analytics, no usage statistics, no crash reports sent anywhere.
 Crash logs, if any, go to macOS's own reports, which you control.

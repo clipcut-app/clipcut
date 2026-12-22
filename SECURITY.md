@@ -48,6 +48,7 @@ version 1 is designed to ask for.
 | Screen Recording | To record the screen | When you first record |
 | Movies folder, read and write | To save recordings in ~/Movies/ClipCut. macOS grants the whole Movies folder; ClipCut only uses ~/Movies/ClipCut | Always |
 | User-selected files, read and write | To open projects and save exports where you choose | Always |
+| Login item | To open ClipCut when you log in | Only if you turn on Open at Login |
 | Outgoing network | To check for updates | Only if you allow update checks |
 
 No microphone, camera, contacts, location or other access.
