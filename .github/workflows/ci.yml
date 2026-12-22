@@ -78,11 +78,28 @@ jobs:
         # its limit lists the tests that never finished and samples the test process.
         timeout-minutes: 10
         env:
+          CLIPCUT_PROBE: ${{ runner.temp }}/probe-1.txt
           # A rendered frame that differs from its golden picture is written here.
           CLIPCUT_GOLDEN_FAILURES: ${{ runner.temp }}/golden-failures
         run: >-
           python3 scripts/run-tests.py --limit 360 --keep "$RUNNER_TEMP/crash-reports" --
           swift test --skip-build
+      - name: TRIAL again, writing on a thread
+        if: ${{ !cancelled() }}
+        # A run takes under a minute. run-tests.py prints each line as it is written, and at
+        # its limit lists the tests that never finished and samples the test process.
+        timeout-minutes: 10
+        env:
+          CLIPCUT_PROBE: ${{ runner.temp }}/probe-2.txt
+          TRIAL_THREADED: "1"
+          # A rendered frame that differs from its golden picture is written here.
+          CLIPCUT_GOLDEN_FAILURES: ${{ runner.temp }}/golden-failures
+        run: >-
+          python3 scripts/run-tests.py --limit 360 --keep "$RUNNER_TEMP/crash-reports" --
+          swift test --skip-build
+      - name: TRIAL show the probes
+        if: ${{ !cancelled() }}
+        run: for n in 1 2; do echo "PROBE run $n"; cat "$RUNNER_TEMP/probe-$n.txt" || true; done
       - name: Test that the editor comes to the front
         # In a step of its own: the app it starts opens windows that the capture tests above
         # would film, and it has to become the active app. A run that finds no such test
