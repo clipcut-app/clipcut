@@ -363,6 +363,12 @@ import Testing
             await #expect(throws: RecordingError.writeFailed("the encoder stopped taking frames")) {
                 try await Recorder.record(source, to: package, settings: settings.above)
             }
+            // Its movie was not ended, so the writer may still write to it. There is no package
+            // if the encoder was not ready for any of the first five frames.
+            if let left = PackageFolder(opening: package) {
+                let isBeingWritten = left.isBeingWritten
+                #expect(isBeingWritten)
+            }
             #expect(!FileManager.default.fileExists(atPath: package.appendingPathComponent("project.json").path))
         }
     }

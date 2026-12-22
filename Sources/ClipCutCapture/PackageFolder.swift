@@ -17,8 +17,8 @@ final class PackageFolder: Sendable {
     static let mediaName = "media"
     static let movieName = "screen.mov"
     static let eventsName = "events.jsonl"
-    /// The packages this run of the app is recording into, and those whose movie writer
-    /// stopped answering and may still write.
+    /// The packages this run of the app is recording into, and those whose movie writer was
+    /// given up before it ended the movie and may still write.
     private static let beingWritten = Mutex<Set<Identity>>([])
 
     let url: URL
@@ -106,7 +106,7 @@ final class PackageFolder: Sendable {
     var isBeingWritten: Bool { Self.beingWritten.withLock { $0.contains(identity) } }
 
     /// The recording has ended, and its movie writer with it. Never called for a writer that
-    /// stopped answering, so its package counts as being written until the app quits.
+    /// was given up, so its package counts as being written until the app quits.
     func endWriting() {
         Self.beingWritten.withLock { _ = $0.remove(identity) }
     }
@@ -226,22 +226,17 @@ final class PackageFolder: Sendable {
         return descriptor >= 0 ? EventsFile(descriptor: descriptor) : nil
     }
 
-    /// Cuts off the end of an events file that stops in the middle of a line, as one does when
-    /// the power goes during a write. `false` if it does not, or cannot be cut.
-    func cutEventsToWholeLines() -> Bool {
+    /// Cuts the events file down to its first `length` bytes, if it still has the `size` it
+    /// had when it was read. `true` if it has that length afterwards.
+    func cutEvents(from size: Int, to length: Int) -> Bool {
         let descriptor = openat(root, Self.eventsName, O_RDWR | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
         guard descriptor >= 0 else { return false }
         defer { close(descriptor) }
         var info = stat()
         guard fstat(descriptor, &info) == 0, info.st_mode & mode_t(S_IFMT) == mode_t(S_IFREG) else { return false }
-        // No line is longer than this, so the break before the last one is in here.
-        var end = [UInt8](repeating: 0, count: InputEventLog.maxLineLength + 1)
-        let start = max(0, info.st_size - off_t(end.count))
-        let count = pread(descriptor, &end, end.count, start)
-        guard count > 0, off_t(count) == info.st_size - start,
-            let lineBreak = end[..<count].lastIndex(of: 0x0A), lineBreak < count - 1
-        else { return false }
-        return ftruncate(descriptor, start + off_t(lineBreak) + 1) == 0
+        // Another recovery of the package may have cut it already.
+        if info.st_size == off_t(length) { return true }
+        return info.st_size == off_t(size) && ftruncate(descriptor, off_t(length)) == 0
     }
 
     /// Removes the events file. Only for a recording that made one.
