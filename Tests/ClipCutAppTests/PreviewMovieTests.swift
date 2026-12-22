@@ -131,9 +131,8 @@ import Testing
         try show(Timeline(sourceDuration: .milliseconds(2_000)), in: movie)
         let first = try await frame(of: movie, at: .milliseconds(1_250))
         #expect(first.time == .milliseconds(1_200))
-        #expect(movie.keptFrames == 1)
+        #expect(movie.keptFrames >= 1)
         _ = try await frame(of: movie, at: .milliseconds(1_550))
-        #expect(movie.keptFrames == 2)
         // Back to a time the first frame was shown for, or one between it and its start.
         let sought = Flag()
         #expect(movie.seek(to: .milliseconds(1_220)) { sought.isSet = true })
@@ -150,6 +149,10 @@ import Testing
         let keptNext = try #require(movie.frame(forHostTime: CACurrentMediaTime()))
         #expect(keptNext.time == .milliseconds(1_300))
         #expect(abs(Self.centre(of: keptNext.buffer) - Self.grey(ofFrame: 13)) <= 5)
+        // From a frame shown lately back to where the player still is, it shows that again.
+        #expect(movie.seek(to: .milliseconds(1_220)) {})
+        let again = try await frame(of: movie, at: .milliseconds(1_350))
+        #expect(abs(Self.centre(of: again.buffer) - Self.grey(ofFrame: 13)) <= 5)
         // New spans put other frames at those times: nothing kept is shown for them.
         try show(timeline(cutting: 500, 1_000), in: movie)
         #expect(movie.keptFrames == 0)

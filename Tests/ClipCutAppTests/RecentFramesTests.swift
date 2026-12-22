@@ -26,6 +26,24 @@ import Testing
         #expect(recent.frame(at: time(1290))?.picture == "12")
     }
 
+    @Test func aFrameIsKeptOnlyForATimeItIsSurelyTheOneFor() {
+        // From a drag to 1.2 s and on to 5 s: the frame at 5 s.
+        let asked = [time(1200), time(5000)]
+        #expect(PreviewMovieRules.lastKnownTime(shownAt: time(4950), asked: asked) == time(5000))
+        // The one for 1.2 s, handed over late, or one still on screen at 5 s: 1.2 s is sure.
+        #expect(PreviewMovieRules.lastKnownTime(shownAt: time(1150), asked: asked) == time(1200))
+        // Dragged back, the late one is for the time asked for before.
+        #expect(PreviewMovieRules.lastKnownTime(shownAt: time(4950), asked: asked.reversed()) == time(5000))
+        // A splice at 3 s: a frame said to start before it can be the rest of one cut there.
+        let spans = [time(0), time(3000)]
+        #expect(PreviewMovieRules.lastKnownTime(shownAt: time(1150), asked: asked, spans: spans) == nil)
+        #expect(PreviewMovieRules.lastKnownTime(shownAt: time(3000), asked: asked, spans: spans) == time(5000))
+        #expect(PreviewMovieRules.lastKnownTime(shownAt: time(1150), asked: [time(1200)], spans: spans) == time(1200))
+        // One that starts after them all is for none.
+        #expect(PreviewMovieRules.lastKnownTime(shownAt: time(5050), asked: asked) == nil)
+        #expect(PreviewMovieRules.lastKnownTime(shownAt: time(0), asked: []) == nil)
+    }
+
     @Test func theFramesUsedLeastLatelyGoFirstPastTheBudgetOrTheMost() {
         var recent = RecentFrames<Int>(budget: 30, most: 10)
         for frame in 0..<3 {

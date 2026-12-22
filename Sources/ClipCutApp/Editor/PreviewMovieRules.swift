@@ -33,6 +33,18 @@ enum PreviewMovieRules {
         let sides = 1.0...Double(ProjectLimits.maxPixelDimension)
         return sides.contains(Double(size.width)) && sides.contains(Double(size.height))
     }
+
+    /// The latest time a frame that starts at `shownAt` is known to be the one for. The
+    /// player can hand over an earlier seek's frame for a moment after a later seek has
+    /// finished, and nothing says which seek it is from, so of the times `asked` for lately
+    /// only the first one from its start on is sure. Nil when it is for none of them, or
+    /// when one of the `spans` starts in between: a cut can leave only the end of a frame, and
+    /// what comes before the splice is then another one's.
+    static func lastKnownTime(shownAt: MediaTime, asked: [MediaTime], spans: [MediaTime] = []) -> MediaTime? {
+        let later = asked.filter { $0 >= shownAt }
+        guard let first = later.min(), let last = later.max() else { return nil }
+        return spans.contains { shownAt < $0 && $0 <= last } ? nil : first
+    }
 }
 
 /// Frames the paused preview showed lately, so scrubbing back over them shows each at once
