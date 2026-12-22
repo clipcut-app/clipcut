@@ -33,6 +33,11 @@ final class PreviewMovie {
     private(set) var frame: (buffer: CVPixelBuffer, time: MediaTime)?
     /// The last frame the player gave, which it may not give again when a seek ends on it.
     private var given: (buffer: CVPixelBuffer, time: MediaTime)?
+    /// Sends a seek to the player, whose answer says whether it finished. Tests hold one here,
+    /// as a slow decoder would.
+    var sendSeek: @MainActor (AVPlayer, CMTime, @escaping @Sendable (Bool) -> Void) -> Void = { player, time, ended in
+        player.seek(to: time, toleranceBefore: .zero, toleranceAfter: .zero, completionHandler: ended)
+    }
     /// Counts seeks, so a finished seek can tell whether a later one replaced it.
     private var seeks = 0
     /// Frames the paused movie showed lately, so scrubbing back over them needs no seek.
@@ -182,7 +187,7 @@ final class PreviewMovie {
         if let given, PreviewMovieRules.isNearer(given.time, than: frame?.time, to: time) { frame = given }
         isKeptFrame = false
         if keeping { asked.sent(to: time, from: Self.mediaTime(player.currentTime())) } else { asked.played() }
-        player.seek(to: Self.cmTime(time), toleranceBefore: .zero, toleranceAfter: .zero) { finished in
+        sendSeek(player, Self.cmTime(time)) { finished in
             guard finished else { return }
             Task { @MainActor [weak self] in
                 guard let self, self.seeks == number else { return }

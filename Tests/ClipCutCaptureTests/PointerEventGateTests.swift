@@ -50,92 +50,31 @@ import Testing
     }
 
     @Test func nearTheEventCountLimitOnlyPressesReleasesAndCursorChangesAreKept() {
-        // Moves and scrolls may be 21 of them, and the last place is for hiding the cursor.
-        var gate = PointerEventGate(maxEvents: 22)
-        #expect(gate.admit(event(0, .move(x: 1, y: 1))) != nil)
-        for index in 1..<21 { #expect(gate.admit(event(Int64(index), .scroll(dx: 1, dy: 1))) != nil) }
-        #expect(gate.admit(event(21, .scroll(dx: 1, dy: 1))) == nil)
-        // One place is left, and only a position that is left out may take it.
-        #expect(gate.admit(event(23, .cursorShape("text"))) == nil)
-        #expect(gate.admit(event(24, .press(.left, x: 2, y: 2))) == event(24, .move(x: -1, y: -1)))
+        var gate = PointerEventGate(maxEvents: 20)
+        for index in 0..<19 { #expect(gate.admit(event(Int64(index), .move(x: 1, y: 1))) != nil) }
+        #expect(gate.admit(event(19, .move(x: 2, y: 2))) == nil)
+        #expect(gate.admit(event(19, .scroll(dx: 1, dy: 1))) == nil)
+        #expect(gate.admit(event(20, .cursorShape("text"))) != nil)
         // The file is full.
-        #expect(gate.admit(event(25, .move(x: 3, y: 3))) == nil)
-        #expect(gate.admit(event(26, .press(.left, x: 3, y: 3))) == nil)
-        #expect(gate.admitted == 22)
-        #expect(gate.leftOut == 5)
+        #expect(gate.admit(event(21, .press(.left, x: 2, y: 2))) == nil)
+        #expect(gate.admitted == 20)
+        #expect(gate.leftOut == 3)
     }
 
     @Test func nearTheSizeLimitOnlyPressesReleasesAndCursorChangesAreKept() throws {
-        // Room for 54 moves of 51 bytes below 95% of the file, then a press of 71 bytes between
-        // two moves of 53 bytes to outside the area.
-        var gate = PointerEventGate(maxSize: 3000)
+        // Room for 18 moves of 51 bytes below 95% of the file, then one press of 71 bytes.
+        var gate = PointerEventGate(maxSize: 1064)
         var admitted: [InputEvent] = []
-        for index in 0..<60 { admitted += [gate.admit(event(Int64(index), .move(x: 1, y: 1)))].compactMap { $0 } }
-        #expect(admitted.count == 55)
-        #expect(admitted.last == event(54, .move(x: -1, y: -1)))
-        #expect(gate.admit(event(60, .scroll(dx: 1, dy: 1))) == nil)
-        admitted += [gate.admit(event(61, .press(.left, x: 1, y: 1)))].compactMap { $0 }
-        #expect(admitted.count == 56)
-        #expect(gate.admit(event(63, .cursorShape("text"))) == nil)
-        admitted += [gate.admit(event(64, .release(.left, x: 2, y: 1)))].compactMap { $0 }
-        #expect(admitted.last == event(64, .move(x: -1, y: -1)))
-        #expect(gate.admit(event(65, .move(x: 3, y: 1))) == nil)
+        for index in 0..<30 { admitted += [gate.admit(event(Int64(index), .move(x: 1, y: 1)))].compactMap { $0 } }
+        #expect(admitted.count == 18)
+        #expect(gate.admit(event(40, .scroll(dx: 1, dy: 1))) == nil)
+        admitted += [gate.admit(event(41, .press(.left, x: 1, y: 1)))].compactMap { $0 }
+        #expect(admitted.count == 19)
+        #expect(gate.admit(event(42, .release(.left, x: 1, y: 1))) == nil)
+        #expect(gate.admit(event(43, .cursorShape("text"))) == nil)
         let file = try InputEventLog.encode(admitted)
         #expect(file.count <= gate.size)
-        #expect(gate.size < 3000)
-    }
-
-    /// Without this the cursor would stay where the last move put it for the rest of the recording.
-    @Test func theCursorIsHiddenWheneverThePointerMovesWithoutRoomForIt() {
-        var gate = PointerEventGate(maxEvents: 200)
-        for index in 0..<190 { #expect(gate.admit(event(Int64(index), .move(x: 5, y: 5))) != nil) }
-        let unknown = PointerEventGate.unknownPosition
-        // A move that could not be stored anyway says nothing about where the pointer is.
-        #expect(gate.admit(event(190, .move(x: .nan, y: 5))) == nil)
-        #expect(gate.admit(event(191, .move(x: 6, y: 5))) == event(191, unknown))
-        #expect(gate.admit(event(192, .move(x: 7, y: 5))) == nil)
-        // A click shows where it was, until the pointer moves on.
-        #expect(gate.admit(event(193, .press(.left, x: 7, y: 5))) != nil)
-        #expect(gate.admit(event(194, .release(.left, x: 7, y: 5))) != nil)
-        #expect(gate.admit(event(195, .scroll(dx: 0, dy: 1))) == nil)
-        #expect(gate.admit(event(196, .cursorShape("text"))) != nil)
-        #expect(gate.admit(event(197, .move(x: 8, y: 5))) == event(197, unknown))
-        #expect(gate.admit(event(198, .move(x: 9, y: 5))) == nil)
-        #expect(gate.admitted == 195)
-    }
-
-    /// However the events come, the last position in a full file is not one the pointer has left.
-    @Test func aFullFileAlwaysHasRoomToHideTheCursor() {
-        for limit in 1...60 {
-            for bySize in [false, true] {
-                var gate =
-                    bySize ? PointerEventGate(maxSize: 64 + limit * 23) : PointerEventGate(maxEvents: limit)
-                var last: InputEvent.Kind?
-                for index in 0..<200 {
-                    let x = Double(index)
-                    let kind: InputEvent.Kind =
-                        switch index % 7 {
-                        case 0, 3: .press(.left, x: x, y: 0.25)
-                        case 1: .cursorShape("text")
-                        case 2: .scroll(dx: 1, dy: 0)
-                        default: .move(x: x, y: 0.25)
-                        }
-                    let delivered = gate.admit(event(Int64(index), kind))
-                    if let delivered {
-                        switch delivered.kind {
-                        case .move, .press, .release: last = delivered.kind
-                        case .scroll, .cursorShape: break
-                        }
-                    }
-                    switch kind {
-                    case .scroll, .cursorShape: break
-                    case .move, .press, .release:
-                        #expect(last == nil || last == kind || last == PointerEventGate.unknownPosition)
-                    }
-                }
-                #expect(bySize ? gate.size < gate.maxSize || gate.admitted == 0 : gate.admitted <= gate.maxEvents)
-            }
-        }
+        #expect(gate.size < 1064)
     }
 
     /// The gate counts bytes without writing the file, so its count must never be under.

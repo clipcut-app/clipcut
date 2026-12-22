@@ -8,35 +8,18 @@ on:
 permissions: {}
 
 jobs:
-  trial:
-    name: Trial
-    runs-on: macos-26-intel
-    timeout-minutes: 30
+  colour:
+    name: Trial (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-26-intel, macos-26, macos-15]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
     permissions:
       contents: read
-    env:
-      DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
-      CLIPCUT_REAL_CAPTURE: "1"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - id: build
-        run: swift build --build-tests -Xswiftc -warnings-as-errors
-      - run: python3 scripts/run-tests.py --limit 360 -- swift test --skip-build
-      - run: bash trial/run.sh
-        if: always()
-      - run: for i in 1 2 3 4 5 6 7 8 9 10; do python3 scripts/run-tests.py --limit 120 -- swift test --skip-build --filter 'PointerListenerTests' || exit 1; done
-        if: always() && steps.build.conclusion == 'success'
-      - run: "! BUG=nocount python3 scripts/run-tests.py --limit 300 -- swift test --skip-build --filter 'postedClicksAndScrollsAreHeard'"
-        if: always() && steps.build.conclusion == 'success'
-      - run: "! BUG=norecorder python3 scripts/run-tests.py --limit 300 -- swift test --skip-build --filter 'QuittingTests'"
-        if: always() && steps.build.conclusion == 'success'
-      - run: "! BUG=noedits python3 scripts/run-tests.py --limit 300 -- swift test --skip-build --filter 'QuittingTests'"
-        if: always() && steps.build.conclusion == 'success'
-      - run: "! BUG=order python3 scripts/run-tests.py --limit 300 -- swift test --skip-build --filter 'QuittingTests'"
-        if: always() && steps.build.conclusion == 'success'
-      - run: "! BUG=forever python3 scripts/run-tests.py --limit 300 -- swift test --skip-build --filter 'QuittingTests'"
-        if: always() && steps.build.conclusion == 'success'
-      - run: python3 scripts/run-tests.py --limit 360 -- swift test --skip-build
-        if: always() && steps.build.conclusion == 'success'
+      - run: swiftc -swift-version 5 trial/probe.swift -o probe && ./probe

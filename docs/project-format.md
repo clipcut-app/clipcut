@@ -169,8 +169,7 @@ ignored.
 are in recording pixels from the top left of the recorded area, and may fall
 outside it when the pointer leaves the area. ClipCut records one move to one
 pixel past the edge when the pointer leaves, and nothing more until it comes
-back, so a move outside the area means the cursor is not shown. A zoom that
-follows the cursor stays where it was last inside. Positions and scroll deltas must be
+back, so a move outside the area means the cursor is not shown. Positions and scroll deltas must be
 numbers from -1,000,000 to 1,000,000. ClipCut refuses to read or write an event
 that breaks these rules, and code that produces events can check them with
 `InputEvent.isValid`. A cursor shape name is only a key: ClipCut draws the arrow
@@ -188,12 +187,9 @@ While recording, ClipCut writes at most one move and one scroll per video frame,
 and no move while the pointer is still, so a recording of any length makes a file
 within these limits. A recording that keeps the pointer moving for hours can still
 get near them. Once the file is nearly full, by size or by count, ClipCut stops
-recording moves and scrolls and keeps presses, releases and cursor changes. In
-place of the first move it leaves out it records one to -1, -1, so the cursor is
-not shown where the pointer no longer is. A press or release after that shows the
-cursor where it happened, until the pointer moves again and another move to -1, -1
-follows. When the file is full, one last move to -1, -1 stands for the next event with a
-position, and ClipCut records no more pointer events. The video goes on either way. The file is written as the recording
+recording moves and scrolls and keeps presses, releases and cursor changes. When
+it is full, it records no more pointer events. The video goes on either way, and
+the cursor stays where it was last recorded. The file is written as the recording
 runs, so a recording that is cut short keeps the pointer data up to its last whole
 line.
 

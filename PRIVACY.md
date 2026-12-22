@@ -59,9 +59,7 @@ what you chose, so the cursor can be drawn again at any size, hidden, or followe
 by zooms. When the pointer leaves, ClipCut notes the edge it left by and nothing
 more until it comes back. Pointer data is saved in the project on your Mac, in
 `events.jsonl`, and goes nowhere else. It needs no permission beyond Screen
-Recording. ClipCut never records keystrokes, and never asks macOS for them. To catch
-very short clicks it asks how often each mouse button was pressed, and never asks
-the same of keys.
+Recording. ClipCut never records keystrokes, and never asks macOS for them.
 
 When you record a window, the pointer counts as inside wherever it is over that
 window's place on screen, including a part another window covers. While the window

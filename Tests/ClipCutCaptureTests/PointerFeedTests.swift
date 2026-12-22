@@ -18,7 +18,6 @@ import Testing
     }
 
     func ms(_ value: Int64) -> MediaTime { .milliseconds(value) }
-    func us(_ value: Int64) -> MediaTime { MediaTime(nanoseconds: value * 1_000) }
 
     func press(_ time: MediaTime?, _ button: InputEvent.MouseButton = .left) -> Heard {
         Heard(input: .press(button, x: Self.rest.x, y: Self.rest.y), time: time)
@@ -141,161 +140,6 @@ import Testing
         // Never heard: the next read releases it.
         #expect(feed.tick(heard: [press(ms(17))], pointer: Self.rest, buttons: [], at: ms(18)).count == 1)
         #expect(feed.tick(heard: [], pointer: Self.rest, buttons: [], at: ms(24)) == [released(ms(24))])
-    }
-
-    typealias Counts = PointerFeed.PerButton<UInt32>
-
-    func counts(left: UInt32 = 0, right: UInt32 = 0) -> Counts {
-        var counts = Counts(1_000)
-        counts.left += left
-        counts.right += right
-        return counts
-    }
-
-    /// The same, with the system's counts read from the start.
-    func restingAndCounting() -> PointerFeed {
-        var feed = feed()
-        #expect(feed.tick(heard: [], counts: counts(), pointer: Self.rest, buttons: [], at: .zero).count == 1)
-        return feed
-    }
-
-    @Test func aShortClickThatIsNeverHeardIsRecordedWhereItWasCounted() {
-        var feed = restingAndCounting()
-        #expect(feed.tick(heard: [], counts: counts(right: 1), pointer: Self.rest, buttons: [], at: ms(6)).isEmpty)
-        // The pointer has moved on by the next read.
-        let out = feed.tick(heard: [], counts: counts(right: 1), pointer: (x: 50, y: 20), buttons: [], at: ms(12))
-        #expect(out.prefix(2) == [pressed(ms(6), .right), released(ms(6), .right)])
-        #expect(out.dropFirst(2).allSatisfy { if case .move = $0.kind { true } else { false } })
-        // Heard after all, long after.
-        #expect(
-            feed.tick(
-                heard: [press(ms(3), .right), release(ms(4), .right)], counts: counts(right: 1),
-                pointer: (x: 50, y: 20), buttons: [], at: ms(2_000)
-            ).allSatisfy { if case .move = $0.kind { true } else { false } })
-    }
-
-    @Test func aClickCountedAMomentBeforeItIsHeardOrReadIsRecordedOnce() {
-        var feed = restingAndCounting()
-        #expect(feed.tick(heard: [], counts: counts(left: 1), pointer: Self.rest, buttons: [], at: ms(6)).isEmpty)
-        #expect(
-            feed.tick(
-                heard: [press(ms(5)), release(ms(7))], counts: counts(left: 1), pointer: Self.rest, buttons: [],
-                at: ms(12)) == [pressed(ms(5)), released(ms(7))])
-        #expect(feed.tick(heard: [], counts: counts(left: 2), pointer: Self.rest, buttons: [], at: ms(18)).isEmpty)
-        #expect(
-            feed.tick(heard: [], counts: counts(left: 2), pointer: Self.rest, buttons: [.left], at: ms(24))
-                == [pressed(ms(24))])
-        // Read a moment before it is counted.
-        #expect(
-            feed.tick(heard: [], counts: counts(left: 2), pointer: Self.rest, buttons: [], at: ms(30))
-                == [released(ms(30))])
-        #expect(
-            feed.tick(heard: [], counts: counts(left: 2), pointer: Self.rest, buttons: [.left], at: ms(36))
-                == [pressed(ms(36))])
-        for time in [42, 48, 54] {
-            #expect(
-                feed.tick(
-                    heard: [], counts: counts(left: 3), pointer: Self.rest, buttons: [.left], at: ms(Int64(time))
-                ).isEmpty)
-        }
-    }
-
-    /// Let go and pressed again between two reads, so it reads as down all along.
-    @Test func aSecondPressBetweenTwoReadsIsRecorded() {
-        var feed = restingAndCounting()
-        #expect(
-            feed.tick(heard: [], counts: counts(left: 1), pointer: Self.rest, buttons: [.left], at: ms(6)).count == 1)
-        #expect(
-            feed.tick(heard: [], counts: counts(left: 2), pointer: Self.rest, buttons: [.left], at: ms(12)).isEmpty)
-        #expect(
-            feed.tick(heard: [], counts: counts(left: 2), pointer: Self.rest, buttons: [.left], at: ms(18)) == [
-                released(ms(12)), pressed(ms(12)),
-            ])
-        #expect(
-            feed.tick(heard: [], counts: counts(left: 2), pointer: Self.rest, buttons: [], at: ms(24))
-                == [released(ms(24))])
-    }
-
-    @Test func onlyCountsSinceTheFirstFrameAreClicks() {
-        var feed = feed()
-        #expect(feed.tick(heard: [], counts: counts(), pointer: Self.rest, buttons: [], at: nil).isEmpty)
-        #expect(feed.tick(heard: [], counts: counts(left: 3), pointer: Self.rest, buttons: [], at: nil).isEmpty)
-        #expect(
-            feed.tick(heard: [], counts: counts(left: 4), pointer: Self.rest, buttons: [], at: .zero).count == 1)
-        // A count that began anew, or jumped, says nothing.
-        for (step, count) in [Counts(0), Counts(500), Counts(.max), counts()].enumerated() {
-            #expect(
-                feed.tick(heard: [], counts: count, pointer: Self.rest, buttons: [], at: ms(Int64(step + 1) * 6))
-                    .isEmpty)
-        }
-        // Past the largest count it starts over at zero.
-        _ = feed.tick(heard: [], counts: Counts(.max), pointer: Self.rest, buttons: [], at: ms(100))
-        #expect(feed.tick(heard: [], counts: Counts(0), pointer: Self.rest, buttons: [], at: ms(106)).isEmpty)
-        #expect(feed.tick(heard: [], counts: Counts(0), pointer: Self.rest, buttons: [], at: ms(112)).count == 6)
-    }
-
-    @Test func aShortClickOutsideTheAreaIsNotRecorded() {
-        var feed = feed(width: 100, height: 100)
-        let outside = (x: 400.0, y: 20.0)
-        #expect(feed.tick(heard: [], counts: counts(), pointer: outside, buttons: [], at: .zero).count == 1)
-        #expect(feed.tick(heard: [], counts: counts(left: 1), pointer: outside, buttons: [], at: ms(6)).isEmpty)
-        #expect(feed.tick(heard: [], counts: counts(left: 1), pointer: outside, buttons: [], at: ms(12)).isEmpty)
-    }
-
-    /// Clicks of every length, heard at once, late, or never, and counted up to a read late:
-    /// each is recorded once, and the button is never pressed or let go twice in a row.
-    @Test func everyClickIsRecordedOnceHoweverItIsNoticed() {
-        for seed in 0..<400 as Range<UInt64> {
-            var random = Random(seed: seed)
-            var feed = restingAndCounting()
-            /// In microseconds.
-            var clicks: [(down: Int64, up: Int64, heardAt: Int64?, countedAt: Int64)] = []
-            var time: Int64 = 1_000
-            for _ in 0..<40 {
-                // Two clicks in less than a read apart come from no device.
-                time += random.next(in: 12_000...80_000)
-                let held = random.next(in: 0...2) == 0 ? random.next(in: 7_000...90_000) : random.next(in: 0...6_500)
-                let delay: Int64? =
-                    switch random.next(in: 0...3) {
-                    case 0: nil
-                    case 1: random.next(in: 0...400_000)
-                    default: random.next(in: 0...3_000)
-                    }
-                clicks.append((time, time + held, delay.map { time + held + $0 }, time + random.next(in: 0...3_000)))
-                time += held
-            }
-            // The main thread hands events over in the order they came.
-            var latest: Int64 = 0
-            for index in clicks.indices {
-                guard let heardAt = clicks[index].heardAt else { continue }
-                latest = max(latest, heardAt)
-                clicks[index].heardAt = latest
-            }
-            var out: [InputEvent] = []
-            var last: Int64 = 0
-            while last < time + 600_000 {
-                let now = last + 5_833 + random.next(in: -300...300)
-                var heard: [Heard] = []
-                for click in clicks {
-                    guard let heardAt = click.heardAt, heardAt > last, heardAt <= now else { continue }
-                    heard += [press(us(click.down)), release(us(click.up))]
-                }
-                let counted = clicks.count { $0.countedAt <= now }
-                let isDown = clicks.contains { $0.down <= now && now < $0.up }
-                out += feed.tick(
-                    heard: heard, counts: counts(left: UInt32(counted)), pointer: Self.rest,
-                    buttons: isDown ? [.left] : [], at: us(now))
-                last = now
-            }
-            let kinds = out.compactMap { event -> Bool? in
-                switch event.kind {
-                case .press: true
-                case .release: false
-                default: nil
-                }
-            }
-            #expect(kinds == (0..<80).map { $0 % 2 == 0 }, "seed \(seed)")
-        }
     }
 
     @Test func aButtonDownAtTheFirstFrameIsPressedThere() {
@@ -478,20 +322,5 @@ import Testing
             if case .press(_, let x, _) = event.kind { x } else { nil }
         }
         #expect(presses == [10 + Double(200 - PointerFeed.mostPlaces + 1)])
-    }
-}
-
-/// The same numbers for the same seed.
-private struct Random {
-    private var state: UInt64
-
-    init(seed: UInt64) { state = seed }
-
-    mutating func next(in range: ClosedRange<Int64>) -> Int64 {
-        state &+= 0x9E37_79B9_7F4A_7C15
-        var mixed = state
-        mixed = (mixed ^ (mixed >> 30)) &* 0xBF58_476D_1CE4_E5B9
-        mixed = (mixed ^ (mixed >> 27)) &* 0x94D0_49BB_1331_11EB
-        return range.lowerBound + Int64((mixed ^ (mixed >> 31)) % UInt64(range.upperBound - range.lowerBound + 1))
     }
 }

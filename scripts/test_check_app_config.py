@@ -172,19 +172,6 @@ class CheckPermissionApisTests(unittest.TestCase):
         keys = "NSEvent.addGlobalMonitorForEvents(matching: .keyDown) {}\n"
         self.assertTrue(self.run_check({"ClipCutCapture/PointerListener.swift": good + keys}))
 
-    def test_a_count_of_other_events_fails(self):
-        good = (
-            "        for (button, type) in countedPresses {\n"
-            "            counts[button] = CGEventSource.counterForEventType(.combinedSessionState, eventType: type)\n"
-        )
-        keys = "CGEventSource.counterForEventType(.combinedSessionState, eventType: .keyDown)\n"
-        listener = "ClipCutCapture/PointerListener.swift"
-        self.assertEqual(self.run_check({listener: good}), [])
-        self.assertTrue(self.run_check({listener: good + keys}))
-        self.assertTrue(self.run_check({listener: good.replace("countedPresses", "allTypes")}))
-        self.assertTrue(self.run_check({"ClipCutApp/A.swift": good}))
-        self.assertTrue(self.run_check({"Shim/a.c": "CGEventSourceCounterForEventType(0, kCGEventKeyDown);"}))
-
     def test_no_sources_fails(self):
         self.assertTrue(self.run_check({}))
 

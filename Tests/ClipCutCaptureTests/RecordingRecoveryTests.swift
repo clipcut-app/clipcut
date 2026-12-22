@@ -93,14 +93,8 @@ import Testing
             }
             // The one being recorded is left alone.
             await #expect(throws: RecoveryError.beingWritten) { try await RecordingRecovery.recover(live) }
-            #expect(RecordingRecovery.isBeingWritten(live))
-            #expect(!RecordingRecovery.isBeingWritten(package))
-            let link = folder.appendingPathComponent("link.clipcut")
-            try files.createSymbolicLink(at: link, withDestinationURL: live)
-            #expect(RecordingRecovery.isBeingWritten(link))
             await source.stop()
             let whole = try await recording.value.project
-            #expect(!RecordingRecovery.isBeingWritten(live))
 
             let project = try await RecordingRecovery.recover(package)
             #expect(try ProjectFile.load(package: package) == project)
@@ -308,20 +302,6 @@ import Testing
         }
     }
 
-    /// macOS opens a package whatever the capitals in its name.
-    @Test(arguments: ["Loud.CLIPCUT", "Mixed.ClipCut"])
-    func capitalsInTheExtensionDoNotMatter(name: String) async throws {
-        try await withFolder { folder in
-            let recorded = folder.appendingPathComponent("recorded.clipcut")
-            let lost = try await cutShort(recorded, frames: 6)
-            let package = folder.appendingPathComponent(name)
-            try files.moveItem(at: recorded, to: package)
-            let project = try await RecordingRecovery.recover(package)
-            #expect(project.recording == lost.recording)
-            #expect(try ProjectFile.load(package: package) == project)
-        }
-    }
-
     @Test func aPackageWhoseWriterStoppedAnsweringIsNotRecoveredInTheSameRun() async throws {
         try await withFolder { folder in
             let package = folder.appendingPathComponent("stuck.clipcut")
@@ -339,8 +319,6 @@ import Testing
             let renamed = folder.appendingPathComponent("renamed.clipcut")
             try files.moveItem(at: package, to: renamed)
             await #expect(throws: RecoveryError.beingWritten) { try await RecordingRecovery.recover(renamed) }
-            #expect(RecordingRecovery.isBeingWritten(renamed))
-            #expect(!RecordingRecovery.isBeingWritten(package))
             #expect(!files.fileExists(atPath: renamed.appendingPathComponent("project.json").path))
         }
     }

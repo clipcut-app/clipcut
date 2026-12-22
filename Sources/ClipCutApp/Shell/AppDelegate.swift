@@ -9,7 +9,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     let loginItem = LoginItem()
     private(set) var toolbar: RecorderToolbarController?
     private var hotKeys: GlobalHotKeys?
-    let editors: EditorWindows
+    let editors = EditorWindows()
     private let engine: CaptureEngine
     private let defaults: UserDefaults
     private let onlyCopy: OnlyCopy?
@@ -20,12 +20,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// Tests pass an engine with a synthetic source and their own defaults, and run beside
     /// other copies.
-    init(
-        engine: CaptureEngine, editors: EditorWindows = EditorWindows(), defaults: UserDefaults = .standard,
-        onlyCopy: OnlyCopy? = nil
-    ) {
+    init(engine: CaptureEngine, defaults: UserDefaults = .standard, onlyCopy: OnlyCopy? = nil) {
         self.engine = engine
-        self.editors = editors
         self.defaults = defaults
         self.onlyCopy = onlyCopy
         toolbarModel = RecorderToolbarModel(defaults: defaults)
@@ -175,42 +171,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // is cancelled, as document apps do. Stop and close quits again once the save has
         // ended, or after the save's close limit if it doesn't end; Keep saving stays open.
         if editors.askToQuit(then: { NSApp.terminate(nil) }) { return .terminateCancel }
+        quitAnswered = false
         onlyCopy?.willQuit()
         Task {
-            await finishWork(within: Self.quitWaitLimit)
-            sender.reply(toApplicationShouldTerminate: true)
+            // A recording keeps what was filmed, as Stop would; a save or discard under way
+            // finishes first.
+            await engine.finish()
+            await editors.saveAll()
+            answerQuit(sender)
+        }
+        Task {
+            try? await Task.sleep(for: Self.quitWaitLimit)
+            answerQuit(sender)
         }
         return .terminateLater
     }
 
     static let quitWaitLimit = Duration.seconds(5)
+    private var quitAnswered = false
 
-    /// Writes the edits still waiting and ends a recording, side by side: a recorder that
-    /// takes longer than `limit` doesn't cost the edits, which take a moment.
-    func finishWork(within limit: Duration) async {
-        let bug = ProcessInfo.processInfo.environment["BUG"] ?? ""
-        if bug == "norecorder" { return await editors.saveAll() }
-        if bug == "noedits" { return await engine.finish() }
-        let (ended, end) = AsyncStream.makeStream(of: Void.self)
-        let edits = Task {
-            if bug == "order" { await engine.finish() }
-            await editors.saveAll()
-        }
-        Task {
-            // A recording keeps what was filmed, as Stop would; a save or discard under way
-            // finishes first.
-            await engine.finish()
-            await edits.value
-            // Any made since. With none it returns at once.
-            await editors.saveAll()
-            end.finish()
-        }
-        Task {
-            if bug == "forever" { return }
-            try? await Task.sleep(for: limit)
-            end.finish()
-        }
-        for await _ in ended {}
+    private func answerQuit(_ sender: NSApplication) {
+        guard !quitAnswered else { return }
+        quitAnswered = true
+        sender.reply(toApplicationShouldTerminate: true)
     }
 
     /// Back from System Settings: Record turns on as soon as Screen Recording is allowed.

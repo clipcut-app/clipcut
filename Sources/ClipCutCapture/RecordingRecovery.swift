@@ -35,11 +35,6 @@ public enum RecoveryError: Error, Equatable, Sendable, CustomStringConvertible {
 /// changed only if it ends in what is left of an unfinished write and loads without it:
 /// then that end is cut off.
 public enum RecordingRecovery {
-    /// Whether this run of ClipCut is recording into `package`, or gave up on its movie writer,
-    /// which may still write to it. `recover` refuses such a package. Changes nothing, and knows
-    /// nothing of a recording made by another copy of ClipCut or on another Mac.
-    public static func isBeingWritten(_ package: URL) -> Bool { PackageFolder.isBeingWritten(at: package) }
-
     /// Makes a project for the movie in `package` and writes it there. No project is written
     /// when this throws.
     @discardableResult

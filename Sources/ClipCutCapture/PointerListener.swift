@@ -7,28 +7,20 @@ import Synchronization
 ///
 /// Needs no permission. The pointer's position and buttons are read a few times a frame, and
 /// AppKit's event monitors tell of clicks and scrolls, over ClipCut's own windows and over
-/// other apps. macOS's count of button presses tells of a click too short to be read that no
-/// monitor heard. An event tap would hear the same, but macOS asks for Input Monitoring for any
+/// other apps. An event tap would hear the same, but macOS asks for Input Monitoring for any
 /// tap, and says the app wants to receive keystrokes.
 ///
-/// Only mouse buttons and scrolls are monitored, and only presses of mouse buttons are
-/// counted. No key event reaches ClipCut from here, not even as a count, and a monitor cannot
-/// change or hold back another app's events.
+/// Only mouse buttons and scrolls are monitored. No key event reaches ClipCut from here, and
+/// a monitor cannot change or hold back another app's events.
 final class PointerListener: Sendable {
     /// Buttons and scrolls only. Key and modifier events are not in it, and must never be.
     static let eventsOfInterest: NSEvent.EventTypeMask = [
         .leftMouseDown, .leftMouseUp, .rightMouseDown, .rightMouseUp, .otherMouseDown, .otherMouseUp, .scrollWheel,
     ]
 
-    /// The presses macOS is asked to count, by button. Key events must never be in it.
-    static let countedPresses: [(button: InputEvent.MouseButton, type: CGEventType)] = [
-        (.left, .leftMouseDown), (.right, .rightMouseDown), (.other, .otherMouseDown),
-    ]
-
     /// The most clicks and scrolls kept between two reads, which are a few milliseconds
     /// apart. More than any device sends; past it they are dropped.
     static let mostHeard = 1_000
-    static let nocount = ProcessInfo.processInfo.environment["BUG"] == "nocount"
 
     /// How long the main thread may take to hand over an event before the time it carries
     /// is no longer believed.
@@ -46,11 +38,10 @@ final class PointerListener: Sendable {
     /// Set once, before it is activated, and not changed after.
     nonisolated(unsafe) private var timer: (any DispatchSourceTimer)?
 
-    /// Starts listening. Runs until `stop()`. A test can leave the monitors out, to stand in for
-    /// a system that hands over no events.
+    /// Starts listening. Runs until `stop()`.
     static func start(
         mapping: PointerTracker.Mapping, placement: (@Sendable () -> PointerPlacement?)? = nil,
-        interval: MediaTime, addsMonitors: Bool = true,
+        interval: MediaTime,
         clock: RecordingClock, offer: @escaping @Sendable (InputEvent) -> Void
     ) -> PointerListener {
         let listener = PointerListener(
@@ -66,7 +57,7 @@ final class PointerListener: Sendable {
         timer.setEventHandler { listener.tick() }
         listener.timer = timer
         timer.activate()
-        if addsMonitors { Task { @MainActor in listener.addMonitors() } }
+        Task { @MainActor in listener.addMonitors() }
         return listener
     }
 
@@ -99,13 +90,12 @@ final class PointerListener: Sendable {
     /// calls this, so events are offered in order.
     private func tick() {
         guard !isStopped.load(ordering: .sequentiallyConsistent) else { return }
-        // Taken before the presses are counted, and those before the buttons are read, so a
-        // click that comes in between is read first, and counted and heard next time.
+        // Taken before the buttons are read, so a click that comes in between is read first
+        // and heard next time.
         let heard = self.heard.withLock { heard in
             defer { heard = [] }
             return heard
         }
-        let counts = Self.pressCounts()
         let (pointer, buttons) = Self.read()
         let time = clock.time(at: DisplayCaptureSource.StreamOutput.now())
         let place = placement?()
@@ -118,19 +108,10 @@ final class PointerListener: Sendable {
                     place.visibleHeight.map { (width, $0) }
                 }
             }
-            return feed.tick(heard: heard, counts: Self.nocount ? nil : counts, pointer: pointer, buttons: buttons, at: time)
+            return feed.tick(heard: heard, pointer: pointer, buttons: buttons, at: time)
         }
         // Offered outside the lock: an offer can end the recording, which stops this listener.
         for event in events { offer(event) }
-    }
-
-    /// How often each mouse button has been pressed since the window server started.
-    static func pressCounts() -> PointerFeed.PerButton<UInt32> {
-        var counts = PointerFeed.PerButton<UInt32>(0)
-        for (button, type) in countedPresses {
-            counts[button] = CGEventSource.counterForEventType(.combinedSessionState, eventType: type)
-        }
-        return counts
     }
 
     /// Where the pointer is on the system's global grid, and the buttons that are down.

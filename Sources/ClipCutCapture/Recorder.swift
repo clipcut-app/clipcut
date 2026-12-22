@@ -85,8 +85,6 @@ public enum Recorder {
         /// The same for the call that finishes the movie, if it has a limit of its own. A test
         /// can make this one short, and leave a busy Mac the time to open the movie.
         var finishLimit: MediaTime?
-        /// Longer in tests that are not about this limit: the Mac's own encoder can be busy too.
-        var lastFrameLimit = Recorder.lastFrameLimit
         /// Called on the writer's queue when it is asked to finish the movie, so a test can
         /// stand in for an encoder that does not answer.
         var whenMovieFinishes: (@Sendable () -> Void)?
@@ -309,7 +307,7 @@ public enum Recorder {
                 guard await canAskAgain(until: ended + callLimit) else { return }
             }
             guard let movie, let last = busyFrame else { return }
-            let deadline = ContinuousClock.now + min(callLimit, settings.lastFrameLimit)
+            let deadline = ContinuousClock.now + min(callLimit, Recorder.lastFrameLimit)
             while try await !hand(last, to: movie) {
                 guard await canAskAgain(until: deadline) else { return }
             }

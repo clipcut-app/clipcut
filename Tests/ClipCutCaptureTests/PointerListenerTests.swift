@@ -18,12 +18,6 @@ import Testing
         for type in [CGEventType.keyDown, .keyUp, .flagsChanged] { #expect(PointerListener.input(type, key) == nil) }
     }
 
-    /// macOS would count keys too, if it were asked to.
-    @Test func countsPressesOfMouseButtonsOnly() {
-        #expect(PointerListener.countedPresses.map(\.type) == [.leftMouseDown, .rightMouseDown, .otherMouseDown])
-        #expect(PointerListener.countedPresses.map(\.button) == [.left, .right, .other])
-    }
-
     @Test func readsButtonsAndScrolls() throws {
         func mouse(_ type: CGEventType, _ button: CGMouseButton) throws -> PointerTracker.Input? {
             let event = try #require(
@@ -119,13 +113,7 @@ import Testing
         let clock = ContinuousClock()
         let calls = 1_000
         var each: [Duration] = []
-        for _ in 0..<calls {
-            each.append(
-                clock.measure {
-                    _ = PointerListener.pressCounts()
-                    _ = PointerListener.read()
-                })
-        }
+        for _ in 0..<calls { each.append(clock.measure { _ = PointerListener.read() }) }
         each.sort()
         let mean = each.reduce(.zero, +) / calls
         print("QA pointer read: mean \(mean), median \(each[calls / 2]), 99th percentile \(each[calls * 99 / 100])")
@@ -134,8 +122,7 @@ import Testing
     }
 
     /// Clicks and scrolls posted to the system reach the recording, over a window of ClipCut's
-    /// own and beside it, each click once. The clicks beside it do without a monitor too.
-    /// Posting needs a permission that CI has.
+    /// own and beside it, each click once. Posting needs a permission that CI has.
     ///
     /// Monitors only hear events in a running app, and running one here would end the test
     /// process when it stops. So this test runs itself again in a process of its own, which
@@ -171,7 +158,7 @@ import Testing
             }
             #expect(presses == 2, "\(take.place)")
             #expect(releases == 2, "\(take.place)")
-            #expect(scrolled == (take.hasMonitors ? -7 : 0), "\(take.place)")
+            #expect(scrolled == -7, "\(take.place)")
             #expect(zip(take.events, take.events.dropFirst()).allSatisfy { $0.time <= $1.time })
         }
     }
@@ -209,7 +196,6 @@ private enum PostedInput {
     /// What was heard while one place was clicked and scrolled.
     struct Take: Codable, Sendable {
         var place: String
-        var hasMonitors: Bool
         var x: Double
         var y: Double
         var events: [InputEvent]
@@ -252,7 +238,7 @@ private enum PostedInput {
             Issue.record("nothing was heard: \(lines.map { "| \($0)" }.joined(separator: "\n"))")
         }
         let takes = try JSONDecoder().decode([Take].self, from: Data(contentsOf: file))
-        #expect(takes.count == 3)
+        #expect(takes.count == 2)
         return takes
     }
 
@@ -285,49 +271,33 @@ private enum PostedInput {
         let clock = RecordingClock()
         _ = clock.frameTime(at: DisplayCaptureSource.StreamOutput.now())
         let heard = HeardEvents()
-        let start: @Sendable (Bool) -> PointerListener = { addsMonitors in
-            PointerListener.start(
-                mapping: PointerListenerTests.everywhere, interval: MediaTime(nanoseconds: 16_666_666),
-                addsMonitors: addsMonitors, clock: clock
-            ) { event in heard.events.withLock { $0.append(event) } }
-        }
-        let listener = start(true)
+        let listener = PointerListener.start(
+            mapping: PointerListenerTests.everywhere, interval: MediaTime(nanoseconds: 16_666_666), clock: clock
+        ) { event in heard.events.withLock { $0.append(event) } }
         // The listener adds its monitors on the main queue, which stands still once the app
         // runs. This comes after them in it.
         await Task { @MainActor in }.value
 
         // On the system's global grid, from the main display's top left.
         let y = NSScreen.screens[0].frame.height - window.frame.midY
-        let beside = CGPoint(x: 200, y: y)
-        let places = [
-            ("own window", true, CGPoint(x: 80, y: y)), ("beside it", true, beside),
-            ("beside it, no monitors", false, beside),
-        ]
+        let places = [("own window", CGPoint(x: 80, y: y)), ("beside it", CGPoint(x: 200, y: y))]
         Thread.detachNewThread {
             Thread.sleep(forTimeInterval: 0.3)
-            let takes = places.map { place, hasMonitors, point in
-                var unheard: PointerListener?
-                if !hasMonitors {
-                    listener.stop()
-                    unheard = start(false)
-                    Thread.sleep(forTimeInterval: 0.3)
-                }
+            let takes = places.map { place, point in
                 heard.events.withLock { $0 = [] }
                 post(at: point)
                 // The main thread hands events over late on a busy machine, and what is heard
-                // here must not count for the next place. This process is given 40 s, so 8 at
+                // here must not count for the next place. This process is given 40 s, so 10 at
                 // most here leaves time to report what was heard if some of it never comes.
-                let end = ContinuousClock.now + .seconds(8)
-                while !heard.hasBothClicks(andTheScroll: hasMonitors), ContinuousClock.now < end {
+                let end = ContinuousClock.now + .seconds(10)
+                while !heard.hasBothClicksAndTheScroll, ContinuousClock.now < end {
                     Thread.sleep(forTimeInterval: 0.02)
                 }
                 // Time for a click that is heard twice.
                 Thread.sleep(forTimeInterval: 0.3)
-                unheard?.stop()
-                return Take(
-                    place: place, hasMonitors: hasMonitors, x: point.x, y: point.y,
-                    events: heard.events.withLock { $0 })
+                return Take(place: place, x: point.x, y: point.y, events: heard.events.withLock { $0 })
             }
+            listener.stop()
             try? JSONEncoder().encode(takes).write(to: file)
             exit(0)
         }
@@ -338,11 +308,10 @@ private enum PostedInput {
     private final class HeardEvents: Sendable {
         let events = Mutex<[InputEvent]>([])
 
-        func hasBothClicks(andTheScroll: Bool) -> Bool {
+        var hasBothClicksAndTheScroll: Bool {
             events.withLock { events in
                 let releases = events.count { if case .release = $0.kind { true } else { false } }
-                let hasScroll = events.contains { if case .scroll = $0.kind { true } else { false } }
-                return releases >= 2 && (hasScroll || !andTheScroll)
+                return releases >= 2 && events.contains { if case .scroll = $0.kind { true } else { false } }
             }
         }
     }

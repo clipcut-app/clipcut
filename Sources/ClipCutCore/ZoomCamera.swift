@@ -18,9 +18,6 @@ public struct CameraView: Hashable, Sendable {
 
 /// Where the pointer was during a recording, as the last position in each 10 ms step.
 ///
-/// Positions outside the recorded area are left out: they only say that the pointer is not
-/// in it. A view that follows the pointer stays where it was last inside.
-///
 /// Build one per event list. The editor rebuilds its `ZoomCamera` after every edit of
 /// the project; passing the same track means the events are not read again.
 public struct PointerTrack: Sendable {
@@ -45,8 +42,7 @@ public struct PointerTrack: Sendable {
                 guard event.isValid else { return nil }
                 switch event.kind {
                 case .move(let x, let y), .press(_, let x, let y), .release(_, let x, let y):
-                    guard x >= 0, x < width, y >= 0, y < height else { return nil }
-                    return (event.time.seconds, NormalizedPoint(x: x / width, y: y / height))
+                    return (event.time.seconds, NormalizedPoint(x: unit(x / width), y: unit(y / height)))
                 case .scroll, .cursorShape:
                     return nil
                 }
@@ -76,8 +72,8 @@ public struct PointerTrack: Sendable {
 /// the recording has no time left to pull back, so the recording ends zoomed in.
 ///
 /// With no focus the view follows the pointer through a critically damped response, so
-/// it never overshoots. Before the pointer is first inside the recorded area it counts as
-/// where it first appears there, so a zoom on the first click closes in on the click.
+/// it never overshoots. Before the pointer's first event it counts as where it first
+/// appears, so a zoom on the first click closes in on the click.
 ///
 /// One zoom moves the view at a time: a region that starts before the one before it has
 /// finished pulling back is left out, and so is a region with a scale of 1 or less. The

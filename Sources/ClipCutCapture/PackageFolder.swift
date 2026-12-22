@@ -81,8 +81,7 @@ final class PackageFolder: Sendable {
     /// folder with a media folder in it. The media folder may not be a link.
     init?(opening package: URL) {
         let url = package.resolvingSymlinksInPath()
-        // In capitals as well, as macOS opens it.
-        guard url.isFileURL, url.pathExtension.lowercased() == ProjectFile.packageExtension,
+        guard url.isFileURL, url.pathExtension == ProjectFile.packageExtension,
             let root = Self.openFolder(in: AT_FDCWD, url.path)
         else { return nil }
         guard let identity = Identity(of: root), let media = Self.openFolder(in: root, Self.mediaName) else {
@@ -105,13 +104,6 @@ final class PackageFolder: Sendable {
 
     /// Whether a recording made by this run of the app is, or may still be, writing to the package.
     var isBeingWritten: Bool { Self.beingWritten.withLock { $0.contains(identity) } }
-
-    /// The same for the package at `url`, also through a link, without opening it.
-    static func isBeingWritten(at url: URL) -> Bool {
-        var info = stat()
-        guard url.isFileURL, let identity = Identity(stat(url.path, &info), info) else { return false }
-        return beingWritten.withLock { $0.contains(identity) }
-    }
 
     /// The recording has ended, and its movie writer with it. Never called for a writer that
     /// was given up, so its package counts as being written until the app quits.
