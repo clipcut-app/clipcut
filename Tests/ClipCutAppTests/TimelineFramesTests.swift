@@ -116,6 +116,42 @@ import Testing
         #expect(standIn([14, 16, 17]) == seconds(16))
         // One out of range is passed over for one in range that is further off.
         #expect(standIn([14.9, 17.9]) == seconds(17.9))
+        // So is one that can't show there.
+        let read = [15.2, 15.5, 16.4, 17].map { seconds($0) }
+        #expect(FilmFrameLayout.standIn(for: place, among: read) { $0 < seconds(15.5) } == seconds(15.2))
+        #expect(FilmFrameLayout.standIn(for: place, among: read) { $0 > seconds(16.5) } == seconds(17))
+        #expect(FilmFrameLayout.standIn(for: place, among: read) { _ in false } == nil)
+    }
+
+    @Test func aFrameStaysWhileTheHandleIsDraggedButNotFromACut() throws {
+        // Read at 5 s for the moment at 6 s, with the handle at 4 s.
+        for (trim, uncut) in [(4.0, 0.0), (5.5, 0), (5.9, 0)] {
+            let trimmed = FilmFrameLayout.places(
+                on: film(trim: range(trim, 30)), scale: scale, frameWidth: 70, from: -12, to: 1412)
+            let place = try #require(trimmed.first)
+            #expect(place.uncutFrom == seconds(uncut))
+            #expect(place.canShow(from: seconds(5), earliest: seconds(4)))
+        }
+        // 1 to 5.2 s is cut, before the handle or across it.
+        for trim in [3, 5.5] {
+            let cut = FilmFrameLayout.places(
+                on: film(cut: range(1, 5.2), trim: range(trim, 30)), scale: scale, frameWidth: 70, from: -12, to: 1412)
+            let place = try #require(cut.first)
+            #expect(place.uncutFrom == seconds(5.2))
+            #expect(!place.canShow(from: seconds(5), earliest: seconds(4)))
+        }
+    }
+
+    @Test func aPictureFromBeforeAPieceShowsOnlyWhenItWasReadForIt() {
+        let place = FilmFramePlace(
+            x: 0, width: 68, moment: seconds(15), earliest: seconds(14), near: seconds(14)...seconds(16),
+            uncutFrom: seconds(14))
+        #expect(place.canShow(from: seconds(14.5), earliest: seconds(13)))
+        #expect(place.canShow(from: seconds(14), earliest: seconds(12)))
+        // The frame on screen when the piece starts began before it.
+        #expect(place.canShow(from: seconds(13.9), earliest: seconds(14)))
+        // Read while playing, before the cut.
+        #expect(!place.canShow(from: seconds(13.9), earliest: seconds(13)))
     }
 
     @Test func theGridDoublesFromAnEighthOfASecondWhileAFrameCoversIt() {
@@ -126,5 +162,70 @@ import Testing
         #expect(FilmFrameLayout.step(forSeconds: 1e12) == seconds(131_072))
         #expect(FilmFrameLayout.step(forSeconds: .nan) == seconds(0.125))
         #expect(FilmFrameLayout.step(forSeconds: -4) == seconds(0.125))
+    }
+
+    @Test func whilePlayingAFrameMayBeFromTheKeyFrameBeforeIt() {
+        // 10 to 14 s is cut. At 300 pt a second a place covers a quarter of a second.
+        let film = self.film(cut: range(10, 14))
+        let scale = TimelineScale(pointsPerSecond: 300, origin: -2700)
+        func places(isPlaying: Bool) -> [FilmFramePlace] {
+            FilmFrameLayout.places(
+                on: film, scale: scale, frameWidth: 75, from: -12, to: 1412, isPlaying: isPlaying)
+        }
+        let (paused, playing) = (places(isPlaying: false), places(isPlaying: true))
+        #expect(paused.count > 15)
+        #expect(paused.map(\.moment) == playing.map(\.moment))
+        for place in paused { #expect(place.moment - place.earliest <= seconds(0.125)) }
+        // Two seconds back, the time from one key frame to the next, but not into the cut.
+        for place in playing {
+            let first = place.moment < seconds(10) ? seconds(0) : seconds(14)
+            #expect(place.earliest == max(place.moment - seconds(2), first))
+            #expect(place.uncutFrom == first)
+        }
+        #expect(playing.contains { $0.earliest == seconds(14) })
+        // Zoomed out, half a place's step is further back than that, playing or not.
+        let far = TimelineScale(pointsPerSecond: 5, origin: 0)
+        #expect(
+            FilmFrameLayout.places(on: film, scale: far, frameWidth: 75, from: 0, to: 200, isPlaying: true)
+                == FilmFrameLayout.places(on: film, scale: far, frameWidth: 75, from: 0, to: 200))
+    }
+
+    @Test func whatFailsIsTriedThreeTimesARoundApart() {
+        var tries = FilmFrameTries<Int>()
+        #expect(tries.canTry(1) && !tries.isWaiting(1))
+        for round in 1...3 {
+            tries.failed(1)
+            // Not again in the same round, and after the third not at all.
+            #expect(!tries.canTry(1))
+            #expect(tries.isWaiting(1) == (round < 3))
+            tries.startRound()
+            #expect(tries.canTry(1) == (round < 3))
+        }
+        #expect(tries.canTry(2))
+        // Two failures, a success, and the next failure is the first again.
+        for _ in 0..<2 {
+            tries.failed(2)
+            tries.startRound()
+        }
+        tries.succeeded(2)
+        tries.failed(2)
+        #expect(tries.isWaiting(2))
+    }
+
+    @Test func aViewWhereEverythingFailsIsGivenUp() {
+        var tries = FilmFrameTries<Int>()
+        // Other views before it have failed too, so what is kept runs over on the way.
+        for key in 10_000..<13_500 { tries.failed(key) }
+        var reads = 0
+        for _ in 0..<20 {
+            for key in 0..<1000 where tries.canTry(key) {
+                tries.failed(key)
+                reads += 1
+            }
+            guard (0..<1000).contains(where: { tries.isWaiting($0) }) else { break }
+            tries.startRound()
+        }
+        #expect(reads >= 3000 && reads < 5000, "\(reads)")
+        #expect(!(0..<1000).contains { tries.canTry($0) })
     }
 }

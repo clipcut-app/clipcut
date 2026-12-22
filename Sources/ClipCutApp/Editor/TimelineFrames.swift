@@ -16,8 +16,47 @@ struct FilmFramePlace: Equatable, Sendable {
     /// no further off than the length of film a place covers, and from its own piece. So
     /// the frames stay while the film slides, is scrolled or has an end dragged.
     let near: ClosedRange<MediaTime>
+    /// Where the footage of its piece of film starts, with a cut before it. In the first piece
+    /// that is before the left handle: what is only trimmed is not cut, and a frame from there
+    /// stays while the handle is dragged, until its new read.
+    var uncutFrom = MediaTime.zero
     /// How much of its left side is under a splice, while the film slides.
     var hidden = 0.0
+
+    /// Whether a picture taken from the moment `from`, when none before `earliest` was
+    /// allowed, can show here. One from before the footage of this piece can be of a cut, also
+    /// when it was asked for by a moment that is still there. Only a frame that was read for
+    /// this piece can be from before it: the one still on screen after the cut.
+    func canShow(from: MediaTime, earliest: MediaTime) -> Bool { from >= uncutFrom || earliest >= uncutFrom }
+}
+
+/// What could not be read, and when it may be tried again: a read can fail for a passing
+/// reason, such as a busy decoder. What failed rests until the next round, and is given up
+/// after `most` tries.
+struct FilmFrameTries<Key: Hashable> {
+    static var most: Int { 3 }
+    private var failures: [Key: Int] = [:]
+    private var resting: Set<Key> = []
+
+    mutating func failed(_ key: Key) {
+        // More than any view holds, so what is in view is not forgotten and tried for ever.
+        if failures.count >= 4096 { (failures, resting) = ([:], []) }
+        failures[key, default: 0] += 1
+        resting.insert(key)
+    }
+
+    /// Forgets the failures of `key`, so a later one is again its first.
+    mutating func succeeded(_ key: Key) { failures[key] = nil }
+
+    func canTry(_ key: Key) -> Bool { !resting.contains(key) }
+
+    /// Whether `key` rests now, and will be tried again.
+    func isWaiting(_ key: Key) -> Bool { resting.contains(key) && failures[key, default: 0] < Self.most }
+
+    /// Starts the next round: what has tries left may be tried again.
+    mutating func startRound() {
+        resting = resting.filter { failures[$0, default: 0] >= Self.most }
+    }
 }
 
 /// Lays frames from the recording along the film: one after another in every piece between
@@ -29,17 +68,22 @@ enum FilmFrameLayout {
     static let gap = 2.0
     /// How tall a frame is on the film.
     static let height = 42.0
+    /// The longest time between two key frames of a recording.
+    static let keyFrames = MediaTime.milliseconds(2000)
 
     /// The frames that show between `left` and `right`, from left to right. `frameWidth`
     /// is from one frame's left edge to the next one's. Never more than `most`. `runs` is
-    /// how the film's runs are counted while it slides.
+    /// how the film's runs are counted while it slides. While the video plays, a frame may be
+    /// from as far back as the last key frame: any later one is decoded from there, and on a
+    /// zoomed film that comes to many times the work of playing.
     static func places(
         on film: TimelineFilm, runs: [TimelineFilm.Run]? = nil, scale: TimelineScale, frameWidth: Double,
-        from left: Double, to right: Double, most: Int = 1000
+        from left: Double, to right: Double, isPlaying: Bool = false, most: Int = 1000
     ) -> [FilmFramePlace] {
         guard frameWidth.isFinite, frameWidth > gap + 2 else { return [] }
         let step = step(forSeconds: frameWidth / scale.pointsPerSecond).nanoseconds
         let cover = scale.time(forPoints: frameWidth)
+        let back = MediaTime(nanoseconds: isPlaying ? max(step / 2, keyFrames.nanoseconds) : step / 2)
         var places: [FilmFramePlace] = []
         for run in runs ?? film.runs {
             // Where it shows, and where its frames are counted from.
@@ -48,6 +92,8 @@ enum FilmFrameLayout {
             guard to > start, to >= left, start <= right else { continue }
             // The first moment of this piece: after the footage a splice here took out.
             let first = film.sourceTime(at: run.start, side: .latest) - (run.start - run.origin)
+            // While the film slides, the run can start with footage that is under the splice.
+            let uncutFrom = min(film.uncutStart(at: run.start), first)
             let last = max(film.sourceTime(at: run.end, side: .earliest), first)
             let numbers = TimelineLayout.repeats(
                 from: from, every: frameWidth, reach: 0...(frameWidth - gap), showingFrom: max(left, start),
@@ -68,13 +114,14 @@ enum FilmFrameLayout {
                 let before = MediaTime(nanoseconds: starts.nanoseconds / step * step)
                 let next = before == starts ? starts : before + MediaTime(nanoseconds: step)
                 let onGrid = next < last ? next : max(before, first)
-                let earliest = max(onGrid - MediaTime(nanoseconds: step / 2), first)
+                let earliest = max(onGrid - back, first)
                 // The piece's last moment is the first of the footage cut after it.
                 let latest = max(min(onGrid + cover, last - MediaTime(nanoseconds: 1)), onGrid)
                 let near = max(onGrid - cover, first)...latest
                 places.append(
                     FilmFramePlace(
-                        x: shown, width: width, moment: onGrid, earliest: earliest, near: near, hidden: shown - x))
+                        x: shown, width: width, moment: onGrid, earliest: earliest, near: near, uncutFrom: uncutFrom,
+                        hidden: shown - x))
                 if places.count >= most { return places }
             }
         }
@@ -82,15 +129,17 @@ enum FilmFrameLayout {
     }
 
     /// The moment, of those `read`, whose frame stands in for a place whose own is not
-    /// read: the nearest one in the place's range. `read` is in order.
-    static func standIn(for place: FilmFramePlace, among read: [MediaTime]) -> MediaTime? {
+    /// read: the nearest one in the place's range that `canShow` there. `read` is in order.
+    static func standIn(
+        for place: FilmFramePlace, among read: [MediaTime], where canShow: (MediaTime) -> Bool = { _ in true }
+    ) -> MediaTime? {
         var (low, high) = (read.startIndex, read.endIndex)
         while low < high {
             let middle = low + (high - low) / 2
             if read[middle] < place.moment { low = middle + 1 } else { high = middle }
         }
-        let after = low < read.endIndex && place.near.contains(read[low]) ? read[low] : nil
-        let before = low > read.startIndex && place.near.contains(read[low - 1]) ? read[low - 1] : nil
+        let after = read[low...].prefix { place.near.contains($0) }.first(where: canShow)
+        let before = read[..<low].reversed().prefix { place.near.contains($0) }.first(where: canShow)
         guard let after, let before else { return after ?? before }
         return after - place.moment < place.moment - before ? after : before
     }

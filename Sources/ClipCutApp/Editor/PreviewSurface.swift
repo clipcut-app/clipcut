@@ -132,13 +132,7 @@ final class PreviewLayerView: NSView {
     private func openMovie() async {
         let movie: PreviewMovie
         do {
-            // Refuses a movie path that leads out of the package, links included.
-            let url = try ProjectFile.resolve(model.project.recording.video, in: model.package.currentURL)
-            // Only a plain file: not a folder, a device or a pipe that could block the read.
-            var info = stat()
-            guard stat(url.path, &info) == 0, info.st_mode & mode_t(S_IFMT) == mode_t(S_IFREG) else {
-                throw CocoaError(.fileReadNoSuchFile)
-            }
+            let url = try PreviewMovie.file(model.project.recording.video, in: model.package.currentURL)
             movie = try await PreviewMovie(url: url)
         } catch {
             Self.log.error("Could not open the recording for the preview: \(Self.brief(error), privacy: .public)")

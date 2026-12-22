@@ -37,22 +37,41 @@ final class PreviewMovie {
     /// Fails if the movie has no video track AVFoundation can read.
     init(url: URL) async throws {
         let asset = Self.asset(at: url)
-        guard let track = try await asset.loadTracks(withMediaType: .video).first else {
-            throw CocoaError(.fileReadCorruptFile)
-        }
-        let (shortest, range, isSelfContained, size) = try await track.load(
-            .minFrameDuration, .timeRange, .isSelfContained, .naturalSize)
-        // A reference movie lists frames kept in another file, and playback follows that list
-        // to local files even with references forbidden. Only a movie with its own frames opens.
-        guard isSelfContained, PreviewMovieRules.isReadable(size: size) else {
-            throw CocoaError(.fileReadCorruptFile)
-        }
+        let track = try await Self.videoTrack(of: asset)
+        let (shortest, range) = try await track.load(.minFrameDuration, .timeRange)
         self.asset = asset
         self.track = track
         trackRange = TimeRange(start: Self.mediaTime(range.start), end: Self.mediaTime(range.end))
         framesPerSecond = shortest.isValid && shortest.seconds > 0 ? 1 / shortest.seconds : 0
         player.actionAtItemEnd = .pause
         player.automaticallyWaitsToMinimizeStalling = false
+    }
+
+    /// The project's movie file. Refuses a path that leads out of the package, links
+    /// included, and anything but a plain file: a folder, a device or a pipe could block
+    /// the read.
+    static func file(_ video: String, in package: URL) throws -> URL {
+        let url = try ProjectFile.resolve(video, in: package)
+        var info = stat()
+        guard stat(url.path, &info) == 0, info.st_mode & mode_t(S_IFMT) == mode_t(S_IFREG) else {
+            throw CocoaError(.fileReadNoSuchFile)
+        }
+        return url
+    }
+
+    /// The movie's first video track, the only one read. A reference movie lists frames
+    /// kept in another file, and reading follows that list to local files even with
+    /// references forbidden, so only a track with its own frames opens, in a size the
+    /// renderer takes.
+    static func videoTrack(of asset: AVURLAsset) async throws -> AVAssetTrack {
+        guard let track = try await asset.loadTracks(withMediaType: .video).first else {
+            throw CocoaError(.fileReadCorruptFile)
+        }
+        let (isSelfContained, size) = try await track.load(.isSelfContained, .naturalSize)
+        guard isSelfContained, PreviewMovieRules.isReadable(size: size) else {
+            throw CocoaError(.fileReadCorruptFile)
+        }
+        return track
     }
 
     /// The movie at `url`, kept to its own file: a movie can name media in other files, and
