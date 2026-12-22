@@ -74,10 +74,14 @@ jobs:
       - name: Mark the start of the tests
         run: touch "$RUNNER_TEMP/tests-started"
       - name: Test, including the Metal render probe
-        # A run takes under a minute. run-tests.py prints each line as it is written, and at
+        # A run takes one to two minutes. run-tests.py prints each line as it is written, and at
         # its limit lists the tests that never finished and samples the test process.
         timeout-minutes: 10
         env:
+          # How many tests run at once. Without it all of them start together, and on a slow
+          # machine they wait for the main thread until their time limits pass. The
+          # ThreadSanitizer job runs without it, to give races more of a chance.
+          SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH: "24"
           # A rendered frame that differs from its golden picture is written here.
           CLIPCUT_GOLDEN_FAILURES: ${{ runner.temp }}/golden-failures
         run: >-
