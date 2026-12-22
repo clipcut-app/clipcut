@@ -33,6 +33,9 @@ final class MP4Saver {
         var estimate: (Project) async throws(ExportError) -> Int
         /// Bytes free for the file in a folder, or nil if that can't be told.
         var freeSpace: (URL) -> Int64?
+        /// Removes what saves that crashed left in a folder, hidden and perhaps large. It
+        /// takes a few seconds at most.
+        var clearLeftovers: (URL) async -> Void = { _ in }
         /// Saves `project` into the folder under the name, or the name with a number added.
         /// Throws `ExportError.cancelled` once its task is cancelled.
         var export:
@@ -106,7 +109,12 @@ final class MP4Saver {
                 estimate = try await exporting.estimate(project)
                 // Stop pressed while the movie was being read for the estimate.
                 guard !Task.isCancelled else { throw .cancelled }
-                let free = exporting.freeSpace(folder)
+                var free = exporting.freeSpace(folder)
+                if !Self.hasRoom(estimate: estimate, free: free) {
+                    await exporting.clearLeftovers(folder)
+                    guard !Task.isCancelled else { throw .cancelled }
+                    free = exporting.freeSpace(folder)
+                }
                 guard Self.hasRoom(estimate: estimate, free: free) else {
                     self.ended(
                         number,

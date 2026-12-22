@@ -26,6 +26,9 @@ import Testing
         var progress: (@Sendable (ExportProgress) -> Void)?
         private var ending: CheckedContinuation<Result<MP4Saver.Saved, ExportError>, Never>?
         var free: Int64? = 1_000_000_000
+        /// What is free once the leftovers are cleared, if they take up space.
+        var freeOnceCleared: Int64?
+        var cleared: [URL] = []
         var estimate = 9_000_000
         /// Holds the estimate until `finishEstimate()`, as reading a long movie would.
         var holdsEstimate = false
@@ -38,6 +41,10 @@ import Testing
                     return estimate
                 },
                 freeSpace: { [self] _ in free },
+                clearLeftovers: { [self] in
+                    cleared.append($0)
+                    free = freeOnceCleared ?? free
+                },
                 export: { [self] (project, folder, name, progress) async throws(ExportError) -> MP4Saver.Saved in
                     asked.append((folder, name))
                     projects.append(project)
@@ -332,6 +339,27 @@ import Testing
         #expect(fake.asked.isEmpty)
         #expect(saver.state == .idle)
         #expect(saver.status?.text == "Not enough space to save. Needs about 14 MB, 6 MB free.")
+    }
+
+    @Test func whatACrashLeftDoesNotKeepTheNextSaveOut() async {
+        let fake = FakeExport()
+        let saver = MP4Saver(exporting: fake.make(), calendar: Self.utc)
+        // With room to spare, the save does not wait for it.
+        saver.save(project, named: "Signup bug", to: folder, folderName: "~/Movies/ClipCut")
+        await settle()
+        #expect(fake.asked.count == 1)
+        #expect(fake.cleared.isEmpty)
+        fake.end(.success(saved("signup-bug.mp4")))
+        await settle()
+
+        fake.free = 6_000_000
+        fake.freeOnceCleared = 2_000_000_000
+        saver.save(project, named: "Signup bug", to: folder, folderName: "~/Movies/ClipCut")
+        await settle()
+        #expect(fake.cleared == [folder])
+        #expect(fake.asked.count == 2)
+        fake.end(.success(saved("signup-bug.mp4")))
+        await settle()
     }
 
     @Test func aZeroFromMacOSAloneDoesNotStopASave() async throws {
