@@ -3,6 +3,7 @@ import Foundation
 
 #if os(macOS)
     import ClipCutExport
+    import ClipCutRender
 #endif
 
 extension CommandLineTool {
@@ -23,26 +24,32 @@ extension CommandLineTool {
             let package = url(for: request.project)
             let project = try ProjectFile.load(package: package)
             let file = url(for: request.out)
-            // The exporter adds a number to a name that is taken. That suits someone who
-            // presses Save again, but a script expects the file it named.
-            guard (try? FileManager.default.attributesOfItem(atPath: file.path)) == nil else {
-                throw ToolError("\(request.out) already exists")
-            }
+            // Before a frame is drawn, and again by the exporter when the video is complete.
+            let taken = ToolError("\(request.out) already exists")
+            guard (try? FileManager.default.attributesOfItem(atPath: file.path)) == nil else { throw taken }
+            // A script expects the file it named, so a taken name gets no number.
             var settings = ExportSettings()
+            settings.numbersTakenNames = false
             if let size = request.size { (settings.maxWidth, settings.maxHeight) = size }
+            // Over ssh there may be no screen to ask. The export then goes on without one.
+            if project.recording.events != nil,
+                (try? await MainActor.run { _ = try CursorBitmap.systemArrow() }) == nil
+            {
+                progress("Warning: the system's arrow can't be read, so the video has no cursor")
+            }
             let tenths = Tenths(report: progress)
             // Keeps the Mac from going to sleep halfway through.
             let activity = ProcessInfo.processInfo.beginActivity(options: .userInitiated, reason: "Saving an MP4")
             defer { ProcessInfo.processInfo.endActivity(activity) }
-            let result = try await Exporter.export(
-                project, in: package, toFolder: file.deletingLastPathComponent(),
-                name: file.deletingPathExtension().lastPathComponent, settings: settings,
-                progress: { tenths.reached($0.fraction) })
-            // Its own name, which has a number if another program took the one asked for.
-            let folder = (request.out as NSString).deletingLastPathComponent
-            print(
-                "Saved \((folder as NSString).appendingPathComponent(result.fileName)), "
-                    + "\(result.width)x\(result.height), \(result.duration)")
+            do {
+                let result = try await Exporter.export(
+                    project, in: package, toFolder: file.deletingLastPathComponent(),
+                    name: file.deletingPathExtension().lastPathComponent, settings: settings,
+                    progress: { tenths.reached($0.fraction) })
+                print("Saved \(request.out), \(result.width)x\(result.height), \(result.duration)")
+            } catch ExportError.namesTaken {
+                throw taken
+            }
             return .success
         #else
             throw ToolError("export needs macOS")

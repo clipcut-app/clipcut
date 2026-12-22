@@ -52,12 +52,13 @@ public struct CommandLineTool {
           version
               Print the version.
 
-        Exit status: 0 on success, 1 when a project or file is invalid, 64 on a usage error.
+        Exit status: 0 on success, 1 when a project or file is invalid or an
+        export fails, 64 on a usage error.
         """
 
     /// Runs one command. Output is collected in `standardOutput` and `standardError`, and
     /// `progress` is told how far an export is. Cancelling the task stops an export, which
-    /// then leaves no file.
+    /// then leaves no file, unless it was complete and only being moved to its name.
     public mutating func run(_ arguments: [String]) async -> ExitCode {
         var args = arguments[...]
         guard let command = args.popFirst() else {

@@ -82,7 +82,17 @@ import Testing
             }
         }
 
-        /// The tool itself, stopped as Control-C does once the export is under way.
+        /// Fills a pipe with empty lines until no more goes in.
+        func fill(_ pipe: Pipe) {
+            let file = pipe.fileHandleForWriting.fileDescriptor
+            let flags = fcntl(file, F_GETFL)
+            _ = fcntl(file, F_SETFL, flags | O_NONBLOCK)
+            var line = UInt8(ascii: "\n")
+            while write(file, &line, 1) == 1 {}
+            _ = fcntl(file, F_SETFL, flags)
+        }
+
+        /// The tool itself, stopped as Control-C does while the export is under way.
         @Test func anExportThatIsStoppedLeavesNoFile() async throws {
             try await withRecording(frames: 600) { folder in
                 let tool = Process()
@@ -90,18 +100,30 @@ import Testing
                     .deletingLastPathComponent().appendingPathComponent("clipcut")
                 tool.arguments = ["export", "demo.clipcut", "--out", "demo.mp4"]
                 tool.currentDirectoryURL = folder
+                // The pipe is full, so the tool waits in its first line about progress.
                 let errors = Pipe()
+                fill(errors)
                 tool.standardError = errors
                 let (ended, end) = AsyncStream.makeStream(of: Void.self)
                 tool.terminationHandler = { _ in end.finish() }
                 try tool.run()
-                var lines: [String] = []
-                for try await line in errors.fileHandleForReading.bytes.lines {
-                    if lines.isEmpty { kill(tool.processIdentifier, SIGINT) }
-                    lines.append(line)
+                // The file is there once the encoder has begun.
+                let clock = ContinuousClock()
+                let latest = clock.now + .seconds(60)
+                func files() throws -> [String] { try FileManager.default.contentsOfDirectory(atPath: folder.path) }
+                while try files().count < 2, tool.isRunning, clock.now < latest {
+                    try await Task.sleep(for: .milliseconds(20))
+                }
+                let underWay = try files()
+                #expect(underWay.contains { $0.hasPrefix(".demo.") })
+                kill(tool.processIdentifier, SIGINT)
+                try await Task.sleep(for: .milliseconds(300))
+                let reading = errors.fileHandleForReading
+                let output = await withCheckedContinuation { done in
+                    DispatchQueue.global().async { done.resume(returning: try? reading.readToEnd()) }
                 }
                 for await _ in ended {}
-                #expect(lines.first == "10%")
+                let lines = String(decoding: output ?? Data(), as: UTF8.self).split(separator: "\n")
                 #expect(lines.last == "clipcut: the export was stopped")
                 // A shell sees that it was interrupted, not that it failed.
                 #expect(tool.terminationReason == .uncaughtSignal && tool.terminationStatus == SIGINT)

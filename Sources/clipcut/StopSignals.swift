@@ -3,7 +3,8 @@ import Foundation
 import Synchronization
 
 /// Lets a command clean up when it is told to stop: with Control-C, by closing its
-/// terminal, or with `kill`.
+/// terminal, or with `kill`. Told a second time, the program ends at once: a disk that has
+/// stopped answering can keep it from ever cleaning up.
 final class StopSignals {
     /// The signal that came, or 0.
     private final class Received: Sendable {
@@ -21,6 +22,7 @@ final class StopSignals {
             let source = DispatchSource.makeSignalSource(signal: number, queue: .global())
             source.setEventHandler { @Sendable [received] in
                 received.number.store(number, ordering: .relaxed)
+                signal(number, SIG_DFL)
                 stop()
             }
             source.resume()
@@ -33,7 +35,6 @@ final class StopSignals {
     func endIfStopped() {
         let number = received.number.load(ordering: .relaxed)
         guard number != 0 else { return }
-        signal(number, SIG_DFL)
         raise(number)
     }
 

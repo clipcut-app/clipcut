@@ -17,7 +17,7 @@ var products: [Product] = [
 var commandLineDependencies: [Target.Dependency] = ["ClipCutCore"]
 var commandLineTestDependencies: [Target.Dependency] = ["ClipCutCommandLine"]
 #if os(macOS)
-    commandLineDependencies.append("ClipCutExport")
+    commandLineDependencies += ["ClipCutExport", "ClipCutRender"]
     commandLineTestDependencies += ["clipcut", "ClipCutCapture", "ClipCutTestSupport"]
 #endif
 
