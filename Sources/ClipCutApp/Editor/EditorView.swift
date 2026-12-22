@@ -11,6 +11,7 @@ struct EditorView: View {
 
     let model: EditorModel
     let timeline: TimelineModel
+    let inspector: InspectorModel
     let chrome: EditorChrome
     let onShowInFinder: () -> Void
     let onShowFolder: () -> Void
@@ -27,7 +28,7 @@ struct EditorView: View {
             HStack(spacing: 0) {
                 PreviewStage(
                     model: model, timeline: timeline, onShowInFinder: onShowInFinder, onShowFolder: onShowFolder)
-                EditorRegion(label: "Inspector", ground: Palette.bench100)
+                InspectorView(inspector: inspector)
                     .opacity(held ? 0.4 : 1)
                     .allowsHitTesting(!held)
                     .frame(width: Self.inspectorWidth)
@@ -361,18 +362,6 @@ private struct PreviewFrame: View {
     }
 }
 
-/// A region whose parts arrive in a later change: the inspector (#23).
-private struct EditorRegion: View {
-    let label: String
-    let ground: DesignColor
-
-    var body: some View {
-        Color(ground)
-            .accessibilityElement()
-            .accessibilityLabel(label)
-    }
-}
-
 /// Square-cornered editor buttons. Quiet: 1 pt edge, acetate-600 text. Primary: acetate-800
 /// fill, bench-100 text, one per window. Disabled drops to bench-700 text on a divider edge
 /// with no fill. A press steps the colour one notch darker; keyboard focus draws the box
@@ -398,7 +387,8 @@ struct EditorButtonStyle: ButtonStyle {
             configuration.label
                 .foregroundStyle(Color(text))
                 .frame(height: height)
-                .background(fill.map { Color($0) } ?? Color.clear)
+                // Kept to the button: by default a colour fills on into the title bar above the header.
+                .background(fill.map { Color($0) } ?? Color.clear, ignoresSafeAreaEdges: [])
                 .overlay {
                     if let edge {
                         Rectangle().strokeBorder(Color(edge), lineWidth: Strokes.hair)

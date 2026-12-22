@@ -144,9 +144,24 @@ import Testing
         }
     }
 
+    /// The recorder removes its folders when it filmed nothing, but a file the Finder has added
+    /// by then keeps the package, without its media folder.
+    @Test func aPackageWithNoMediaFolderLeftIsRemoved() async throws {
+        try await withFolder { folder in
+            let package = folder.appendingPathComponent("new.clipcut")
+            let made = try PackageFolder(creatingAt: package)
+            recorded.hold(made)
+            try Data("system".utf8).write(to: package.appendingPathComponent(".DS_Store"))
+            made.removeFolders()
+            #expect(try contents(package) == [".DS_Store"])
+            #expect(recorded.remove() == nil)
+            #expect(try contents(folder).isEmpty)
+        }
+    }
+
     /// The writer may still open its movie by path, so the path must not come to mean another
     /// recording's package.
-    @Test func aPackageWhoseWriterStoppedAnsweringIsLeftAndReported() async throws {
+    @Test func aPackageWhoseWriterStoppedAnsweringKeepsItsEmptyFolders() async throws {
         try await withFolder { folder in
             let package = folder.appendingPathComponent("stuck.clipcut")
             let stuck = DispatchSemaphore(value: 0)
@@ -158,7 +173,7 @@ import Testing
             await #expect(throws: RecordingError.writeFailed("the encoder stopped answering")) {
                 try await Recorder.record(try source(), to: package, settings: settings, recorded: recorded)
             }
-            #expect(isSame(recorded.remove(), package))
+            #expect(recorded.remove() == nil)
             let left = try contents(package)
             #expect(left == ["media"])
         }
@@ -173,13 +188,32 @@ import Testing
             limited.encoderLimit = .milliseconds(2000)
             limited.whenMovieFinishes = { stuck.wait() }
             let settings = limited
-            await #expect(throws: RecordingError.writeFailed("the encoder stopped answering", movieKept: true)) {
+            await #expect(throws: RecordingError.writeFailed("the encoder stopped answering")) {
                 try await Recorder.record(try source(), to: package, settings: settings, recorded: recorded)
             }
             #expect(try contents(package).contains("media/screen.mov"))
-            #expect(isSame(recorded.remove(), package))
+            #expect(recorded.remove() == nil)
             let left = try contents(package)
             #expect(left == ["media"])
+        }
+    }
+
+    @Test func aRenamedPackageWhoseWriterStoppedAnsweringIsLeftAndReported() async throws {
+        try await withFolder { folder in
+            let package = folder.appendingPathComponent("stuck.clipcut")
+            let renamed = folder.appendingPathComponent("renamed.clipcut")
+            let stuck = DispatchSemaphore(value: 0)
+            defer { stuck.signal() }
+            var limited = patient
+            limited.encoderLimit = .milliseconds(2000)
+            limited.whenMovieFinishes = { stuck.wait() }
+            let settings = limited
+            await #expect(throws: RecordingError.writeFailed("the encoder stopped answering")) {
+                try await Recorder.record(try source(), to: package, settings: settings, recorded: recorded)
+            }
+            try files.moveItem(at: package, to: renamed)
+            #expect(isSame(recorded.remove(), renamed))
+            #expect(try contents(renamed).contains("media/screen.mov"))
         }
     }
 }
