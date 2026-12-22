@@ -230,12 +230,13 @@ final class FakeStream: CaptureStream, Sendable {
     /// nothing has changed, until it is asked for a picture.
     @Test func aRecordingThatGetsNoPictureAsksForOne() async throws {
         let stream = FakeStream()
-        let first = try await picture()
+        // A frame can be handed to another task, a bare picture can't.
+        let first = CaptureFrame(time: .zero, pixelBuffer: try await picture())
         let asked = Atomic(0)
         let source = try makeSource(stream) { output in
             output.receive(.idle, at: 1_000_000_000, picture: nil)
             if asked.add(1, ordering: .relaxed).newValue == 3 {
-                output.receive(.complete, at: 2_000_000_000, picture: first)
+                output.receive(.complete, at: 2_000_000_000, picture: first.pixelBuffer)
             }
         }
         let samples = try await source.start()
