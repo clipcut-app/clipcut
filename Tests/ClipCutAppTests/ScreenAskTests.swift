@@ -40,6 +40,10 @@ struct ScreenAskTests {
         model.countdownOn = false
         toolbar = RecorderToolbarController(model: model, defaults: defaults)
         toolbar.engine = engine
+        // An area on every display, for the tests that use Area mode.
+        for id in NSScreen.screens.compactMap(\.displayIdentifier) {
+            AreaMemory(defaults: defaults).save(CGRect(x: 100, y: 100, width: 400, height: 300), forDisplay: id)
+        }
         toolbar.readScreen = { [reads] in
             reads.count += 1
             return reads.answer
@@ -63,6 +67,42 @@ struct ScreenAskTests {
         #expect(toolbar.model.status.shown == .screenAsking)
         try await wait { engine.starts == 1 }
         #expect(reads.count == 1)
+        toolbar.hide()
+    }
+
+    @Test func continueReadsThenFilms() async throws {
+        toolbar.toggleRecording()
+        toolbar.pressStatusButton()
+        #expect(toolbar.model.status.shown == .screenAsking)
+        try await wait { engine.starts == 1 }
+        #expect(reads.count == 1)
+        toolbar.hide()
+    }
+
+    @Test func continueConfirmsAnOpenAreaAsRecordDoes() async throws {
+        toolbar.model.stepMode(by: -1)
+        try #require(toolbar.model.mode == .area && toolbar.model.canRecord)
+        toolbar.toggleRecording()
+        toolbar.model.choose(.area)
+        #expect(toolbar.model.status.shown == .screenAsk)
+        toolbar.pressStatusButton()
+        #expect(toolbar.model.status.shown == .screenAsking)
+        try await wait { engine.starts == 1 }
+        #expect(reads.count == 1)
+        toolbar.hide()
+    }
+
+    @Test func aModeChangeLetsAnAccessCheckFinish() async throws {
+        toolbar.toggleRecording()
+        toolbar.model.hasScreenAccess = false
+        toolbar.pressStatusButton()
+        #expect(toolbar.model.status.shown == .screenAsking)
+        toolbar.model.stepMode(by: 1)
+        #expect(toolbar.model.status.shown == .permissionNeeded)
+        try await wait { toolbar.model.hasScreenAccess }
+        #expect(toolbar.model.status.shown == nil)
+        #expect(reads.count == 1)
+        #expect(engine.starts == 0)
         toolbar.hide()
     }
 

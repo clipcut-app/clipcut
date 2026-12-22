@@ -805,7 +805,7 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
         picker.cancel()
         windowPicker.cancel()
         model.status.clearAfterPress()
-        dropScreenAsk()
+        dropScreenAsk(hiding: true)
         updateSlip()
         let animate = !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         NSAnimationContext.runAnimationGroup { context in
@@ -863,7 +863,7 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
     private var askedForAccess = false
 
     private func readForAccess() {
-        read { [weak self] answer in self?.setScreenAccess(answer == .allowed) }
+        read(checkingAccess: true) { [weak self] answer in self?.setScreenAccess(answer == .allowed) }
     }
 
     /// What came of reading the screen, which can bring up macOS's prompt.
@@ -882,9 +882,12 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
     }
     /// The read under way, if any.
     private var screenRead: Task<Void, Never>?
+    /// Whether that read is for the access check alone, not for a recording.
+    private var onlyChecksAccess = false
 
-    private func read(then answered: @escaping @MainActor (ScreenAnswer) -> Void) {
+    private func read(checkingAccess: Bool = false, then answered: @escaping @MainActor (ScreenAnswer) -> Void) {
         updateSlip()
+        onlyChecksAccess = checkingAccess
         screenRead = Task { [weak self] in
             guard let answer = await self?.readScreen(), !Task.isCancelled, let self else { return }
             screenRead = nil
@@ -896,19 +899,23 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
         }
     }
 
-    /// A mode change, or hiding the bar, ends the sentence and whatever its answer would start.
-    private func dropScreenAsk() {
-        screenRead?.cancel()
-        screenRead = nil
+    /// A mode change, or hiding the bar, ends the sentence and the recording its answer would
+    /// start. A read that only checks access starts nothing, so a mode change lets it finish.
+    private func dropScreenAsk(hiding: Bool = false) {
+        if hiding || !onlyChecksAccess {
+            screenRead?.cancel()
+            screenRead = nil
+        }
         model.status.dropScreenAsk()
         if !model.hasScreenAccess { model.status.set(.permissionNeeded) }
     }
 
     /// Goes on to what the sentence was shown for: a recording, or, with access still off,
-    /// only the check for it.
+    /// only the check for it. For a recording it does what Record does, so an open picker
+    /// closes first.
     private func continueAfterScreenAsk() {
         if model.hasScreenAccess {
-            startRecording()
+            onRecord()
         } else if model.mayReadScreen() {
             readForAccess()
         }
@@ -928,7 +935,7 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
 
     /// The first time, macOS asks and adds ClipCut to the Screen Recording list; then the
     /// list opens so the person can turn it on.
-    private func pressStatusButton() {
+    func pressStatusButton() {
         switch model.status.shown {
         case .permissionNeeded: openScreenRecordingSettings()
         case .screenRefused:
