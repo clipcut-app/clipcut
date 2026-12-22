@@ -81,6 +81,9 @@ public enum Recorder {
         /// up first, about ten seconds. Half a minute leaves room for that, and someone
         /// who pressed Stop is not left waiting much longer than they would give it.
         var encoderLimit = MediaTime.milliseconds(30_000)
+        /// The same for the call that finishes the movie, if it has a limit of its own. A test
+        /// can make this one short, and leave a busy Mac the time to open the movie.
+        var finishLimit: MediaTime?
         /// Called on the writer's queue when it is asked to finish the movie, so a test can
         /// stand in for an encoder that does not answer.
         var whenMovieFinishes: (@Sendable () -> Void)?
@@ -334,7 +337,7 @@ public enum Recorder {
 
         /// Ends the movie at `end` and waits until the file is complete.
         mutating func finish(_ movie: MovieWriter, at end: MediaTime) async throws(RecordingError) {
-            try await limited { () async -> Result<Void, RecordingError> in
+            try await limited(to: settings.finishLimit) { () async -> Result<Void, RecordingError> in
                 do throws(RecordingError) { return .success(try await movie.finish(at: end)) } catch {
                     return .failure(error)
                 }
@@ -349,11 +352,13 @@ public enum Recorder {
 
         private var callLimit: Duration { .nanoseconds(settings.encoderLimit.nanoseconds) }
 
-        /// Waits for a call into the movie writer, for `settings.encoderLimit` at most.
+        /// Waits for a call into the movie writer, for `limit` or `settings.encoderLimit` at most.
         private mutating func limited<Value: Sendable>(
+            to limit: MediaTime? = nil,
             _ call: @escaping @Sendable () async -> Result<Value, RecordingError>
         ) async throws(RecordingError) -> Result<Value, RecordingError> {
-            guard let result = await Limited.run(for: callLimit, call) else {
+            let limit = limit.map { Duration.nanoseconds($0.nanoseconds) } ?? callLimit
+            guard let result = await Limited.run(for: limit, call) else {
                 giveUpOnWriter()
                 throw .writeFailed("the encoder stopped answering")
             }
