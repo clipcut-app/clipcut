@@ -19,6 +19,8 @@ public final class Compositor {
     private let cursorSampler: any MTLSamplerState
     /// Bound in place of a cursor picture when a frame has no cursor.
     private let noCursor: any MTLTexture
+    /// Written to for frames that nobody checks for empty pixels.
+    private let unread: EmptyPixelCheck
     private let pass = MTLRenderPassDescriptor()
 
     /// Formats a compositor can draw into. Plain 8-bit formats get sRGB-encoded values
@@ -72,6 +74,7 @@ public final class Compositor {
         self.sampler = sampler
         self.cursorSampler = cursorSampler
         self.noCursor = noCursor
+        unread = try EmptyPixelCheck(device: renderDevice)
     }
 
     /// A texture this compositor can draw into, for callers that do not bring their own.
@@ -99,9 +102,10 @@ public final class Compositor {
     ///   - cursor: The picture to draw where the plan has the pointer at that time. With
     ///     none, or a plan made without pointer events, no cursor is drawn.
     ///   - time: Output time, from 0 up to the timeline's output duration.
+    ///   - check: Told if the frame has an empty pixel where the recording is drawn.
     public func encode(
         _ plan: CompositionPlan, frame: any MTLTexture, cursor: CursorPicture? = nil, at time: MediaTime,
-        into target: any MTLTexture, on commandBuffer: any MTLCommandBuffer
+        into target: any MTLTexture, on commandBuffer: any MTLCommandBuffer, check: EmptyPixelCheck? = nil
     ) throws {
         guard let sourceTime = plan.map.sourceTime(atOutput: time) else {
             throw RenderError.timeOutsideTimeline(time)
@@ -144,6 +148,7 @@ public final class Compositor {
         encoder.label = "Composite frame"
         encoder.setRenderPipelineState(pipeline)
         encoder.setFragmentBytes(&uniforms, length: MemoryLayout<CompositorUniforms>.stride, index: 0)
+        encoder.setFragmentBuffer((check ?? unread).result, offset: 0, index: 1)
         encoder.setFragmentTexture(frame, index: 0)
         encoder.setFragmentSamplerState(sampler, index: 0)
         encoder.setFragmentTexture(cursorFrame == nil ? noCursor : cursor?.texture, index: 1)
