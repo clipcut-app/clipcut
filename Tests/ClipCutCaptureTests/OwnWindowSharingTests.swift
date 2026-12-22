@@ -13,6 +13,8 @@ import Testing
         return window
     }
 
+    final class App { var windows: [NSWindow] = [] }
+
     @Test func sharesWindowsAgainAsTheyWere() {
         let (editor, toolbar) = (Self.window(.readOnly), Self.window(.none))
         let sharing = OwnWindowSharing { [editor, toolbar] }
@@ -29,10 +31,10 @@ import Testing
 
     @Test func aWindowThatComesOnScreenLaterIsNotSharedEither() {
         let later = Self.window(.readOnly)
-        var windows: [NSWindow] = []
-        let sharing = OwnWindowSharing { windows }
+        let app = App()
+        let sharing = OwnWindowSharing { app.windows }
         sharing.stop()
-        windows = [later]
+        app.windows = [later]
         let shown = Notification(name: NSWindow.didChangeOcclusionStateNotification, object: later)
         NotificationCenter.default.post(shown)
         #expect(later.sharingType == .none)
