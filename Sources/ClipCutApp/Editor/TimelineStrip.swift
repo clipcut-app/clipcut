@@ -208,10 +208,11 @@ struct TimelineStrip: View {
             .gesture(
                 SpatialTapGesture(coordinateSpace: .named(Self.space))
                     .onEnded { tap in
-                        let zooms = timeline.zooms
-                        let boxes = zooms.map { TimelineDrawing.zoomBox($0, scale: scale) }
-                        if let hit = TimelineLayout.box(at: tap.location.x, in: boxes, within: Self.zoomReach) {
-                            timeline.selectZoom(zooms[hit].id)
+                        let hit = TimelineDrawing.zoom(
+                            at: tap.location.x, of: timeline.zooms, selected: timeline.selectedZoom?.id,
+                            scale: scale, within: Self.zoomReach)
+                        if let hit {
+                            timeline.selectZoom(hit.id)
                         } else {
                             timeline.clickFilm(at: timeline.place(atX: tap.location.x))
                         }

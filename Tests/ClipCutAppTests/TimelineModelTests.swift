@@ -763,6 +763,12 @@ import Testing
             scale: 1.6)
     }
 
+    @Test func ofTwoZoomsThatStartTogetherTheShorterIsLast() throws {
+        let spans = [("zoom-1", 5.0, 7.0), ("zoom-2", 5, 15), ("zoom-3", 2, 3)]
+        let zooms = spans.map { ZoomRegion(id: $0.0, range: range($0.1, $0.2), scale: 1.6) }
+        #expect(try makeTimeline(zooms: zooms).zooms.map(\.id) == ["zoom-3", "zoom-2", "zoom-1"])
+    }
+
     @Test func zoomsShowWhereTheirFootageIsOnTheFilm() throws {
         let timeline = try makeTimeline(zooms: zooms)
         #expect(timeline.zooms.map(\.span) == [range(5, 7), range(20, 22), range(30, 32)])

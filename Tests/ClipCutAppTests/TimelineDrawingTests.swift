@@ -65,6 +65,25 @@ import Testing
         #expect(marked.count(Palette.splice) > 100)
     }
 
+    @Test func aClickGetsTheZoomDrawnOnTop() {
+        // Bars of 5 pt, 2 pt apart.
+        let scale = TimelineScale(pointsPerSecond: 1, origin: 0)
+        let zooms = [
+            FilmZoom(id: "zoom-1", span: range(100, 101), scale: 1.6),
+            FilmZoom(id: "zoom-2", span: range(102, 103), scale: 1.6),
+        ]
+        func hit(_ x: Double, selected: String? = nil) -> String? {
+            TimelineDrawing.zoom(at: x, of: zooms, selected: selected, scale: scale, within: 4)?.id
+        }
+        #expect(hit(101) == "zoom-1")
+        #expect(hit(103) == "zoom-2")
+        // The selected one covers its neighbour, and so does the box round it.
+        #expect(hit(103, selected: "zoom-1") == "zoom-1")
+        #expect(hit(106.5, selected: "zoom-1") == "zoom-1")
+        #expect(hit(101, selected: "zoom-2") == "zoom-2")
+        #expect(hit(120) == nil)
+    }
+
     @Test func zoomsAreBoxesUnderTheFilmAndTheSelectedOneIsFilled() throws {
         let film = TimelineFilm(Timeline(sourceDuration: seconds(42)))
         // 100 pt and 33 pt wide: only the first has room for its label.

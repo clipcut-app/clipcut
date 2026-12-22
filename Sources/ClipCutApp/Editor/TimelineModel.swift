@@ -11,13 +11,14 @@ struct FilmZoom: Equatable, Identifiable, Sendable {
 }
 
 extension TimelineFilm {
-    /// The zooms that show on the film, in order. None while they are off.
+    /// The zooms that show on the film, in order. None while they are off. Of two that
+    /// start together the shorter is last, so the longer one's box doesn't hide it.
     func zooms(_ settings: ZoomSettings) -> [FilmZoom] {
         guard settings.isEnabled else { return [] }
         return settings.regions.compactMap { region in
             stretch(ofSource: region.range).map { FilmZoom(id: region.id, span: $0, scale: region.scale) }
         }
-        .sorted { ($0.span.start, $0.span.end, $0.id) < ($1.span.start, $1.span.end, $1.id) }
+        .sorted { ($0.span.start, $1.span.end, $0.id) < ($1.span.start, $0.span.end, $1.id) }
     }
 }
 

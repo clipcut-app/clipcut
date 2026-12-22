@@ -306,13 +306,35 @@ struct TimelineDrawing: View {
         return (left, max(scale.x(of: zoom.span.end), left + 2 * Strokes.mark))
     }
 
+    /// The selected zoom last, on top of its neighbours.
+    private static func drawingOrder(_ zooms: [FilmZoom], selected: String?) -> [FilmZoom] {
+        zooms.filter { $0.id != selected } + zooms.filter { $0.id == selected }
+    }
+
+    /// How far the second box round a selected bar reaches past the bar.
+    private static let barRing = 1 + Strokes.mark
+    private static func hasRing(_ box: (left: Double, right: Double)) -> Bool { box.right - box.left < 12 }
+
+    /// The zoom a click at `x` is on, or the nearest one closer than `reach`. Of several
+    /// there, the one drawn on top.
+    static func zoom(
+        at x: Double, of zooms: [FilmZoom], selected: String?, scale: TimelineScale, within reach: Double
+    ) -> FilmZoom? {
+        let zooms = drawingOrder(zooms, selected: selected)
+        let boxes = zooms.map { zoom -> (left: Double, right: Double) in
+            let box = zoomBox(zoom, scale: scale)
+            guard zoom.id == selected, hasRing(box) else { return box }
+            return (box.left - barRing, box.right + barRing)
+        }
+        return TimelineLayout.box(at: x, in: boxes, within: reach).map { zooms[$0] }
+    }
+
     /// A marker box for each zoom with how close it goes, `1.6×`, where it fits. The
     /// selected one is filled, and one too narrow for that to show has a second box round it.
     private func drawZooms(_ context: inout GraphicsContext, _ view: Shown) {
         var bars = Path()
         var lastBar = -Double.infinity
-        // The selected one last, on top of its neighbours.
-        for zoom in zooms.filter({ $0.id != selectedZoom }) + zooms.filter({ $0.id == selectedZoom }) {
+        for zoom in Self.drawingOrder(zooms, selected: selectedZoom) {
             let (left, right) = Self.zoomBox(zoom, scale: scale)
             let box = CGRect(x: left, y: Self.zoomsTop, width: right - left, height: Self.zoomHeight)
             // An edge out of view stays out of view when the box is cut to what shows.
@@ -329,8 +351,8 @@ struct TimelineDrawing: View {
             if isSelected {
                 context.fill(bars, with: .color(Color(Palette.marker)))
                 bars = Path()
-                if right - left < 12 {
-                    let round = shown.insetBy(dx: -(1 + Strokes.mark), dy: -(1 + Strokes.mark))
+                if Self.hasRing((left, right)) {
+                    let round = shown.insetBy(dx: -Self.barRing, dy: -Self.barRing)
                     context.fill(Path(round), with: .color(Color(Palette.marker)))
                     context.fill(Path(shown.insetBy(dx: -1, dy: -1)), with: .color(Color(Palette.bench200)))
                 }
