@@ -101,6 +101,8 @@ import Testing
             let x = 356 + (1 - progress) * 5 * 35
             let place = try #require(places(motion, at: progress).first { abs($0.x - x) < 0.001 })
             #expect(place.moment == after.moment)
+            // No picture from the footage going out shows there, from the first step on.
+            #expect(place.uncutFrom == seconds(15))
             #expect(place.width == 68)
         }
         // The film before the cut stays where it is.
@@ -124,6 +126,8 @@ import Testing
         #expect(going[0].hidden == 17.5)
         #expect(going[0].width == 50.5)
         #expect(going.map(\.moment) == [seconds(12), seconds(14)])
+        // It keeps the pictures it had.
+        #expect(going.allSatisfy { $0.uncutFrom == .zero })
         // Both end at the last frame before the film that stays.
         #expect(going[1].x + going[1].width == 431.5)
     }
