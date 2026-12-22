@@ -26,7 +26,7 @@ struct TimelineDrawing: View {
     /// How the film's runs are counted while it slides, so what is on them travels along.
     var movingRuns: [TimelineFilm.Run]?
     /// The frames read from the recording so far, by the moment each shows.
-    var frames: [MediaTime: CGImage] = [:]
+    var frames: [MediaTime: FilmPicture] = [:]
 
     static let rulerLabel = TypeStyle(family: .mono, size: 10, lineHeight: 12, weight: 400)
     static let removedLabel = TypeStyle(family: .mono, size: 10, lineHeight: 12, weight: 600)
@@ -172,18 +172,10 @@ struct TimelineDrawing: View {
         }
         context.fill(tiles, with: .color(Color(Palette.bench500)))
         guard !frames.isEmpty else { return }
-        // A place whose own frame is not read shows one read for a moment nearby, so the
-        // frames stay while the film slides or is scrolled.
         var inOrder: [MediaTime]?
         let full = tile.width - FilmFrameLayout.gap
         for place in places {
-            var image = frames[place.moment]
-            if image == nil {
-                let moments = inOrder ?? frames.keys.sorted()
-                inOrder = moments
-                image = FilmFrameLayout.standIn(for: place, among: moments).flatMap { frames[$0] }
-            }
-            guard let image else { continue }
+            guard let image = FilmPicture.shown(at: place, of: frames, inOrder: &inOrder)?.image else { continue }
             // Each picture is cut to its own place: the last one of a piece would otherwise
             // run on past the splice, into the next piece.
             var part = context
@@ -258,12 +250,16 @@ struct TimelineDrawing: View {
         guard rect.maxX >= room.from, rect.minX <= room.to else { return }
         if rect.width > Strokes.mark * 2 {
             context.fill(Path(rect), with: .color(Color(Palette.marker, opacity: 0.12)))
+            // Dark on both sides of the yellow, which is lost on a white page without it.
+            let box = Path(rect.insetBy(dx: Strokes.mark / 2, dy: Strokes.mark / 2))
             context.stroke(
-                Path(rect.insetBy(dx: Strokes.mark / 2, dy: Strokes.mark / 2)), with: .color(Color(Palette.marker)),
-                lineWidth: Strokes.mark)
+                box, with: .color(Color(Palette.markerInk)), lineWidth: Strokes.mark + 2 * Strokes.hair)
+            context.stroke(box, with: .color(Color(Palette.marker)), lineWidth: Strokes.mark)
         } else {
             // A mark too narrow for a box, on a long recording fitted to the window: a bar.
             let bar = rect.insetBy(dx: (rect.width - Strokes.mark * 2) / 2, dy: 0)
+            context.fill(
+                Path(bar.insetBy(dx: -Strokes.hair, dy: -Strokes.hair)), with: .color(Color(Palette.markerInk)))
             context.fill(Path(bar), with: .color(Color(Palette.marker)))
         }
         let tag = context.resolve(text(TimelineText.length(mark.length), Typography.tag, Palette.markerInk))

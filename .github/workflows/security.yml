@@ -156,7 +156,9 @@ jobs:
       ${{ !cancelled() && needs.changes.outputs.code != 'false' &&
           (github.event_name != 'pull_request' ||
            (!github.event.pull_request.draft && needs.changes.outputs.security != 'false')) }}
-    runs-on: macos-26
+    # Intel, because GitHub is often short of Apple silicon runners and this is the longest macOS
+    # job. It has the same Xcode and CodeQL, and the scan does not depend on the processor.
+    runs-on: macos-26-intel
     timeout-minutes: 45
     permissions:
       contents: read

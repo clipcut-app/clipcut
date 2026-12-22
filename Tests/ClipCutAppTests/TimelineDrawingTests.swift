@@ -32,16 +32,30 @@ import Testing
             }
             return count
         }
+
+        /// How bright a pixel is, from 0 to 255, and whether it is within a few steps of `colour`.
+        func pixel(_ x: Int, _ y: Int, _ colour: DesignColor) -> (light: Int, isColour: Bool) {
+            let at = (y * width + x) * 4
+            let (red, green, blue) = (Int(bytes[at]), Int(bytes[at + 1]), Int(bytes[at + 2]))
+            let isNear =
+                abs(red - Int(colour.red)) <= 8 && abs(green - Int(colour.green)) <= 8
+                && abs(blue - Int(colour.blue)) <= 8
+            return ((red * 3 + green * 6 + blue) / 10, isNear)
+        }
     }
 
     func draw(
         _ film: TimelineFilm, mark: TimelineMark? = nil, chosen: String? = nil,
-        frames: [MediaTime: CGImage] = [:]
+        frames: [MediaTime: CGImage] = [:], from: MediaTime? = nil
     ) throws -> Picture {
         let strip = 1400.0
         let drawing = TimelineDrawing(
             film: film, scale: TimelineScale(fitting: film, in: strip), mark: mark, selectedSplice: chosen,
-            frameAspect: 16.0 / 9, frames: frames
+            frameAspect: 16.0 / 9,
+            frames: Dictionary(
+                uniqueKeysWithValues: frames.map {
+                    ($0, FilmPicture(image: $1, from: from ?? $0, earliest: from ?? $0))
+                })
         )
         .padding(.horizontal, TimelineDrawing.bleed)
         .frame(width: strip + 2 * TimelineDrawing.bleed, height: 180)
@@ -119,9 +133,37 @@ import Testing
         #expect(try #require(picture).count(Palette.marker) > 300)
     }
 
-    /// A frame `width` pixels wide and 84 tall: marker yellow, with a quarter at each end
-    /// in the splice's red when `ends` is set.
-    func frame(width: Int, ends: Bool = false) throws -> CGImage {
+    @Test func aMarkHasDarkLinesOnBothSidesOverAWhitePicture() throws {
+        // 40 pt a second: the mark's box is from 400 to 800 pt, over white frames.
+        let film = TimelineFilm(Timeline(sourceDuration: seconds(35)))
+        let places = FilmFrameLayout.places(
+            on: film, scale: TimelineScale(fitting: film, in: 1400), frameWidth: 42 * 16.0 / 9, from: -12, to: 1412)
+        let white = try frame(width: 149, DesignColor(hex: 0xFFFFFF))
+        let frames = Dictionary(places.map { ($0.moment, white) }) { first, _ in first }
+        let bleed = Int(TimelineDrawing.bleed)
+        let box = try draw(film, mark: TimelineMark(start: seconds(10), end: seconds(20)), frames: frames)
+        // The strip is as tall as its parts and centred, so the row is found by its white.
+        let row = try #require((60..<120).first { box.pixel(bleed + 390, $0, Palette.marker).light > 250 }) + 10
+        #expect(box.pixel(bleed + 399, row, Palette.markerInk).isColour)
+        #expect(box.pixel(bleed + 401, row, Palette.marker).isColour)
+        #expect(box.pixel(bleed + 403, row, Palette.marker).light < 170)
+        #expect(box.pixel(bleed + 405, row, Palette.marker).light > 220)
+        #expect(box.pixel(bleed + 796, row, Palette.marker).light < 170)
+        #expect(box.pixel(bleed + 798, row, Palette.marker).isColour)
+        #expect(box.pixel(bleed + 800, row, Palette.markerInk).isColour)
+
+        // 0.1 s is 4 pt, too narrow for a box: a bar from 399.5 to 404.5 pt.
+        let bar = try draw(film, mark: TimelineMark(start: seconds(10), end: seconds(10.1)), frames: frames)
+        #expect(bar.pixel(bleed + 402, row, Palette.marker).isColour)
+        #expect(bar.pixel(bleed + 399, row, Palette.marker).light < 170)
+        #expect(bar.pixel(bleed + 404, row, Palette.marker).light < 170)
+        #expect(bar.pixel(bleed + 397, row, Palette.marker).light > 250)
+        #expect(bar.pixel(bleed + 407, row, Palette.marker).light > 250)
+    }
+
+    /// A frame `width` pixels wide and 84 tall in one colour, with a quarter at each end in
+    /// the splice's red when `ends` is set.
+    func frame(width: Int, _ colour: DesignColor = Palette.marker, ends: Bool = false) throws -> CGImage {
         let space = try #require(CGColorSpace(name: CGColorSpace.sRGB))
         let context = try #require(
             CGContext(
@@ -133,7 +175,7 @@ import Testing
                 alpha: 1)
             context.fill(CGRect(x: from, y: 0, width: to - from, height: 84))
         }
-        fill(Palette.marker, from: 0, to: width)
+        fill(colour, from: 0, to: width)
         if ends {
             fill(Palette.splice, from: 0, to: width / 4)
             fill(Palette.splice, from: width - width / 4, to: width)
@@ -178,6 +220,13 @@ import Testing
         let splice = Int(TimelineDrawing.bleed + places[last].x + places[last].width) + 1
         #expect(cut.count(Palette.marker) > 0)
         #expect(cut.count(Palette.marker, from: splice) == 0)
+
+        // Read while playing, from before the cut, for the first place after it: that place
+        // and the ones it would stand in for stay empty until the new read.
+        let after = places[last + 1].moment
+        #expect(places[last + 1].uncutFrom == seconds(14))
+        #expect(try draw(film, frames: [after: whole], from: seconds(13)).count(Palette.marker) == 0)
+        #expect(try draw(film, frames: [after: whole], from: seconds(14)).count(Palette.marker) > 0)
 
         // A frame far wider than its place shows its middle, not all of itself squeezed.
         let wide = try draw(film, frames: [places[0].moment: try frame(width: 596, ends: true)])
