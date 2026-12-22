@@ -243,4 +243,84 @@ import Testing
                 InputEvent(time: ms(20), kind: .move(x: 15, y: 20))
             ])
     }
+
+    /// The main thread was busy while the recorded window moved, so the click is heard after.
+    @Test func aClickHeardLateIsPlacedWhereTheWindowWasAtTheTime() {
+        var feed = feed(width: 100, height: 100)
+        _ = feed.tick(heard: [], pointer: Self.rest, buttons: [], at: .zero)
+        _ = feed.tick(heard: [], pointer: Self.rest, buttons: [], at: ms(100))
+        // The pointer is outside the window's new place, and was inside the old one.
+        feed.tracker.mapping.originX = 500
+        _ = feed.tick(heard: [], pointer: Self.rest, buttons: [], at: ms(200))
+        let events = feed.tick(
+            heard: [press(ms(50)), release(ms(60))], pointer: Self.rest, buttons: [], at: ms(300))
+        #expect(
+            events.map(\.kind).filter { if case .move = $0 { false } else { true } } == [
+                .press(.left, x: 10, y: 20), .release(.left, x: 10, y: 20),
+            ])
+        #expect(feed.tracker.mapping.originX == 500)
+    }
+
+    @Test func aClickThatWasBesideTheWindowIsLeftOutWhereverTheWindowIsNow() {
+        var feed = feed(width: 100, height: 100)
+        feed.tracker.mapping.originX = 500
+        _ = feed.tick(heard: [], pointer: Self.rest, buttons: [], at: .zero)
+        _ = feed.tick(heard: [], pointer: Self.rest, buttons: [], at: ms(100))
+        feed.tracker.mapping.originX = 0
+        _ = feed.tick(heard: [], pointer: Self.rest, buttons: [], at: ms(200))
+        #expect(
+            feed.tick(heard: [press(ms(50)), release(ms(60))], pointer: Self.rest, buttons: [], at: ms(300))
+                .isEmpty)
+        // One made since the window came here counts.
+        #expect(
+            feed.tick(heard: [press(ms(350)), release(ms(360))], pointer: Self.rest, buttons: [], at: ms(400)) == [
+                pressed(ms(350)), released(ms(360)),
+            ])
+    }
+
+    /// A click can minimise, close or move the window it is on. The window's place is read
+    /// every 100 ms, so the next reading has it where the click sent it.
+    @Test(arguments: [105, 400]) func aClickThatMovesTheWindowIsPlacedWhereTheWindowWas(heardAt: Int64) {
+        for clickedAt in stride(from: Int64(1), through: 93, by: 4) {
+            var feed = feed(width: 100, height: 100)
+            // Read about every 6 ms, as a recording does.
+            for time in stride(from: Int64(0), to: 100, by: 6) {
+                _ = feed.tick(heard: [], pointer: Self.rest, buttons: [], at: ms(time))
+            }
+            // The next reading of the window finds it elsewhere.
+            feed.tracker.mapping.originX = 500
+            for time in stride(from: Int64(100), to: heardAt, by: 6) {
+                _ = feed.tick(heard: [], pointer: Self.rest, buttons: [], at: ms(time))
+            }
+            let events = feed.tick(
+                heard: [press(ms(clickedAt)), release(ms(clickedAt + 2))], pointer: Self.rest, buttons: [],
+                at: ms(heardAt))
+            // Not their times: events stay in order, so these come after the pointer's moves.
+            let clicks = events.map(\.kind).filter { if case .move = $0 { false } else { true } }
+            #expect(
+                clicks == [.press(.left, x: 10, y: 20), .release(.left, x: 10, y: 20)], "clicked at \(clickedAt) ms")
+        }
+    }
+
+    /// Made since the last read, it is placed as the window is read now, as the pointer is.
+    @Test func aClickHeardOnTimeIsPlacedWhereTheWindowIsNow() {
+        var feed = resting()
+        feed.tracker.mapping.originX = -5
+        let events = feed.tick(heard: [press(ms(2))], pointer: Self.rest, buttons: [.left], at: ms(6))
+        #expect(events.contains(InputEvent(time: ms(2), kind: .press(.left, x: 15, y: 20))))
+    }
+
+    @Test func aClickOlderThanEveryPlaceKeptUsesTheOldest() {
+        var feed = resting()
+        // Moves one point each time.
+        for step in 1...200 {
+            feed.tracker.mapping.originX = -Double(step)
+            _ = feed.tick(heard: [], pointer: Self.rest, buttons: [], at: ms(100 * Int64(step)))
+        }
+        let events = feed.tick(heard: [press(ms(150))], pointer: Self.rest, buttons: [.left], at: ms(20_050))
+        let presses = events.compactMap { event -> Double? in
+            if case .press(_, let x, _) = event.kind { x } else { nil }
+        }
+        #expect(presses == [10 + Double(200 - PointerFeed.mostPlaces + 1)])
+    }
 }

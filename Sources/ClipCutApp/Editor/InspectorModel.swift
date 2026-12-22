@@ -35,13 +35,24 @@ final class InspectorModel {
     /// The chosen swatch's name, or `Custom` for a background set outside the app.
     var swatchName: String { swatch?.name ?? "Custom" }
 
-    func choose(_ swatch: BackgroundSwatch) {
-        try? editor.apply(.setBackground(.solid(swatch.color)))
+    func choose(_ swatch: BackgroundSwatch, isRepeat: Bool = false) {
+        apply(.setBackground(.solid(swatch.color)), isRepeat: isRepeat)
     }
 
     /// An arrow key in the swatches moves and chooses in one press.
-    func chooseNextSwatch(forward: Bool) {
-        choose(.next(from: swatch, forward: forward))
+    func chooseNextSwatch(forward: Bool, isRepeat: Bool = false) {
+        choose(.next(from: swatch, forward: forward), isRepeat: isRepeat)
+    }
+
+    /// The editor's count of edits after the last change made here outside a drag.
+    @ObservationIgnored private var lastEdit: Int?
+
+    /// One step for Undo. A key held down repeats, and its repeats join the first press:
+    /// Padding from end to end would else push out every other step Undo keeps.
+    private func apply(_ command: EditCommand, isRepeat: Bool) {
+        let before = editor.edits
+        try? editor.apply(command, mergingWithLast: isRepeat && lastEdit == before)
+        lastEdit = editor.edits == before ? nil : editor.edits
     }
 
     // MARK: Sliders
@@ -72,10 +83,8 @@ final class InspectorModel {
         // A press on the thumb changes nothing until the pointer moves along the ruler.
         guard let held = drag, x != held.pressedAt else { return }
         drag?.pressedAt = nil
-        // The default's tick doesn't pull the thumb off a step it was already on.
         let place = x - (held.grip ?? 0)
-        let isWhereItBegan = held.grip != nil && slider.nearestStep(toX: place, width: width) == held.value
-        let target = isWhereItBegan ? held.value : slider.value(atX: place, width: width)
+        let target = isWhereItBegan(held, at: place, width: width) ? held.value : slider.value(atX: place, width: width)
         guard target != value(of: slider) else { return }
         // Back where it began is the number the project had, which may not be a whole pixel.
         let stored = target == held.value ? held.stored : slider.stored(ofValue: target)
@@ -83,13 +92,24 @@ final class InspectorModel {
         drag?.edits = editor.edits
     }
 
+    /// Whether the thumb, held at `place`, is still nearer to the value it was taken at than
+    /// to any step. A hand that shakes then doesn't move it: not off 55 to the default's
+    /// tick beside it, nor off a 1.9× set outside the app.
+    private func isWhereItBegan(_ held: Drag, at place: Double, width: Double) -> Bool {
+        let slider = held.slider
+        guard held.grip != nil, slider.range.contains(held.value) else { return false }
+        let step = slider.nearestStep(toX: place, width: width)
+        func distance(to value: Double) -> Double { abs(place - slider.fraction(of: value) * width) }
+        return step == held.value || distance(to: held.value) < distance(to: step)
+    }
+
     func endDrag() {
         drag = nil
     }
 
     /// An arrow key: one step, or ten with Shift.
-    func step(_ slider: InspectorSlider, by steps: Int) {
-        set(slider, to: slider.value(value(of: slider), movedBy: steps))
+    func step(_ slider: InspectorSlider, by steps: Int, isRepeat: Bool = false) {
+        set(slider, to: slider.value(value(of: slider), movedBy: steps), isRepeat: isRepeat)
     }
 
     /// Home and End.
@@ -105,9 +125,9 @@ final class InspectorModel {
     }
 
     /// Sets the slider in one step. The value it already shows is no edit.
-    private func set(_ slider: InspectorSlider, to value: Double) {
+    private func set(_ slider: InspectorSlider, to value: Double, isRepeat: Bool = false) {
         guard isEnabled(slider), value != self.value(of: slider) else { return }
-        try? editor.apply(slider.command(stored: slider.stored(ofValue: value)))
+        apply(slider.command(stored: slider.stored(ofValue: value)), isRepeat: isRepeat)
     }
 }
 
