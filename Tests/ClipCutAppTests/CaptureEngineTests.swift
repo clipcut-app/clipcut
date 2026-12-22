@@ -72,7 +72,8 @@ import Testing
         let clips = folder.appending(path: "Clips", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: clips, withIntermediateDirectories: true)
         let saveFolder = SaveFolder(
-            standard: folder, defaults: defaults, bookmarks: .files(creating: [], resolving: []))
+            standard: folder, defaults: defaults, bookmarks: .files(creating: [], resolving: []),
+            limit: SaveFolderTests.noLimit)
         let engine = CaptureEngine(folder: folder, saveFolder: saveFolder, ownWindows: ownWindows) {
             _ throws(CaptureError) in
             try SyntheticCaptureSource(.init(width: 320, height: 200, framesPerSecond: 30, pacing: .realTime))
@@ -153,7 +154,7 @@ import Testing
     }
 
     /// A save folder set to a new "Clips" in `folder`, and what removes its setting again.
-    /// It waits for an answer longer than a test may take.
+    /// It waits for an answer however long that takes.
     private func chosenFolder(
         resolving: @escaping @Sendable () -> Void = {}, remaking: (@Sendable (URL) throws -> Void)? = nil
     ) throws -> (SaveFolder, clips: URL, forget: () -> Void) {
@@ -174,7 +175,7 @@ import Testing
             return bookmark
         }
         let saveFolder = SaveFolder(
-            standard: folder, defaults: defaults, bookmarks: bookmarks, patience: .seconds(600))
+            standard: folder, defaults: defaults, bookmarks: bookmarks, limit: SaveFolderTests.noLimit)
         return (saveFolder, clips, { defaults.removePersistentDomain(forName: suite) })
     }
 
