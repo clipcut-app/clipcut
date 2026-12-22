@@ -138,12 +138,14 @@ final class EditorWindowController: NSObject, NSWindowDelegate {
         withAnimation(isStill ? nil : .clamp()) { inspector.endTyping() }
     }
 
-    /// Undo, or Redo, in the field being typed in. The field's binding does not follow, so
-    /// the inspector is told here. Otherwise Return would apply the text from before.
+    /// Undo, or Redo, in the field being typed in. AppKit does not tell the field that its
+    /// text changed, so this does, and the field tells the inspector as it does for a key.
+    /// Without it Return would apply the text from before. Setting the inspector's text here
+    /// would do that too, but SwiftUI then writes the field again, which ends its Redo.
     func undoTyping(redo: Bool) {
         guard let text = window.fieldEditorInUse else { return }
         text.tryToPerform(Selector((redo ? "redo:" : "undo:")), with: nil)
-        inspector.typed = text.string
+        text.didChangeText()
     }
 
     func windowWillClose(_ notification: Notification) {
