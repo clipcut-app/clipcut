@@ -197,6 +197,13 @@ private struct PreviewStage: View {
                 AccessibilityNotification.Announcement(EditorStatus.tooLittleLeft.text).post()
             }
         }
+        .onAppear {
+            guard let status = model.cutShort else { return }
+            // Not lost to what is read of the new window itself.
+            var text = AttributedString(status.text)
+            text.accessibilitySpeechAnnouncementPriority = .high
+            AccessibilityNotification.Announcement(text).post()
+        }
         // Status messages are read when they appear.
         .onChange(of: model.statusNews) {
             if let status = model.status { AccessibilityNotification.Announcement(status.text).post() }
