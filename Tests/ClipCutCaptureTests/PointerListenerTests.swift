@@ -287,9 +287,12 @@ private enum PostedInput {
                 heard.events.withLock { $0 = [] }
                 post(at: point)
                 // The main thread hands events over late on a busy machine, and what is heard
-                // here must not count for the next place. Waits 15 s at most, well within the
-                // time this process is given, so that what was heard is reported if some never come.
-                for _ in 0..<750 where !heard.hasBothClicksAndTheScroll { Thread.sleep(forTimeInterval: 0.02) }
+                // here must not count for the next place. This process is given 40 s, so 10 at
+                // most here leaves time to report what was heard if some of it never comes.
+                let end = ContinuousClock.now + .seconds(10)
+                while !heard.hasBothClicksAndTheScroll, ContinuousClock.now < end {
+                    Thread.sleep(forTimeInterval: 0.02)
+                }
                 // Time for a click that is heard twice.
                 Thread.sleep(forTimeInterval: 0.3)
                 return Take(place: place, x: point.x, y: point.y, events: heard.events.withLock { $0 })

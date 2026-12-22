@@ -14,17 +14,6 @@ sized=aResizedWindowIsScaledToFitFromTheTopLeft
 new="$stop|$read|$still|$any|$filmed|$owner|$sized"
 posted=postedClicksAndScrollsAreHeard
 touch started
-one "" $posted
 one no-monitors $posted
 one heard-twice $posted
-one timer-kept $any
-cores=$(sysctl -n hw.ncpu)
-echo "TRIAL busy: $((cores * 6)) spinning processes on $cores cores"
-pids=()
-for _ in $(seq $((cores * 6))); do yes > /dev/null & pids+=($!); done
-for _ in 1 2 3 4 5 6 7; do
-  LIMIT=300 one "" ClipCutCaptureTests
-  grep -q "Test run with" out.log || { echo "TRIAL cut short"; grep -v "◇\|✔" out.log | tail -40; }
-done
-kill "${pids[@]}"
-python3 scripts/show-crash-reports.py started crash-reports
+one "" $posted
