@@ -80,7 +80,8 @@ jobs:
         env:
           # How many tests run at once. Without it all of them start together, and on a slow
           # machine they wait for the main thread until their time limits pass. The
-          # ThreadSanitizer job runs without it, to give races more of a chance.
+          # ThreadSanitizer job runs without it, to give races more of a chance. The variable is
+          # experimental: check at each Xcode change that it still works.
           SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH: "24"
           # A rendered frame that differs from its golden picture is written here.
           CLIPCUT_GOLDEN_FAILURES: ${{ runner.temp }}/golden-failures
