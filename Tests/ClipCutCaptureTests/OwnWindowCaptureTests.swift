@@ -87,15 +87,14 @@ struct OwnWindowCaptureTests {
         let window = DisplayCaptureSource.Window(id: id, processID: getpid())
         let side = await marker!.window.frame.width
         let scale = await marker!.window.backingScaleFactor
-        // The system lists a new window a moment later.
-        for _ in 0..<40 where DisplayCaptureSource.windowBounds(window) == nil {
-            try await Task.sleep(for: .milliseconds(50))
-        }
+        try await Self.wait(for: window, toBeListed: true)
         try await Task.sleep(for: .milliseconds(300))
         let source = try DisplayCaptureSource(Self.ownWindow(window))
         let samples = try await source.start()
         let clock = ContinuousClock()
+        let (filmed, seen) = AsyncStream.makeStream(of: Void.self)
         let watching = Task { () -> (frames: Int, marked: Int, size: (Int, Int)?, ended: CaptureError?) in
+            defer { seen.finish() }
             var frames = 0
             var marked = 0
             var size: (Int, Int)?
@@ -105,13 +104,15 @@ struct OwnWindowCaptureTests {
                     frames += 1
                     size = (CVPixelBufferGetWidth(frame.pixelBuffer), CVPixelBufferGetHeight(frame.pixelBuffer))
                     if Self.markerSamples(in: frame.pixelBuffer) > Self.markerMinimum { marked += 1 }
+                    if marked > 0 { seen.finish() }
                 }
             } catch let error as CaptureError {
                 return (frames, marked, size, error)
             }
             return (frames, marked, size, nil)
         }
-        try await Task.sleep(for: .milliseconds(800))
+        // The window closes once it is in a frame, or once the recording has ended without it.
+        for await _ in filmed {}
         await marker?.close()
         marker = nil
         let closed = clock.now
@@ -132,9 +133,7 @@ struct OwnWindowCaptureTests {
         let marker = await MarkerWindow(on: CGMainDisplayID())
         let id = CGWindowID(await marker.window.windowNumber)
         let own = DisplayCaptureSource.Window(id: id, processID: getpid())
-        for _ in 0..<40 where DisplayCaptureSource.windowBounds(own) == nil {
-            try await Task.sleep(for: .milliseconds(50))
-        }
+        try await Self.wait(for: own, toBeListed: true)
         // The same number, said to belong to another process, as a reused number would.
         let other = DisplayCaptureSource.Window(id: id, processID: getpid() + 1)
         #expect(DisplayCaptureSource.windowBounds(other) == nil)
@@ -151,9 +150,7 @@ struct OwnWindowCaptureTests {
         let display = CGMainDisplayID()
         let marker = await MarkerWindow(on: display)
         let window = DisplayCaptureSource.Window(id: CGWindowID(await marker.window.windowNumber), processID: getpid())
-        for _ in 0..<40 where DisplayCaptureSource.windowBounds(window) == nil {
-            try await Task.sleep(for: .milliseconds(50))
-        }
+        try await Self.wait(for: window, toBeListed: true)
         try await Task.sleep(for: .milliseconds(300))
         let source = try DisplayCaptureSource(Self.ownWindow(window))
         let samples = try await source.start()
@@ -238,27 +235,37 @@ struct OwnWindowCaptureTests {
     @Test(.enabled(if: RealCapture.isAllowed)) func readingWhereAWindowIsIsCheapAndThrottled() async throws {
         let marker = await MarkerWindow(on: CGMainDisplayID())
         let window = DisplayCaptureSource.Window(id: CGWindowID(await marker.window.windowNumber), processID: getpid())
-        for _ in 0..<40 where DisplayCaptureSource.windowBounds(window) == nil {
-            try await Task.sleep(for: .milliseconds(50))
+        while DisplayCaptureSource.windowState(window)?.isOnScreen != true {
+            try await Task.sleep(for: .milliseconds(20))
         }
+        // One window is asked about, however many are open.
+        #expect(DisplayCaptureSource.windowInfo(window.id).count == 1)
         let clock = ContinuousClock()
         let calls = 200
-        let took = clock.measure {
-            for _ in 0..<calls { _ = DisplayCaptureSource.windowState(window) }
-        }
-        print("QA window state: \(took / calls) per window server read")
+        let each = (0..<calls).map { _ in clock.measure { _ = DisplayCaptureSource.windowState(window) } }.sorted()
+        print("QA window state: fastest \(each[0]), median \(each[calls / 2]), slowest \(each[calls - 1]) per read")
+        // Other work on the machine makes reads slower and never faster, so the fastest one
+        // says what a read costs.
+        #expect(each[0] < .milliseconds(2))
+
         // The pointer listener asks every few milliseconds, but reads at most ten times a second.
         let placement = WindowPlacement(window: window, width: 512, height: 512)
         let first = placement.current(now: 1_000_000_000)
+        #expect(first != .nothingShown)
         await marker.close()
-        #expect(placement.current(now: 1_050_000_000) == first, "read again within 100 ms")
-        // The window server drops a closed window from its list a little later, slower under
-        // ThreadSanitizer.
-        for _ in 0..<40 where DisplayCaptureSource.windowBounds(window) != nil {
-            try await Task.sleep(for: .milliseconds(50))
+        // From here on a read finds no window.
+        try await Self.wait(for: window, toBeListed: false)
+        #expect(placement.current(now: 1_099_000_000) == first, "read again within 100 ms")
+        #expect(placement.current(now: 1_100_000_000) == .nothingShown, "read again after 100 ms: closed")
+    }
+
+    /// Waits until the window server lists `window`, or no longer does. That comes a moment
+    /// after the window opens or closes, and seconds after on a busy machine, so only the
+    /// test's time limit ends the wait.
+    static func wait(for window: DisplayCaptureSource.Window, toBeListed listed: Bool) async throws {
+        while (DisplayCaptureSource.windowBounds(window) != nil) != listed {
+            try await Task.sleep(for: .milliseconds(20))
         }
-        #expect(placement.current(now: 1_200_000_000) == .nothingShown, "read again after 100 ms: closed")
-        #expect(took / calls < .milliseconds(2))
     }
 
     /// Chroma samples of marker green that make a patch of it, well under the window's own.
@@ -393,9 +400,9 @@ struct OwnWindowCaptureTests {
             CATransaction.flush()
             window = keeper
         }
-        // The system's list of windows catches up a moment later.
-        for _ in 0..<40 {
-            if (try? await OwnWindowCaptureTests.isOwnProcessListed()) == true { return }
+        // The system's list of windows catches up a moment later. The time limit of the test
+        // that asks cancels its task.
+        while !Task.isCancelled, (try? await OwnWindowCaptureTests.isOwnProcessListed()) != true {
             try? await Task.sleep(for: .milliseconds(50))
         }
     }

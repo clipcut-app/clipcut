@@ -86,20 +86,26 @@ import Testing
         let clock = RecordingClock()
         _ = clock.frameTime(at: DisplayCaptureSource.StreamOutput.now())
         let heard = Mutex<[InputEvent]>([])
-        let listener = PointerListener.start(mapping: Self.everywhere, interval: .milliseconds(16), clock: clock) {
-            event in heard.withLock { $0.append(event) }
+        // The listener asks for the place each time it reads the pointer.
+        let reads = Atomic(0)
+        let countRead: @Sendable () -> PointerPlacement? = {
+            reads.add(1, ordering: .sequentiallyConsistent)
+            return nil
         }
-        try await Task.sleep(for: .milliseconds(300))
+        let listener = PointerListener.start(
+            mapping: Self.everywhere, placement: countRead, interval: .milliseconds(16), clock: clock
+        ) { event in heard.withLock { $0.append(event) } }
+        while heard.withLock({ $0.isEmpty }) { try await Task.sleep(for: .milliseconds(10)) }
         listener.stop()
+        let readAtStop = reads.load(ordering: .sequentiallyConsistent)
         let first = try #require(heard.withLock { $0.first })
         #expect(first.time == .zero)
         if case .move = first.kind {} else { Issue.record("the first event is \(first)") }
         #expect(first.isValid)
-        // A read under way at the stop may still finish; after it, nothing comes.
-        try await Task.sleep(for: .milliseconds(50))
-        let count = heard.withLock { $0.count }
-        try await Task.sleep(for: .milliseconds(100))
-        #expect(heard.withLock { $0.count } == count)
+        // A read under way at the stop may still finish. After it the pointer is not read,
+        // where a listener that went on would read it about 25 times.
+        try await Task.sleep(for: .milliseconds(150))
+        #expect(reads.load(ordering: .sequentiallyConsistent) <= readAtStop + 1)
     }
 
     /// The pointer is read about 170 times a second at 60 frames a second.
@@ -179,9 +185,9 @@ import Testing
         // Its monitors are added and removed on the main thread, which other tests can keep
         // busy for seconds. This comes after both in the main thread's queue.
         await MainActor.run {}
-        // Nothing holds a stopped listener: its timer and its monitors have let it go.
-        for _ in 0..<40 where last != nil { try await Task.sleep(for: .milliseconds(50)) }
-        #expect(last == nil)
+        // Nothing holds a stopped listener: its timer and its monitors let it go. One that is
+        // still held keeps the test here until its time limit.
+        while last != nil { try await Task.sleep(for: .milliseconds(50)) }
     }
 }
 
