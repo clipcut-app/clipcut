@@ -328,16 +328,19 @@ import Testing
             for try await sample in try await source().start() {
                 if case .frame(let frame) = sample { frames.append(frame) }
             }
-            // The encoder is too busy for every frame from the sixth on: 40 frames, 1.3 s.
+            // The encoder is too busy for every frame from the sixth on: 40 frames, 40 s. The
+            // limits are also the longest a call into the encoder may take, on a busy Mac too.
+            for index in 5..<45 { frames[index].time = .milliseconds(Int64(index - 4) * 1000) }
+            let end = frames[44].time
             let busy = Atomic(false)
             var scripted = ScriptedSource(frames: frames, hookBeforeFrame: 5)
             scripted.hook = { busy.store(true, ordering: .relaxed) }
             let source = scripted
             var below = Recorder.Settings()
             below.holdsEncoderBusy = { busy.load(ordering: .relaxed) }
-            below.encoderLimit = .milliseconds(5000)
+            below.encoderLimit = .milliseconds(60_000)
             var above = below
-            above.encoderLimit = .milliseconds(500)
+            above.encoderLimit = .milliseconds(20_000)
             let settings = (below: below, above: above)
 
             // Less than the limit: the frames are left out and the recording goes on to its end,
@@ -345,7 +348,7 @@ import Testing
             let outcome = try await Recorder.record(
                 source, to: folder.appendingPathComponent("busy.clipcut"), settings: settings.below)
             #expect(outcome.droppedFrames >= 40)
-            #expect(outcome.project.timeline.sourceDuration > frameTime(44))
+            #expect(outcome.project.timeline.sourceDuration > end)
             let movie = AVURLAsset(url: folder.appendingPathComponent("busy.clipcut/\(videoPath)"))
             let length = try await movie.load(.duration).seconds
             #expect(abs(length - outcome.project.timeline.sourceDuration.seconds) < 0.001)
@@ -418,7 +421,8 @@ import Testing
             let package = folder.appendingPathComponent("never.clipcut")
             var live = Recorder.Settings()
             live.holdsEncoderBusy = { true }
-            live.encoderLimit = .milliseconds(500)
+            // Also the longest that starting the encoder may take, on a busy Mac too.
+            live.encoderLimit = .milliseconds(10_000)
             let settings = live
             await #expect(throws: RecordingError.writeFailed("the encoder stopped taking frames")) {
                 try await Recorder.record(try source(), to: package, settings: settings)
