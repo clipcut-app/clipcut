@@ -83,9 +83,11 @@ final class CaptureEngine: RecordingEngine {
         saveFolder: SaveFolder? = nil,
         ownWindows: OwnWindowSharing = OwnWindowSharing(),
         makeSource: @escaping SourceMaker = { target throws(CaptureError) in
-            // The menu's setting, read as each recording starts.
-            let hidesIcons = UserDefaults.standard.bool(forKey: RecorderToolbarModel.hidesDesktopIconsKey)
-            return try DisplayCaptureSource(CaptureEngine.configuration(for: target, hidesDesktopIcons: hidesIcons))
+            switch target {
+            case .display(let display): try DisplayCaptureSource(.init(displayID: display))
+            case .area(let area, let display): try DisplayCaptureSource(.init(displayID: display, area: area))
+            case .window(let window): try DisplayCaptureSource(.init(window: window))
+            }
         },
         now: @escaping @MainActor () -> Date = { .now }
     ) {
@@ -94,18 +96,6 @@ final class CaptureEngine: RecordingEngine {
         self.ownWindows = ownWindows
         self.now = now
         self.makeSource = makeSource
-    }
-
-    /// What to ask ScreenCaptureKit for.
-    static func configuration(
-        for target: RecordingTarget, hidesDesktopIcons: Bool
-    ) -> DisplayCaptureSource.Configuration {
-        switch target {
-        case .display(let display): .init(displayID: display, hidesDesktopIcons: hidesDesktopIcons)
-        case .area(let area, let display):
-            .init(displayID: display, area: area, hidesDesktopIcons: hidesDesktopIcons)
-        case .window(let window): .init(window: window)
-        }
     }
 
     /// ~/Movies/ClipCut in the person's own home folder, not the sandbox container's.

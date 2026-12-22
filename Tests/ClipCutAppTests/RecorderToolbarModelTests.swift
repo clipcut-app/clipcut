@@ -21,17 +21,6 @@ import Testing
         #expect(reopened.countdownSeconds == nil)
     }
 
-    @Test func desktopIconsAreRecordedUntilHidden() {
-        let model = RecorderToolbarModel(defaults: defaults)
-        #expect(!model.hidesDesktopIcons)
-        model.hidesDesktopIcons = true
-        #expect(RecorderToolbarModel(defaults: defaults).hidesDesktopIcons)
-        // Read by this key when a recording starts.
-        #expect(defaults.bool(forKey: RecorderToolbarModel.hidesDesktopIconsKey))
-        model.hidesDesktopIcons = false
-        #expect(!RecorderToolbarModel(defaults: defaults).hidesDesktopIcons)
-    }
-
     @Test func ignoresAStoredModeItDoesNotKnow() {
         defaults.set("camera", forKey: RecorderToolbarModel.modeKey)
         #expect(RecorderToolbarModel(defaults: defaults).mode == .display)
