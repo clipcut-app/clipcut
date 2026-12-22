@@ -39,7 +39,8 @@ jobs:
       - id: build
         run: swift build --build-tests -Xswiftc -warnings-as-errors
       - run: python3 scripts/run-tests.py --limit 400 -- swift test --skip-build --filter 'ClipCutCaptureTests|ClipCutExportTests|PreviewMovie|FilmFrames'
-      - run: sed -i '' '/RecordedColors.name(on: buffer)/d' Sources/ClipCutCapture/SyntheticCaptureSource.swift && sed -i '' '/AVVideoColorPropertiesKey/d' Sources/ClipCutCapture/MovieWriter.swift && git diff --stat && swift build --build-tests
+      - run: |
+          sed -i '' '/RecordedColors.name(on: buffer)/d' Sources/ClipCutCapture/SyntheticCaptureSource.swift && sed -i '' '/AVVideoColorPropertiesKey/d' Sources/ClipCutCapture/MovieWriter.swift && git diff --stat && swift build --build-tests
         if: always() && steps.build.conclusion == 'success'
       - run: "! python3 scripts/run-tests.py --limit 300 -- swift test --skip-build --filter 'RecorderTests'"
         if: always() && steps.build.conclusion == 'success'
