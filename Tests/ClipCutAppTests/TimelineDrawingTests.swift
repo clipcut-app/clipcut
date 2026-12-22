@@ -46,12 +46,16 @@ import Testing
 
     func draw(
         _ film: TimelineFilm, mark: TimelineMark? = nil, chosen: String? = nil,
-        frames: [MediaTime: CGImage] = [:]
+        frames: [MediaTime: CGImage] = [:], from: MediaTime? = nil
     ) throws -> Picture {
         let strip = 1400.0
         let drawing = TimelineDrawing(
             film: film, scale: TimelineScale(fitting: film, in: strip), mark: mark, selectedSplice: chosen,
-            frameAspect: 16.0 / 9, frames: frames
+            frameAspect: 16.0 / 9,
+            frames: Dictionary(
+                uniqueKeysWithValues: frames.map {
+                    ($0, FilmPicture(image: $1, from: from ?? $0, earliest: from ?? $0))
+                })
         )
         .padding(.horizontal, TimelineDrawing.bleed)
         .frame(width: strip + 2 * TimelineDrawing.bleed, height: 180)
@@ -216,6 +220,13 @@ import Testing
         let splice = Int(TimelineDrawing.bleed + places[last].x + places[last].width) + 1
         #expect(cut.count(Palette.marker) > 0)
         #expect(cut.count(Palette.marker, from: splice) == 0)
+
+        // Read while playing, from before the cut, for the first place after it: that place
+        // and the ones it would stand in for stay empty until the new read.
+        let after = places[last + 1].moment
+        #expect(places[last + 1].uncutFrom == seconds(14))
+        #expect(try draw(film, frames: [after: whole], from: seconds(13)).count(Palette.marker) == 0)
+        #expect(try draw(film, frames: [after: whole], from: seconds(14)).count(Palette.marker) > 0)
 
         // A frame far wider than its place shows its middle, not all of itself squeezed.
         let wide = try draw(film, frames: [places[0].moment: try frame(width: 596, ends: true)])

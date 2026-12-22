@@ -24,10 +24,10 @@ import Testing
 
     func time(_ milliseconds: Int) -> MediaTime { .milliseconds(Int64(milliseconds)) }
 
-    func place(_ moment: Int, earliest: Int? = nil, pieceStart: Int = 0) -> FilmFramePlace {
+    func place(_ moment: Int, earliest: Int? = nil, uncutFrom: Int = 0) -> FilmFramePlace {
         let (moment, earliest) = (time(moment), time(earliest ?? moment))
         return FilmFramePlace(
-            x: 0, width: 68, moment: moment, earliest: earliest, near: moment...moment, pieceStart: time(pieceStart))
+            x: 0, width: 68, moment: moment, earliest: earliest, near: moment...moment, uncutFrom: time(uncutFrom))
     }
 
     /// Tells `frames` of a view and waits until its frames are read, and no try is left.
@@ -89,10 +89,10 @@ import Testing
         let frames = FilmFrames()
         // Two places with one moment are one read.
         await show([place(0), place(500), place(500), place(1500)], in: frames)
-        #expect(frames.images.count == 3)
+        #expect(frames.pictures.count == 3)
         #expect(frames.reading == nil)
         for (moment, index) in [(0, 0), (500, 5), (1500, 15)] {
-            let image = try #require(frames.images[time(moment)])
+            let image = try #require(frames.pictures[time(moment)]?.image)
             let grey = try grey(of: image)
             #expect(abs(grey - PreviewMovieTests.grey(ofFrame: index)) <= 6, "frame \(index) read as \(grey)")
             #expect(image.height == 84)
@@ -103,7 +103,7 @@ import Testing
     @Test func aMomentBetweenTwoFramesShowsTheOneBeforeIt() async throws {
         let frames = FilmFrames()
         await show([place(1250)], in: frames)
-        let image = try #require(frames.images[time(1250)])
+        let image = try #require(frames.pictures[time(1250)]?.image)
         let grey = try grey(of: image)
         #expect(abs(grey - PreviewMovieTests.grey(ofFrame: 12)) <= 6, "read as \(grey)")
     }
@@ -120,7 +120,7 @@ import Testing
         // Half a second in, the recording shows the movie's frame 2 at 0.7 s.
         await show([place(700), place(1500)], in: frames, file: late)
         for (moment, index) in [(700, 2), (1500, 10)] {
-            let image = try #require(frames.images[time(moment)])
+            let image = try #require(frames.pictures[time(moment)]?.image)
             let grey = try grey(of: image)
             #expect(abs(grey - PreviewMovieTests.grey(ofFrame: index)) <= 6, "frame \(index) read as \(grey)")
         }
@@ -131,19 +131,19 @@ import Testing
         let asked = Asked()
         // Any frame of the second and a half before 1.5 s can stand for it.
         await show([place(1500, earliest: 0)], in: frames, asked: asked)
-        let loose = try #require(frames.images[time(1500)])
+        let loose = try #require(frames.pictures[time(1500)]?.image)
         // Asked for again in the same way, it is kept as it is.
         await show([place(1500, earliest: 0)], in: frames, asked: asked)
-        #expect(frames.images[time(1500)] === loose)
+        #expect(frames.pictures[time(1500)]?.image === loose)
         // Zoomed in, only the frame of the moment will do.
         await show([place(1500)], in: frames, asked: asked)
-        let exact = try #require(frames.images[time(1500)])
+        let exact = try #require(frames.pictures[time(1500)]?.image)
         let grey = try grey(of: exact)
         #expect(abs(grey - PreviewMovieTests.grey(ofFrame: 15)) <= 6, "read as \(grey)")
         // Read for the moment itself, it serves every view after.
         await show([place(1500, earliest: 700)], in: frames, asked: asked)
         await show([place(1500)], in: frames, asked: asked)
-        #expect(frames.images[time(1500)] === exact)
+        #expect(frames.pictures[time(1500)]?.image === exact)
         // The movie is opened once.
         #expect(asked.times == 1)
     }
@@ -152,13 +152,13 @@ import Testing
         // An 84 × 84 picture is 28 KB or a little more: three fit, four do not.
         let frames = FilmFrames(budget: 100_000)
         await show([place(0), place(100), place(200)], in: frames)
-        #expect(frames.images.count == 3)
+        #expect(frames.pictures.count == 3)
         await show([place(200), place(300), place(400)], in: frames)
-        #expect(Set(frames.images.keys) == [time(200), time(300), time(400)])
+        #expect(Set(frames.pictures.keys) == [time(200), time(300), time(400)])
         // A view that is more than the budget by itself fills as far as it goes.
         let small = FilmFrames(budget: 50_000)
         await show([place(0), place(100), place(200), place(300)], in: small)
-        #expect(Set(small.images.keys) == [time(0), time(100)])
+        #expect(Set(small.pictures.keys) == [time(0), time(100)])
     }
 
     @Test func aFrameThatCannotBeReadIsTriedAgainAndThenGivenUp() async throws {
@@ -166,33 +166,48 @@ import Testing
         let busy = Unsteady(failures: 2)
         let frames = frames(reading: busy)
         await show([place(0), place(500)], in: frames)
-        #expect(Set(frames.images.keys) == [time(0), time(500)])
+        #expect(Set(frames.pictures.keys) == [time(0), time(500)])
         #expect(busy.reads == 4)
 
         let broken = Unsteady(failures: .max)
         let empty = self.frames(reading: broken)
         for _ in 0..<2 { await show([place(0), place(500)], in: empty) }
-        #expect(empty.images.isEmpty)
+        #expect(empty.pictures.isEmpty)
         #expect(broken.reads == 6)
         // Another earliest moment, as when the video is paused, is a new start.
         broken.failures = 0
         await show([place(500, earliest: 400)], in: empty)
-        #expect(Set(empty.images.keys) == [time(500)])
+        #expect(Set(empty.pictures.keys) == [time(500)])
     }
 
-    @Test func aPictureFromFootageNowCutGoesWhenItsNewOneCannotBeRead() async throws {
+    @Test func aPictureFromFootageNowCutDoesNotShow() async throws {
         let unsteady = Unsteady(failures: 0)
         unsteady.from = .zero
         let frames = frames(reading: unsteady)
+        func shown(at place: FilmFramePlace) -> CGImage? {
+            var inOrder: [MediaTime]?
+            return FilmPicture.shown(at: place, of: frames.pictures, inOrder: &inOrder)?.image
+        }
+        // Read while playing: from 0 s, for the moment at 1.5 s.
         await show([place(1500, earliest: 0)], in: frames)
-        let loose = try #require(frames.images[time(1500)])
-        // Nothing is cut, so a picture from a little before is better than none.
+        let loose = try #require(shown(at: place(1500)))
+        // Paused, a picture from a little before is better than none.
         unsteady.failures = .max
         await show([place(1500)], in: frames)
-        #expect(frames.images[time(1500)] === loose)
-        // The piece starts at 1.5 s now, and the picture is from before it.
-        await show([place(1500, earliest: 1499, pieceStart: 1499)], in: frames)
-        #expect(frames.images.isEmpty)
+        #expect(shown(at: place(1500)) === loose)
+        // Now the piece starts at 1.4 s. The place is empty before its new read, and after
+        // that failed, and until one works.
+        let after = place(1500, earliest: 1400, uncutFrom: 1400)
+        #expect(shown(at: after) == nil)
+        await show([after], in: frames)
+        #expect(shown(at: after) == nil)
+        // Undone, the old one shows again. Cut a little further on, the new read works.
+        #expect(shown(at: place(1500)) === loose)
+        (unsteady.failures, unsteady.from) = (0, nil)
+        let further = place(1500, earliest: 1450, uncutFrom: 1450)
+        await show([further], in: frames)
+        let new = try #require(shown(at: further))
+        #expect(new !== loose)
     }
 
     @Test func aMovieThatOpensAtTheSecondTryIsRead() async throws {
@@ -205,7 +220,7 @@ import Testing
         }
         await settle(frames)
         #expect(asked.times == 2)
-        #expect(frames.images.count == 1)
+        #expect(frames.pictures.count == 1)
     }
 
     @Test func aFileThatIsNoMovieLeavesThePlacesEmptyAndIsTriedThreeTimes() async throws {
@@ -216,7 +231,7 @@ import Testing
         for _ in 0..<2 {
             await show([place(0)], in: frames, asked: asked, file: text)
         }
-        #expect(frames.images.isEmpty)
+        #expect(frames.pictures.isEmpty)
         #expect(frames.reading == nil)
         #expect(asked.times == 3)
     }
@@ -230,7 +245,7 @@ import Testing
         try reference.writeHeader(to: inside, fileType: .mov, options: .truncateDestinationToMovieHeaderOnly)
         let frames = FilmFrames(pause: .milliseconds(1))
         await show([place(0), place(500)], in: frames, file: inside)
-        #expect(frames.images.isEmpty)
+        #expect(frames.pictures.isEmpty)
     }
 
     @Test func theMoviesFileHasToBeAPlainFileInsideThePackage() throws {

@@ -26,7 +26,7 @@ struct TimelineDrawing: View {
     /// How the film's runs are counted while it slides, so what is on them travels along.
     var movingRuns: [TimelineFilm.Run]?
     /// The frames read from the recording so far, by the moment each shows.
-    var frames: [MediaTime: CGImage] = [:]
+    var frames: [MediaTime: FilmPicture] = [:]
 
     static let rulerLabel = TypeStyle(family: .mono, size: 10, lineHeight: 12, weight: 400)
     static let removedLabel = TypeStyle(family: .mono, size: 10, lineHeight: 12, weight: 600)
@@ -172,18 +172,10 @@ struct TimelineDrawing: View {
         }
         context.fill(tiles, with: .color(Color(Palette.bench500)))
         guard !frames.isEmpty else { return }
-        // A place whose own frame is not read shows one read for a moment nearby, so the
-        // frames stay while the film slides or is scrolled.
         var inOrder: [MediaTime]?
         let full = tile.width - FilmFrameLayout.gap
         for place in places {
-            var image = frames[place.moment]
-            if image == nil {
-                let moments = inOrder ?? frames.keys.sorted()
-                inOrder = moments
-                image = FilmFrameLayout.standIn(for: place, among: moments).flatMap { frames[$0] }
-            }
-            guard let image else { continue }
+            guard let image = FilmPicture.shown(at: place, of: frames, inOrder: &inOrder)?.image else { continue }
             // Each picture is cut to its own place: the last one of a piece would otherwise
             // run on past the splice, into the next piece.
             var part = context

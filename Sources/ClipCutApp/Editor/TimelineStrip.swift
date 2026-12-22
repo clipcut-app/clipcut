@@ -412,11 +412,11 @@ private struct FilmInMotion: View, Animatable {
                 TimelineDrawing(
                     film: moving, scale: viewport.scale(for: moving, in: width), mark: mark,
                     selectedSplice: selectedSplice, frameAspect: frameAspect, movingSplices: motion.moving,
-                    movingRuns: motion.runs(of: moving), frames: frames.images)
+                    movingRuns: motion.runs(of: moving), frames: frames.pictures)
             } else {
                 TimelineDrawing(
                     film: film, scale: scale, mark: mark, selectedSplice: selectedSplice, frameAspect: frameAspect,
-                    frames: frames.images)
+                    frames: frames.pictures)
             }
         }
         // Also when only the earliest moment allowed changes (a splice or a trim moved within

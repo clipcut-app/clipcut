@@ -2,15 +2,36 @@ import AVFoundation
 import ClipCutCore
 import Observation
 
+/// A frame read for the film.
+struct FilmPicture {
+    let image: CGImage
+    /// The moment of the recording it was taken from.
+    let from: MediaTime
+    /// The earliest moment that was allowed when it was read.
+    let earliest: MediaTime
+
+    /// The picture, of those read by the moment each was asked for, that shows at `place`:
+    /// its own, or one read for a moment nearby, so the frames stay while the film slides or
+    /// is scrolled. `inOrder` keeps the moments in order from one place to the next.
+    static func shown(
+        at place: FilmFramePlace, of pictures: [MediaTime: FilmPicture], inOrder: inout [MediaTime]?
+    ) -> FilmPicture? {
+        func canShow(_ moment: MediaTime) -> Bool {
+            pictures[moment].map { place.canShow(from: $0.from, earliest: $0.earliest) } ?? false
+        }
+        if canShow(place.moment) { return pictures[place.moment] }
+        let moments = inOrder ?? pictures.keys.sorted()
+        inOrder = moments
+        return FilmFrameLayout.standIn(for: place, among: moments, where: canShow).flatMap { pictures[$0] }
+    }
+}
+
 /// Frames from the recording for the film: small pictures, read as their places come into
 /// view and kept, so scrolling back costs nothing.
 @MainActor @Observable
 final class FilmFrames {
     /// The pictures read so far, by the moment each was asked for.
-    private(set) var images: [MediaTime: CGImage] = [:]
-    /// For each picture, the moment of the recording it was taken from, and the earliest
-    /// moment that was allowed when it was read.
-    @ObservationIgnored private var taken: [MediaTime: (from: MediaTime, earliest: MediaTime)] = [:]
+    private(set) var pictures: [MediaTime: FilmPicture] = [:]
     /// What could not be read, by its moment and the earliest one allowed: what failed while
     /// the video played has new tries once it is paused. Nil is a movie that did not open.
     @ObservationIgnored private var tries = FilmFrameTries<[MediaTime]?>()
@@ -77,7 +98,7 @@ final class FilmFrames {
     private func next() -> FilmFramePlace? {
         wanted.first { place in
             guard tries.canTry(Self.key(place)) else { return false }
-            guard let had = taken[place.moment] else { return true }
+            guard let had = pictures[place.moment] else { return true }
             return had.from < place.earliest && had.earliest < place.earliest
         }
     }
@@ -99,32 +120,25 @@ final class FilmFrames {
         generator.requestedTimeToleranceBefore = PreviewMovie.cmTime(place.moment - place.earliest)
         let got = await read(PreviewMovie.cmTime(place.moment), generator)
         guard let got else {
+            // The picture it had stays. It shows only where it can't be of cut footage.
             tries.failed(Self.key(place))
-            // The picture it had stays, unless it can be from footage that is now cut.
-            if let had = taken[place.moment], had.from < place.pieceStart { keep(nil, at: place.moment) }
             return true
         }
         tries.succeeded(Self.key(place))
-        keep(got.image, at: place.moment)
-        taken[place.moment] = (PreviewMovie.mediaTime(got.from), place.earliest)
+        bytes += Self.bytes(of: got.image) - (pictures[place.moment].map { Self.bytes(of: $0.image) } ?? 0)
+        pictures[place.moment] = FilmPicture(
+            image: got.image, from: PreviewMovie.mediaTime(got.from), earliest: place.earliest)
         return true
     }
 
     private static func key(_ place: FilmFramePlace) -> [MediaTime] { [place.moment, place.earliest] }
 
-    private func keep(_ image: CGImage?, at moment: MediaTime) {
-        bytes += (image.map(Self.bytes) ?? 0) - (images[moment].map(Self.bytes) ?? 0)
-        images[moment] = image
-        if image == nil { taken[moment] = nil }
-    }
-
     /// Whether another picture can be kept. Over the budget, those not in view go first.
     private func hasRoom() -> Bool {
         guard bytes >= budget else { return true }
         let shown = Set(wanted.map(\.moment))
-        images = images.filter { shown.contains($0.key) }
-        taken = taken.filter { shown.contains($0.key) }
-        bytes = images.values.reduce(0) { $0 + Self.bytes(of: $1) }
+        pictures = pictures.filter { shown.contains($0.key) }
+        bytes = pictures.values.reduce(0) { $0 + Self.bytes(of: $1.image) }
         return bytes < budget
     }
 

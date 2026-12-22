@@ -72,8 +72,7 @@ import Testing
         let trimmed = FilmFrameLayout.places(
             on: film(trim: range(4, 30)), scale: scale, frameWidth: 70, from: -12, to: 1412)
         let first = FilmFramePlace(
-            x: 146, width: 68, moment: seconds(4), earliest: seconds(4), near: seconds(4)...seconds(6),
-            pieceStart: seconds(4))
+            x: 146, width: 68, moment: seconds(4), earliest: seconds(4), near: seconds(4)...seconds(6))
         #expect(trimmed.first == first)
         #expect(trimmed.last?.x == 986)
         #expect(trimmed.last?.width == 58)
@@ -117,6 +116,42 @@ import Testing
         #expect(standIn([14, 16, 17]) == seconds(16))
         // One out of range is passed over for one in range that is further off.
         #expect(standIn([14.9, 17.9]) == seconds(17.9))
+        // So is one that can't show there.
+        let read = [15.2, 15.5, 16.4, 17].map { seconds($0) }
+        #expect(FilmFrameLayout.standIn(for: place, among: read) { $0 < seconds(15.5) } == seconds(15.2))
+        #expect(FilmFrameLayout.standIn(for: place, among: read) { $0 > seconds(16.5) } == seconds(17))
+        #expect(FilmFrameLayout.standIn(for: place, among: read) { _ in false } == nil)
+    }
+
+    @Test func aFrameStaysWhileTheHandleIsDraggedButNotFromACut() throws {
+        // Read at 5 s for the moment at 6 s, with the handle at 4 s.
+        for (trim, uncut) in [(4.0, 0.0), (5.5, 0), (5.9, 0)] {
+            let trimmed = FilmFrameLayout.places(
+                on: film(trim: range(trim, 30)), scale: scale, frameWidth: 70, from: -12, to: 1412)
+            let place = try #require(trimmed.first)
+            #expect(place.uncutFrom == seconds(uncut))
+            #expect(place.canShow(from: seconds(5), earliest: seconds(4)))
+        }
+        // 1 to 5.2 s is cut, before the handle or across it.
+        for trim in [3, 5.5] {
+            let cut = FilmFrameLayout.places(
+                on: film(cut: range(1, 5.2), trim: range(trim, 30)), scale: scale, frameWidth: 70, from: -12, to: 1412)
+            let place = try #require(cut.first)
+            #expect(place.uncutFrom == seconds(5.2))
+            #expect(!place.canShow(from: seconds(5), earliest: seconds(4)))
+        }
+    }
+
+    @Test func aPictureFromBeforeAPieceShowsOnlyWhenItWasReadForIt() {
+        let place = FilmFramePlace(
+            x: 0, width: 68, moment: seconds(15), earliest: seconds(14), near: seconds(14)...seconds(16),
+            uncutFrom: seconds(14))
+        #expect(place.canShow(from: seconds(14.5), earliest: seconds(13)))
+        #expect(place.canShow(from: seconds(14), earliest: seconds(12)))
+        // The frame on screen when the piece starts began before it.
+        #expect(place.canShow(from: seconds(13.9), earliest: seconds(14)))
+        // Read while playing, before the cut.
+        #expect(!place.canShow(from: seconds(13.9), earliest: seconds(13)))
     }
 
     @Test func theGridDoublesFromAnEighthOfASecondWhileAFrameCoversIt() {
@@ -145,7 +180,7 @@ import Testing
         for place in playing {
             let first = place.moment < seconds(10) ? seconds(0) : seconds(14)
             #expect(place.earliest == max(place.moment - seconds(2), first))
-            #expect(place.pieceStart == first)
+            #expect(place.uncutFrom == first)
         }
         #expect(playing.contains { $0.earliest == seconds(14) })
         // Zoomed out, half a place's step is further back than that, playing or not.
