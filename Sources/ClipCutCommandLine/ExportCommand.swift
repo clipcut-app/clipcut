@@ -16,30 +16,22 @@ extension CommandLineTool {
 
     /// Whether a command stops by itself, and leaves nothing half done, when the task it
     /// runs in is cancelled.
-    public static func cleansUpWhenCancelled(_ arguments: [String]) -> Bool { arguments.first == "export" }
+    public static func cleansUpWhenCancelled(_ arguments: [String]) -> Bool {
+        arguments.first == "export" || arguments.first == "render"
+    }
 
     mutating func export(_ args: ArraySlice<String>) async throws -> ExitCode {
         let request = try exportRequest(args)
         #if os(macOS)
             let package = url(for: request.project)
             let project = try ProjectFile.load(package: package)
-            let file = url(for: request.out)
-            // "link/../demo.mp4" is not where a shell would look for it, so say where it is.
-            let out = request.out.split(separator: "/").contains("..") ? file.path : request.out
-            // Before a frame is drawn, and again by the exporter when the video is complete.
-            let taken = ToolError("\(out) already exists")
-            guard (try? FileManager.default.attributesOfItem(atPath: file.path)) == nil else { throw taken }
+            // Looked at before a frame is drawn, and again by the exporter when the video is complete.
+            let (file, out) = try newFile(at: request.out)
             // A script expects the file it named, so a taken name gets no number.
             var settings = ExportSettings()
             settings.numbersTakenNames = false
             if let size = request.size { (settings.maxWidth, settings.maxHeight) = size }
-            // Over ssh there may be no screen to ask. The export goes on without one only if this said so.
-            if project.recording.events != nil,
-                (try? await CursorBitmap.systemArrow()) == nil
-            {
-                progress("Warning: the system's arrow can't be read, so the video has no cursor")
-                settings.savesWithoutArrow = true
-            }
+            settings.savesWithoutArrow = await warnsOfNoArrow(for: project)
             let tenths = Tenths(report: progress)
             // Keeps the Mac from going to sleep halfway through.
             let activity = ProcessInfo.processInfo.beginActivity(options: .userInitiated, reason: "Saving an MP4")
@@ -51,13 +43,25 @@ extension CommandLineTool {
                     progress: { tenths.reached($0.fraction) })
                 print("Saved \(out), \(result.width)x\(result.height), \(result.duration)")
             } catch ExportError.namesTaken {
-                throw taken
+                throw ToolError("\(out) already exists")
             }
             return .success
         #else
             throw ToolError("export needs macOS")
         #endif
     }
+
+    #if os(macOS)
+        /// Over ssh there may be no screen to read the arrow from. The command then goes on
+        /// without one.
+        func warnsOfNoArrow(for project: Project) async -> Bool {
+            guard project.recording.events != nil,
+                (try? await CursorBitmap.systemArrow()) == nil
+            else { return false }
+            progress("Warning: the system's arrow can't be read, so no cursor is drawn")
+            return true
+        }
+    #endif
 
     func exportRequest(_ args: ArraySlice<String>) throws -> ExportRequest {
         var options = try Options(args, flags: ["--out", "--size"])

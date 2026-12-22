@@ -32,12 +32,12 @@ public enum ExportError: Error, Equatable, Sendable, CustomStringConvertible {
         switch self {
         case .invalidProject(let issues):
             "the project cannot be exported:\n" + issues.map { "  \($0)" }.joined(separator: "\n")
-        case .invalidFileName: "the video's name is not a usable file name"
+        case .invalidFileName: "the file's name can't be used"
         case .destinationUnavailable(let detail): "could not open the destination folder: \(detail)"
-        case .destinationChanged: "the destination folder was moved or replaced while the video was being written"
-        case .namesTaken: "every name for the video is already taken in the destination folder"
+        case .destinationChanged: "the destination folder was moved or replaced while the file was being written"
+        case .namesTaken: "every name for the file is already taken in the destination folder"
         case .diskFull: "the disk is full"
-        case .writeFailed(let detail): "could not write the video: \(detail)"
+        case .writeFailed(let detail): "could not write the file: \(detail)"
         case .unreadableRecording(let detail): "could not read the recording: \(detail)"
         case .renderFailed(let detail): "could not draw the video: \(detail)"
         case .encodeFailed(let detail): "could not encode the video: \(detail)"
