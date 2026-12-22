@@ -134,6 +134,7 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
         model.onModeChanged = { [weak self] in
             guard let self else { return }
             model.status.clearAfterPress()
+            dropScreenAsk()
             updateSlip()
             if model.mode != .area { picker.cancel() }
             if model.mode != .window { windowPicker.cancel() }
@@ -244,9 +245,41 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
         startRecording()
     }
 
+    /// The screen is read before the countdown, so if macOS asks about it, it asks before
+    /// anything is counted or filmed. Once allowed, recording starts without another press.
     private func startRecording() {
         dropClosedWindow()
-        guard engine != nil, model.canRecord, flow.phase == .idle, let screen = panel.screen else { return }
+        guard engine != nil, model.canRecord, flow.phase == .idle, screenRead == nil else { return }
+        // ⇧⌘2 and the area picker start here too, not only the Record button.
+        model.status.clearAfterPress()
+        guard model.mayReadScreen() else {
+            updateSlip()
+            return
+        }
+        read { [weak self] answer in
+            switch answer {
+            case .allowed: self?.countDown()
+            case .refused: self?.screenRefused()
+            case .failed:
+                self?.model.status.set(.startFailed)
+                self?.checkScreenAccess()
+            }
+        }
+    }
+
+    private func screenRefused() {
+        if CGPreflightScreenCaptureAccess() {
+            // Access is on but macOS's prompt was turned down: Record stays on to ask again.
+            model.status.set(.screenRefused)
+        } else {
+            setScreenAccess(false)
+        }
+    }
+
+    private func countDown() {
+        // Looked at again: the person may have waited a while before answering macOS.
+        dropClosedWindow()
+        guard model.canRecord, flow.phase == .idle, !isPicking, let screen = panel.screen else { return }
         recordingScreen = screen
         let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         let refresh = Duration.seconds(screen.minimumRefreshInterval)
@@ -772,6 +805,7 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
         picker.cancel()
         windowPicker.cancel()
         model.status.clearAfterPress()
+        dropScreenAsk(hiding: true)
         updateSlip()
         let animate = !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         NSAnimationContext.runAnimationGroup { context in
@@ -806,20 +840,90 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
     /// Whether macOS lets ClipCut record the screen; checked when the bar shows and when
     /// ClipCut becomes active again, so access granted in System Settings needs no relaunch.
     func checkScreenAccess() {
-        setScreenAccess(CGPreflightScreenCaptureAccess())
+        // macOS is being asked already; its answer settles this.
+        guard screenRead == nil else { return }
+        let granted = CGPreflightScreenCaptureAccess()
         // The preflight can stay false in a running app after access is turned on, so once the
         // person has asked for access, ScreenCaptureKit is asked too. Not before: it may show
-        // macOS's own prompt.
-        guard !model.hasScreenAccess, askedForAccess else { return }
-        Task { [weak self] in
-            let content = try? await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
-            if content != nil { self?.setScreenAccess(true) }
+        // macOS's own prompt, which the slip explains first.
+        guard !granted, askedForAccess else {
+            setScreenAccess(granted)
+            return
+        }
+        if model.screenAskSeen {
+            setScreenAccess(false)
+            readForAccess()
+        } else {
+            model.hasScreenAccess = false
+            model.status.set(.screenAsk)
+            updateSlip()
         }
     }
 
     private var askedForAccess = false
 
+    private func readForAccess() {
+        read(checkingAccess: true) { [weak self] answer in self?.setScreenAccess(answer == .allowed) }
+    }
+
+    /// What came of reading the screen, which can bring up macOS's prompt.
+    enum ScreenAnswer { case allowed, refused, failed }
+
+    /// Reads what is on screen and returns once macOS has let it, or not. Tests replace it.
+    var readScreen: @MainActor () async -> ScreenAnswer = {
+        do {
+            _ = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+            return .allowed
+        } catch let error as SCStreamError where error.code == .userDeclined {
+            return .refused
+        } catch {
+            return .failed
+        }
+    }
+    /// The read under way, if any.
+    private var screenRead: Task<Void, Never>?
+    /// Whether that read is for the access check alone, not for a recording.
+    private var onlyChecksAccess = false
+
+    private func read(checkingAccess: Bool = false, then answered: @escaping @MainActor (ScreenAnswer) -> Void) {
+        updateSlip()
+        onlyChecksAccess = checkingAccess
+        screenRead = Task { [weak self] in
+            guard let answer = await self?.readScreen(), !Task.isCancelled, let self else { return }
+            screenRead = nil
+            // macOS's prompt was the last thing on screen, so any error counts as a no.
+            let wasAsking = model.status.all.contains(.screenAsking)
+            model.status.dropScreenAsk()
+            answered(wasAsking && answer == .failed ? .refused : answer)
+            updateSlip()
+        }
+    }
+
+    /// A mode change, or hiding the bar, ends the sentence and the recording its answer would
+    /// start. A read that only checks access starts nothing, so a mode change lets it finish.
+    private func dropScreenAsk(hiding: Bool = false) {
+        if hiding || !onlyChecksAccess {
+            screenRead?.cancel()
+            screenRead = nil
+        }
+        model.status.dropScreenAsk()
+        if !model.hasScreenAccess { model.status.set(.permissionNeeded) }
+    }
+
+    /// Goes on to what the sentence was shown for: a recording, or, with access still off,
+    /// only the check for it. For a recording it does what Record does, so an open picker
+    /// closes first.
+    private func continueAfterScreenAsk() {
+        if model.hasScreenAccess {
+            onRecord()
+        } else if model.mayReadScreen() {
+            readForAccess()
+        }
+    }
+
     private func setScreenAccess(_ granted: Bool) {
+        // The sentence was there to explain a check that is no longer needed.
+        if granted, !model.hasScreenAccess { model.status.dropScreenAsk() }
         model.hasScreenAccess = granted
         if granted {
             model.status.clear { $0 == .permissionNeeded }
@@ -831,15 +935,20 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
 
     /// The first time, macOS asks and adds ClipCut to the Screen Recording list; then the
     /// list opens so the person can turn it on.
-    private func pressStatusButton() {
+    func pressStatusButton() {
         switch model.status.shown {
         case .permissionNeeded: openScreenRecordingSettings()
+        case .screenRefused:
+            openScreenRecordingSettings()
+            model.status.clear { $0 == .screenRefused }
+            updateSlip()
+        case .screenAsk: continueAfterScreenAsk()
         case .discardFailed(let package), .saveFailed(let package, _):
             NSWorkspace.shared.activateFileViewerSelecting([package])
             let shown = model.status.shown
             model.status.clear { $0 == shown }
             updateSlip()
-        case .startFailed, .displayGone, nil: break
+        case .screenAsking, .startFailed, .displayGone, nil: break
         }
     }
 
@@ -898,7 +1007,7 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
             slip.alphaValue = 1
             slip.orderFrontRegardless()
         }
-        announce(message.sentence)
+        if message.sentence != was?.sentence { announce(message.sentence) }
     }
 
     private func placeSlip() {

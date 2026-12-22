@@ -22,6 +22,8 @@ final class CaptureEngine: RecordingEngine {
     let folder: URL
     private let makeSource: SourceMaker
     private let now: @MainActor () -> Date
+    /// An editor window can be open while recording, and must not show up in it.
+    private let ownWindows: OwnWindowSharing
     private var source: (any CaptureSource)?
     private var take: Task<Result<Recorder.Outcome, RecordingError>, Never>?
     /// Set from the moment a stop or discard begins until the take has ended, so a start
@@ -68,6 +70,7 @@ final class CaptureEngine: RecordingEngine {
 
     init(
         folder: URL = CaptureEngine.moviesFolder,
+        ownWindows: OwnWindowSharing = OwnWindowSharing(),
         makeSource: @escaping SourceMaker = { target throws(CaptureError) in
             switch target {
             case .display(let display): try DisplayCaptureSource(.init(displayID: display))
@@ -78,6 +81,7 @@ final class CaptureEngine: RecordingEngine {
         now: @escaping @MainActor () -> Date = { .now }
     ) {
         self.folder = folder
+        self.ownWindows = ownWindows
         self.now = now
         self.makeSource = makeSource
     }
@@ -128,6 +132,8 @@ final class CaptureEngine: RecordingEngine {
         self.source = source
         self.package = package
         self.target = target
+        // A recording of one window holds nothing else, wherever other windows move.
+        if case .window = target {} else { ownWindows.stop() }
         let take = Task.detached {
             let result = await Self.record(source, to: package) { report.yield($0) }
             // A recording that failed before its source started never reported.
@@ -366,6 +372,7 @@ final class CaptureEngine: RecordingEngine {
 
     private func end(_ ended: Task<Result<Recorder.Outcome, RecordingError>, Never>) {
         guard take == ended else { return }
+        ownWindows.resume()
         take = nil
         source = nil
         ending = false

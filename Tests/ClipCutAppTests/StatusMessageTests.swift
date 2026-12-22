@@ -39,7 +39,29 @@ import Testing
         #expect(messages.all == [.displayGone(switchedTo: "Built-in Display")])
     }
 
+    @Test func theSentenceBeforeMacOSAsksTakesThePlaceOfTheAccessOne() {
+        var messages = StatusMessages()
+        messages.set(.permissionNeeded)
+        messages.set(.screenAsk)
+        #expect(messages.all == [.screenAsk])
+        // Record goes on from it; only a mode change or hiding the bar ends it.
+        messages.clearAfterPress()
+        #expect(messages.shown == .screenAsk)
+        messages.dropScreenAsk()
+        #expect(messages.shown == nil)
+        messages.set(.screenRefused)
+        #expect(messages.shown?.sentence == StatusMessage.permissionNeeded.sentence)
+        messages.clearAfterPress()
+        #expect(messages.shown == nil)
+    }
+
     @Test func wordsMatchTheSpec() {
+        #expect(
+            StatusMessage.screenAsk.sentence
+                == "macOS will ask about your screen and audio. ClipCut records the screen only, never sound.")
+        #expect(StatusMessage.screenAsk.buttonTitle == "Continue")
+        #expect(StatusMessage.screenAsking.sentence == StatusMessage.screenAsk.sentence)
+        #expect(StatusMessage.screenAsking.buttonTitle == nil)
         #expect(StatusMessage.permissionNeeded.sentence == "ClipCut needs Screen Recording access.")
         #expect(StatusMessage.permissionNeeded.buttonTitle == "Open System Settings")
         #expect(

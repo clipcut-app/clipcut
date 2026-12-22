@@ -109,6 +109,9 @@ struct TimelineFilm: Equatable, Sendable {
         /// The place its perforations and frames are counted from. It is where the run
         /// starts, or before that while the film slides and part of it is under a splice.
         let origin: MediaTime
+        /// The moment of the recording its footage starts at, with a cut before it. In the
+        /// first run that is before the left handle: what is only trimmed is not cut.
+        let uncutFrom: MediaTime
     }
 
     /// The film between the handles, from splice to splice.
@@ -116,7 +119,7 @@ struct TimelineFilm: Equatable, Sendable {
         var edges = [start]
         edges += splices.map(\.position).filter { $0 > start && $0 < end }
         edges.append(end)
-        return zip(edges, edges.dropFirst()).map { Run(start: $0, end: $1, origin: $0) }
+        return zip(edges, edges.dropFirst()).map { Run(start: $0, end: $1, origin: $0, uncutFrom: uncutStart(at: $0)) }
     }
 
     /// Length of the finished video.
@@ -152,7 +155,7 @@ struct TimelineFilm: Equatable, Sendable {
 
     /// The start of the footage at a place on the film, back to the cut before it, if any. A
     /// trim is no cut: before the left handle the footage goes on.
-    func uncutStart(at position: MediaTime) -> MediaTime {
+    private func uncutStart(at position: MediaTime) -> MediaTime {
         let index = Self.firstIndex(in: pieces) { $0.position > position } - 1
         return index >= 0 ? pieces[index].source.start : .zero
     }

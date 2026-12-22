@@ -91,7 +91,7 @@ final class PreviewLayerView: NSView {
     private let playback: PreviewPlayback
     private let metalLayer = CAMetalLayer()
     private let renderer: PreviewRenderer?
-    private var movie: PreviewMovie?
+    private(set) var movie: PreviewMovie?
     private var link: CADisplayLink?
     private var plan: CompositionPlan
     private var planned: Project
@@ -219,10 +219,22 @@ final class PreviewLayerView: NSView {
         link?.invalidate()
         link = nil
         movie?.pause()
+        movie?.letGoOfKeptFrames()
+    }
+
+    /// Behind another window nobody scrubs, so the frames kept for it are freed.
+    @objc private func windowResignedKey(_ notification: Notification) {
+        movie?.letGoOfKeptFrames()
     }
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
+        let name = NSWindow.didResignKeyNotification
+        NotificationCenter.default.removeObserver(self, name: name, object: nil)
+        if let window {
+            NotificationCenter.default.addObserver(
+                self, selector: #selector(windowResignedKey(_:)), name: name, object: window)
+        }
         if window == nil { stop() } else { changed() }
     }
 

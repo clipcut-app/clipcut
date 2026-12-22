@@ -1,3 +1,4 @@
+import AppKit
 import ClipCutCapture
 import ClipCutCore
 import Foundation
@@ -10,12 +11,16 @@ import Testing
 @Suite(.serialized, .timeLimit(.minutes(1)), .traced) @MainActor struct CaptureEngineTests {
     let folder = FileManager.default.temporaryDirectory
         .appending(path: "CaptureEngineTests-\(UUID().uuidString)", directoryHint: .isDirectory)
+    /// None of the windows other tests open in this process.
+    let ownWindows = OwnWindowSharing { [] }
 
     func engine(
         _ configuration: SyntheticCaptureSource.Configuration = .init(
             width: 320, height: 200, framesPerSecond: 30, pacing: .realTime)
     ) -> CaptureEngine {
-        CaptureEngine(folder: folder) { _ throws(CaptureError) in try SyntheticCaptureSource(configuration) }
+        CaptureEngine(folder: folder, ownWindows: ownWindows) { _ throws(CaptureError) in
+            try SyntheticCaptureSource(configuration)
+        }
     }
 
     @Test func namesPackagesAsMacOSNamesScreenshots() {
@@ -90,7 +95,7 @@ import Testing
         defer { try? FileManager.default.removeItem(at: folder) }
         let inner = try SyntheticCaptureSource(.init(width: 320, height: 200, framesPerSecond: 30, pacing: .realTime))
         let (made, sourceMade) = AsyncStream.makeStream(of: Void.self)
-        let engine = CaptureEngine(folder: folder) { _ in
+        let engine = CaptureEngine(folder: folder, ownWindows: ownWindows) { _ in
             sourceMade.yield()
             return SlowStart(inner: inner)
         }
@@ -108,14 +113,16 @@ import Testing
 
     @Test func aSourceThatFailsToStartReportsFalse() async {
         defer { try? FileManager.default.removeItem(at: folder) }
-        let engine = CaptureEngine(folder: folder) { _ throws(CaptureError) in throw .permissionDenied }
+        let engine = CaptureEngine(folder: folder, ownWindows: ownWindows) { _ throws(CaptureError) in
+            throw .permissionDenied
+        }
         #expect(await engine.start(.display(1)) == false)
         #expect(!engine.isRecording)
     }
 
     @Test func aSourceThatFailsWhenRecordingStartsReportsFalseAndLeavesNothing() async throws {
         defer { try? FileManager.default.removeItem(at: folder) }
-        let engine = CaptureEngine(folder: folder) { _ in FailingStart() }
+        let engine = CaptureEngine(folder: folder, ownWindows: ownWindows) { _ in FailingStart() }
         #expect(await engine.start(.display(1)) == false)
         #expect(engine.lastError == .capture(.permissionDenied))
         #expect(!engine.isRecording)
@@ -275,7 +282,7 @@ import Testing
         let inner = try SyntheticCaptureSource(.init(width: 320, height: 200, framesPerSecond: 30, pacing: .realTime))
         let (made, sourceMade) = AsyncStream.makeStream(of: Void.self)
         let engine = CaptureEngine(
-            folder: folder,
+            folder: folder, ownWindows: ownWindows,
             makeSource: { _ in
                 sourceMade.yield()
                 return SlowStart(inner: inner)
@@ -340,10 +347,42 @@ import Testing
         await engine.finish()  // Nothing left to finish.
     }
 
+    @Test func ownWindowsAreNotSharedWhileItRecords() async throws {
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let window = NSWindow(contentRect: .zero, styleMask: .titled, backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        let shared = window.sharingType
+        #expect(shared != .none)
+        var atStart: NSWindow.SharingType?
+        let engine = CaptureEngine(folder: folder, ownWindows: OwnWindowSharing { [window] }) {
+            _ throws(CaptureError) in
+            let inner = try SyntheticCaptureSource(
+                .init(width: 320, height: 200, framesPerSecond: 30, pacing: .realTime))
+            return WatchedStart(inner: inner) { atStart = window.sharingType }
+        }
+        for ending in ["stop", "discard"] {
+            atStart = nil
+            #expect(await engine.start(.display(1)))
+            #expect(atStart == NSWindow.SharingType.none, "before the source starts, for the \(ending)")
+            #expect(window.sharingType == .none)
+            if ending == "stop" { _ = await engine.stop() } else { await engine.discard() }
+            #expect(window.sharingType == shared, "after the \(ending)")
+        }
+
+        // A recording of one window holds nothing else.
+        #expect(await engine.start(.window(.init(id: 42, processID: 100))))
+        #expect(atStart == shared)
+        await engine.discard()
+
+        let failing = CaptureEngine(folder: folder, ownWindows: OwnWindowSharing { [window] }) { _ in FailingStart() }
+        #expect(await failing.start(.display(1)) == false)
+        #expect(window.sharingType == shared, "after a failed start")
+    }
+
     @Test func eachTargetMakesItsOwnSource() async throws {
         defer { try? FileManager.default.removeItem(at: folder) }
         var asked: [RecordingTarget] = []
-        let engine = CaptureEngine(folder: folder) { target throws(CaptureError) in
+        let engine = CaptureEngine(folder: folder, ownWindows: ownWindows) { target throws(CaptureError) in
             asked.append(target)
             return try SyntheticCaptureSource(.init(width: 320, height: 200, framesPerSecond: 30, pacing: .realTime))
         }
@@ -414,6 +453,19 @@ private struct SlowStart: CaptureSource {
 
     func start() async throws(CaptureError) -> SyntheticCaptureSource.Samples {
         try? await Task.sleep(for: .milliseconds(200))
+        return try await inner.start()
+    }
+
+    func stop() async { await inner.stop() }
+}
+
+/// A source that says when it is asked to start.
+private struct WatchedStart: CaptureSource {
+    let inner: SyntheticCaptureSource
+    let asked: @MainActor @Sendable () -> Void
+
+    func start() async throws(CaptureError) -> SyntheticCaptureSource.Samples {
+        await asked()
         return try await inner.start()
     }
 

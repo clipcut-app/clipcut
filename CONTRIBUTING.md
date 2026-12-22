@@ -46,6 +46,9 @@ truth for targets, plain-text files to review, and no project file to merge. You
 can still open `Package.swift` in Xcode to edit and debug; run the bundle from the
 script when you need the sandbox and entitlements to apply.
 
+Only one copy of ClipCut runs at a time, wherever it is on the disk. Quit the one you
+use before you open your build, or your build hands over to it and quits.
+
 The entitlements must match the list in [SECURITY.md](SECURITY.md), and the
 Info.plist may not ask for any extra permission. `scripts/check-app-config.py`
 checks both in CI, so changing an entitlement means changing SECURITY.md in the
