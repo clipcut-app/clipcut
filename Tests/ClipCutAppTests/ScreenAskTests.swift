@@ -82,6 +82,29 @@ struct ScreenAskTests {
         toolbar.hide()
     }
 
+    @Test func anyErrorWhileMacOSIsAskingCountsAsNo() async throws {
+        reads.answer = .failed
+        toolbar.toggleRecording()
+        toolbar.toggleRecording()
+        try await wait { toolbar.model.status.shown == .screenRefused }
+        #expect(engine.starts == 0)
+        toolbar.hide()
+    }
+
+    @Test func anErrorOnALaterRecordingIsAFailedStart() async throws {
+        toolbar.toggleRecording()
+        toolbar.toggleRecording()
+        // The engine turns the first recording down, which leaves the same sentence.
+        try await wait { toolbar.model.status.shown == .startFailed }
+        reads.answer = .failed
+        toolbar.toggleRecording()
+        #expect(toolbar.model.status.shown == nil)
+        try await wait { toolbar.model.status.shown == .startFailed }
+        #expect(reads.count == 2)
+        #expect(engine.starts == 1)
+        toolbar.hide()
+    }
+
     @Test func aModeChangeDropsTheSentence() async throws {
         toolbar.toggleRecording()
         toolbar.model.stepMode(by: 1)

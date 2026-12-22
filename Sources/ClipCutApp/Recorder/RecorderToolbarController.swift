@@ -260,7 +260,9 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
             switch answer {
             case .allowed: self?.countDown()
             case .refused: self?.screenRefused()
-            case .failed: self?.model.status.set(.startFailed)
+            case .failed:
+                self?.model.status.set(.startFailed)
+                self?.checkScreenAccess()
             }
         }
     }
@@ -886,8 +888,10 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
         screenRead = Task { [weak self] in
             guard let answer = await self?.readScreen(), !Task.isCancelled, let self else { return }
             screenRead = nil
+            // macOS's prompt was the last thing on screen, so any error counts as a no.
+            let wasAsking = model.status.all.contains(.screenAsking)
             model.status.dropScreenAsk()
-            answered(answer)
+            answered(wasAsking && answer == .failed ? .refused : answer)
             updateSlip()
         }
     }
@@ -926,7 +930,11 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
     /// list opens so the person can turn it on.
     private func pressStatusButton() {
         switch model.status.shown {
-        case .permissionNeeded, .screenRefused: openScreenRecordingSettings()
+        case .permissionNeeded: openScreenRecordingSettings()
+        case .screenRefused:
+            openScreenRecordingSettings()
+            model.status.clear { $0 == .screenRefused }
+            updateSlip()
         case .screenAsk: continueAfterScreenAsk()
         case .discardFailed(let package), .saveFailed(let package, _):
             NSWorkspace.shared.activateFileViewerSelecting([package])
