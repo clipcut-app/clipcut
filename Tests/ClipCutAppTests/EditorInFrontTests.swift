@@ -6,13 +6,16 @@ import Testing
 
 @testable import ClipCutApp
 
-/// Opening a recording brings ClipCut and its editor to the front. Runs on the macOS CI
-/// jobs, as LaunchTests does: it opens real windows and takes the keyboard.
+/// Opening a recording brings ClipCut and its editor to the front. It opens real windows and
+/// takes the keyboard, so it runs only where `CLIPCUT_APP_TESTS` is set: a CI step of its own,
+/// after the capture tests, which would film those windows.
 @Suite struct EditorInFrontTests {
+    static var isAskedFor: Bool { ProcessInfo.processInfo.environment["CLIPCUT_APP_TESTS"] != nil }
+
     /// An app only becomes active, and its windows key, while it runs, and running an app
     /// here could end the test process. So this test runs itself again in a process of
     /// its own, which is the app and leaves what it saw in a file.
-    @Test(.enabled(if: LaunchTests.isAskedFor), .timeLimit(.minutes(1)))
+    @Test(.enabled(if: isAskedFor), .timeLimit(.minutes(1)))
     func editorComesToTheFrontWhenARecordingEnds() async throws {
         if let path = ProcessInfo.processInfo.environment[RecordingApp.fileKey] {
             try await RecordingApp.run(savingTo: URL(fileURLWithPath: path))
@@ -39,7 +42,7 @@ import Testing
 
 /// ClipCut as it launches, but filming a synthetic source with no countdown. It records,
 /// stops, has its Dock icon clicked, and records again until the source ends.
-private enum RecordingApp {
+enum RecordingApp {
     struct Seen: Codable, Sendable {
         var toolbarAtLaunch = false
         var recorded = false
@@ -139,14 +142,20 @@ private enum RecordingApp {
         await wait { app.toolbarModel.phase == .recording }
         try await Task.sleep(for: .milliseconds(300))
         note("stopping from \(app.toolbarModel.phase)")
-        toolbar.toggleRecording()
+        if ProcessInfo.processInfo.environment["PROBE_CLICK"] != nil {
+            try await Task.sleep(for: .milliseconds(500))
+            let strip = NSApp.windows.first { $0 is RecorderToolbarPanel }!.frame
+            ActivationProbe.click(at: CGPoint(x: strip.minX + 277, y: strip.midY))
+        } else {
+            toolbar.toggleRecording()
+        }
 
         await wait { NSApp.isActive && editor?.isKeyWindow == true && !toolbarIsOnScreen }
         seen.recorded = engine.package != nil
         seen.isActive = NSApp.isActive
         seen.editorHasTheKeyboard = editor?.isKeyWindow == true
         seen.toolbarAfterStop = toolbarIsOnScreen
-        note("stopped")
+        note("stopped, \(ActivationProbe.state(editor))")
 
         _ = app.applicationShouldHandleReopen(NSApp, hasVisibleWindows: true)
         seen.toolbarAfterDockClick = toolbar.isVisible
