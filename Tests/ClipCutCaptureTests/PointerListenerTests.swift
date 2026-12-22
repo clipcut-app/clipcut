@@ -126,7 +126,12 @@ import Testing
         if let path = RealCapture.environment[PostedInput.fileKey] {
             try await PostedInput.run(savingTo: URL(fileURLWithPath: path))
         }
-        for take in try await PostedInput.runInItsOwnProcess() {
+        // Another app's window for the click beside it to land on. A click on the bare desktop
+        // makes macOS sweep every window aside, under the tests that look for one meanwhile.
+        let other = await PostedInput.otherWindow()
+        let takes = try await PostedInput.runInItsOwnProcess()
+        await other.close()
+        for take in takes {
             print("QA pointer, \(take.place): \(take.events.map { "\($0.time.nanoseconds / 1_000) us \($0.kind)" })")
             var (presses, releases, scrolled) = (0, 0, 0.0)
             for event in take.events {
@@ -165,6 +170,9 @@ import Testing
                 listener.stop()
             }
         }
+        // Its monitors are added and removed on the main thread, which other tests can keep
+        // busy for seconds. This comes after both in the main thread's queue.
+        await MainActor.run {}
         // Nothing holds a stopped listener: its timer and its monitors have let it go.
         for _ in 0..<40 where last != nil { try await Task.sleep(for: .milliseconds(50)) }
         #expect(last == nil)
@@ -222,16 +230,31 @@ private enum PostedInput {
         return takes
     }
 
-    @MainActor static func run(savingTo file: URL) async throws -> Never {
+    /// A window of the process that starts the other one, where that one clicks beside its own.
+    @MainActor static func otherWindow() -> NSWindow {
         let app = NSApplication.shared
-        app.setActivationPolicy(.accessory)
-        let screen = NSScreen.screens[0].frame
-        let frame = NSRect(x: 40, y: screen.midY, width: 80, height: 80)
-        let window = NSWindow(contentRect: frame, styleMask: .borderless, backing: .buffered, defer: false)
+        if app.activationPolicy() == .prohibited { app.setActivationPolicy(.accessory) }
+        return grayWindow(x: 160)
+    }
+
+    /// 80 points wide and tall, above other windows, its bottom halfway up the screen.
+    @MainActor private static func grayWindow(x: Double) -> NSWindow {
+        let window = NSWindow(
+            contentRect: NSRect(x: x, y: NSScreen.screens[0].frame.midY, width: 80, height: 80),
+            styleMask: .borderless, backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.backgroundColor = .gray
         window.level = .screenSaver
         window.orderFrontRegardless()
+        window.display()
+        CATransaction.flush()
+        return window
+    }
+
+    @MainActor static func run(savingTo file: URL) async throws -> Never {
+        let app = NSApplication.shared
+        app.setActivationPolicy(.accessory)
+        let window = grayWindow(x: 40)
 
         let clock = RecordingClock()
         _ = clock.frameTime(at: DisplayCaptureSource.StreamOutput.now())
@@ -243,7 +266,7 @@ private enum PostedInput {
         try await Task.sleep(for: .milliseconds(200))
 
         // On the system's global grid, from the main display's top left.
-        let y = screen.height - frame.midY
+        let y = NSScreen.screens[0].frame.height - window.frame.midY
         let places = [("own window", CGPoint(x: 80, y: y)), ("beside it", CGPoint(x: 200, y: y))]
         Thread.detachNewThread {
             Thread.sleep(forTimeInterval: 0.3)
