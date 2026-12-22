@@ -47,6 +47,13 @@ public enum Recorder {
     /// The least time between two frames written. Well under a frame at 240 a second, and
     /// many ticks of the movie's clock.
     static let shortestFrameGap = MediaTime.milliseconds(1)
+    /// The least time the last frame is shown: one frame at the fastest rate a source may use.
+    static let shortestLastFrame = MediaTime(nanoseconds: 1_000_000_000 / 240)
+    /// The longest: one frame at 24 a second. The time between two frames of a screen that
+    /// did not change can be the whole recording, and says nothing about the last one.
+    static let longestLastFrame = MediaTime(nanoseconds: 1_000_000_000 / 24)
+    /// How long to wait, once no more frames are coming, for a busy encoder to take the last one.
+    static let lastFrameLimit = Duration.seconds(2)
     /// The most that the time between two frames the encoder was too busy for adds to the
     /// time it has taken none. A screen that does not change sends no frames, and that
     /// time says nothing about the encoder.
@@ -130,10 +137,12 @@ public enum Recorder {
                 await source.stop()
                 take.sourceEnded = true
             }
+            try await take.writeBusyFrame()
             guard let movie = take.movie, let last = take.lastTime else {
                 throw captureError.map { .capture($0) } ?? .noFrames
             }
-            let end = min(last + take.frameInterval, settings.maxDuration)
+            // A last frame that could not be written still says how long the recording went on.
+            let end = min((take.busyFrame?.time ?? last) + take.lastFrameLength, settings.maxDuration)
             try await take.finish(movie, at: end)
             let hasEvents = take.events?.finish() ?? false
             if take.events != nil, !hasEvents { folder.removeEvents() }
@@ -192,10 +201,14 @@ public enum Recorder {
         /// The presses written to the events file, for planning zooms.
         var zoomPresses = ZoomPresses()
         var lastTime: MediaTime?
-        /// How long the last frame is shown: the shortest time between two frames written, or
-        /// one frame at 60 a second if there was only one. The shortest, because dropped
-        /// frames and a screen that stopped changing leave longer gaps.
+        /// The shortest time between two frames written, or one frame at 60 a second if there
+        /// was only one. The shortest, because dropped frames and a screen that stopped
+        /// changing leave longer gaps.
         var frameInterval = MediaTime(nanoseconds: 1_000_000_000 / 60)
+        /// How long the last frame is shown.
+        var lastFrameLength: MediaTime {
+            min(max(frameInterval, Recorder.shortestLastFrame), Recorder.longestLastFrame)
+        }
         var written = 0
         var dropped = 0
         /// Whether the samples ended or the recorder stopped the source. The source is stopped
@@ -204,9 +217,9 @@ public enum Recorder {
         /// Whether a call into the movie writer did not return in time. The writer's queue
         /// is then held by that call, so nothing more is asked of it.
         var writerIsStuck = false
-        /// The time of the newest frame the encoder was too busy for since the last one it
-        /// took, and for how long it has taken none while frames arrived.
-        var lastBusy: MediaTime?
+        /// The newest frame the encoder was too busy for since the last one it took, and for
+        /// how long it has taken none while frames arrived.
+        var busyFrame: CaptureFrame?
         var busyTime = MediaTime.zero
 
         /// Writes frames until the samples end or the recording is as long as a project
@@ -239,28 +252,52 @@ public enum Recorder {
                 case .frame(let next):
                     frame = next
                 }
-                guard frame.time < settings.maxDuration else { return nil }
+                guard frame.time + Recorder.shortestLastFrame <= settings.maxDuration else { return nil }
                 events?.keepUp(at: frame.time)
                 if try await append(frame) {
-                    lastBusy = nil
-                    busyTime = .zero
-                    if let lastTime {
-                        let interval = frame.time - lastTime
-                        frameInterval = written == 1 ? interval : min(frameInterval, interval)
-                    }
-                    lastTime = frame.time
-                    written += 1
-                    if let movie { zoomPresses.settle(through: frame.time, width: movie.width, height: movie.height) }
+                    count(frame)
                 } else {
                     dropped += 1
                 }
             }
         }
 
+        /// Notes that `frame` is in the movie.
+        private mutating func count(_ frame: CaptureFrame) {
+            busyFrame = nil
+            busyTime = .zero
+            if let lastTime {
+                let interval = frame.time - lastTime
+                frameInterval = written == 1 ? interval : min(frameInterval, interval)
+            }
+            lastTime = frame.time
+            written += 1
+            if let movie { zoomPresses.settle(through: frame.time, width: movie.width, height: movie.height) }
+        }
+
+        /// Writes the last frame if the encoder was too busy for it when it came. Call this
+        /// once no more frames are coming, so that waiting for the encoder loses none.
+        ///
+        /// The last frame shows how the recording ended, and for a screen that stopped
+        /// changing it is the only one that says when. Not for a recording that has no frame yet:
+        /// its movie would have no picture until this one.
+        mutating func writeBusyFrame() async throws(RecordingError) {
+            guard written > 0, let movie, let frame = busyFrame else { return }
+            let clock = ContinuousClock()
+            let start = clock.now
+            while try await !hand(frame, to: movie) {
+                guard clock.now - start < min(callLimit, Recorder.lastFrameLimit) else { return }
+                // Not cut short by a cancelled task: a recording that is cancelled is kept.
+                await Task.detached { try? await Task.sleep(for: .milliseconds(1)) }.value
+            }
+            dropped -= 1
+            count(frame)
+        }
+
         /// The movie takes its size from the first frame. A frame of another size, or one
         /// that is not later than the frame before it, would stop the encoder, so it is left out.
         /// So is one less than `shortestFrameGap` after it: the two would share a tick of the
-        /// movie's clock, and the last frame would get a length too short to keep it.
+        /// movie's clock.
         private mutating func append(_ frame: CaptureFrame) async throws(RecordingError) -> Bool {
             let width = CVPixelBufferGetWidth(frame.pixelBuffer)
             let height = CVPixelBufferGetHeight(frame.pixelBuffer)
@@ -270,21 +307,30 @@ public enum Recorder {
             guard let movie, movie.width == width, movie.height == height, frame.time >= .zero,
                 lastTime.map({ frame.time >= $0 && frame.time - $0 >= Recorder.shortestFrameGap }) ?? true
             else { return false }
-            let taken = try await limited { () async -> Result<Bool, RecordingError> in
-                do throws(RecordingError) { return .success(try await movie.append(frame)) } catch {
-                    return .failure(error)
-                }
-            }.get()
+            let taken = try await hand(frame, to: movie)
             if !taken {
                 // A live recording leaves out a frame the encoder is too busy for. One that
                 // leaves out every frame is no longer recording, and must not look as if it is.
-                if let lastBusy { busyTime = busyTime + min(frame.time - lastBusy, Recorder.longestBusyGap) }
-                lastBusy = frame.time
+                if let busyFrame {
+                    busyTime = busyTime + min(frame.time - busyFrame.time, Recorder.longestBusyGap)
+                }
+                busyFrame = frame
                 guard busyTime < settings.encoderLimit else {
                     throw .writeFailed("the encoder stopped taking frames")
                 }
             }
             return taken
+        }
+
+        /// Asks the movie writer to take `frame`. `false` if the encoder was too busy for it.
+        private mutating func hand(
+            _ frame: CaptureFrame, to movie: MovieWriter
+        ) async throws(RecordingError) -> Bool {
+            try await limited { () async -> Result<Bool, RecordingError> in
+                do throws(RecordingError) { return .success(try await movie.append(frame)) } catch {
+                    return .failure(error)
+                }
+            }.get()
         }
 
         /// Ends the movie at `end` and waits until the file is complete.
