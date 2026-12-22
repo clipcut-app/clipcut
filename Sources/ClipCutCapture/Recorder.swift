@@ -178,7 +178,7 @@ public enum Recorder {
         guard project.validate().isEmpty, let data = try? ProjectFile.encode(project) else {
             throw .writeFailed("the recording does not make a valid project")
         }
-        try folder.writeProject(data)
+        try folder.writeProject(data, replacing: true)
     }
 
     /// One recording's progress.
