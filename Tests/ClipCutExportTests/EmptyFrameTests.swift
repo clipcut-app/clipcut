@@ -75,6 +75,64 @@ extension ExporterTests {
         }
     }
 
+    /// Exports a recording with a pointer, with an arrow that `arrow` gives or fails to give.
+    private func exportWithCursor(
+        named name: String, at x: Double = 100, settings: ExportSettings = ExportSettings(),
+        arrow: @escaping @Sendable () async throws -> CursorBitmap
+    ) async throws -> (frames: Int, cursors: Int) {
+        let frames = Mutex(0)
+        let cursors = Mutex(0)
+        try await withTemporaryFolder { folder in
+            var recording = try await TestRecording.make(in: folder, frames: 6, rate: 30)
+            let movies = try destination(in: folder)
+            try InputEventLog.encode([InputEvent(time: .zero, kind: .move(x: x, y: 80))])
+                .write(to: recording.package.appendingPathComponent("pointer.jsonl"))
+            recording.project.recording.events = "pointer.jsonl"
+            let result = try await Exporter.export(
+                recording.project, in: recording.package, toFolder: movies, name: name, settings: settings,
+                limits: ExportPulse.Limits(),
+                pictures: ExportPictures(
+                    arrow: arrow,
+                    cursor: { bitmap, device in
+                        cursors.withLock { $0 += 1 }
+                        return try CursorPicture(bitmap, device: device)
+                    }))
+            frames.withLock { $0 = result.frameCount }
+        }
+        return (frames.withLock { $0 }, cursors.withLock { $0 })
+    }
+
+    @Test func withoutAnArrowTheExportFailsAndSaysWhy() async throws {
+        let error = await #expect(throws: ExportError.self) {
+            _ = try await exportWithCursor(named: "arrowless") {
+                throw RenderError.invalidCursor("nothing in it")
+            }
+        }
+        guard case .renderFailed(let detail) = error else {
+            Issue.record("ended with \(String(describing: error))")
+            return
+        }
+        #expect(detail.contains("nothing in it"))
+    }
+
+    /// Nothing is missing from a video the pointer was never in.
+    @Test func withoutAnArrowAVideoThatShowsNoPointerIsSaved() async throws {
+        let result = try await exportWithCursor(named: "elsewhere", at: -20) {
+            throw RenderError.invalidCursor("nothing in it")
+        }
+        #expect(result.frames == 6 && result.cursors == 0)
+    }
+
+    /// For a tool that can say so, where there may never be an arrow, as over ssh.
+    @Test func whenAskedTheVideoIsSavedWithoutAnArrow() async throws {
+        var settings = ExportSettings()
+        settings.savesWithoutArrow = true
+        let result = try await exportWithCursor(named: "arrowless", settings: settings) {
+            throw RenderError.invalidCursor("nothing in it")
+        }
+        #expect(result.frames == 6 && result.cursors == 0)
+    }
+
     /// Without the cursor the video would look finished, and is not.
     @Test func aCursorThatNeverReachesTheGPUEndsTheExport() async throws {
         try await withTemporaryFolder { folder in
