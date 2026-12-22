@@ -261,9 +261,11 @@ final class TimelineModel {
         if viewMoves == number { restingViewport = viewport }
     }
 
-    /// Brings a place on the film into view, as when the keyboard goes to a handle.
+    /// Brings a place on the film into view, as when the keyboard goes to a handle or
+    /// VoiceOver to a zoom. The buttons follow at once: that is where VoiceOver's outline is.
     func reveal(_ place: MediaTime) {
         viewport.reveal(place, film: film, in: stripWidth, isPlaying: false)
+        restingViewport = viewport
     }
 
     /// The playhead jumped by a key, a cut or a put back: if that took it out of view, it

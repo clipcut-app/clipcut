@@ -133,6 +133,31 @@ import Testing
         while timeline.restingViewport != fitted { try await Task.sleep(for: .milliseconds(5)) }
     }
 
+    /// The film jumps there once, and VoiceOver's outline is where the button is.
+    @Test func theZoomsButtonsFollowAtOnceWhenTheKeyboardOrVoiceOverBringsOneIntoView() throws {
+        let timeline = try makeTimeline()
+        timeline.stripResized(to: 1000)
+        #expect(timeline.scrolled(.zoom(by: 8), atX: 0))
+        let before = timeline.viewport
+        timeline.reveal(seconds(40))
+        #expect(timeline.viewport != before)
+        #expect(timeline.restingViewport == timeline.viewport)
+        // Also one already in view: just after zooming in, more of its neighbours have room for
+        // a button, and Tab must not pass them over.
+        timeline.zoomIn()
+        let closer = timeline.viewport
+        #expect(timeline.restingViewport != closer)
+        timeline.reveal(timeline.playhead)
+        #expect(timeline.viewport == closer)
+        #expect(timeline.restingViewport == closer)
+        // And in the middle of a scroll.
+        timeline.reveal(seconds(40))
+        #expect(timeline.scrolled(.move(by: 5), atX: 500))
+        #expect(timeline.restingViewport != timeline.viewport)
+        timeline.reveal(seconds(40))
+        #expect(timeline.restingViewport == timeline.viewport)
+    }
+
     @Test func aPlayingPlayheadTurnsThePageUnlessTheFilmWasScrolledAwayFromIt() throws {
         let timeline = try makeTimeline(length: 40)
         let playback = try #require(timeline.editor.playback)
