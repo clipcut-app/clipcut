@@ -50,7 +50,7 @@ public enum RecordingRecovery {
             try folder.writeProject(data, replacing: false)
         } catch {
             if folder.hasProject { throw .hasProject }
-            if case .writeFailed(let detail) = error { throw .writeFailed(detail) }
+            if case .writeFailed(let detail, _) = error { throw .writeFailed(detail) }
             throw .writeFailed(error.description)
         }
         return project
