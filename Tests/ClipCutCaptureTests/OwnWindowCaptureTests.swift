@@ -34,12 +34,16 @@ struct OwnWindowCaptureTests {
         let display = CGMainDisplayID()
         let source = try DisplayCaptureSource(.init(displayID: display, framesPerSecond: 30))
         let samples = try await source.start()
-        let watching = Task { try await Self.markerFrames(in: samples) }
+        let started = ContinuousClock.now
+        let watching = Task { try await Self.markerFrames(in: samples, since: started) }
         try await Task.sleep(for: .milliseconds(300))
 
         let window = await MarkerWindow(on: display)
+        let opened = ContinuousClock.now - started
         try await Task.sleep(for: .milliseconds(600))
+        let asked = ContinuousClock.now - started
         let shown = try await Self.markerInScreenshot(of: display)
+        let taken = ContinuousClock.now - started
         print("QA own windows: marker in a screenshot of the display: \(shown)")
         #expect(shown > Self.markerMinimum, "the marker window is not on screen, so this test proves nothing")
         try await Task.sleep(for: .milliseconds(600))
@@ -47,9 +51,9 @@ struct OwnWindowCaptureTests {
         await source.stop()
 
         let (frames, marked) = try await watching.value
-        print("QA own windows: \(frames) frames, \(marked) with the marker")
+        print("QA own windows: \(frames) frames, \(marked.count) with the marker")
         #expect(frames > 0)
-        #expect(marked == 0)
+        #expect(marked.isEmpty, "window opened \(opened) after the start, screenshot from \(asked) to \(taken)")
     }
 
     @Test(.enabled(if: RealCapture.isAllowed)) func aWindowOpenBeforeTheStartIsLeftOut() async throws {
@@ -58,16 +62,19 @@ struct OwnWindowCaptureTests {
         try await Task.sleep(for: .milliseconds(300))
         let source = try DisplayCaptureSource(.init(displayID: display, framesPerSecond: 30))
         let samples = try await source.start()
-        let watching = Task { try await Self.markerFrames(in: samples) }
+        let started = ContinuousClock.now
+        let watching = Task { try await Self.markerFrames(in: samples, since: started) }
         try await Task.sleep(for: .milliseconds(800))
+        let asked = ContinuousClock.now - started
         let shown = try await Self.markerInScreenshot(of: display)
+        let taken = ContinuousClock.now - started
         #expect(shown > Self.markerMinimum, "the marker window is not on screen, so this test proves nothing")
         await window.close()
         await source.stop()
 
         let (frames, marked) = try await watching.value
         #expect(frames > 0)
-        #expect(marked == 0)
+        #expect(marked.isEmpty, "of \(frames) frames, screenshot from \(asked) to \(taken) after the start")
     }
 
     /// Window mode films one window wherever it is, its own content included, and the
@@ -263,14 +270,35 @@ struct OwnWindowCaptureTests {
         return content.applications.contains { $0.processID == own }
     }
 
-    /// Frames read until the samples end, and how many of them hold a patch of the marker.
-    static func markerFrames(in samples: LiveSamples) async throws -> (frames: Int, marked: Int) {
+    /// A recorded frame that holds a patch of the marker.
+    struct MarkedFrame: CustomStringConvertible {
+        /// Counted from 1.
+        let number: Int
+        /// On the recording's clock, and when it was read, counted from the end of the start.
+        let time: MediaTime
+        let read: Duration
+        let samples: Int
+
+        var description: String {
+            "frame \(number) at \(Double(time.nanoseconds) / 1e6) ms, read \(read) after the start, "
+                + "\(samples) marker samples"
+        }
+    }
+
+    /// Frames read until the samples end, and those that hold a patch of the marker.
+    static func markerFrames(
+        in samples: LiveSamples, since started: ContinuousClock.Instant
+    ) async throws -> (frames: Int, marked: [MarkedFrame]) {
         var frames = 0
-        var marked = 0
+        var marked: [MarkedFrame] = []
         for try await sample in samples {
             guard case .frame(let frame) = sample else { continue }
+            let read = ContinuousClock.now - started
             frames += 1
-            if markerSamples(in: frame.pixelBuffer) > markerMinimum { marked += 1 }
+            let green = markerSamples(in: frame.pixelBuffer)
+            if green > markerMinimum {
+                marked.append(MarkedFrame(number: frames, time: frame.time, read: read, samples: green))
+            }
         }
         return (frames, marked)
     }
