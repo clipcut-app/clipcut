@@ -28,12 +28,18 @@ import Testing
     }
 
     @Test func theRulersLinesAreAsClearAsAControlsEdge() throws {
-        // Past the thumbs, 2 pt thick: 153 pt of Padding, 187 of Corners and 272 of Size,
-        // which goes back to the ticks' colour when it is off.
-        let on = try draw(InspectorModelTests().makeInspector()).count(Palette.border)
-        let off = try draw(InspectorModelTests().makeInspector(events: nil)).count(Palette.border)
-        #expect(on > 1100)
-        #expect(on - off > 400)
+        // Rows with a long run of the colour. An outline of a thumb or a text in it is short.
+        func lines(_ picture: Picture) -> Int {
+            (0..<picture.height).count { y in
+                (0..<picture.width).count { picture.pixel($0, y, Palette.border).isColour } > 140
+            }
+        }
+        // Each is 2 pt thick, and past its thumb 153 pt long for Padding, 187 for Corners
+        // and 272 for Size, which goes back to the ticks' colour when it is off.
+        let on = try lines(draw(InspectorModelTests().makeInspector()))
+        let off = try lines(draw(InspectorModelTests().makeInspector(events: nil)))
+        #expect(on >= 6)
+        #expect(on - off == 2)
     }
 
     @Test func aBackgroundFromOutsideTheAppHasNoBox() throws {
