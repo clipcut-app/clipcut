@@ -1,6 +1,7 @@
 import AVFoundation
 import ClipCutCore
 import Foundation
+import Synchronization
 import Testing
 
 @testable import ClipCutCapture
@@ -50,9 +51,6 @@ import Testing
             // What a crash while the project was being written leaves.
             try Data("{".utf8).write(to: package.appendingPathComponent(".project.json.partial"))
 
-            #expect(try await RecordingRecovery.project(for: package).recording == lost.recording)
-            #expect(!files.fileExists(atPath: package.appendingPathComponent("project.json").path))
-
             let project = try await RecordingRecovery.recover(package)
             #expect(try ProjectFile.load(package: package) == project)
             #expect(project.recording == lost.recording)
@@ -73,12 +71,21 @@ import Testing
             let source = try source(frames: nil, pacing: .realTime)
             var settings = patient
             settings.fragmentInterval = .milliseconds(250)
-            let recording = Task { [settings] in try await Recorder.record(source, to: live, settings: settings) }
+            let hasEnded = Atomic(false)
+            let recording = Task { [settings] in
+                defer { hasEnded.store(true, ordering: .relaxed) }
+                return try await Recorder.record(source, to: live, settings: settings)
+            }
 
             // The package as it is on disk now is what a killed app would leave.
             let movie = package.appendingPathComponent(videoPath)
             var playable = 0.0
             while playable < 0.5 {
+                if hasEnded.load(ordering: .relaxed) {
+                    _ = try await recording.value
+                    Issue.record("the recording ended before a copy of it played")
+                    return
+                }
                 try await Task.sleep(for: .milliseconds(100))
                 try? files.removeItem(at: package)
                 guard (try? files.copyItem(at: live, to: package)) != nil else { continue }
@@ -175,32 +182,86 @@ import Testing
         }
     }
 
-    @Test func eventsThatDoNotLoadAreLeftOut() async throws {
+    @Test func eventsThatDoNotLoadAreLeftOutAndLeftAlone() async throws {
         try await withFolder { folder in
             let package = folder.appendingPathComponent("cut.clipcut")
-            _ = try await cutShort(package, frames: 6)
+            _ = try await cutShort(package)
             let events = package.appendingPathComponent("events.jsonl")
-            try Data("not events".utf8).write(to: events)
-            let project = try await RecordingRecovery.recover(package)
-            #expect(project.recording.events == nil)
-            #expect(project.zoom.regions.isEmpty)
-            #expect(try Data(contentsOf: events) == Data("not events".utf8))
+            let whole = String(decoding: try Data(contentsOf: events), as: UTF8.self)
+            let lines = whole.split(separator: "\n").map(String.init)
+            // The last event has no line break, as another tool may leave it.
+            let newer = whole.dropLast().replacingOccurrences(of: "\"version\":1", with: "\"version\":2")
+            #expect(newer != whole.dropLast())
+            let badInside = ([lines[0], "{}"] + lines.dropFirst()).joined(separator: "\n")
+            for text in [
+                "not events", newer, newer + "\n{\"t\":12", badInside, badInside + "\n{\"t\":12", lines[0] + "\n{",
+            ] {
+                try Data(text.utf8).write(to: events)
+                let project = try await RecordingRecovery.recover(package)
+                #expect(project.recording.events == nil)
+                #expect(project.zoom.regions.isEmpty)
+                #expect(try Data(contentsOf: events) == Data(text.utf8))
+                try files.removeItem(at: package.appendingPathComponent("project.json"))
+            }
         }
     }
 
-    @Test func eventsThatEndInTheMiddleOfALineAreKeptUpToIt() async throws {
+    @Test func eventsThatEndInAnUnfinishedWriteAreKeptUpToIt() async throws {
         try await withFolder { folder in
             let package = folder.appendingPathComponent("cut.clipcut")
             let lost = try await cutShort(package)
             let events = package.appendingPathComponent("events.jsonl")
             let whole = try Data(contentsOf: events)
-            for torn in ["{\"t\":123,\"ty", String(repeating: "x", count: InputEventLog.maxLineLength)] {
-                try (whole + Data(torn.utf8)).write(to: events)
-                let project = try await RecordingRecovery.project(for: package)
+            let ends = [
+                Data("{\"t\":123,\"ty".utf8), Data(repeating: 0x78, count: InputEventLog.maxLineLength),
+                // Space the file was given for data that never reached the disk.
+                Data(count: 100_000), Data(count: 5_000) + Data("\n:10}\n{\"t\"".utf8),
+            ]
+            for end in ends {
+                try (whole + end).write(to: events)
+                let project = try await RecordingRecovery.recover(package)
                 #expect(project.recording.events == "events.jsonl")
                 #expect(project.zoom.regions.count == lost.zoom.regions.count)
                 #expect(try Data(contentsOf: events) == whole)
+                try files.removeItem(at: package.appendingPathComponent("project.json"))
             }
+        }
+    }
+
+    @Test func twoRecoveriesAtOnceMakeOneWholeProject() async throws {
+        try await withFolder { folder in
+            let package = folder.appendingPathComponent("cut.clipcut")
+            let lost = try await cutShort(package)
+            let events = package.appendingPathComponent("events.jsonl")
+            let whole = try Data(contentsOf: events)
+            try (whole + Data("{\"t\":123,\"ty".utf8)).write(to: events)
+
+            let errors = await withTaskGroup(of: RecoveryError?.self) { group in
+                for _ in 0..<4 {
+                    group.addTask {
+                        do throws(RecoveryError) { try await RecordingRecovery.recover(package) } catch { return error }
+                        return nil
+                    }
+                }
+                return await group.reduce(into: []) { $0.append($1) }
+            }
+            #expect(errors.filter { $0 == nil }.count == 1)
+            #expect(errors.filter { $0 == .hasProject }.count == 3)
+            let project = try ProjectFile.load(package: package)
+            #expect(project.recording == lost.recording)
+            #expect(project.zoom.regions.count == lost.zoom.regions.count)
+            #expect(try Data(contentsOf: events) == whole)
+        }
+    }
+
+    @Test func aProjectThatCannotBeWrittenIsSaidOnce() async throws {
+        try await withFolder { folder in
+            let package = folder.appendingPathComponent("cut.clipcut")
+            _ = try await cutShort(package, frames: 6)
+            try files.setAttributes([.posixPermissions: 0o500], ofItemAtPath: package.path)
+            defer { try? files.setAttributes([.posixPermissions: 0o700], ofItemAtPath: package.path) }
+            let refused = String(cString: strerror(EACCES))
+            await #expect(throws: RecoveryError.writeFailed(refused)) { try await RecordingRecovery.recover(package) }
         }
     }
 

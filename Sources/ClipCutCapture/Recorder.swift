@@ -137,7 +137,7 @@ public enum Recorder {
             throw .capture(error)
         }
         var take = Take(folder: folder, settings: settings, recorded: recorded)
-        defer { if !take.writerIsStuck { folder.endWriting() } }
+        defer { if !take.writerIsStuck, !take.writerIsOpen { folder.endWriting() } }
         do throws(RecordingError) {
             let captureError = try await take.write(samples)
             if !take.sourceEnded {
@@ -228,6 +228,9 @@ public enum Recorder {
         /// Whether a call into the movie writer did not return in time. The writer's queue
         /// is then held by that call, so nothing more is asked of it.
         var writerIsStuck = false
+        /// Whether the recording ended without ending its movie, which the writer may then
+        /// still write to until it is released.
+        var writerIsOpen = false
         /// The newest frame the encoder was too busy for since the last one it took, and for
         /// how long it has taken none while frames arrived.
         var busyFrame: CaptureFrame?
@@ -333,6 +336,7 @@ public enum Recorder {
                 }
                 busyFrame = frame
                 guard busyTime < settings.encoderLimit else {
+                    writerIsOpen = true
                     throw .writeFailed("the encoder stopped taking frames")
                 }
             }
