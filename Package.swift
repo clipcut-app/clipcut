@@ -56,7 +56,7 @@ var targets: [Target] = [
         // The tests record a synthetic source to get a real package to export.
         .testTarget(
             name: "ClipCutExportTests",
-            dependencies: ["ClipCutExport", "ClipCutCapture", "ClipCutCore", "ClipCutTestSupport"]),
+            dependencies: ["ClipCutExport", "ClipCutRender", "ClipCutCapture", "ClipCutCore", "ClipCutTestSupport"]),
         // Design tokens as plain values; the app turns them into SwiftUI colours and fonts.
         .target(name: "ClipCutDesign"),
         .testTarget(name: "ClipCutDesignTests", dependencies: ["ClipCutDesign"]),
