@@ -101,7 +101,7 @@ import Testing
             // Video only.
             #expect(exported.trackCount == 1)
             #expect(abs(exported.seconds - 1.5) < 1.0 / 30)
-            #expect(exported.frames.map(\.number) == Array(0..<45))
+            await expectNumbers(Array(0..<45), in: exported, at: result.url, from: recording)
             for (index, frame) in exported.frames.enumerated() {
                 #expect(abs(frame.seconds - Double(index) / 30) < 0.001)
             }
@@ -125,7 +125,7 @@ import Testing
             #expect(result.frameCount == 18)
             #expect(result.duration == recording.project.timeline.outputDuration)
             let exported = try await open(result.url)
-            #expect(exported.frames.map(\.number) == Array(6..<15) + Array(30..<39))
+            await expectNumbers(Array(6..<15) + Array(30..<39), in: exported, at: result.url, from: recording)
             #expect(abs(exported.seconds - 0.6) < 1.0 / 30)
         }
     }
@@ -250,7 +250,8 @@ import Testing
             #expect(result.framesPerSecond == 60)
             #expect(result.frameCount == 12)
             let exported = try await open(result.url)
-            #expect(exported.frames.map(\.number) == stride(from: 0, to: 24, by: 2).map { $0 })
+            await expectNumbers(
+                stride(from: 0, to: 24, by: 2).map { $0 }, in: exported, at: result.url, from: recording)
         }
     }
 
