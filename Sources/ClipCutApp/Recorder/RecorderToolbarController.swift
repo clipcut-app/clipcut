@@ -398,10 +398,10 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
         }
     }
 
-    private func announce(_ text: String) {
+    private func announce(_ text: String, priority: NSAccessibilityPriorityLevel = .high) {
         NSAccessibility.post(
             element: NSApplication.shared, notification: .announcementRequested,
-            userInfo: [.announcement: text, .priority: NSAccessibilityPriorityLevel.high.rawValue])
+            userInfo: [.announcement: text, .priority: priority.rawValue])
     }
 
     /// Brings the model, the countdown and the strip in step with the flow.
@@ -1037,7 +1037,10 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
             slip.alphaValue = 1
             slip.orderFrontRegardless()
         }
-        if message.sentence != was?.sentence { announce(message.sentence) }
+        if message.sentence != was?.sentence {
+            // VoiceOver may still be reading macOS's prompt when ClipCut says it is waiting.
+            announce(message.sentence, priority: message == .screenWaiting ? .low : .high)
+        }
     }
 
     private func placeSlip() {
