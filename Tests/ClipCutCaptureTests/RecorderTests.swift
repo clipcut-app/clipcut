@@ -124,13 +124,13 @@ import Testing
 
             // As the timeline reads it, with the curve and the primaries the movie names.
             let image = try await AVAssetImageGenerator(asset: asset).image(at: .zero).image
+            let space = try #require(CGColorSpace(name: CGColorSpace.sRGB))
             var pixels = [UInt8](repeating: 0, count: 320 * 180 * 4)
             try pixels.withUnsafeMutableBytes { bytes in
                 let context = try #require(
                     CGContext(
                         data: bytes.baseAddress, width: 320, height: 180, bitsPerComponent: 8, bytesPerRow: 320 * 4,
-                        space: try #require(CGColorSpace(name: CGColorSpace.sRGB)),
-                        bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue))
+                        space: space, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue))
                 context.draw(image, in: CGRect(x: 0, y: 0, width: 320, height: 180))
             }
             var (worst, sum, count) = (0, 0, 0)

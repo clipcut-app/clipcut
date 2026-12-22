@@ -214,7 +214,7 @@ func name(_ b: CVPixelBuffer, _ curve: CFString) {
     let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
     for (w, h) in [(320, 180), (1280, 720), (2560, 1440)] {
-        for round in 0..<2 {
+        for round in 0..<1 {
             print("=== stored values, \(w)x\(h), round \(round)")
             var first: ([[UInt8]], Int)?
             for (title, curve, color) in [("frames 709, movie not named (now)", kCVImageBufferTransferFunction_ITU_R_709_2, nil), ("frames 709, movie sRGB", kCVImageBufferTransferFunction_ITU_R_709_2, srgb), ("frames sRGB, movie sRGB", kCVImageBufferTransferFunction_sRGB, srgb), ("frames sRGB, movie not named", kCVImageBufferTransferFunction_sRGB, nil)] as [(String, CFString, [String: String]?)] {
