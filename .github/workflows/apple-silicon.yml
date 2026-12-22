@@ -1,0 +1,20 @@
+name: Apple silicon
+
+# The nightly run of ci.yml, by hand: before a release, or after a risky change to rendering
+# or capture. Temporary, like the Intel runners in ci.yml (#290).
+on:
+  push:
+    branches: [capture/168-trial]
+
+permissions: {}
+
+jobs:
+  ci:
+    # Goes in front of the name of each check. Keep it: these are not the checks of ci.yml.
+    name: On Apple silicon
+    if: github.ref == 'refs/heads/capture/168-trial' || startsWith(github.ref, 'refs/tags/v')
+    permissions:
+      contents: read
+      # Asked for by the job that reports a failed nightly run. It does not run here.
+      issues: write
+    uses: ./.github/workflows/ci.yml
