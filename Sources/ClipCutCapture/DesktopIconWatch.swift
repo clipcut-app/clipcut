@@ -16,6 +16,24 @@ final class DesktopIconWatch: Sendable {
     /// The most looks from one update that did not help to the next: four seconds.
     static let longestGap = 8
 
+    /// The windows Finder draws the desktop's icons in, on every display and Space. The
+    /// desktop picture is not in them, and Finder's ordinary windows are at another level.
+    ///
+    /// This reads the details of every open window. The call that gives only their numbers
+    /// can't be used from Swift.
+    static func openWindows() -> Set<CGWindowID> {
+        let level = Int(CGWindowLevelForKey(.desktopIconWindow))
+        let all = CGWindowListCopyWindowInfo(.optionAll, kCGNullWindowID) as? [[String: Any]] ?? []
+        return Set(
+            all.compactMap { window in
+                guard window[kCGWindowLayer as String] as? Int == level,
+                    let owner = window[kCGWindowOwnerPID as String] as? pid_t,
+                    NSRunningApplication(processIdentifier: owner)?.bundleIdentifier == "com.apple.finder"
+                else { return nil }
+                return window[kCGWindowNumber as String] as? CGWindowID
+            })
+    }
+
     /// Does nothing once the recording has ended. `update` is as for `follow`.
     func start(
         leftOut: Set<CGWindowID>, open: @escaping @Sendable () -> Set<CGWindowID>,
@@ -64,67 +82,5 @@ final class DesktopIconWatch: Sendable {
             gap = min(gap * 2, longestGap)
             looksToSkip = gap - 1
         }
-    }
-}
-
-/// The windows Finder draws the desktop's icons in, on every display and Space. The desktop
-/// picture is not in them, and Finder's ordinary windows are at another level.
-///
-/// Each look reads the numbers of all windows, and details only of those that are new, so
-/// it stays cheap with many windows open.
-final class DesktopIconWindows: Sendable {
-    private struct Seen {
-        var icons: Set<CGWindowID> = []
-        /// Windows open at the last look, and those whose details need no further look.
-        var open: Set<CGWindowID> = []
-        var known: Set<CGWindowID> = []
-    }
-
-    private let seen = Mutex(Seen())
-    private let numbers: @Sendable () -> Set<CGWindowID>
-    private let icons: @Sendable (Set<CGWindowID>) -> Set<CGWindowID>
-
-    /// `numbers` gives every open window, and `icons` those of the given ones with icons.
-    init(
-        numbers: @escaping @Sendable () -> Set<CGWindowID> = DesktopIconWindows.allNumbers,
-        icons: @escaping @Sendable (Set<CGWindowID>) -> Set<CGWindowID> = DesktopIconWindows.withIcons
-    ) {
-        self.numbers = numbers
-        self.icons = icons
-    }
-
-    /// Those open now, for a caller that asks now and then. A window is looked at twice, in
-    /// case the first look came before Finder had put it at its level.
-    func now() -> Set<CGWindowID> {
-        seen.withLock { seen in
-            let open = numbers()
-            let new = open.subtracting(seen.known)
-            seen.icons.formIntersection(open)
-            if !new.isEmpty { seen.icons.formUnion(icons(new)) }
-            seen.known = open.intersection(seen.open)
-            seen.open = open
-            return seen.icons
-        }
-    }
-
-    static func allNumbers() -> Set<CGWindowID> {
-        // The array holds the numbers themselves in place of pointers.
-        guard let all = CGWindowListCreate(.optionAll, kCGNullWindowID) else { return [] }
-        return Set((0..<CFArrayGetCount(all)).map { CGWindowID(UInt(bitPattern: CFArrayGetValueAtIndex(all, $0))) })
-    }
-
-    static func withIcons(among windows: Set<CGWindowID>) -> Set<CGWindowID> {
-        guard let asked = CFArrayCreateMutable(nil, windows.count, nil) else { return [] }
-        for window in windows { CFArrayAppendValue(asked, UnsafeRawPointer(bitPattern: UInt(window))) }
-        let level = Int(CGWindowLevelForKey(.desktopIconWindow))
-        let details = CGWindowListCreateDescriptionFromArray(asked) as? [[String: Any]] ?? []
-        return Set(
-            details.compactMap { window in
-                guard window[kCGWindowLayer as String] as? Int == level,
-                    let owner = window[kCGWindowOwnerPID as String] as? pid_t,
-                    NSRunningApplication(processIdentifier: owner)?.bundleIdentifier == "com.apple.finder"
-                else { return nil }
-                return window[kCGWindowNumber as String] as? CGWindowID
-            })
     }
 }

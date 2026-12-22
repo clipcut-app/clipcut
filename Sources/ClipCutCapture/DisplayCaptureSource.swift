@@ -204,7 +204,7 @@ public final class DisplayCaptureSource: CaptureSource {
     /// other windows in their place.
     static func makeScreenStream(
         _ configuration: Configuration, output: StreamOutput,
-        iconWindows: @escaping @Sendable () -> Set<CGWindowID> = DesktopIconWindows().now
+        iconWindows: @escaping @Sendable () -> Set<CGWindowID> = DesktopIconWatch.openWindows
     ) async throws(CaptureError) -> SCStream {
         let content = try await shareableContent()
         if let window = configuration.window {

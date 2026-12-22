@@ -72,28 +72,6 @@ struct DesktopIconWatchTests {
         #expect(looks.withLock { $0 } == atTheEnd)
     }
 
-    /// Window 3 gets its level only after it is first seen, and 4 is never one with icons.
-    @Test func onlyNewWindowsAreLookedAt() {
-        let open = Mutex<Set<CGWindowID>>([1, 2])
-        let icons = Mutex<Set<CGWindowID>>([1])
-        let asked = Mutex<[Set<CGWindowID>]>([])
-        let windows = DesktopIconWindows {
-            open.withLock { $0 }
-        } icons: { windows in
-            asked.withLock { $0.append(windows) }
-            return icons.withLock { $0.intersection(windows) }
-        }
-        #expect(windows.now() == [1])
-        #expect(windows.now() == [1])
-        #expect(windows.now() == [1])
-        open.withLock { $0 = [2, 3, 4] }
-        #expect(windows.now() == [])
-        icons.withLock { $0 = [3] }
-        #expect(windows.now() == [3])
-        #expect(windows.now() == [3])
-        #expect(asked.withLock { $0 } == [[1, 2], [1, 2], [3, 4], [3, 4]])
-    }
-
     @Test func nothingIsWatchedAfterTheEnd() async throws {
         let watch = DesktopIconWatch()
         watch.end()
@@ -112,7 +90,7 @@ struct DesktopIconWatchTests {
 extension OwnWindowCaptureTests {
     @Test(.enabled(if: RealCapture.isAllowed)) func findersIconWindowsAreFound() async throws {
         let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
-        let numbers = DesktopIconWindows().now()
+        let numbers = DesktopIconWatch.openWindows()
         let found = content.windows.filter { numbers.contains($0.windowID) }
         print("QA desktop icons: \(found.count) windows")
         let display = CGDisplayBounds(CGMainDisplayID())
@@ -153,7 +131,7 @@ extension OwnWindowCaptureTests {
                 .init(displayID: CGMainDisplayID(), framesPerSecond: 30, hidesDesktopIcons: true), at: icons,
                 iconWindows: {
                     looks.withLock { $0 += 1 }
-                    return isOpen.withLock { $0 } ? DesktopIconWindows().now() : []
+                    return isOpen.withLock { $0 } ? DesktopIconWatch.openWindows() : []
                 },
                 during: { isOpen.withLock { $0 = true } })
             let gone = try Self.changed(#require(recorded.first)[...], #require(recorded.last)[...])
@@ -188,7 +166,7 @@ extension OwnWindowCaptureTests {
     /// Where Finder's window with the icons, taken on its own, has something drawn in it.
     static func placesOfIcons() async throws -> [CGPoint] {
         let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
-        let numbers = DesktopIconWindows().now()
+        let numbers = DesktopIconWatch.openWindows()
         let display = CGDisplayBounds(CGMainDisplayID())
         guard let window = content.windows.first(where: { numbers.contains($0.windowID) && $0.frame == display })
         else { return [] }
@@ -221,7 +199,7 @@ extension OwnWindowCaptureTests {
     /// `during` is called once the first frame is in.
     static func brightness(
         _ configuration: DisplayCaptureSource.Configuration, at places: [CGPoint],
-        iconWindows: @escaping @Sendable () -> Set<CGWindowID> = DesktopIconWindows().now,
+        iconWindows: @escaping @Sendable () -> Set<CGWindowID> = DesktopIconWatch.openWindows,
         during: @Sendable () -> Void = {}
     ) async throws -> [[UInt8]] {
         let source = try DisplayCaptureSource(configuration) { configuration, output async throws(CaptureError) in
