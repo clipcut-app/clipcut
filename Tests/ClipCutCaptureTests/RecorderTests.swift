@@ -457,6 +457,32 @@ import Testing
         }
     }
 
+    /// A screen that stopped changing is delivered once more as the source is stopped.
+    @Test func theLastFrameIsWrittenOnceABusyEncoderIsReady() async throws {
+        try await withFolder { folder in
+            let package = folder.appendingPathComponent("last.clipcut")
+            var frames = try await numberedFrames(3)
+            frames[2].time = .milliseconds(3000)
+            // Too busy the first 20 times it is asked to take the last frame.
+            let timesBusy = Atomic(0)
+            var scripted = ScriptedSource(frames: frames, hookBeforeFrame: 2)
+            scripted.hook = { timesBusy.store(20, ordering: .relaxed) }
+            let source = scripted
+            var live = Recorder.Settings()
+            live.holdsEncoderBusy = {
+                timesBusy.load(ordering: .relaxed) > 0
+                    && timesBusy.subtract(1, ordering: .relaxed).oldValue > 0
+            }
+            let settings = live
+            let outcome = try await Recorder.record(source, to: package, settings: settings)
+            let decoded = try await decode(package.appendingPathComponent(videoPath))
+            #expect(outcome.droppedFrames == 0)
+            #expect(decoded.map(\.number) == [0, 1, 2])
+            #expect(decoded.map { ($0.seconds * 30).rounded() } == [0, 1, 90])
+            #expect(outcome.project.timeline.sourceDuration == .milliseconds(3000) + frameTime(1))
+        }
+    }
+
     /// A still screen can have two frames: its first, and the same picture again at the stop.
     @Test func aLongGapBeforeTheLastFrameDoesNotMakeItLast() async throws {
         try await withFolder { folder in
