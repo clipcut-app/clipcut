@@ -168,17 +168,25 @@ enum TimelineLayout {
     /// Which of `numbers`, marks in order, get a view when there are many: those that show
     /// and the next few past either end, for Tab and VoiceOver to go on to. So do the next
     /// few around those in `near`, where the keyboard or VoiceOver is, and the first and the
-    /// last, where they come in. Views cost far more than drawing, and a film scrolls with
-    /// all of them.
+    /// last, where they come in. With more than `most` in view, of those only the ones at
+    /// least `apart` from the last. Views cost far more than drawing, and each scroll or
+    /// drag lays out all of them.
     static func inReach(
-        _ numbers: [Int], at places: [Double], from left: Double, to right: Double, most: Int = 60, beyond: Int = 10,
-        keeping: Set<Int> = [], near: Set<Int> = []
+        _ numbers: [Int], at places: [Double], from left: Double, to right: Double, most: Int = 60, apart: Double = 24,
+        beyond: Int = 10, keeping: Set<Int> = [], near: Set<Int> = []
     ) -> [Int] {
         guard numbers.count > most else { return numbers }
         let first = numbers.firstIndex { places[$0] >= left } ?? numbers.count
         let end = numbers.lastIndex { places[$0] <= right }.map { $0 + 1 } ?? 0
-        var reach = Set(max(first - beyond, 0)..<min(max(first, end) + beyond, numbers.count))
-        reach.formUnion([0, numbers.count - 1])
+        let shown = first..<max(first, end)
+        var reach: Set = [0, numbers.count - 1]
+        reach.formUnion(max(shown.lowerBound - beyond, 0)..<shown.lowerBound)
+        reach.formUnion(shown.upperBound..<min(shown.upperBound + beyond, numbers.count))
+        var last = -Double.infinity
+        for index in shown where shown.count <= most || places[numbers[index]] - last >= apart {
+            reach.insert(index)
+            last = places[numbers[index]]
+        }
         for (index, number) in numbers.enumerated() {
             if near.contains(number) {
                 reach.formUnion(max(index - beyond, 0)...min(index + beyond, numbers.count - 1))

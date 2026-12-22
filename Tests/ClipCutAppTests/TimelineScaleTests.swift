@@ -248,6 +248,13 @@ import Testing
         #expect(inReach(from: 10, to: 40) == [0, 19, 20, 21, 22, 99])
         #expect(inReach(from: 9000, to: 9100) == [0, 98, 99])
         #expect(inReach(from: -9100, to: -9000) == [0, 1, 99])
+        // With more than 60 in view, only those 24 pt apart, so at most 58 across 1400 pt.
+        let close = (0..<300).map { Double($0) * 4.6 }
+        let spaced = TimelineLayout.inReach(Array(close.indices), at: close, from: 0, to: 1400)
+        #expect(spaced == Array(stride(from: 0, to: 300, by: 6)) + [299])
+        // Tab still goes to each one: the next few around the keyboard's are there.
+        let around = TimelineLayout.inReach(Array(close.indices), at: close, from: 0, to: 1400, near: [100])
+        #expect(around.filter { (85...115).contains($0) } == Array(90...110) + [114])
         // Few enough are all in reach.
         #expect(TimelineLayout.inReach(all, at: places, from: 0, to: 1000, most: 100) == all)
     }
