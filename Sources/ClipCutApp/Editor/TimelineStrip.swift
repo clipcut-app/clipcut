@@ -3,6 +3,9 @@ import ClipCutCore
 import ClipCutDesign
 import SwiftUI
 
+@MainActor var zoomMost = 60
+@MainActor var zoomApart = 24.0
+
 /// The ruler, the film, and what sits on the film: the trimmed ends, splices, the mark,
 /// the trim handles and the playhead. Under the film, the zooms while they are on.
 /// Everything is placed from the top of the strip.
@@ -329,7 +332,7 @@ struct TimelineStrip: View {
         let starts = zooms.map(\.span.start)
         let all = pressable(starts, scale: scale, width: width, keeping: selected + near)
         return TimelineLayout.inReach(
-            all, at: starts.map { scale.x(of: $0) }, from: 0, to: width,
+            all, at: starts.map { scale.x(of: $0) }, from: 0, to: width, most: zoomMost, apart: zoomApart,
             keeping: Set(selected), near: Set(near)
         ).map { zooms[$0] }
     }
