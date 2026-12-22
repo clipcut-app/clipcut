@@ -24,8 +24,8 @@ import Testing
         let package = URL(filePath: "/Users/me/Movies/ClipCut/ClipCut 2026-12-19 at 17.21.04.clipcut")
         var messages = StatusMessages()
         messages.set(.startFailed)
-        messages.set(.discardFailed(package))
-        #expect(messages.shown == .discardFailed(package))
+        messages.set(.discardFailed(package, moved: false))
+        #expect(messages.shown == .discardFailed(package, moved: false))
         messages.set(.permissionNeeded)
         #expect(messages.shown == .permissionNeeded)
         messages.clearAfterPress()
@@ -83,9 +83,14 @@ import Testing
         #expect(StatusMessage.startFailed.buttonTitle == nil)
         let package = URL(filePath: "/tmp/a.clipcut")
         #expect(
-            StatusMessage.discardFailed(package).sentence
+            StatusMessage.discardFailed(package, moved: false).sentence
                 == "Could not delete the recording. It is still in ~/Movies/ClipCut.")
-        #expect(StatusMessage.discardFailed(package).buttonTitle == "Show in Finder")
+        // Renamed in the folder it was recorded in, it is still there.
+        let folder = URL(filePath: "/tmp", directoryHint: .isDirectory)
+        #expect(StatusMessage.discardLeft(package, recordedIn: folder) == .discardFailed(package, moved: false))
+        let elsewhere = StatusMessage.discardLeft(URL(filePath: "/Users/Shared/a.clipcut"), recordedIn: folder)
+        #expect(elsewhere.sentence == "Could not delete the recording. It was moved to another folder.")
+        #expect(StatusMessage.discardFailed(package, moved: false).buttonTitle == "Show in Finder")
         #expect(
             StatusMessage.saveFailed(package, diskFull: false).sentence
                 == "Could not finish saving the recording. It is in ~/Movies/ClipCut.")
@@ -106,8 +111,8 @@ import Testing
         messages.set(.saveFailed(package, diskFull: false))
         #expect(messages.shown == .saveFailed(package, diskFull: false))
         // The newer of the two that stand as high shows.
-        messages.set(.discardFailed(package))
-        #expect(messages.shown == .discardFailed(package))
+        messages.set(.discardFailed(package, moved: false))
+        #expect(messages.shown == .discardFailed(package, moved: false))
         messages.set(.saveFailed(package, diskFull: true))
         messages.set(.permissionNeeded)
         #expect(messages.shown == .permissionNeeded)
