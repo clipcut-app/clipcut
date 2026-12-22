@@ -12,14 +12,16 @@ enum RecordingTarget: Equatable, Sendable {
     case window(DisplayCaptureSource.Window)
 }
 
-/// Records a display, an area of one, or a window into a new package in ~/Movies/ClipCut.
+/// Records a display, an area of one, or a window into a new package in the save folder.
 @MainActor
 final class CaptureEngine: RecordingEngine {
     /// Makes the source for what is filmed. Tests pass a synthetic source.
     typealias SourceMaker = @MainActor (RecordingTarget) throws(CaptureError) -> any CaptureSource
 
-    /// Where recordings go. Fixed until the save folder setting lands.
-    let folder: URL
+    /// Where the last recording went, or the first will go.
+    private(set) var folder: URL
+    /// Looked at again as each recording starts. Without one, every recording goes to `folder`.
+    private let saveFolder: SaveFolder?
     private let makeSource: SourceMaker
     private let now: @MainActor () -> Date
     /// An editor window can be open while recording, and must not show up in it.
@@ -70,6 +72,7 @@ final class CaptureEngine: RecordingEngine {
 
     init(
         folder: URL = CaptureEngine.moviesFolder,
+        saveFolder: SaveFolder? = nil,
         ownWindows: OwnWindowSharing = OwnWindowSharing(),
         makeSource: @escaping SourceMaker = { target throws(CaptureError) in
             switch target {
@@ -81,6 +84,7 @@ final class CaptureEngine: RecordingEngine {
         now: @escaping @MainActor () -> Date = { .now }
     ) {
         self.folder = folder
+        self.saveFolder = saveFolder
         self.ownWindows = ownWindows
         self.now = now
         self.makeSource = makeSource
@@ -123,6 +127,7 @@ final class CaptureEngine: RecordingEngine {
         let source: any CaptureSource
         do {
             source = try makeSource(target)
+            if let saveFolder { folder = saveFolder.place().url }
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         } catch {
             return false
