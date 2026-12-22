@@ -249,7 +249,7 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
     /// anything is counted or filmed. Once allowed, recording starts without another press.
     private func startRecording() {
         dropClosedWindow()
-        guard engine != nil, model.canRecord, flow.phase == .idle, screenRead == nil else { return }
+        guard engine != nil, model.canRecord, flow.phase == .idle, screenRead == nil || readIsOverdue else { return }
         // ⇧⌘2 and the area picker start here too, not only the Record button.
         model.status.clearAfterPress()
         guard model.mayReadScreen() else {
@@ -840,7 +840,9 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
     /// Whether macOS lets ClipCut record the screen; checked when the bar shows and when
     /// ClipCut becomes active again, so access granted in System Settings needs no relaunch.
     func checkScreenAccess() {
-        // macOS is being asked already; its answer settles this.
+        // macOS is being asked already; its answer settles this, however long it takes.
+        // Answering its prompt can bring ClipCut back here, and a new read could bring the
+        // prompt straight back.
         guard screenRead == nil else { return }
         let granted = CGPreflightScreenCaptureAccess()
         // The preflight can stay false in a running app after access is turned on, so once the
@@ -884,13 +886,24 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
     private var screenRead: Task<Void, Never>?
     /// Whether that read is for the access check alone, not for a recording.
     private var onlyChecksAccess = false
+    /// How long macOS has to answer before the slip says ClipCut is waiting and a press on
+    /// Record reads again. The read itself has no limit: someone may be reading the prompt.
+    var answerWait = Duration.seconds(5)
+    private var readIsOverdue = false
+    private var overdueTimer: Task<Void, Never>?
 
     private func read(checkingAccess: Bool = false, then answered: @escaping @MainActor (ScreenAnswer) -> Void) {
+        endRead()
         updateSlip()
         onlyChecksAccess = checkingAccess
+        overdueTimer = Task { [weak self, answerWait] in
+            try? await Task.sleep(for: answerWait)
+            guard !Task.isCancelled else { return }
+            self?.answerIsOverdue()
+        }
         screenRead = Task { [weak self] in
             guard let answer = await self?.readScreen(), !Task.isCancelled, let self else { return }
-            screenRead = nil
+            endRead()
             // macOS's prompt was the last thing on screen, so any error counts as a no.
             let wasAsking = model.status.all.contains(.screenAsking)
             model.status.dropScreenAsk()
@@ -899,13 +912,28 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
         }
     }
 
+    /// Forgets the read under way, if any; its answer then starts nothing.
+    private func endRead() {
+        screenRead?.cancel()
+        screenRead = nil
+        overdueTimer?.cancel()
+        overdueTimer = nil
+        readIsOverdue = false
+    }
+
+    /// Only a recording is waiting for something the person can see. An access check keeps
+    /// its own sentence, with the button that opens System Settings.
+    private func answerIsOverdue() {
+        readIsOverdue = true
+        guard !onlyChecksAccess, !model.status.all.contains(.screenAsking) else { return }
+        model.status.set(.screenWaiting)
+        updateSlip()
+    }
+
     /// A mode change, or hiding the bar, ends the sentence and the recording its answer would
     /// start. A read that only checks access starts nothing, so a mode change lets it finish.
     private func dropScreenAsk(hiding: Bool = false) {
-        if hiding || !onlyChecksAccess {
-            screenRead?.cancel()
-            screenRead = nil
-        }
+        if hiding || !onlyChecksAccess { endRead() }
         model.status.dropScreenAsk()
         if !model.hasScreenAccess { model.status.set(.permissionNeeded) }
     }
@@ -948,12 +976,14 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
             let shown = model.status.shown
             model.status.clear { $0 == shown }
             updateSlip()
-        case .screenAsking, .startFailed, .displayGone, nil: break
+        case .screenAsking, .screenWaiting, .startFailed, .displayGone, nil: break
         }
     }
 
     private func openScreenRecordingSettings() {
         askedForAccess = true
+        // A check macOS has not answered gives way to the one on coming back.
+        if onlyChecksAccess { endRead() }
         _ = CGRequestScreenCaptureAccess()
         if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture") {
             NSWorkspace.shared.open(url)

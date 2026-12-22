@@ -55,6 +55,17 @@ import Testing
         #expect(messages.shown == nil)
     }
 
+    @Test func waitingForMacOSOutlastsAPressAndGoesWithTheQuestion() {
+        var messages = StatusMessages()
+        messages.set(.screenWaiting)
+        messages.set(.startFailed)
+        #expect(messages.shown == .screenWaiting)
+        messages.clearAfterPress()
+        #expect(messages.all == [.screenWaiting])
+        messages.dropScreenAsk()
+        #expect(messages.shown == nil)
+    }
+
     @Test func wordsMatchTheSpec() {
         #expect(
             StatusMessage.screenAsk.sentence
@@ -62,6 +73,8 @@ import Testing
         #expect(StatusMessage.screenAsk.buttonTitle == "Continue")
         #expect(StatusMessage.screenAsking.sentence == StatusMessage.screenAsk.sentence)
         #expect(StatusMessage.screenAsking.buttonTitle == nil)
+        #expect(StatusMessage.screenWaiting.sentence == "Waiting for macOS to answer.")
+        #expect(StatusMessage.screenWaiting.buttonTitle == nil)
         #expect(StatusMessage.permissionNeeded.sentence == "ClipCut needs Screen Recording access.")
         #expect(StatusMessage.permissionNeeded.buttonTitle == "Open System Settings")
         #expect(
