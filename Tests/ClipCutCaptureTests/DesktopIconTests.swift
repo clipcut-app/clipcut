@@ -89,11 +89,20 @@ struct DesktopIconWatchTests {
 /// own first, to know where on the screen an icon is.
 extension OwnWindowCaptureTests {
     @Test(.enabled(if: RealCapture.isAllowed)) func findersIconWindowsAreFound() async throws {
-        let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
-        let numbers = DesktopIconWatch.openWindows()
-        let found = content.windows.filter { numbers.contains($0.windowID) }
-        print("QA desktop icons: \(found.count) windows")
         let display = CGDisplayBounds(CGMainDisplayID())
+        var found: [SCWindow] = []
+        var looks = 0
+        // Tests can start before Finder has opened its window, or before the system lists it.
+        let end = ContinuousClock.now + .seconds(20)
+        while true {
+            looks += 1
+            let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
+            let numbers = DesktopIconWatch.openWindows()
+            found = content.windows.filter { numbers.contains($0.windowID) }
+            if found.contains(where: { $0.frame == display }) || ContinuousClock.now >= end { break }
+            try await Task.sleep(for: .milliseconds(200))
+        }
+        print("QA desktop icons: \(found.count) windows after \(looks) looks")
         #expect(found.contains { $0.frame == display })
         #expect(found.allSatisfy { $0.owningApplication?.bundleIdentifier == "com.apple.finder" })
         #expect(found.allSatisfy { $0.windowLayer < 0 }, "an ordinary window of Finder's is among them")
