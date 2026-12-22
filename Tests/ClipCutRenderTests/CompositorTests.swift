@@ -243,6 +243,62 @@ extension GPUTests {
             }
         }
 
+        /// A stored channel as light, 0 to 1.
+        func light(_ stored: Int) -> Double {
+            let c = Double(stored) / 255
+            return c <= 0.04045 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4)
+        }
+
+        /// A checkerboard of single texels, drawn a hair larger and a hair smaller than 1:1.
+        /// Both have the middle of a texel in the middle pixel, and next to it the taps move by
+        /// a hundredth of a texel, so the pictures have to be nearly the same.
+        @Test(arguments: [MTLPixelFormat.rgba8Unorm, .rgba8Unorm_srgb])
+        func sharpnessDoesNotStepAtOneTexelPerPixel(format: MTLPixelFormat) throws {
+            let size = 401
+            var pixels: [UInt8] = []
+            for y in 0..<size {
+                for x in 0..<size {
+                    let value: UInt8 = (x + y) % 2 == 0 ? 0xFF : 0
+                    pixels += [value, value, value, 0xFF]
+                }
+            }
+            let frame = try makeFrame(width: size, height: size, pixels: pixels, format: format)
+            let project = makeProject(
+                recordingWidth: size, recordingHeight: size, style: Style(padding: 0, cornerRadius: 0, shadow: 0))
+            let larger = try render(project, frame: frame, width: size + 2, height: size + 2)
+            let smaller = try render(project, frame: frame, width: size - 2, height: size - 2)
+            for y in -2...2 {
+                for x in -2...2 {
+                    let before = light(larger[(size + 2) / 2 + x, (size + 2) / 2 + y][0])
+                    let after = light(smaller[(size - 2) / 2 + x, (size - 2) / 2 + y][0])
+                    #expect(abs(before - after) < 0.04, "\(format.rawValue) at \(x), \(y): \(before), \(after)")
+                }
+            }
+        }
+
+        /// White lines one texel wide, shrunk 9:7, fall differently on the pixels. Each
+        /// gives off nearly the same light all the same, or thin lines would flicker as a zoom
+        /// moves them. One tap a pixel lets some give off a quarter more.
+        @Test func thinLinesKeepTheirLightWhenShrunkALittle() throws {
+            let (width, height, gap) = (360, 90, 17)
+            var pixels: [UInt8] = []
+            for _ in 0..<height {
+                for x in 0..<width {
+                    let value: UInt8 = x % gap == 8 ? 0xFF : 0
+                    pixels += [value, value, value, 0xFF]
+                }
+            }
+            let frame = try makeFrame(width: width, height: height, pixels: pixels)
+            let project = makeProject(
+                recordingWidth: width, recordingHeight: height, style: Style(padding: 0, cornerRadius: 0, shadow: 0))
+            let image = try render(project, frame: frame, width: 280, height: 70)
+            for line in 0..<(width / gap) {
+                let middle = Int((Double(line * gap) + 8.5) * 7 / 9)
+                let total = (middle - 3...middle + 3).map { light(image[$0, 35][0]) }.reduce(0, +) * 9 / 7
+                #expect(abs(total - 1) < 0.12, "line \(line): \(total)")
+            }
+        }
+
         @Test func encodingFramesAllocatesNothing() throws {
             let project = makeProject(style: Style(padding: 0.1, cornerRadius: 0.05, shadow: 0.5))
             let plan = CompositionPlan(project: project)

@@ -102,7 +102,6 @@ actor MovieWriter {
         madeFile = true
         guard writer.startWriting() else { throw session.failure }
         whenMovieOpens?(true)
-        if ProcessInfo.processInfo.environment["SLOW"] != nil { usleep(400_000) }
         // A movie that is not in the package's own media folder by now was opened somewhere else.
         guard folder.isAtItsPath, folder.movie == .file else {
             abandon(writer)
