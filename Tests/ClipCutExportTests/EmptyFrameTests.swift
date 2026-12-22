@@ -1,5 +1,6 @@
 import ClipCutCapture
 import ClipCutCore
+import ClipCutRender
 import Foundation
 import Metal
 import Synchronization
@@ -34,13 +35,13 @@ extension ExporterTests {
             let result = try await Exporter.export(
                 recording.project, in: recording.package, toFolder: movies, name: "again",
                 limits: ExportPulse.Limits(),
-                recorded: { frame in
+                pictures: ExportPictures(recorded: { frame in
                     let read = reads.withLock { reads in
                         reads += 1
                         return reads
                     }
                     return [1, 7, 8].contains(read) ? Self.empty(frame) : frame
-                })
+                }))
 
             #expect(reads.withLock { $0 } == 15)
             await expectNumbers(Array(0..<12), in: try open(result.url), at: result.url, from: recording)
@@ -57,19 +58,43 @@ extension ExporterTests {
                 try await Exporter.export(
                     recording.project, in: recording.package, toFolder: movies, name: "empty",
                     limits: ExportPulse.Limits(),
-                    recorded: { frame in
+                    pictures: ExportPictures(recorded: { frame in
                         let read = reads.withLock { reads in
                             reads += 1
                             return reads
                         }
                         return read > 3 ? Self.empty(frame) : frame
-                    })
+                    }))
             }
             guard case .renderFailed = error else {
                 Issue.record("ended with \(String(describing: error))")
                 return
             }
             #expect(reads.withLock { $0 } == 6)
+            #expect(try names(in: movies).isEmpty)
+        }
+    }
+
+    /// Without the cursor the video would look finished, and is not.
+    @Test func aCursorThatNeverReachesTheGPUEndsTheExport() async throws {
+        try await withTemporaryFolder { folder in
+            var recording = try await TestRecording.make(in: folder, frames: 6, rate: 30)
+            let movies = try destination(in: folder)
+            try InputEventLog.encode([InputEvent(time: .zero, kind: .move(x: 100, y: 80))])
+                .write(to: recording.package.appendingPathComponent("pointer.jsonl"))
+            recording.project.recording.events = "pointer.jsonl"
+            let project = recording.project
+
+            let error = await #expect(throws: ExportError.self) {
+                try await Exporter.export(
+                    project, in: recording.package, toFolder: movies, name: "cursorless",
+                    limits: ExportPulse.Limits(),
+                    pictures: ExportPictures(cursor: { _, _ in throw RenderError.commandFailed("empty") }))
+            }
+            guard case .renderFailed = error else {
+                Issue.record("ended with \(String(describing: error))")
+                return
+            }
             #expect(try names(in: movies).isEmpty)
         }
     }

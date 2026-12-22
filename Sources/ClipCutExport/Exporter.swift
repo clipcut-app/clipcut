@@ -81,14 +81,14 @@ public enum Exporter {
     }
 
     /// The export, with its limits, the call that asks the writer to complete the file and
-    /// the recorded frames as they are drawn, which tests replace.
+    /// the pictures it draws from, which tests replace.
     static func export(
         _ project: Project, in package: URL, toFolder folder: URL, name: String,
         settings: ExportSettings = ExportSettings(), limits: ExportPulse.Limits,
         finish: @escaping @Sendable (AVAssetWriter, @escaping @Sendable () -> Void) -> Void = {
             $0.finishWriting(completionHandler: $1)
         },
-        recorded: @escaping @Sendable (FrameReader.Frame) -> FrameReader.Frame = { $0 },
+        pictures: ExportPictures = ExportPictures(),
         progress: (@Sendable (ExportProgress) -> Void)? = nil
     ) async throws(ExportError) -> ExportResult {
         let issues = project.validate()
@@ -104,7 +104,7 @@ public enum Exporter {
                 return .success(
                     try await session.run(
                         project: project, package: package, movie: movie, plan: plan, file: file, pulse: pulse,
-                        finish: finish, recorded: recorded, progress: progress))
+                        finish: finish, pictures: pictures, progress: progress))
             } catch {
                 return .failure(error)
             }
@@ -145,6 +145,13 @@ public enum Exporter {
     }
 }
 
+/// The pictures an export draws from, on their way to the GPU.
+struct ExportPictures: Sendable {
+    /// Called with each frame of the recording that is about to be drawn.
+    var recorded: @Sendable (FrameReader.Frame) -> FrameReader.Frame = { $0 }
+    var cursor: @Sendable (CursorBitmap, RenderDevice) throws -> CursorPicture = { try CursorPicture($0, device: $1) }
+}
+
 private let exportLog = Logger(subsystem: "io.github.clipcut-app.ClipCut", category: "export")
 
 /// One export's drawing and encoding.
@@ -160,13 +167,12 @@ private actor ExportSession {
     func run(
         project: Project, package: URL, movie: RecordingMovie, plan: ExportPlan, file: OutputFile,
         pulse: ExportPulse, finish: @Sendable (AVAssetWriter, @escaping @Sendable () -> Void) -> Void,
-        recorded: @escaping @Sendable (FrameReader.Frame) -> FrameReader.Frame,
-        progress: (@Sendable (ExportProgress) -> Void)?
+        pictures: ExportPictures, progress: (@Sendable (ExportProgress) -> Void)?
     ) async throws(ExportError) -> ExportResult {
         var encoder: Encoder?
         do throws(ExportError) {
             let stage = try await makeStage(
-                project: project, package: package, movie: movie, plan: plan, recorded: recorded)
+                project: project, package: package, movie: movie, plan: plan, pictures: pictures)
             let started = try Encoder(plan: plan, file: file)
             encoder = started
             var reported = 0
@@ -229,7 +235,7 @@ private actor ExportSession {
     /// events are gone before the first frame is drawn.
     private func makeStage(
         project: Project, package: URL, movie: RecordingMovie, plan: ExportPlan,
-        recorded: @escaping @Sendable (FrameReader.Frame) -> FrameReader.Frame
+        pictures: ExportPictures
     ) async throws(ExportError) -> Stage {
         // The cursor is drawn from the events in every project, so they are always read.
         // Reading them blocks, which is fine here: this runs on the export's own queue.
@@ -247,7 +253,7 @@ private actor ExportSession {
             guard !Task.isCancelled else { throw .cancelled }
         }
         return try Stage(
-            project: project, events: events, arrow: arrow, movie: movie, plan: plan, recorded: recorded)
+            project: project, events: events, arrow: arrow, movie: movie, plan: plan, pictures: pictures)
     }
 
     /// Ends the video after its last frame and waits until the file is complete.
@@ -275,17 +281,17 @@ private struct Stage {
     /// The picture drawn where the pointer was. None for a recording without pointer events.
     let cursor: CursorPicture?
     let reader: FrameReader
-    let recorded: @Sendable (FrameReader.Frame) -> FrameReader.Frame
+    let pictures: ExportPictures
     let check: EmptyPixelCheck
     /// Makes render targets over the encoder's buffers.
     let targets: CVMetalTextureCache
 
     init(
         project: Project, events: [InputEvent], arrow: CursorBitmap?, movie: RecordingMovie, plan: ExportPlan,
-        recorded: @escaping @Sendable (FrameReader.Frame) -> FrameReader.Frame
+        pictures: ExportPictures
     ) throws(ExportError) {
         self.plan = plan
-        self.recorded = recorded
+        self.pictures = pictures
         composition = CompositionPlan(project: project, events: events)
         do {
             device = try RenderDevice()
@@ -296,10 +302,14 @@ private struct Stage {
         }
         if let arrow {
             do {
-                cursor = try CursorPicture(arrow, device: device)
-            } catch {
-                exportLog.error("No cursor is drawn: \(String(describing: error), privacy: .public)")
+                cursor = try pictures.cursor(arrow, device)
+            } catch RenderError.invalidCursor(let detail) {
+                exportLog.error("No cursor is drawn: \(detail, privacy: .public)")
                 cursor = nil
+            } catch {
+                // The arrow is there, but not on the GPU. Nobody would notice that the cursor
+                // is missing before the video is shared, and another try can work.
+                throw .renderFailed(String(describing: error))
             }
         } else {
             cursor = nil
@@ -331,14 +341,14 @@ private struct Stage {
         guard status == kCVReturnSuccess, let backing, let target = CVMetalTextureGetTexture(backing) else {
             throw .renderFailed("could not make a render target for a frame")
         }
-        var frame = recorded(try reader.frame(at: sourceTime))
+        var frame = pictures.recorded(try reader.frame(at: sourceTime))
         for attempt in 1...Self.attempts {
             try draw(frame, at: plan.time(ofFrame: index), into: target)
             guard check.foundEmptyPixels else { return }
             let memory = frame.isEmptyInMemory ? "empty" : "whole"
             print("TRIAL export frame \(index), attempt \(attempt): in memory \(memory)")
             exportLog.error("Frame \(index) reached the GPU empty. In memory it is \(memory, privacy: .public).")
-            if attempt < Self.attempts { frame = recorded(try reader.frameDecodedAgain(at: sourceTime)) }
+            if attempt < Self.attempts { frame = pictures.recorded(try reader.frameDecodedAgain(at: sourceTime)) }
         }
         throw .renderFailed("the recording's picture for frame \(index) was empty each time it was read")
     }
