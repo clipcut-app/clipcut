@@ -505,28 +505,27 @@ import Testing
         }
     }
 
-    @Test func stoppingEndsTheWaitForTheFirstFrame() async throws {
+    /// Without its first frame there is no recording, so it may take longer than the last one.
+    @Test func aRecordingThatIsStoppedStillWaitsForItsFirstFrame() async throws {
         try await withFolder { folder in
             let package = folder.appendingPathComponent("stopped.clipcut")
+            let isBusy = Atomic(true)
             let asked = Atomic(false)
             var live = Recorder.Settings()
             live.holdsEncoderBusy = {
                 asked.store(true, ordering: .relaxed)
-                return true
+                return isBusy.load(ordering: .relaxed)
             }
             live.encoderLimit = .milliseconds(120_000)
             let settings = live
             let source = try source(frames: nil, pacing: .realTime)
             let recording = Task { try await Recorder.record(source, to: package, settings: settings) }
             while !asked.load(ordering: .relaxed) { try await Task.sleep(for: .milliseconds(5)) }
-            let stoppedAt = ContinuousClock.now
             await source.stop()
-            await #expect(throws: RecordingError.writeFailed("the encoder stopped taking frames")) {
-                try await recording.value
-            }
-            // It takes two seconds. The room is for a busy Mac, and the encoder's limit is twice this.
-            #expect(ContinuousClock.now - stoppedAt < .seconds(60))
-            #expect(!FileManager.default.fileExists(atPath: package.path))
+            try await Task.sleep(for: Recorder.lastFrameLimit + .seconds(1))
+            isBusy.store(false, ordering: .relaxed)
+            _ = try await recording.value
+            #expect(try await decode(package.appendingPathComponent(videoPath)).first?.number == 0)
         }
     }
 

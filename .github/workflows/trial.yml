@@ -29,6 +29,8 @@ jobs:
         if: always()
       - run: "! BUG=time python3 scripts/run-tests.py --limit 300 -- swift test --skip-build --filter 'RecorderTests'"
         if: always()
+      - run: "! BUG=short python3 scripts/run-tests.py --limit 300 -- swift test --skip-build --filter 'RecorderTests'"
+        if: always()
       - run: "! BUG=block python3 scripts/run-tests.py --limit 300 -- swift test --skip-build --filter 'RecorderTests'"
         if: always()
       - run: python3 scripts/run-tests.py --limit 360 -- swift test --skip-build

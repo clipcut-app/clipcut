@@ -56,8 +56,8 @@ public enum Recorder {
     /// The longest: one frame at 24 a second. The time between two frames of a screen that
     /// did not change can be the whole recording, and says nothing about the last one.
     static let longestLastFrame = MediaTime(nanoseconds: 1_000_000_000 / 24)
-    /// How long to wait, once no more frames are coming, for a busy encoder to take the last one,
-    /// and the first one if it was too busy for every frame.
+    /// How long to wait, once no more frames are coming, for a busy encoder to take the last one.
+    /// The first may take as long as `encoderLimit`: without it there is no recording.
     static let lastFrameLimit = Duration.seconds(2)
     /// The most that the time between two frames the encoder was too busy for adds to the
     /// time it has taken none. A screen that does not change sends no frames, and that
@@ -303,24 +303,23 @@ public enum Recorder {
         /// The last frame shows how the recording ended, and for a screen that stopped
         /// changing it is the only one that says when.
         mutating func writeWaitingFrames() async throws(RecordingError) {
-            let start = ContinuousClock.now
+            let ended = ContinuousClock.now
             while firstFrame != nil, try await !writeFirstFrame() {
-                guard await canAskAgain(since: start) else { return }
+                guard await canAskAgain(until: ended + (Recorder.bug == "short" ? min(callLimit, Recorder.lastFrameLimit) : callLimit)) else { return }
             }
             guard let movie, let last = busyFrame else { return }
+            let deadline = ContinuousClock.now + min(callLimit, Recorder.lastFrameLimit)
             while try await !hand(last, to: movie) {
-                guard await canAskAgain(since: start) else { return }
+                guard await canAskAgain(until: deadline) else { return }
             }
             dropped -= 1
             count(last)
         }
 
-        /// Waits a moment before a busy encoder is asked again. `false` once it has been asked
-        /// for long enough, and for a recording that will be removed.
-        private func canAskAgain(since start: ContinuousClock.Instant) async -> Bool {
-            guard recorded?.isUnwanted != true,
-                ContinuousClock.now - start < min(callLimit, Recorder.lastFrameLimit)
-            else { return false }
+        /// Waits a moment before a busy encoder is asked again. `false` once `deadline` has
+        /// passed, and for a recording that will be removed.
+        private func canAskAgain(until deadline: ContinuousClock.Instant) async -> Bool {
+            guard recorded?.isUnwanted != true, ContinuousClock.now < deadline else { return false }
             // Not cut short by a cancelled task: a recording that is cancelled is kept.
             await Task.detached { try? await Task.sleep(for: .milliseconds(1)) }.value
             return true
