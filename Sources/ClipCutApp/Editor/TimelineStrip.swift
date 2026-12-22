@@ -63,6 +63,8 @@ struct TimelineStrip: View {
     @FocusState private var focusedSplice: String?
     /// The same for the zoom that has the keyboard.
     @FocusState private var focusedZoom: String?
+    /// The zoom VoiceOver is on, which need not have the keyboard.
+    @AccessibilityFocusState private var spokenZoom: String?
 
     private static let space = "timeline-strip"
 
@@ -199,6 +201,10 @@ struct TimelineStrip: View {
             timeline.keyboardReached(.zoom(zoom.id))
             timeline.reveal(zoom.span.start)
         }
+        .onChange(of: spokenZoom) { _, id in
+            guard let zoom = timeline.zooms.first(where: { $0.id == id }) else { return }
+            timeline.reveal(zoom.span.start)
+        }
         .padding(.horizontal, Spacing.s5)
     }
 
@@ -238,6 +244,7 @@ struct TimelineStrip: View {
                     reach: zoom.id == selected && ZoomLaneDrawing.hasRing(box) ? ZoomLaneDrawing.ring : 0)
             )
             .focused($focusedZoom, equals: zoom.id)
+            .accessibilityFocused($spokenZoom, equals: zoom.id)
             .frame(width: max(right - left, 2 * Strokes.mark), height: ZoomLaneDrawing.height)
             .onKeyPress(keys: [.delete, .deleteForward]) { _ in
                 timeline.remove(zoom: zoom.id)
@@ -314,12 +321,16 @@ struct TimelineStrip: View {
         ).map { splices[$0] }
     }
 
-    /// The same for the zooms, by where they start.
+    /// The same for the zooms, by where they start. A long film can have hundreds, and then
+    /// only those near the view, or near the one that has the keyboard or VoiceOver.
     private func pressable(_ zooms: [FilmZoom], scale: TimelineScale, width: Double) -> [FilmZoom] {
-        let kept = [timeline.selectedZoom?.id, focusedZoom]
-        return pressable(
-            zooms.map(\.span.start), scale: scale, width: width,
-            keeping: kept.compactMap { id in zooms.firstIndex { $0.id == id } }
+        func places(of ids: [String?]) -> [Int] { ids.compactMap { id in zooms.firstIndex { $0.id == id } } }
+        let (selected, near) = (places(of: [timeline.selectedZoom?.id]), places(of: [focusedZoom, spokenZoom]))
+        let starts = zooms.map(\.span.start)
+        let all = pressable(starts, scale: scale, width: width, keeping: selected + near)
+        return TimelineLayout.inReach(
+            all, at: starts.map { scale.x(of: $0) }, from: 0, to: width,
+            keeping: Set(selected), near: Set(near)
         ).map { zooms[$0] }
     }
 
