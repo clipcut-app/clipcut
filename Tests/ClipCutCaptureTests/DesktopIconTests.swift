@@ -52,6 +52,35 @@ extension OwnWindowCaptureTests {
             #expect(frames > 0)
             #expect(marked == (hides ? 0 : frames))
         }
+        try await Self.trial(display)
+    }
+
+    /// TEMPORARY: what a second file and a restart of Finder do to a recording that hides icons.
+    static func trial(_ display: CGDirectDisplayID) async throws {
+        let source = try DisplayCaptureSource(
+            .init(displayID: display, framesPerSecond: 30, hidesDesktopIcons: true))
+        let samples = try await source.start()
+        let started = ContinuousClock.now
+        let watching = Task { try await Self.markerFrames(in: samples, since: started) }
+        let second = URL(filePath: NSHomeDirectory()).appending(path: "Desktop/clipcut-\(UUID().uuidString)")
+        try Data().write(to: second)
+        defer { try? FileManager.default.removeItem(at: second) }
+        _ = await makeIconGreen(of: second)
+        try await Task.sleep(for: .seconds(3))
+        try await printDesktop("with a second file")
+        print("TRIAL second file on screen: \(try await markerInScreenshot(of: display))")
+        print("TRIAL restarting Finder \(ContinuousClock.now - started) after the start")
+        let kill = try Process.run(URL(filePath: "/usr/bin/killall"), arguments: ["Finder"])
+        kill.waitUntilExit()
+        for _ in 0..<5 {
+            try await Task.sleep(for: .seconds(2))
+            print("TRIAL after the restart, on screen: \(try await markerInScreenshot(of: display))")
+        }
+        try await printDesktop("after restarting Finder")
+        await source.stop()
+        let (frames, marked) = try await watching.value
+        let first = marked.first?.description ?? "-"
+        print("TRIAL \(marked.count) of \(frames) frames show an icon, first \(first)")
     }
 
     /// TEMPORARY: every window at or near desktop level.
