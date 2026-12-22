@@ -20,6 +20,15 @@ import UniformTypeIdentifiers
         }
     }
 
+    func evenly(_ count: Int, every: Double, from: Double, lasting: [Double]) -> [(Double, Double)] {
+        var spans: [(Double, Double)] = []
+        for index in 0..<count {
+            let start: Double = from + every * Double(index)
+            spans.append((start, start + lasting[index % lasting.count]))
+        }
+        return spans
+    }
+
     func range(_ start: Double, _ end: Double) -> TimeRange {
         TimeRange(start: .milliseconds(Int64(start * 1000)), end: .milliseconds(Int64(end * 1000)))
     }
@@ -74,7 +83,7 @@ import UniformTypeIdentifiers
         _ = timeline.scrolled(.move(by: -(x + 200)), atX: 0)
         try save(timeline, "zoom-lane-4-starts-left-of-view")
 
-        let spans = (0..<20).map { (Double($0) * 170 + 90, Double($0) * 170 + 92 + Double($0 % 4) * 6) }
+        let spans = evenly(20, every: 170, from: 90, lasting: [2, 8, 14, 20])
         let hour = try make.makeTimeline(length: 3600, zooms: zooms(spans))
         hour.stripResized(to: width)
         try hour.editor.apply(.trim(range(60, 3500)))
@@ -89,12 +98,12 @@ import UniformTypeIdentifiers
     }
 
     /// 60 scroll steps of 20 pt along an hour with 300 zooms, in the real view.
-    @Test func scrolling() async throws {
+    @Test func scrolling() throws {
         var lines: [String] = []
         for (name, isOn, trial) in [("off", false, false), ("as it is", true, false), ("equatable", true, true)] {
             for round in 1...2 {
                 zoomTrial = trial
-                let spans = (0..<300).map { (Double($0) * 12 + 1, Double($0) * 12 + 3) }
+                let spans = evenly(300, every: 12, from: 1, lasting: [2])
                 let timeline = try TimelineModelTests().makeTimeline(length: 3600, zooms: zooms(spans))
                 if !isOn { try timeline.editor.apply(.setZoomEnabled(false)) }
                 let full = width + 2 * Spacing.s5
