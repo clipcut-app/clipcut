@@ -12,6 +12,9 @@ and is kept up to date as the code lands.
   frame while it records, and Discard deletes it.
 - Projects you open and exports you save, where you choose.
 - Settings, in the app's preferences.
+- Whether ClipCut opens at login, if you turn it on. macOS keeps this, in its list of
+  login items. At login ClipCut waits in the menu bar and doesn't read the screen until
+  you press Record.
 
 Nothing else. No analytics, no usage statistics, no crash reports sent anywhere.
 Crash logs, if any, go to macOS's own reports, which you control.
@@ -21,6 +24,10 @@ Crash logs, if any, go to macOS's own reports, which you control.
 Only an update check, and only if you allow it on first launch. It downloads a
 signed list of releases from GitHub and sends nothing about you or your
 recordings. You can turn it off in Settings.
+
+When you copy a saved MP4, it goes on the clipboard like any file you copy in Finder.
+Other apps can read it there, and with Handoff on, macOS lets you paste it on your
+other Apple devices.
 
 There is no account and no sign-in.
 

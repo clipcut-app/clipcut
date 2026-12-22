@@ -305,7 +305,7 @@ import Testing
             let package = folder.appendingPathComponent("stuck.clipcut")
             let stuck = DispatchSemaphore(value: 0)
             var limited = patient
-            limited.encoderLimit = .milliseconds(2000)
+            limited.finishLimit = .milliseconds(300)
             limited.whenMovieFinishes = { stuck.wait() }
             let settings = limited
             let source = try source()

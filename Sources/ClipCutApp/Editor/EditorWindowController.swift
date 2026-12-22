@@ -64,6 +64,7 @@ final class EditorWindowController: NSObject, NSWindowDelegate {
         }
         window.onLeavingField = { [weak self] in self?.leftField() }
         model.saver.onClose = { [weak self] in self?.saveEndedForClose() }
+        model.saver.onShowInFinder = { NSWorkspace.shared.activateFileViewerSelecting([$0]) }
 
         let package = model.package
         let saveFolder = MP4Saver.Exporting.saveFolder.url
@@ -159,6 +160,8 @@ final class EditorWindowController: NSObject, NSWindowDelegate {
 
     func windowDidBecomeKey(_ notification: Notification) {
         onKeyChange?(true)
+        // The saved MP4 may have been moved or deleted while another window was in front.
+        Task { [saver = model.saver] in await saver.checkLastSaved() }
     }
 
     func windowDidResignKey(_ notification: Notification) {

@@ -2,6 +2,7 @@ import AppKit
 import ClipCutCapture
 import ClipCutCore
 import Foundation
+import Synchronization
 import Testing
 
 @testable import ClipCutApp
@@ -325,12 +326,25 @@ import Testing
         }
     }
 
-    @Test func onlyAPackageTheTakeMadeIsItsToDelete() {
-        #expect(!CaptureEngine.madePackage(.failure(.destinationExists)))
-        #expect(!CaptureEngine.madePackage(.failure(.cannotCreatePackage("read-only"))))
-        #expect(!CaptureEngine.madePackage(.failure(.packageMoved)))
-        #expect(CaptureEngine.madePackage(.failure(.noFrames)))
-        #expect(CaptureEngine.madePackage(.failure(.writeFailed("disk full"))))
+    @Test func aDiscardedPackageThatWasRenamedIsReportedAndNothingAtItsOldPathIsTouched() async throws {
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let engine = engine()
+        #expect(await engine.start(.display(1)))
+        let package = try #require(engine.package)
+        // Renamed once its movie has started, and another recording put at its path.
+        let movie = package.appending(path: "media/screen.mov")
+        while !FileManager.default.fileExists(atPath: movie.path) { try await Task.sleep(for: .milliseconds(20)) }
+        let renamed = folder.appending(path: "renamed.clipcut", directoryHint: .isDirectory)
+        try FileManager.default.moveItem(at: package, to: renamed)
+        try FileManager.default.createDirectory(at: package, withIntermediateDirectories: false)
+        try Data("another".utf8).write(to: package.appending(path: "project.json"))
+
+        let left = try #require(await engine.discard())
+        #expect(left.resolvingSymlinksInPath().path == renamed.resolvingSymlinksInPath().path)
+        #expect(FileManager.default.fileExists(atPath: renamed.appending(path: "media/screen.mov").path))
+        #expect(try Data(contentsOf: package.appending(path: "project.json")) == Data("another".utf8))
+        #expect(engine.package == nil)
+        #expect(!engine.isRecording)
     }
 
     @Test func finishingDuringAStopWaitsForTheSave() async throws {
@@ -360,6 +374,49 @@ import Testing
         #expect(!FileManager.default.fileExists(atPath: package.path))
         #expect(!engine.isRecording)
         _ = await discarding.value
+    }
+
+    /// The stop ends the recording first. Quitting then would leave the package half deleted.
+    @Test func finishingWaitsForADiscardPressedDuringItsStop() async throws {
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let engine = engine()
+        let mayRemove = DispatchSemaphore(value: 0)
+        engine.removeRecording = {
+            mayRemove.wait()
+            return $0.remove()
+        }
+        #expect(await engine.start(.display(1)))
+        let package = try #require(engine.package)
+        try await Task.sleep(for: .milliseconds(200))
+        let finished = Atomic(false)
+        let finishing = Task {
+            await engine.finish()
+            finished.store(true, ordering: .relaxed)
+        }
+        let discarding = Task { await engine.discard() }
+        while engine.isRecording { try await Task.sleep(for: .milliseconds(5)) }
+        try await Task.sleep(for: .milliseconds(100))
+        let finishedEarly = finished.load(ordering: .relaxed)
+        #expect(!finishedEarly)
+        mayRemove.signal()
+        await finishing.value
+        #expect(!FileManager.default.fileExists(atPath: package.path))
+        #expect(await discarding.value == nil)
+    }
+
+    @Test func aDiscardDuringAStopStillRemovesTheRecording() async throws {
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let engine = engine()
+        #expect(await engine.start(.display(1)))
+        let package = try #require(engine.package)
+        try await Task.sleep(for: .milliseconds(200))
+        // The app quits, and Discard is pressed before it has.
+        let finishing = Task { await engine.finish() }
+        let discarding = Task { await engine.discard() }
+        await finishing.value
+        #expect(!FileManager.default.fileExists(atPath: package.path))
+        #expect(await discarding.value == nil)
+        #expect(!engine.isRecording)
     }
 
     @Test func finishingWhileRecordingStopsAndSaves() async throws {

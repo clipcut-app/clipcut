@@ -26,6 +26,12 @@ struct PointerFeed: Sendable {
         var time: MediaTime
     }
 
+    /// Where the recorded picture was taken to be, up to the last call that placed input there.
+    private struct Place {
+        var mapping: PointerTracker.Mapping
+        var lastSeen: MediaTime
+    }
+
     /// Room for the system's time of an event and the time of a read to disagree.
     static let clockSlack = MediaTime.milliseconds(2)
     /// How long after it was read a press or release with no time of its own may be heard.
@@ -34,9 +40,16 @@ struct PointerFeed: Sendable {
     /// The most presses and releases kept that were read and not yet heard.
     static let mostEarly = 64
 
+    /// The most places kept. A window's place is read at most ten times a second, so while one
+    /// moves this is longer than heard input can be late.
+    static let mostPlaces = 128
+
+    /// Its mapping is where the recorded picture is now.
     var tracker: PointerTracker
     private var down: Set<InputEvent.MouseButton> = []
     private var early: [Early] = []
+    /// Oldest first, the current one last.
+    private var places: [Place] = []
 
     init(tracker: PointerTracker) {
         self.tracker = tracker
@@ -50,7 +63,9 @@ struct PointerFeed: Sendable {
     ) -> [InputEvent] {
         var out: [InputEvent] = []
         var justHeard: Set<InputEvent.MouseButton> = []
+        let current = tracker.mapping
         for item in heard {
+            tracker.mapping = place(at: item.time) ?? current
             // Before the first frame only the position counts. A button still down at the
             // first frame reads as down then.
             if let time = item.time, time >= .zero {
@@ -67,6 +82,8 @@ struct PointerFeed: Sendable {
             }
             out += tracker.take(item.input, at: item.time)
         }
+        tracker.mapping = current
+        remember(current, at: time)
         out += tracker.tick(at: time, pointer: pointer)
         guard let pointer else { return out }
         guard let time, time >= .zero else {
@@ -86,6 +103,26 @@ struct PointerFeed: Sendable {
                 at: time)
         }
         return out
+    }
+
+    /// Where input heard on time at `time` was placed, or the oldest place kept if that is
+    /// later. `nil` for a time since the last call: the picture is where it is now.
+    ///
+    /// Not the first reading after `time`: a click often moves, closes or minimises the
+    /// window it is on, and was made before that.
+    private func place(at time: MediaTime?) -> PointerTracker.Mapping? {
+        guard let time else { return nil }
+        return places.first { $0.lastSeen >= time }?.mapping
+    }
+
+    private mutating func remember(_ mapping: PointerTracker.Mapping, at time: MediaTime?) {
+        guard let time else { return }
+        if let last = places.indices.last, places[last].mapping == mapping {
+            places[last].lastSeen = time
+        } else {
+            if places.count == Self.mostPlaces { places.removeFirst() }
+            places.append(Place(mapping: mapping, lastSeen: time))
+        }
     }
 
     /// Whether a press or release that was heard has not been read already.

@@ -4,6 +4,7 @@ import SwiftUI
 /// The menu bar menu: settings people change now and then, kept off the bar itself.
 struct RecorderMenu: View {
     @Bindable var model: RecorderToolbarModel
+    let loginItem: LoginItem
     let showToolbar: () -> Void
 
     var body: some View {
@@ -15,6 +16,12 @@ struct RecorderMenu: View {
         Picker("Countdown", selection: $model.countdownOn) {
             Text("Off").tag(false)
             Text("3 s").tag(true)
+        }
+        Toggle(
+            "Open at Login",
+            isOn: Binding(get: { loginItem.state == .on }, set: { loginItem.set($0) }))
+        if loginItem.state == .needsApproval {
+            Button("Allow in System Settings…") { loginItem.set(true) }
         }
         Divider()
         Button("Quit ClipCut") { NSApp.terminate(nil) }

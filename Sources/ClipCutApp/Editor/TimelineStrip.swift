@@ -200,7 +200,8 @@ struct TimelineStrip: View {
             .focusEffectDisabled()
             .onKeyPress(keys: [.leftArrow, .rightArrow]) { press in
                 timeline.pressArrow(
-                    on: end, forward: press.key == .rightArrow, wholeSecond: press.modifiers.contains(.shift))
+                    on: end, forward: press.key == .rightArrow, wholeSecond: press.modifiers.contains(.shift),
+                    isRepeat: press.phase == .repeat)
                 return .handled
             }
             .pointerStyle(.columnResize)

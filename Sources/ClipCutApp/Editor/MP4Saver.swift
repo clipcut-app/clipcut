@@ -37,13 +37,26 @@ final class MP4Saver {
         /// Throws `ExportError.cancelled` once its task is cancelled.
         var export:
             (Project, URL, String, @escaping @Sendable (ExportProgress) -> Void) async throws(ExportError) -> Saved
+        /// Whether a saved file is still where it was put.
+        var isInPlace: @Sendable (Saved) -> Bool = { file in
+            // A file of another size under the same name is not the one that was saved.
+            let found = try? FileManager.default.attributesOfItem(atPath: file.url.path)
+            return found?[.type] as? FileAttributeType == .typeRegular
+                && (found?[.size] as? NSNumber)?.intValue == file.bytes
+        }
     }
 
     private(set) var state = State.idle
     /// What the status line says about saving, until the next save or edit clears it.
     private(set) var status: EditorStatus?
-    /// The last file saved from this window, for the file chip.
+    /// The last file saved from this window, for the file chip. Nil once it has been moved
+    /// or deleted.
     private(set) var lastSaved: Saved?
+    @ObservationIgnored private var isLooking = false
+    /// The project as it was in that file.
+    @ObservationIgnored private(set) var savedProject: Project?
+    /// Shows a saved file in Finder.
+    @ObservationIgnored var onShowInFinder: ((URL) -> Void)?
     /// Closing the window or quitting while saving asks first, in place of the save row:
     /// Stop saving and close?
     private(set) var isAskingToClose = false
@@ -104,6 +117,7 @@ final class MP4Saver {
                 let saved = try await exporting.export(project, folder, name) { [weak self] progress in
                     Task { @MainActor in self?.progressed(progress, save: number, file: file) }
                 }
+                savedProject = project
                 lastSaved = saved
                 ended = .saved(
                     length: EditorModel.length(saved.duration), width: saved.width, height: saved.height,
@@ -153,6 +167,24 @@ final class MP4Saver {
         guard closesWhenEnded else { return }
         closesWhenEnded = false
         onClose?()
+    }
+
+    /// Shows the last saved file in Finder.
+    func showLastSaved() {
+        guard let lastSaved else { return }
+        onShowInFinder?(lastSaved.url)
+    }
+
+    /// Lets go of the last saved file if it has been moved or deleted. Looks for it off the
+    /// main thread, since the disk may be slow to answer, and once at a time, so a disk that
+    /// has stopped answering holds one thread and no more.
+    func checkLastSaved() async {
+        guard let file = lastSaved, !isLooking else { return }
+        isLooking = true
+        let isInPlace = await Task.detached { [look = exporting.isInPlace] in look(file) }.value
+        isLooking = false
+        // Another save may have ended in the meantime.
+        if !isInPlace, lastSaved == file { lastSaved = nil }
     }
 
     /// An edit makes the last line about saving out of date. One with Show in Finder stays
@@ -234,7 +266,7 @@ final class MP4Saver {
 
     /// Bytes as Finder counts them, in thousands: `820 KB`, `9.8 MB`, `14 MB`, `1.2 GB`.
     /// One decimal under 10, none from 10 up.
-    static func size(_ bytes: Int64) -> String {
+    nonisolated static func size(_ bytes: Int64) -> String {
         var value = Double(max(bytes, 0)) / 1_000
         for unit in ["KB", "MB", "GB"] {
             let shown = value < 10 ? (value * 10).rounded() / 10 : value.rounded()
