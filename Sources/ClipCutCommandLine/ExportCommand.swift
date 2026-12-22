@@ -33,11 +33,12 @@ extension CommandLineTool {
             var settings = ExportSettings()
             settings.numbersTakenNames = false
             if let size = request.size { (settings.maxWidth, settings.maxHeight) = size }
-            // Over ssh there may be no screen to ask. The export then goes on without one.
+            // Over ssh there may be no screen to ask. The export goes on without one only if this said so.
             if project.recording.events != nil,
                 (try? await CursorBitmap.systemArrow()) == nil
             {
                 progress("Warning: the system's arrow can't be read, so the video has no cursor")
+                settings.savesWithoutArrow = true
             }
             let tenths = Tenths(report: progress)
             // Keeps the Mac from going to sleep halfway through.
