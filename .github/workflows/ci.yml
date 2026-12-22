@@ -197,7 +197,10 @@ jobs:
     if: ${{ !cancelled() && needs.changes.outputs.capture != 'false' }}
     # As in the macos job.
     runs-on: ${{ (github.event_name == 'pull_request' || github.event_name == 'merge_group') && 'macos-26-intel' || 'macos-26' }}
-    timeout-minutes: 30
+    # Some Intel runners stop answering during the build. GitHub then takes the machine back 5
+    # to 10 minutes after this limit; a limit on the step does nothing, as the runner itself
+    # would have to act on it. The slowest good run took 13 minutes.
+    timeout-minutes: 20
     permissions:
       contents: read
     env:
