@@ -28,6 +28,15 @@ swift format lint --strict --recursive Package.swift Sources Tests Fuzz
 swift format format --in-place --recursive Package.swift Sources Tests Fuzz
 ```
 
+To run them with the exact toolchain CI uses on Linux, with Docker on any machine:
+
+```sh
+scripts/in-swift-image.sh swift test
+```
+
+The image is pinned in `.github/swift/Dockerfile`, and Dependabot proposes newer builds of
+the same Swift version. When one comes, check whether CI should move to a newer Xcode.
+
 ### Building the app
 
 There is no Xcode project. The app is the `ClipCutApp` executable in
