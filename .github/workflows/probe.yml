@@ -19,8 +19,6 @@ jobs:
         include:
           - runner: macos-26-intel
             flags: ""
-          - runner: macos-26-intel
-            flags: "--sanitize=thread"
           - runner: macos-26
             flags: "--sanitize=thread"
     runs-on: ${{ matrix.runner }}
@@ -69,7 +67,7 @@ jobs:
         timeout-minutes: 16
         run: |
           export CLIPCUT_PROBE_HELPER="$RUNNER_TEMP/helper"
-          for scenario in click click-unshared click-floating posted posted-unshared copylist copylist-unshared; do
+          for scenario in posted posted posted; do
             echo "== $scenario"
             CLIPCUT_PROBE="$scenario" python3 scripts/run-tests.py --limit 75 --keep "$RUNNER_TEMP/reports" -- \
               swift test --skip-build ${FLAGS:+"$FLAGS"} --filter lookForOwnWindows > "$RUNNER_TEMP/log" 2>&1 || true
