@@ -28,10 +28,10 @@ func look(_ label: String) {
         "image \(image != nil), \(solid) solid, \(solid == 0 ? "MISSING" : "ok"), \(reps)")
 }
 
+print("session \(CGSessionCopyCurrentDictionary() != nil)")
 let mode = CommandLine.arguments.dropFirst().first ?? "plain"
 switch mode {
 case "app": _ = NSApplication.shared
-case "load": print("NSApplicationLoad \(NSApplicationLoad())")
 default: break
 }
 for wait in [0, 0.1, 0.4, 1] {

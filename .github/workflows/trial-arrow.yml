@@ -25,6 +25,6 @@ jobs:
           persist-credentials: false
       - run: |
           swiftc -swift-version 5 trial-arrow/arrow.swift -o arrow
-          for round in 1 2 3 4; do ./arrow plain; ./arrow app; ./arrow load; done
+          for round in 1 2 3 4; do ./arrow plain; ./arrow app; done
           for copy in $(seq 12); do ./arrow plain > "busy$copy.txt" & done; wait
           cat busy*.txt | cut -d, -f1-5 | sort | uniq -c
