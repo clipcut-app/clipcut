@@ -16,6 +16,8 @@ struct FilmFramePlace: Equatable, Sendable {
     /// no further off than the length of film a place covers, and from its own piece. So
     /// the frames stay while the film slides, is scrolled or has an end dragged.
     let near: ClosedRange<MediaTime>
+    /// How much of its left side is under a splice, while the film slides.
+    var hidden = 0.0
 }
 
 /// Lays frames from the recording along the film: one after another in every piece between
@@ -29,29 +31,31 @@ enum FilmFrameLayout {
     static let height = 42.0
 
     /// The frames that show between `left` and `right`, from left to right. `frameWidth`
-    /// is from one frame's left edge to the next one's. Never more than `most`.
+    /// is from one frame's left edge to the next one's. Never more than `most`. `runs` is
+    /// how the film's runs are counted while it slides.
     static func places(
-        on film: TimelineFilm, scale: TimelineScale, frameWidth: Double, from left: Double, to right: Double,
-        most: Int = 1000
+        on film: TimelineFilm, runs: [TimelineFilm.Run]? = nil, scale: TimelineScale, frameWidth: Double,
+        from left: Double, to right: Double, most: Int = 1000
     ) -> [FilmFramePlace] {
         guard frameWidth.isFinite, frameWidth > gap + 2 else { return [] }
         let step = step(forSeconds: frameWidth / scale.pointsPerSecond).nanoseconds
         let cover = scale.time(forPoints: frameWidth)
-        var edges = [film.start]
-        edges += film.splices.map(\.position).filter { $0 > film.start && $0 < film.end }
-        edges.append(film.end)
         var places: [FilmFramePlace] = []
-        for (start, end) in zip(edges, edges.dropFirst()) {
-            let (from, to) = (scale.x(of: start) + inset, scale.x(of: end) - inset)
-            guard to > from, to >= left, from <= right else { continue }
+        for run in runs ?? film.runs {
+            // Where it shows, and where its frames are counted from.
+            let (start, to) = (scale.x(of: run.start) + inset, scale.x(of: run.end) - inset)
+            let from = scale.x(of: run.origin) + inset
+            guard to > start, to >= left, start <= right else { continue }
             // The first moment of this piece: after the footage a splice here took out.
-            let first = film.sourceTime(at: start, side: .latest)
-            let last = max(film.sourceTime(at: end, side: .earliest), first)
+            let first = film.sourceTime(at: run.start, side: .latest) - (run.start - run.origin)
+            let last = max(film.sourceTime(at: run.end, side: .earliest), first)
             let numbers = TimelineLayout.repeats(
-                from: from, every: frameWidth, reach: 0...(frameWidth - gap), showingFrom: left, to: min(right, to))
+                from: from, every: frameWidth, reach: 0...(frameWidth - gap), showingFrom: max(left, start),
+                to: min(right, to))
             for number in numbers {
                 let x = from + Double(number) * frameWidth
-                let width = min(x + frameWidth - gap, to) - x
+                let shown = max(x, start)
+                let width = min(x + frameWidth - gap, to) - shown
                 guard width > 0 else { continue }
                 // Moments are kept to a grid, so the same frames serve while the film is
                 // scrolled, a little zoomed, or has an end dragged. Each is the first on
@@ -68,7 +72,9 @@ enum FilmFrameLayout {
                 // The piece's last moment is the first of the footage cut after it.
                 let latest = max(min(onGrid + cover, last - MediaTime(nanoseconds: 1)), onGrid)
                 let near = max(onGrid - cover, first)...latest
-                places.append(FilmFramePlace(x: x, width: width, moment: onGrid, earliest: earliest, near: near))
+                places.append(
+                    FilmFramePlace(
+                        x: shown, width: width, moment: onGrid, earliest: earliest, near: near, hidden: shown - x))
                 if places.count >= most { return places }
             }
         }

@@ -23,6 +23,8 @@ struct TimelineDrawing: View {
     let frameAspect: Double
     /// Splices whose lines and labels wait: the film there is still sliding.
     var movingSplices: Set<String> = []
+    /// How the film's runs are counted while it slides, so what is on them travels along.
+    var movingRuns: [TimelineFilm.Run]?
     /// The frames read from the recording so far, by the moment each shows.
     var frames: [MediaTime: CGImage] = [:]
 
@@ -137,21 +139,21 @@ struct TimelineDrawing: View {
         guard let shown = view.part(of: whole) else { return }
         context.fill(Path(shown), with: .color(Color(Palette.bench400)))
 
-        var edges = [film.start]
-        edges += film.splices.map(\.position).filter { $0 > film.start && $0 < film.end }
-        edges.append(film.end)
+        let runs = movingRuns ?? film.runs
         var holes = Path()
-        for (start, end) in zip(edges, edges.dropFirst()) {
+        for run in runs {
             let rect = CGRect(
-                x: scale.x(of: start), y: Self.filmTop, width: scale.x(of: end) - scale.x(of: start),
+                x: scale.x(of: run.start), y: Self.filmTop, width: scale.x(of: run.end) - scale.x(of: run.start),
                 height: Self.filmHeight)
             // A piece under a point wide, on a film with cuts by the thousand, is plain film.
             guard rect.width >= 1, let shown = view.part(of: rect) else { continue }
+            let origin = scale.x(of: run.origin)
             let perforations = TimelineLayout.repeats(
-                from: rect.minX, every: 16, reach: 0...7, showingFrom: shown.minX, to: shown.maxX)
+                from: origin, every: 16, reach: 0...7, showingFrom: shown.minX, to: shown.maxX)
             for number in perforations {
-                let x = rect.minX + Double(number) * 16
-                let width = min(x + 7, rect.maxX) - x
+                let hole = origin + Double(number) * 16
+                let x = max(hole, rect.minX)
+                let width = min(hole + 7, rect.maxX) - x
                 guard width > 0 else { continue }
                 holes.addRect(CGRect(x: x, y: rect.minY + 4, width: width, height: 6))
                 holes.addRect(CGRect(x: x, y: rect.maxY - 10, width: width, height: 6))
@@ -163,7 +165,7 @@ struct TimelineDrawing: View {
         let tile = CGSize(width: FilmFrameLayout.height * frameAspect, height: FilmFrameLayout.height)
         let top = Self.filmTop + 17
         let places = FilmFrameLayout.places(
-            on: film, scale: scale, frameWidth: tile.width, from: view.from, to: view.to)
+            on: film, runs: runs, scale: scale, frameWidth: tile.width, from: view.from, to: view.to)
         var tiles = Path()
         for place in places {
             tiles.addRect(CGRect(x: place.x, y: top, width: place.width, height: tile.height))
@@ -186,7 +188,7 @@ struct TimelineDrawing: View {
             // run on past the splice, into the next piece.
             var part = context
             part.clip(to: Path(CGRect(x: place.x, y: top, width: place.width, height: tile.height)))
-            let whole = CGRect(x: place.x, y: top, width: full, height: tile.height)
+            let whole = CGRect(x: place.x - place.hidden, y: top, width: full, height: tile.height)
             part.draw(Image(decorative: image, scale: 1), in: Self.covering(whole, image))
         }
     }
