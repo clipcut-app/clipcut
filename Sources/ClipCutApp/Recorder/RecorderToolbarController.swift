@@ -96,8 +96,9 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
             }
         }
     }
-    /// Opens the editor on the recording just saved.
-    var onOpenEditor: () -> Void = {}
+    /// Opens the editor on the recording just saved. False when the recording stopped by
+    /// itself: nobody pressed anything, so the app in use keeps the keyboard.
+    var onOpenEditor: (_ wasPressed: Bool) -> Void = { _ in }
     /// Called as the countdown starts and ends, to hold Esc as a hot key while it runs.
     var onCountdown: (Bool) -> Void = { _ in }
     private let positions: ToolbarPositions
@@ -351,11 +352,11 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
         case .openEditor:
             wantsVisible = false
             fadeOutStrip()
-            onOpenEditor()
+            onOpenEditor(true)
         case .showStopNotice(let reason, let length):
             showStopNotice(reason, length: length)
         case .openEditorBehindStrip:
-            onOpenEditor()
+            onOpenEditor(false)
         case .hideStrip:
             wantsVisible = false
             fadeOutStrip()

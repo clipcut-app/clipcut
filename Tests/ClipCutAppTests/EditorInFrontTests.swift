@@ -9,11 +9,11 @@ import Testing
 /// Opening a recording brings ClipCut and its editor to the front. Runs on the macOS CI
 /// jobs, as LaunchTests does: it opens real windows and takes the keyboard.
 @Suite struct EditorInFrontTests {
-    /// An app only becomes active, and its windows key, as it handles events, and running an
-    /// app here could end the test process. So this test runs itself again in a process of
+    /// An app only becomes active, and its windows key, while it runs, and running an app
+    /// here could end the test process. So this test runs itself again in a process of
     /// its own, which is the app and leaves what it saw in a file.
     @Test(.enabled(if: LaunchTests.isAskedFor), .timeLimit(.minutes(1)))
-    func stopBringsTheEditorForwardAndHidesTheToolbar() async throws {
+    func editorComesToTheFrontWhenARecordingEnds() async throws {
         if let path = ProcessInfo.processInfo.environment[RecordingApp.fileKey] {
             try await RecordingApp.run(savingTo: URL(fileURLWithPath: path))
         }
@@ -30,11 +30,15 @@ import Testing
         #expect(seen.wasHidden)
         #expect(!seen.toolbarAfterDockClickWhileHidden)
         #expect(seen.toolbarAfterDockClickWithoutEditor)
+        // A recording that stops by itself shows its editor and leaves the keyboard alone.
+        #expect(seen.otherAppInFront)
+        #expect(seen.editorAfterStoppingByItself)
+        #expect(!seen.isActiveAfterStoppingByItself)
     }
 }
 
 /// ClipCut as it launches, but filming a synthetic source with no countdown. It records,
-/// stops, and has its Dock icon clicked.
+/// stops, has its Dock icon clicked, and records again until the source ends.
 private enum RecordingApp {
     struct Seen: Codable, Sendable {
         var toolbarAtLaunch = false
@@ -46,6 +50,9 @@ private enum RecordingApp {
         var wasHidden = false
         var toolbarAfterDockClickWhileHidden = true
         var toolbarAfterDockClickWithoutEditor = false
+        var otherAppInFront = false
+        var editorAfterStoppingByItself = false
+        var isActiveAfterStoppingByItself = true
     }
 
     /// Names the file, in the process that is the app.
@@ -62,7 +69,7 @@ private enum RecordingApp {
         }
         let process = Process()
         process.executableURL = URL(fileURLWithPath: CommandLine.arguments[0])
-        process.arguments = arguments + ["--filter", "stopBringsTheEditorForwardAndHidesTheToolbar"]
+        process.arguments = arguments + ["--filter", "editorComesToTheFrontWhenARecordingEnds"]
         process.environment = ProcessInfo.processInfo.environment.merging([fileKey: file.path]) { $1 }
         // Kept out of the log, where its lines would read as this run's own.
         let log = file.appendingPathExtension("log")
@@ -75,53 +82,102 @@ private enum RecordingApp {
         for _ in 0..<1000 where process.isRunning { try await Task.sleep(for: .milliseconds(50)) }
         if process.isRunning { kill(process.processIdentifier, SIGKILL) }
         if !FileManager.default.fileExists(atPath: file.path) {
-            let lines = try String(contentsOf: log, encoding: .utf8).split(separator: "\n").suffix(30)
-            Issue.record("the app left nothing: \(lines.map { "| \($0)" }.joined(separator: "\n"))")
+            process.waitUntilExit()
+            let how = process.terminationReason == .exit ? "exit status" : "signal"
+            let lines = try String(contentsOf: log, encoding: .utf8).split(separator: "\n").suffix(40)
+            Issue.record(
+                """
+                the app ended with \(how) \(process.terminationStatus) and left nothing:
+                \(lines.map { "| \($0)" }.joined(separator: "\n"))
+                """)
         }
         return try JSONDecoder().decode(Seen.self, from: Data(contentsOf: file))
     }
 
+    @MainActor private final class Takes {
+        var count = 0
+    }
+
+    /// Says how far the app got, for when it ends early.
+    private static func note(_ step: String) {
+        FileHandle.standardError.write(Data("app: \(step)\n".utf8))
+    }
+
     @MainActor static func run(savingTo file: URL) async throws -> Never {
         let folder = file.deletingPathExtension()
+        let takes = Takes()
         let engine = CaptureEngine(folder: folder) { _ throws(CaptureError) in
-            try SyntheticCaptureSource(.init(width: 320, height: 200, framesPerSecond: 30, pacing: .realTime))
+            takes.count += 1
+            // The first runs until it is stopped, the second ends by itself.
+            return try SyntheticCaptureSource(
+                .init(
+                    width: 320, height: 200, framesPerSecond: 30, frameCount: takes.count == 1 ? nil : 30,
+                    pacing: .realTime))
         }
         let suite = "EditorInFrontTests-\(UUID().uuidString)"
-        guard let defaults = UserDefaults(suiteName: suite) else { exit(1) }
-        NSApplication.shared.setActivationPolicy(.regular)
+        guard let defaults = UserDefaults(suiteName: suite) else { exit(2) }
         let app = AppDelegate(engine: engine, defaults: defaults)
         app.toolbarModel.countdownOn = false
-        app.applicationDidFinishLaunching(Notification(name: NSApplication.didFinishLaunchingNotification))
-        guard let toolbar = app.toolbar else { exit(1) }
+        NSApplication.shared.setActivationPolicy(.regular)
+        NSApp.delegate = app
+        // Runs from the run loop, not from this function, which the main queue is busy with
+        // until it waits: the app's own tasks need that queue.
+        RunLoop.main.perform {
+            MainActor.assumeIsolated {
+                NSApp.run()
+                note("NSApp.run returned")
+                exit(3)
+            }
+        }
+        await wait { app.toolbar != nil && toolbarIsOnScreen }
+        guard let toolbar = app.toolbar else { exit(4) }
 
         var seen = Seen()
         seen.toolbarAtLaunch = toolbarIsOnScreen
+        note("launched")
         toolbar.toggleRecording()
-        await handleEvents { app.toolbarModel.phase == .recording }
+        await wait { app.toolbarModel.phase == .recording }
         try await Task.sleep(for: .milliseconds(300))
+        note("stopping from \(app.toolbarModel.phase)")
         toolbar.toggleRecording()
 
-        await handleEvents { NSApp.isActive && editor?.isKeyWindow == true && !toolbarIsOnScreen }
+        await wait { NSApp.isActive && editor?.isKeyWindow == true && !toolbarIsOnScreen }
         seen.recorded = engine.package != nil
         seen.isActive = NSApp.isActive
         seen.editorHasTheKeyboard = editor?.isKeyWindow == true
         seen.toolbarAfterStop = toolbarIsOnScreen
+        note("stopped")
 
         _ = app.applicationShouldHandleReopen(NSApp, hasVisibleWindows: true)
         seen.toolbarAfterDockClick = toolbar.isVisible
         NSApp.hide(nil)
-        await handleEvents { NSApp.isHidden }
+        await wait { NSApp.isHidden }
         seen.wasHidden = NSApp.isHidden
         _ = app.applicationShouldHandleReopen(NSApp, hasVisibleWindows: false)
         seen.toolbarAfterDockClickWhileHidden = toolbar.isVisible
         NSApp.unhide(nil)
-        await handleEvents { !NSApp.isHidden }
+        await wait { !NSApp.isHidden && editor != nil }
+        note("hidden and shown")
 
         editor?.close()
         _ = app.applicationShouldHandleReopen(NSApp, hasVisibleWindows: false)
         seen.toolbarAfterDockClickWithoutEditor = toolbar.isVisible
-        await app.editors.saveAll()
 
+        let finder = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.finder").first
+        finder?.activate()
+        NSApp.deactivate()
+        await wait { !NSApp.isActive }
+        seen.otherAppInFront = !NSApp.isActive
+        note("recording again")
+        toolbar.toggleRecording()
+        await wait { editor != nil }
+        // Longer than activating takes, had it been asked for.
+        try await Task.sleep(for: .milliseconds(500))
+        seen.editorAfterStoppingByItself = editor != nil
+        seen.isActiveAfterStoppingByItself = NSApp.isActive
+        note("stopped by itself")
+
+        await app.editors.saveAll()
         defaults.removePersistentDomain(forName: suite)
         try? FileManager.default.removeItem(at: folder)
         try JSONEncoder().encode(seen).write(to: file, options: .atomic)
@@ -136,13 +192,8 @@ private enum RecordingApp {
         NSApp.windows.first { $0 is EditorWindow && $0.isVisible }
     }
 
-    /// Handles events as a running app would until `done`, or for eight seconds.
-    @MainActor private static func handleEvents(until done: () -> Bool) async {
-        for _ in 0..<160 where !done() {
-            while let event = NSApp.nextEvent(matching: .any, until: nil, inMode: .default, dequeue: true) {
-                NSApp.sendEvent(event)
-            }
-            try? await Task.sleep(for: .milliseconds(50))
-        }
+    /// Waits until `done`, or for six seconds.
+    @MainActor private static func wait(until done: () -> Bool) async {
+        for _ in 0..<120 where !done() { try? await Task.sleep(for: .milliseconds(50)) }
     }
 }

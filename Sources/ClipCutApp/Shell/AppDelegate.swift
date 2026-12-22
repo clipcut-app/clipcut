@@ -34,9 +34,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let toolbar = RecorderToolbarController(model: toolbarModel, defaults: defaults)
         toolbar.engine = engine
         // Stop opens the recording just saved.
-        toolbar.onOpenEditor = { [weak self] in
+        toolbar.onOpenEditor = { [weak self] wasPressed in
             guard let self, let package = engine.package else { return }
-            openInFront(package)
+            openInFront(package, takingKeyboard: wasPressed)
         }
         toolbar.show(takingFocus: false)
         self.toolbar = toolbar
@@ -56,20 +56,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// A `.clipcut` package opened from Finder opens in an editor window.
     func application(_ application: NSApplication, open urls: [URL]) {
         for url in urls where url.isFileURL && url.pathExtension.lowercased() == ProjectFile.packageExtension {
-            openInFront(url)
+            openInFront(url, takingKeyboard: true)
         }
     }
 
     /// Opens a recording and brings its window in front of every other app. The toolbar
-    /// never activates ClipCut, so at Stop the app that was being filmed is still in front.
-    private func openInFront(_ package: URL) {
+    /// never activates ClipCut, so when a recording ends the app that was being filmed is
+    /// still in front. Without `takingKeyboard` that app stays active under the editor.
+    private func openInFront(_ package: URL, takingKeyboard: Bool) {
         // At once, while the press that asked for it is fresh, and so an alert about a
         // project that can't be read is in front too. Plain `activate()` is only a request
         // the app in front may leave unanswered.
-        NSApp.activate(ignoringOtherApps: true)
+        if takingKeyboard { NSApp.activate(ignoringOtherApps: true) }
         Task {
             await editors.open(package)
-            // On top even if macOS kept the other app active.
+            // On top also while another app is active.
             editors.controller(for: package)?.window.orderFrontRegardless()
         }
     }
