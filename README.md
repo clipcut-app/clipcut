@@ -10,7 +10,7 @@ telemetry and no upload.
 > **Status:** early development. There is no app to download yet. What exists today
 > is the project format, the timeline maths and a command-line tool that works on
 > project files. The recorder and editor are being built in the open; see the
-> [issues](https://github.com/jackhendon/clipcut/issues).
+> [issues](https://github.com/clipcut-app/clipcut/issues).
 
 ## What version 1 will do
 
@@ -33,7 +33,7 @@ macOS 15 or later.
 You need Xcode 26 or later.
 
 ```sh
-git clone https://github.com/jackhendon/clipcut.git
+git clone https://github.com/clipcut-app/clipcut.git
 cd clipcut
 swift build
 swift test
