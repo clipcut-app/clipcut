@@ -160,4 +160,32 @@ import Testing
         defaults.set("nonsense", forKey: SaveFolder.key)
         #expect(!saveFolder().isChosen)
     }
+
+    @Test func aBookmarkThatLeadsToTheWholeDiskIsMissing() throws {
+        try saveFolder().choose(clips)
+        bookmarks.resolve = { _ in (URL(filePath: "/"), false) }
+        bookmarks.startAccess = { [unowned self] in
+            started.append($0); return true
+        }
+        #expect(saveFolder().place() == .init(url: standard, skipped: clips))
+        #expect(started.isEmpty)
+    }
+
+    @Test func aLinkInTheFoldersPlaceIsMissing() throws {
+        try saveFolder().choose(clips)
+        let other = root.appending(path: "Other", directoryHint: .isDirectory)
+        try FileManager.default.moveItem(at: clips, to: other)
+        try FileManager.default.createSymbolicLink(at: clips, withDestinationURL: other)
+        bookmarks.resolve = { [clips] _ in (clips, false) }
+        #expect(saveFolder().place() == .init(url: standard, skipped: clips))
+    }
+
+    @Test func aFolderPickedThroughALinkIsKeptAsWhatItLeadsTo() throws {
+        let link = root.appending(path: "Link", directoryHint: .isDirectory)
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: clips)
+        let folder = saveFolder()
+        try folder.choose(link)
+        #expect(folder.place().skipped == nil)
+        #expect(folder.place().url.lastPathComponent == "Clips")
+    }
 }

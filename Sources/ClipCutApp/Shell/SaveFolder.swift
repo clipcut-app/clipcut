@@ -47,7 +47,9 @@ final class SaveFolder {
     var isChosen: Bool { choice != nil }
 
     /// Keeps a folder from an open panel. Nothing changes if macOS makes no bookmark for it.
-    func choose(_ folder: URL) throws {
+    func choose(_ picked: URL) throws {
+        // A link in the folder's place counts as missing later, so what it leads to is kept.
+        let folder = Self.kind(of: picked) == .typeSymbolicLink ? picked.resolvingSymlinksInPath() : picked
         guard folder.standardizedFileURL.path != standard.standardizedFileURL.path else { return reset() }
         choice = Choice(bookmark: try bookmarks.make(folder), path: folder.path)
     }
@@ -66,21 +68,29 @@ final class SaveFolder {
     }
 
     private func find(_ choice: Choice) -> URL? {
-        guard let (folder, isStale) = try? bookmarks.resolve(choice.bookmark) else { return nil }
+        // The top of a network share can resolve to / on macOS 26.1. Access to that would be
+        // access to the whole disk.
+        guard let (folder, isStale) = try? bookmarks.resolve(choice.bookmark),
+            folder.standardizedFileURL.path != "/"
+        else { return nil }
         if bookmarks.startAccess(folder) {
             // The new access starts before the old one for the same folder ends.
             let old = open.updateValue(folder, forKey: folder.path)
             if let old { bookmarks.stopAccess(old) }
         }
-        var isDirectory: ObjCBool = false
-        guard FileManager.default.fileExists(atPath: folder.path, isDirectory: &isDirectory), isDirectory.boolValue,
-            !Self.isInTrash(folder), FileManager.default.isWritableFile(atPath: folder.path)
+        guard Self.kind(of: folder) == .typeDirectory, !Self.isInTrash(folder),
+            FileManager.default.isWritableFile(atPath: folder.path)
         else { return nil }
         // The bookmark follows a folder that was renamed or moved.
         if isStale || folder.path != choice.path {
             self.choice = Choice(bookmark: (try? bookmarks.make(folder)) ?? choice.bookmark, path: folder.path)
         }
         return folder
+    }
+
+    /// What is at a path itself: a link is a link, wherever it leads.
+    private static func kind(of url: URL) -> FileAttributeType? {
+        (try? FileManager.default.attributesOfItem(atPath: url.path))?[.type] as? FileAttributeType
     }
 
     /// A bookmark also follows a folder into the Trash. Told by name, on this disk
