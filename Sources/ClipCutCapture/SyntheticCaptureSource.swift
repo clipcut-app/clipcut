@@ -64,7 +64,23 @@ public final class SyntheticCaptureSource: CaptureSource {
     /// The longest a real-time wait sleeps before it checks again for `stop()`.
     static let stopCheckInterval = Duration.milliseconds(10)
 
+    /// The clock that real-time pacing waits by, as the time since a fixed moment.
+    /// Tests pass one of their own, so what they check does not depend on how busy the machine is.
+    struct PacingClock: Sendable {
+        var now: @Sendable () -> Duration
+        /// Returns once `now` is at least the time given, or when the task is cancelled.
+        var sleep: @Sendable (_ until: Duration) async -> Void
+
+        static func wall() -> PacingClock {
+            let clock = ContinuousClock()
+            let origin = clock.now
+            return PacingClock(
+                now: { clock.now - origin }, sleep: { try? await clock.sleep(until: origin + $0) })
+        }
+    }
+
     public let configuration: Configuration
+    private let clock: PacingClock
     private let state = Mutex(State())
     /// Full pictures drawn into new buffers, so tests can see that reused buffers skip it.
     let backgroundDraws = Atomic(0)
@@ -74,7 +90,11 @@ public final class SyntheticCaptureSource: CaptureSource {
         var running = false
     }
 
-    public init(_ configuration: Configuration) throws(CaptureError) {
+    public convenience init(_ configuration: Configuration) throws(CaptureError) {
+        try self.init(configuration, clock: .wall())
+    }
+
+    init(_ configuration: Configuration, clock: PacingClock) throws(CaptureError) {
         let c = configuration
         guard Self.widthRange.contains(c.width), Self.heightRange.contains(c.height) else {
             throw .invalidConfiguration("size must be 64 to 8192 pixels wide and 16 to 8192 high")
@@ -104,6 +124,7 @@ public final class SyntheticCaptureSource: CaptureSource {
             previous = event.time
         }
         self.configuration = configuration
+        self.clock = clock
     }
 
     public func start() async throws(CaptureError) -> Samples {
@@ -171,7 +192,7 @@ public final class SyntheticCaptureSource: CaptureSource {
         /// Built once with the pool, so a frame allocates nothing extra for them.
         var allocationLimit: CFDictionary?
         let backgroundDrawnKey = "io.github.clipcut-app.synthetic-background" as CFString
-        var startedAt: ContinuousClock.Instant?
+        var startedAt: Duration?
 
         init(lease: Lease) {
             self.lease = lease
@@ -224,14 +245,14 @@ public final class SyntheticCaptureSource: CaptureSource {
         /// even at low frame rates.
         private mutating func wait(until time: MediaTime) async -> Bool {
             if configuration.pacing == .realTime {
-                let clock = ContinuousClock()
-                let start = startedAt ?? clock.now
+                let clock = source.clock
+                let start = startedAt ?? clock.now()
                 startedAt = start
                 let deadline = start + .nanoseconds(time.nanoseconds)
                 while !Task.isCancelled, source.isRunning(recording) {
-                    let now = clock.now
+                    let now = clock.now()
                     guard now < deadline else { break }
-                    try? await clock.sleep(until: min(deadline, now + SyntheticCaptureSource.stopCheckInterval))
+                    await clock.sleep(min(deadline, now + SyntheticCaptureSource.stopCheckInterval))
                 }
             }
             return !Task.isCancelled && source.isRunning(recording)
