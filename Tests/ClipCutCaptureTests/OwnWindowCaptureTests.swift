@@ -89,6 +89,7 @@ struct OwnWindowCaptureTests {
         let scale = await marker!.window.backingScaleFactor
         try await Self.wait(for: window, toBeListed: true)
         try await Task.sleep(for: .milliseconds(300))
+        note("listed")
         let source = try DisplayCaptureSource(Self.ownWindow(window))
         let samples = try await source.start()
         let clock = ContinuousClock()

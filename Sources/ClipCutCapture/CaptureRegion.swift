@@ -67,7 +67,8 @@ struct CaptureRegion: Equatable, Sendable {
         else { return nil }
         let scale = min(Double(width) / size.width, Double(height) / size.height)
         return PointerPlacement(
-            originX: Double(window.minX), originY: Double(window.minY), scale: scale,
+            originX: Double(window.minX) - (bug("centred") ? (Double(width) / scale - size.width) / 2 : 0),
+            originY: Double(window.minY) - (bug("centred") ? (Double(height) / scale - size.height) / 2 : 0), scale: scale,
             visibleWidth: min(Double(width), size.width * scale),
             visibleHeight: min(Double(height), size.height * scale))
     }

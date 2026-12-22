@@ -1,5 +1,6 @@
 import AppKit
 import ClipCutCore
+import CoreVideo
 import Foundation
 import Synchronization
 import Testing
@@ -89,4 +90,55 @@ import Testing
         #expect(heard.withLock { $0.count } == count)
     }
 
+}
+
+@Suite(.serialized, .timeLimit(.minutes(1))) struct OldFilmedTests {
+    @Test(.enabled(if: RealCapture.isAllowed)) func oldFilmed() async throws {
+        let display = CGMainDisplayID()
+        var marker: MarkerWindow? = await MarkerWindow(on: display)
+        let number = await marker?.window.windowNumber
+        let id = CGWindowID(try #require(number))
+        let window = DisplayCaptureSource.Window(id: id, processID: getpid())
+        let side = await marker!.window.frame.width
+        let scale = await marker!.window.backingScaleFactor
+        // The system lists a new window a moment later.
+        for _ in 0..<40 where DisplayCaptureSource.windowBounds(window) == nil {
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        try await Task.sleep(for: .milliseconds(300))
+        let source = try DisplayCaptureSource(OwnWindowCaptureTests.ownWindow(window))
+        let samples = try await source.start()
+        let clock = ContinuousClock()
+        let watching = Task { () -> (frames: Int, marked: Int, size: (Int, Int)?, ended: CaptureError?) in
+            var frames = 0
+            var marked = 0
+            var size: (Int, Int)?
+            do {
+                for try await sample in samples {
+                    guard case .frame(let frame) = sample else { continue }
+                    frames += 1
+                    size = (CVPixelBufferGetWidth(frame.pixelBuffer), CVPixelBufferGetHeight(frame.pixelBuffer))
+                    if OwnWindowCaptureTests.markerSamples(in: frame.pixelBuffer) > OwnWindowCaptureTests.markerMinimum { marked += 1 }
+                }
+            } catch let error as CaptureError {
+                return (frames, marked, size, error)
+            }
+            return (frames, marked, size, nil)
+        }
+        try await Task.sleep(for: .milliseconds(800))
+        await marker?.close()
+        marker = nil
+        let closed = clock.now
+        let result = try await watching.value
+        print(
+            "QA window: \(result.frames) frames, \(result.marked) with the marker, size \(String(describing: result.size)), "
+                + "ended \(clock.now - closed) after the close with \(String(describing: result.ended))")
+        #expect(result.frames > 0)
+        #expect(result.marked > 0, "the window's own green is in the recording")
+        let pixels = Int((side * scale / 2).rounded()) * 2
+        #expect(result.size?.0 == pixels)
+        #expect(result.ended == .sourceUnavailable("the window closed"))
+        #expect(clock.now - closed < .seconds(5))
+        await source.stop()
+    }
 }

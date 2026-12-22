@@ -439,7 +439,7 @@ public final class DisplayCaptureSource: CaptureSource {
             print("NOTE stopped with \(error)")
             if let error = error as? SCStreamError, error.code == .userStopped {
                 stop()
-            } else if watch.isWatching, !bug("close-is-an-error"),
+            } else if watch.isWatching, !bug("close-missed"),
                 ((error as NSError).domain == SCStreamErrorDomain && (error as NSError).code == Self.noCaptureSource
                     || watch.windowHasGone)
             {
@@ -496,7 +496,7 @@ final class WindowWatch: Sendable {
             timer.schedule(deadline: .now() + .milliseconds(500), repeating: .milliseconds(500))
             timer.setEventHandler { [self] in
                 print("NOTE timer \(String(describing: DisplayCaptureSource.windowBounds(window)))")
-                guard DisplayCaptureSource.windowBounds(window) == nil else { return }
+                guard !bug("close-missed"), DisplayCaptureSource.windowBounds(window) == nil else { return }
                 end()
                 closed()
             }
