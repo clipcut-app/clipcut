@@ -190,6 +190,55 @@ import Testing
         #expect(movie.frame?.time == last.time)
     }
 
+    @Test func aFrameDecodedWithoutItsPictureIsDecodedAgain() async throws {
+        let movie = try await PreviewMovie(url: movieURL)
+        try show(timeline(cutting: 500, 1_000), in: movie)
+        _ = try await frame(of: movie, at: .milliseconds(100))
+        // The player's frame and the first one read again have no picture.
+        var empty = 2
+        movie.isEmpty = { buffer in
+            guard empty > 0 else { return PreviewMovie.isEmpty(buffer) }
+            empty -= 1
+            return true
+        }
+        let late = Flag()
+        movie.frameCameLate = { late.isSet = true }
+        let shown = try await frame(of: movie, at: .milliseconds(720))
+        #expect(empty == 0 && late.isSet)
+        #expect(shown.time == .milliseconds(700))
+        #expect(abs(Self.centre(of: shown.buffer) - Self.grey(ofFrame: 12)) <= 5)
+        // It is kept for scrubbing like any other.
+        _ = try await frame(of: movie, at: .milliseconds(100))
+        #expect(movie.seek(to: .milliseconds(720)) {})
+    }
+
+    /// The recording is then at fault, not the decoder, and the preview shows what is there.
+    @Test func aFrameThatStaysWithoutAPictureIsShownAsItIs() async throws {
+        let movie = try await PreviewMovie(url: movieURL)
+        try show(Timeline(sourceDuration: .milliseconds(2_000)), in: movie)
+        _ = try await frame(of: movie, at: .milliseconds(100))
+        var asked = 0
+        movie.isEmpty = { _ in
+            asked += 1
+            return true
+        }
+        let shown = try await frame(of: movie, at: .milliseconds(1_520))
+        #expect(asked == 3)
+        #expect(shown.time == .milliseconds(1_500))
+        #expect(!movie.seek(to: .milliseconds(1_520)) {}, "a frame without a picture was kept for scrubbing")
+    }
+
+    @Test func onlyAFrameThatIsSeeThroughEverywhereIsEmpty() throws {
+        let buffer = try Self.makeBuffer(grey: 0)
+        #expect(PreviewMovie.isEmpty(buffer))
+        CVPixelBufferLockBaseAddress(buffer, [])
+        let base = try #require(CVPixelBufferGetBaseAddress(buffer))
+        // The last pixel's alpha.
+        base.storeBytes(of: 1, toByteOffset: 127 * CVPixelBufferGetBytesPerRow(buffer) + 511, as: UInt8.self)
+        CVPixelBufferUnlockBaseAddress(buffer, [])
+        #expect(!PreviewMovie.isEmpty(buffer))
+    }
+
     @Test func playingGivesTheKeptFramesBack() async throws {
         let movie = try await PreviewMovie(url: movieURL)
         try show(Timeline(sourceDuration: .milliseconds(2_000)), in: movie)

@@ -49,6 +49,8 @@ import Testing
         /// Where each picture is said to be from, in place of where it is.
         var from: CMTime?
         var reads = 0
+        /// Given in place of the picture for as many times as told.
+        var empties = 0
 
         init(failures: Int) { self.failures = failures }
 
@@ -59,6 +61,10 @@ import Testing
                 return nil
             }
             let got = await FilmFrames.read(time, with: generator)
+            guard empties == 0 else {
+                empties -= 1
+                return got.map { FilmFrames.Read(image: FilmFramesTests.picture(alpha: 0), from: $0.from) }
+            }
             return got.map { FilmFrames.Read(image: $0.image, from: from ?? $0.from) }
         }
     }
@@ -178,6 +184,28 @@ import Testing
         broken.failures = 0
         await show([place(500, earliest: 400)], in: empty)
         #expect(Set(empty.pictures.keys) == [time(500)])
+    }
+
+    /// A small picture in one colour: black, as see-through as `alpha` says.
+    static func picture(alpha: Double) -> CGImage {
+        let context = CGContext(
+            data: nil, width: 8, height: 4, bitsPerComponent: 8, bytesPerRow: 0,
+            space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue)!
+        context.setFillColor(red: 0, green: 0, blue: 0, alpha: alpha)
+        context.fill(CGRect(x: 0, y: 0, width: 8, height: 4))
+        return context.makeImage()!
+    }
+
+    @Test func aFrameDecodedWithoutItsPictureIsReadAgain() async throws {
+        #expect(FilmFrames.isEmpty(Self.picture(alpha: 0)))
+        #expect(!FilmFrames.isEmpty(Self.picture(alpha: 1)))
+        let decoder = Unsteady(failures: 0)
+        decoder.empties = 1
+        let frames = frames(reading: decoder)
+        await show([place(500)], in: frames)
+        #expect(decoder.reads == 2)
+        let image = try #require(frames.pictures[time(500)]?.image)
+        #expect(abs(try grey(of: image) - PreviewMovieTests.grey(ofFrame: 5)) <= 6)
     }
 
     @Test func aPictureFromFootageNowCutDoesNotShow() async throws {

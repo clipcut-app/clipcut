@@ -38,6 +38,10 @@ final class PreviewMovie {
     var sendSeek: @MainActor (AVPlayer, CMTime, @escaping @Sendable (Bool) -> Void) -> Void = { player, time, ended in
         player.seek(to: time, toleranceBefore: .zero, toleranceAfter: .zero, completionHandler: ended)
     }
+    /// Says whether a frame came without its picture. Tests answer for a decoder that fails.
+    var isEmpty: @MainActor (CVPixelBuffer) -> Bool = { PreviewMovie.isEmpty($0) }
+    /// Runs when a frame that was decoded again is ready, which can be after its seek ended.
+    var frameCameLate: @MainActor () -> Void = {}
     /// Counts seeks, so a finished seek can tell whether a later one replaced it.
     private var seeks = 0
     /// Frames the paused movie showed lately, so scrubbing back over them needs no seek.
@@ -128,7 +132,7 @@ final class PreviewMovie {
         duration = Self.mediaTime(composition.duration)
         // Times in the finished video now point at other frames, and one still waiting from
         // before is let go.
-        takeFrame(for: Self.cmTime(duration))
+        takeFrame(for: Self.cmTime(duration), decodingAgain: false)
         (frame, given) = (nil, nil)
         recent.removeAll()
         isKeptFrame = false
@@ -207,20 +211,30 @@ final class PreviewMovie {
     /// left long ago, and is let go.
     private func takeWaitingFrame() {
         guard isKeptFrame else {
-            takeFrame(for: player.currentTime())
+            takeFrame(for: player.currentTime(), decodingAgain: false)
             return
         }
         let shown = frame
-        takeFrame(for: Self.cmTime(duration))
+        takeFrame(for: Self.cmTime(duration), decodingAgain: false)
         frame = shown
     }
 
     /// Hands over the frame for `itemTime` if a new one is ready, and keeps it for scrubbing
-    /// back.
-    private func takeFrame(for itemTime: CMTime) {
+    /// back. One without its picture is passed over, so the frame before it stays on show. If
+    /// the movie is paused on it, it is decoded again, unless `decodingAgain` is false because
+    /// the place is being left.
+    private func takeFrame(for itemTime: CMTime, decodingAgain: Bool = true) {
         guard output.hasNewPixelBuffer(forItemTime: itemTime) else { return }
         var shownAt = CMTime.invalid
         guard let buffer = output.copyPixelBuffer(forItemTime: itemTime, itemTimeForDisplay: &shownAt) else { return }
+        guard !isEmpty(buffer) else {
+            if decodingAgain, !isPlaying { decodeAgain(buffer, for: itemTime, shownAt: shownAt) }
+            return
+        }
+        take(buffer, for: itemTime, shownAt: shownAt)
+    }
+
+    private func take(_ buffer: CVPixelBuffer, for itemTime: CMTime, shownAt: CMTime) {
         let time = Self.mediaTime(shownAt.isNumeric ? shownAt : itemTime)
         (frame, given) = ((buffer, time), (buffer, time))
         // Up to a whole nanosecond: the one a frame starts within still shows the frame before.
@@ -232,6 +246,80 @@ final class PreviewMovie {
                 shownAt: start, asked: asked, spans: segments?.map(\.at) ?? [])
         {
             recent.keep(buffer, shownAt: start, askedFor: last, bytes: Self.bytes(of: buffer))
+        }
+    }
+
+    /// Reads the frame at `shownAt` from the file again, up to twice, and shows it if the movie
+    /// is still paused there. If it has no picture then either, `empty` is shown as it is.
+    private func decodeAgain(_ empty: CVPixelBuffer, for itemTime: CMTime, shownAt: CMTime) {
+        guard shownAt.isNumeric, let movie = player.currentItem?.asset else { return }
+        let number = seeks
+        Task { @MainActor [weak self] in
+            for _ in 0..<2 {
+                let found = await Self.decode(movie, at: shownAt)
+                guard let self, self.seeks == number, !self.isPlaying else { return }
+                guard let buffer = found?.buffer, !self.isEmpty(buffer) else { continue }
+                self.take(buffer, for: itemTime, shownAt: shownAt)
+                self.frameCameLate()
+                return
+            }
+            guard let self, self.seeks == number, !self.isPlaying else { return }
+            let time = Self.mediaTime(shownAt)
+            (self.frame, self.given) = ((empty, time), (empty, time))
+            self.frameCameLate()
+        }
+    }
+
+    private struct Decoded: @unchecked Sendable {
+        let buffer: CVPixelBuffer
+    }
+
+    /// The frame of `movie` that starts at `start`, from a decoder of its own. The wait for it
+    /// is on a queue, not on a thread that Swift tasks share.
+    private static func decode(_ movie: AVAsset, at start: CMTime) async -> Decoded? {
+        guard let track = try? await movie.loadTracks(withMediaType: .video).first,
+            let reader = try? AVAssetReader(asset: movie)
+        else { return nil }
+        let output = AVAssetReaderTrackOutput(
+            track: track,
+            outputSettings: [
+                kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
+                kCVPixelBufferMetalCompatibilityKey as String: true,
+            ])
+        guard reader.canAdd(output) else { return nil }
+        reader.add(output)
+        reader.timeRange = CMTimeRange(start: start, duration: .positiveInfinity)
+        // Used on the queue alone from here on.
+        let source = Source(reader: reader, output: output)
+        return await withCheckedContinuation { continuation in
+            DispatchQueue.global(qos: .userInitiated).async {
+                defer { source.reader.cancelReading() }
+                guard source.reader.startReading(), let sample = source.output.copyNextSampleBuffer(),
+                    // A later frame would be another picture.
+                    abs((CMSampleBufferGetPresentationTimeStamp(sample) - start).seconds) < 0.000_02,
+                    let buffer = CMSampleBufferGetImageBuffer(sample)
+                else { return continuation.resume(returning: nil) }
+                continuation.resume(returning: Decoded(buffer: buffer))
+            }
+        }
+    }
+
+    private struct Source: @unchecked Sendable {
+        let reader: AVAssetReader
+        let output: AVAssetReaderTrackOutput
+    }
+
+    /// Whether a decoded BGRA frame has no picture. Now and then the system's decoder gives
+    /// one that is zero in every byte, with no error. A recording has no transparency, so the
+    /// first pixel of any other frame settles it.
+    static func isEmpty(_ buffer: CVPixelBuffer) -> Bool {
+        guard CVPixelBufferLockBaseAddress(buffer, .readOnly) == kCVReturnSuccess else { return false }
+        defer { CVPixelBufferUnlockBaseAddress(buffer, .readOnly) }
+        guard let base = CVPixelBufferGetBaseAddress(buffer) else { return false }
+        let row = CVPixelBufferGetBytesPerRow(buffer)
+        let width = CVPixelBufferGetWidth(buffer)
+        return (0..<CVPixelBufferGetHeight(buffer)).allSatisfy { y in
+            (0..<width).allSatisfy { base.load(fromByteOffset: y * row + $0 * 4 + 3, as: UInt8.self) == 0 }
         }
     }
 

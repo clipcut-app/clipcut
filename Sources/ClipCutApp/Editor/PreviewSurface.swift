@@ -140,6 +140,7 @@ final class PreviewLayerView: NSView {
             return
         }
         self.movie = movie
+        movie.frameCameLate = { [weak self] in self?.changed() }
         model.setRecordingFramesPerSecond(movie.framesPerSecond)
         join()
     }
