@@ -366,10 +366,11 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
         case .discardCapture(let id):
             guard let engine else { return }
             Task { [weak self] in
+                let folder = engine.folder
                 let left = await engine.discard()
                 guard let self else { return }
                 // Shown under the toolbar once it is back.
-                if let left { self.model.status.set(.discardFailed(left)) }
+                if let left { self.model.status.set(.discardLeft(left, recordedIn: folder)) }
                 self.apply { $0.captureEnded(id, saved: false) }
                 self.updateSlip()
             }
@@ -971,7 +972,7 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
             model.status.clear { $0 == .screenRefused }
             updateSlip()
         case .screenAsk: continueAfterScreenAsk()
-        case .discardFailed(let package), .saveFailed(let package, _):
+        case .discardFailed(let package, _), .saveFailed(let package, _):
             NSWorkspace.shared.activateFileViewerSelecting([package])
             let shown = model.status.shown
             model.status.clear { $0 == shown }

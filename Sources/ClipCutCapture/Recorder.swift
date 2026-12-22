@@ -70,6 +70,9 @@ public enum Recorder {
         /// up first, about ten seconds. Half a minute leaves room for that, and someone
         /// who pressed Stop is not left waiting much longer than they would give it.
         var encoderLimit = MediaTime.milliseconds(30_000)
+        /// The same for the call that finishes the movie, if it has a limit of its own. A test
+        /// can make this one short, and leave a busy Mac the time to open the movie.
+        var finishLimit: MediaTime?
         /// Called on the writer's queue when it is asked to finish the movie, so a test can
         /// stand in for an encoder that does not answer.
         var whenMovieFinishes: (@Sendable () -> Void)?
@@ -105,10 +108,13 @@ public enum Recorder {
     /// with `RecordingError.writeFailed`. Its movie is kept as far as it was written, in a
     /// package without a `project.json`. If the encoder stopped answering before the first
     /// frame, the package's empty folders are left as well.
+    ///
+    /// Pass `recorded` to be able to throw the recording away after it has ended.
     public static func record<Source: CaptureSource>(
-        _ source: Source, to package: URL, settings: Settings = Settings()
+        _ source: Source, to package: URL, settings: Settings = Settings(), recorded: RecordedPackage? = nil
     ) async throws(RecordingError) -> Outcome {
         let folder = try PackageFolder(creatingAt: package)
+        recorded?.hold(folder)
         let samples: Source.Samples
         do throws(CaptureError) {
             samples = try await source.start()
@@ -146,6 +152,7 @@ public enum Recorder {
             return outcome
         } catch {
             if !take.sourceEnded { await source.stop() }
+            defer { if take.writerIsStuck { recorded?.leaveToItsWriter() } }
             // Kept on disk with a movie that is kept, for recovery.
             _ = take.events?.finish()
             if take.written == 0 {
@@ -282,7 +289,7 @@ public enum Recorder {
 
         /// Ends the movie at `end` and waits until the file is complete.
         mutating func finish(_ movie: MovieWriter, at end: MediaTime) async throws(RecordingError) {
-            try await limited { () async -> Result<Void, RecordingError> in
+            try await limited(to: settings.finishLimit) { () async -> Result<Void, RecordingError> in
                 do throws(RecordingError) { return .success(try await movie.finish(at: end)) } catch {
                     return .failure(error)
                 }
@@ -297,11 +304,13 @@ public enum Recorder {
 
         private var callLimit: Duration { .nanoseconds(settings.encoderLimit.nanoseconds) }
 
-        /// Waits for a call into the movie writer, for `settings.encoderLimit` at most.
+        /// Waits for a call into the movie writer, for `limit` or `settings.encoderLimit` at most.
         private mutating func limited<Value: Sendable>(
+            to limit: MediaTime? = nil,
             _ call: @escaping @Sendable () async -> Result<Value, RecordingError>
         ) async throws(RecordingError) -> Result<Value, RecordingError> {
-            guard let result = await Limited.run(for: callLimit, call) else {
+            let limit = limit.map { Duration.nanoseconds($0.nanoseconds) } ?? callLimit
+            guard let result = await Limited.run(for: limit, call) else {
                 writerIsStuck = true
                 throw .writeFailed("the encoder stopped answering")
             }
