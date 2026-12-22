@@ -328,23 +328,31 @@ import Testing
             for try await sample in try await source().start() {
                 if case .frame(let frame) = sample { frames.append(frame) }
             }
-            // The encoder is too busy for every frame from the sixth on: 40 frames, 1.3 s.
+            // The encoder is too busy for every frame from the sixth on: 40 frames, 40 s. The
+            // limits are also the longest a call into the encoder may take, on a busy Mac too.
+            for index in 5..<45 { frames[index].time = .milliseconds(Int64(index - 4) * 1000) }
+            let end = frames[44].time
             let busy = Atomic(false)
             var scripted = ScriptedSource(frames: frames, hookBeforeFrame: 5)
             scripted.hook = { busy.store(true, ordering: .relaxed) }
             let source = scripted
             var below = Recorder.Settings()
             below.holdsEncoderBusy = { busy.load(ordering: .relaxed) }
-            below.encoderLimit = .milliseconds(5000)
+            below.encoderLimit = .milliseconds(60_000)
             var above = below
-            above.encoderLimit = .milliseconds(500)
+            above.encoderLimit = .milliseconds(20_000)
             let settings = (below: below, above: above)
 
-            // Less than the limit: the frames are left out and the recording goes on to its end.
+            // Less than the limit: the frames are left out and the recording goes on to its end,
+            // which is still the end of its last frame.
             do {
                 let outcome = try await Recorder.record(
                     source, to: folder.appendingPathComponent("busy.clipcut"), settings: settings.below)
                 #expect(outcome.droppedFrames >= 40)
+                #expect(outcome.project.timeline.sourceDuration > end)
+                let movie = AVURLAsset(url: folder.appendingPathComponent("busy.clipcut/\(videoPath)"))
+                let length = try await movie.load(.duration).seconds
+                #expect(abs(length - outcome.project.timeline.sourceDuration.seconds) < 0.001)
             } catch RecordingError.noFrames {
                 // The encoder was not ready for any of the first five frames either.
             }
@@ -387,6 +395,79 @@ import Testing
             } catch RecordingError.noFrames {
                 // The encoder was not ready for the first frame either.
             }
+        }
+    }
+
+    /// The numbered frames of `source(frames:)`, for a test that gives them times of its own.
+    func numberedFrames(_ count: Int) async throws -> [CaptureFrame] {
+        var frames: [CaptureFrame] = []
+        for try await sample in try await source(frames: count).start() {
+            if case .frame(let frame) = sample { frames.append(frame) }
+        }
+        return frames
+    }
+
+    /// A screen that stopped changing is delivered once more as the source is stopped.
+    @Test func theLastFrameIsWrittenOnceABusyEncoderIsReady() async throws {
+        try await withFolder { folder in
+            let package = folder.appendingPathComponent("last.clipcut")
+            var frames = try await numberedFrames(3)
+            frames[2].time = .milliseconds(3000)
+            // Too busy the first 20 times it is asked to take the last frame.
+            let timesBusy = Atomic(0)
+            var scripted = ScriptedSource(frames: frames, hookBeforeFrame: 2)
+            scripted.hook = { timesBusy.store(20, ordering: .relaxed) }
+            let source = scripted
+            var live = Recorder.Settings()
+            live.holdsEncoderBusy = {
+                timesBusy.load(ordering: .relaxed) > 0
+                    && timesBusy.subtract(1, ordering: .relaxed).oldValue > 0
+            }
+            let settings = live
+            do {
+                let outcome = try await Recorder.record(source, to: package, settings: settings)
+                let decoded = try await decode(package.appendingPathComponent(videoPath))
+                #expect(decoded.count == outcome.writtenFrames)
+                #expect(outcome.writtenFrames + outcome.droppedFrames == 3)
+                #expect(decoded.last?.number == 2)
+                #expect(decoded.last.map { ($0.seconds * 30).rounded() } == 90)
+                #expect(outcome.project.timeline.sourceDuration > .milliseconds(3000))
+                #expect(outcome.project.timeline.sourceDuration <= .milliseconds(3000) + Recorder.longestLastFrame)
+            } catch RecordingError.noFrames {
+                // The encoder was not ready for either of the first two frames.
+            }
+        }
+    }
+
+    /// A still screen can have two frames: its first, and the same picture again at the stop.
+    @Test func aLongGapBeforeTheLastFrameDoesNotMakeItLast() async throws {
+        try await withFolder { folder in
+            var frames = try await numberedFrames(2)
+            frames[1].time = .milliseconds(10_000)
+            let outcome = try await Recorder.record(
+                ScriptedSource(frames: frames), to: folder.appendingPathComponent("still.clipcut"), settings: patient)
+            #expect(outcome.project.timeline.sourceDuration == .milliseconds(10_000) + Recorder.longestLastFrame)
+        }
+    }
+
+    @Test func theLastFrameLastsAtLeastAsLongAsOneOfTheFastestRate() async throws {
+        try await withFolder { folder in
+            var frames = try await numberedFrames(3)
+            frames[2].time = frames[1].time + .milliseconds(1)
+            let end = frames[2].time + Recorder.shortestLastFrame
+            let whole = folder.appendingPathComponent("close.clipcut")
+            let outcome = try await Recorder.record(ScriptedSource(frames: frames), to: whole, settings: patient)
+            #expect(outcome.writtenFrames == 3)
+            #expect(outcome.project.timeline.sourceDuration == end)
+            #expect(try await decode(whole.appendingPathComponent(videoPath)).map(\.number) == [0, 1, 2])
+
+            // A frame with less room than that before the longest recording ends is not in it.
+            var short = patient
+            short.maxDuration = end + MediaTime(nanoseconds: -1)
+            let settings = short
+            let limited = try await Recorder.record(
+                ScriptedSource(frames: frames), to: folder.appendingPathComponent("full.clipcut"), settings: settings)
+            #expect(limited.writtenFrames == 2)
         }
     }
 }
