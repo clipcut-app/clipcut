@@ -58,9 +58,10 @@ final class EditorModel {
     /// The recording has pointer events, so there is a cursor to size and follow. The
     /// project says so until the preview has read them.
     private(set) var hasPointerData: Bool
-    /// The recording has clicks to zoom in on. A project that holds zooms does; the
-    /// preview says for one that holds none, since every zoom may have been removed.
-    private(set) var hasClicks: Bool
+    /// The recording has clicks to zoom in on. A project that holds zooms does. For one that
+    /// holds none it is nil until the preview has read them, since every zoom may have been
+    /// removed.
+    private(set) var hasClicks: Bool?
     private(set) var status: EditorStatus?
     /// Counts each change to the trim or the cuts, by an edit, Undo or Redo. A selection
     /// made on the timeline holds only for the count it was made at. An edit to the look
@@ -103,7 +104,7 @@ final class EditorModel {
         }
         isMediaMissing = opened.isMediaMissing
         hasPointerData = opened.project.recording.events != nil
-        hasClicks = !opened.project.zoom.regions.isEmpty
+        hasClicks = opened.project.zoom.regions.isEmpty ? nil : true
         self.autosave = autosave ?? ProjectAutosave(write: { [package = opened.package] in try package.write($0) })
         self.folderName = folderName
         saver = MP4Saver(
@@ -126,7 +127,7 @@ final class EditorModel {
     /// it can use.
     func pointerDataRead(isEmpty: Bool, hasClicks: Bool) {
         hasPointerData = !isEmpty
-        if hasClicks { self.hasClicks = true }
+        if self.hasClicks == nil { self.hasClicks = hasClicks }
     }
 
     /// Edits are held while an MP4 saves, so the file matches what was on screen when
