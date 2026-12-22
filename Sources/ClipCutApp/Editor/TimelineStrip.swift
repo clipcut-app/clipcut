@@ -315,35 +315,26 @@ struct TimelineStrip: View {
         -> [TimelineFilm.Splice]
     {
         let kept = [timeline.selectedSplice?.id, focusedSplice]
-        return pressable(
-            splices.map(\.position), scale: scale, width: width,
-            keeping: kept.compactMap { id in splices.firstIndex { $0.id == id } }
+        return TimelineLayout.pressable(
+            splices.map(\.position), scale: scale, fit: fit(in: width), from: -TimelineDrawing.bleed,
+            to: width + TimelineDrawing.bleed,
+            keeping: Set(kept.compactMap { id in splices.firstIndex { $0.id == id } })
         ).map { splices[$0] }
     }
 
     /// The same for the zooms, by where they start. A long film can have hundreds, and then
-    /// only those near the view, or near the one that has the keyboard or VoiceOver.
+    /// only some near the view, or near the one that has the keyboard or VoiceOver.
     private func pressable(_ zooms: [FilmZoom], scale: TimelineScale, width: Double) -> [FilmZoom] {
         func places(of ids: [String?]) -> [Int] { ids.compactMap { id in zooms.firstIndex { $0.id == id } } }
-        let (selected, near) = (places(of: [timeline.selectedZoom?.id]), places(of: [focusedZoom, spokenZoom]))
-        let starts = zooms.map(\.span.start)
-        let all = pressable(starts, scale: scale, width: width, keeping: selected + near)
         return TimelineLayout.inReach(
-            all, at: starts.map { scale.x(of: $0) }, from: 0, to: width,
-            keeping: Set(selected), near: Set(near)
+            zoomsAt: zooms.map(\.span.start), scale: scale, fit: fit(in: width), width: width,
+            selected: Set(places(of: [timeline.selectedZoom?.id])), near: Set(places(of: [focusedZoom, spokenZoom]))
         ).map { zooms[$0] }
     }
 
-    private func pressable(
-        _ places: [MediaTime], scale: TimelineScale, width: Double, keeping kept: [Int]
-    ) -> [Int] {
-        let (left, right) = (-TimelineDrawing.bleed, width + TimelineDrawing.bleed)
-        let near = TimelineLayout.pressable(
-            places.map { scale.x(of: $0) }, from: left, to: right, apart: 4, keeping: Set(kept))
-        guard timeline.viewport.isZoomed else { return near }
-        let fit = TimelineScale(fitting: timeline.film, in: width)
-        let whole = TimelineLayout.pressable(places.map { fit.x(of: $0) }, from: left, to: right, apart: 4)
-        return Set(near).union(whole).sorted()
+    /// The scale at which the whole film shows, if the film is zoomed in from it.
+    private func fit(in width: Double) -> TimelineScale? {
+        timeline.viewport.isZoomed ? TimelineScale(fitting: timeline.film, in: width) : nil
     }
 
     /// An edge snaps to the playhead and to splices within 6 pt, unless ⌘ is held.
