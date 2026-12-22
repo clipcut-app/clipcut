@@ -185,7 +185,7 @@ import Testing
             let stuck = DispatchSemaphore(value: 0)
             defer { stuck.signal() }
             var limited = patient
-            limited.encoderLimit = .milliseconds(2000)
+            limited.finishLimit = .milliseconds(300)
             limited.whenMovieFinishes = { stuck.wait() }
             let settings = limited
             await #expect(throws: RecordingError.writeFailed("the encoder stopped answering")) {
@@ -205,7 +205,7 @@ import Testing
             let stuck = DispatchSemaphore(value: 0)
             defer { stuck.signal() }
             var limited = patient
-            limited.encoderLimit = .milliseconds(2000)
+            limited.finishLimit = .milliseconds(300)
             limited.whenMovieFinishes = { stuck.wait() }
             let settings = limited
             await #expect(throws: RecordingError.writeFailed("the encoder stopped answering")) {
