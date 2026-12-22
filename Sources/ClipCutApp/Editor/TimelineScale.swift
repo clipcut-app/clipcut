@@ -165,6 +165,20 @@ enum TimelineLayout {
         return spaced.filter { keeping.contains($0) || (places[$0] >= left && places[$0] <= right) }
     }
 
+    /// Which of `numbers`, marks in order, get a view when there are many: those that show
+    /// and the next few past either end, for Tab and VoiceOver to go on to. Views cost far
+    /// more than drawing, and a film scrolls with all of them.
+    static func inReach(
+        _ numbers: [Int], at places: [Double], from left: Double, to right: Double, most: Int = 60, beyond: Int = 10,
+        keeping: Set<Int> = []
+    ) -> [Int] {
+        guard numbers.count > most else { return numbers }
+        let first = numbers.firstIndex { places[$0] >= left } ?? numbers.count
+        let end = numbers.lastIndex { places[$0] <= right }.map { $0 + 1 } ?? 0
+        let reach = max(first - beyond, 0)..<min(max(first, end) + beyond, numbers.count)
+        return numbers.indices.filter { reach.contains($0) || keeping.contains(numbers[$0]) }.map { numbers[$0] }
+    }
+
     /// Which repeats of a pattern show. The pattern is one mark every `period` points,
     /// counted from `start`, and each reaches `reach` either side of its own place. The
     /// answer is the numbers of the marks that touch `left...right`, none before the first,

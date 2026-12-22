@@ -230,6 +230,24 @@ import Testing
         #expect(zoomed.count == 339)
     }
 
+    @Test func onALongFilmOnlyTheZoomsNearTheViewAreInReach() {
+        // Every 50 pt from 1000 pt before the view, 21 of them in it.
+        let places = (0..<100).map { Double($0) * 50 - 1000 }
+        let all = Array(places.indices)
+        let reach = TimelineLayout.inReach(all, at: places, from: 0, to: 1000, most: 60, beyond: 10)
+        #expect(reach == Array(10...50))
+        // One with the keyboard, or selected, stays.
+        let kept = TimelineLayout.inReach(all, at: places, from: 0, to: 1000, most: 60, beyond: 10, keeping: [99])
+        #expect(kept == Array(10...50) + [99])
+        // Few enough are all in reach.
+        #expect(TimelineLayout.inReach(all, at: places, from: 0, to: 1000, most: 100) == all)
+        // With none in view, the next few either side.
+        let between = TimelineLayout.inReach(all, at: places, from: 10, to: 40, most: 60, beyond: 2)
+        #expect(between == [19, 20, 21, 22])
+        #expect(TimelineLayout.inReach(all, at: places, from: 9000, to: 9100, most: 60, beyond: 2) == [98, 99])
+        #expect(TimelineLayout.inReach(all, at: places, from: -9100, to: -9000, most: 60, beyond: 2) == [0, 1])
+    }
+
     @Test func aPatternIsCountedOnlyWhereItShows() {
         // Perforations 7 pt wide every 16 pt from the film's left end, in a 1400 pt view.
         let fitted = TimelineLayout.repeats(from: 0, every: 16, reach: 0...7, showingFrom: -12, to: 1412)

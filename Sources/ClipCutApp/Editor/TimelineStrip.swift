@@ -314,12 +314,15 @@ struct TimelineStrip: View {
         ).map { splices[$0] }
     }
 
-    /// The same for the zooms, by where they start.
+    /// The same for the zooms, by where they start. A long film can have hundreds, and then
+    /// only the next few out of view are among them. The keyboard on one brings it into
+    /// view, and those after it into reach.
     private func pressable(_ zooms: [FilmZoom], scale: TimelineScale, width: Double) -> [FilmZoom] {
-        let kept = [timeline.selectedZoom?.id, focusedZoom]
-        return pressable(
-            zooms.map(\.span.start), scale: scale, width: width,
-            keeping: kept.compactMap { id in zooms.firstIndex { $0.id == id } }
+        let kept = [timeline.selectedZoom?.id, focusedZoom].compactMap { id in zooms.firstIndex { $0.id == id } }
+        let starts = zooms.map(\.span.start)
+        let all = pressable(starts, scale: scale, width: width, keeping: kept)
+        return TimelineLayout.inReach(
+            all, at: starts.map { scale.x(of: $0) }, from: 0, to: width, keeping: Set(kept)
         ).map { zooms[$0] }
     }
 
