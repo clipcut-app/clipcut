@@ -1,0 +1,42 @@
+# Temporary, for #168: on a branch that is never merged.
+name: Discard trial
+
+on:
+  push:
+    branches: [capture/168-trial]
+
+permissions: {}
+
+jobs:
+  trial:
+    name: Trial
+    runs-on: macos-26-intel
+    timeout-minutes: 40
+    permissions:
+      contents: read
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
+      CLIPCUT_REAL_CAPTURE: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: swift build --build-tests -Xswiftc -warnings-as-errors
+      - run: python3 scripts/run-tests.py --limit 360 -- swift test --skip-build
+      - name: The same tests with the package removed by path
+        shell: bash
+        run: |
+          python3 - <<'P'
+          p = "Sources/ClipCutCapture/RecordedPackage.swift"
+          s = open(p).read()
+          a = "        return writerIsStuck ? folder.currentURL : folder.removeRecording()\n"
+          assert a in s
+          s = s.replace(a, """        _ = writerIsStuck
+                  do { try FileManager.default.removeItem(at: folder.url) } catch CocoaError.fileNoSuchFile {
+                  } catch { return folder.url }
+                  return nil
+          """)
+          open(p, "w").write(s)
+          P
+          swift build --build-tests
+          python3 scripts/run-tests.py --limit 200 -- swift test --skip-build --filter "RecordedPackageTests|CaptureEngineTests" || true
