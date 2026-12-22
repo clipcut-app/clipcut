@@ -112,6 +112,27 @@ import Testing
         #expect(timeline.scale.origin == 0)
     }
 
+    @Test(.timeLimit(.minutes(1))) func theZoomsButtonsFollowOnceTheFilmStandsStill() async throws {
+        let timeline = try makeTimeline()
+        timeline.stripResized(to: 1000)
+        let fitted = timeline.viewport
+        timeline.zoomIn()
+        let closer = timeline.viewport
+        #expect(timeline.scrolled(.move(by: -20), atX: 500))
+        #expect(timeline.scrolled(.move(by: -20), atX: 500))
+        #expect(timeline.restingViewport == fitted)
+        // The end of the wait after a step that others followed changes nothing.
+        timeline.viewStoodStill(1)
+        #expect(timeline.restingViewport == fitted)
+        timeline.viewStoodStill(3)
+        #expect(timeline.restingViewport == timeline.viewport)
+        #expect(timeline.restingViewport != closer)
+
+        timeline.fitTimeline()
+        #expect(timeline.restingViewport != fitted)
+        while timeline.restingViewport != fitted { try await Task.sleep(for: .milliseconds(5)) }
+    }
+
     @Test func aPlayingPlayheadTurnsThePageUnlessTheFilmWasScrolledAwayFromIt() throws {
         let timeline = try makeTimeline(length: 40)
         let playback = try #require(timeline.editor.playback)
