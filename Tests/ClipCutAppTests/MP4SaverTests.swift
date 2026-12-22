@@ -332,6 +332,22 @@ import Testing
         #expect(saver.status?.text == "Not enough space to save. Needs about 14 MB, 6 MB free.")
     }
 
+    @Test func aZeroFromMacOSAloneDoesNotStopASave() async throws {
+        let fake = FakeExport()
+        fake.free = FreeSpace.bytes(importantUsage: 0, plain: 1_000_000_000)
+        let saver = MP4Saver(exporting: fake.make(), calendar: Self.utc)
+        saver.save(project, named: "Signup bug", to: folder, folderName: "~/Movies/ClipCut")
+        await settle()
+        #expect(fake.asked.count == 1)
+        fake.end(.success(saved("signup-bug.mp4")))
+        await settle()
+
+        // The real exporter reads the disk, which has room here, the same way.
+        let temporary = FileManager.default.temporaryDirectory
+        let free = try #require(MP4Saver.Exporting.exporter(package: { temporary }).freeSpace(temporary))
+        #expect(free > 0)
+    }
+
     @Test(arguments: [
         (ExportError.diskFull, "Save stopped: the disk is full. Free about 9.9 MB and try again."),
         (.encodeFailed("x"), "Save stopped: the video could not be encoded. Try again."),

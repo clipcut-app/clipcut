@@ -256,12 +256,8 @@ final class CaptureEngine: RecordingEngine {
         return await Task.detached { Self.diskSpace(folder: folder, package: package) }.value
     }
 
-    /// Free space counts what macOS would purge to make room, as a write would see it.
     nonisolated static func diskSpace(folder: URL, package: URL) -> (free: Int64, written: Int64)? {
-        let keys: Set<URLResourceKey> = [.volumeAvailableCapacityForImportantUsageKey]
-        guard let free = try? folder.resourceValues(forKeys: keys).volumeAvailableCapacityForImportantUsage else {
-            return nil
-        }
+        guard let free = FreeSpace.bytes(at: folder) else { return nil }
         var written: Int64 = 0
         let sizeKeys: [URLResourceKey] = [.totalFileAllocatedSizeKey, .isRegularFileKey]
         let files = FileManager.default.enumerator(at: package, includingPropertiesForKeys: sizeKeys)
