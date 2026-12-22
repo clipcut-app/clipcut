@@ -12,16 +12,25 @@ var products: [Product] = [
     .executable(name: "clipcut", targets: ["clipcut"]),
 ]
 
+// The command-line tool saves videos where the modules for it exist. Its tests record a
+// synthetic source to have something to save.
+var commandLineDependencies: [Target.Dependency] = ["ClipCutCore"]
+var commandLineTestDependencies: [Target.Dependency] = ["ClipCutCommandLine"]
+#if os(macOS)
+    commandLineDependencies += ["ClipCutExport", "ClipCutRender"]
+    commandLineTestDependencies += ["clipcut", "ClipCutCapture", "ClipCutTestSupport"]
+#endif
+
 var targets: [Target] = [
     .target(name: "ClipCutCore"),
-    .target(name: "ClipCutCommandLine", dependencies: ["ClipCutCore"]),
+    .target(name: "ClipCutCommandLine", dependencies: commandLineDependencies),
     .executableTarget(name: "clipcut", dependencies: ["ClipCutCommandLine"]),
     .testTarget(
         name: "ClipCutCoreTests",
         dependencies: ["ClipCutCore"],
         resources: [.copy("Fixtures")]
     ),
-    .testTarget(name: "ClipCutCommandLineTests", dependencies: ["ClipCutCommandLine"]),
+    .testTarget(name: "ClipCutCommandLineTests", dependencies: commandLineTestDependencies),
 ]
 
 #if os(macOS)
