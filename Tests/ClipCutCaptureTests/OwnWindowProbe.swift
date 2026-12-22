@@ -80,6 +80,7 @@ struct OwnWindowProbe {
         try await Task.sleep(for: .milliseconds(500))
         Self.say("begins")
         let parts = Self.name.split(separator: "-").map(String.init)
+        if parts.contains("floating") { await MainActor.run { marker.window.level = .floating } }
         if parts.contains("unshared") { await MainActor.run { marker.window.sharingType = .none } }
         var other: Process?
         for mode in ["window", "list", "record"] where parts.contains("copy\(mode)") {
@@ -96,6 +97,25 @@ struct OwnWindowProbe {
                 try await Task.sleep(for: .milliseconds(Int.random(in: 0...300)))
                 async let two: Void = Self.record("round \(round) b", shots: 0)
                 _ = try await (one, two)
+            } else if parts.contains("click") {
+                try await Self.record("round \(round)", shots: 2) {
+                    let began = ContinuousClock.now
+                    for type in [CGEventType.leftMouseDown, .leftMouseUp] {
+                        CGEvent(
+                            mouseEventSource: nil, mouseType: type, mouseCursorPosition: CGPoint(x: 200, y: 344),
+                            mouseButton: .left)?.post(tap: .cghidEventTap)
+                        try await Task.sleep(for: .milliseconds(60))
+                    }
+                    for _ in 0..<4 {
+                        let shown = try await OwnWindowCaptureTests.markerInScreenshot(of: CGMainDisplayID())
+                        Self.say("round \(round): screenshot \(shown), \(ContinuousClock.now - began) after a click")
+                        try await Task.sleep(for: .milliseconds(150))
+                    }
+                }
+            } else if parts.contains("posted") {
+                try await Self.record("round \(round)") {
+                    _ = try await PostedInput.runInItsOwnProcess()
+                }
             } else if parts.contains("later") {
                 try await Self.record("round \(round)") {
                     let copy = try Self.copy("window")
