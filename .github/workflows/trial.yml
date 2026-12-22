@@ -13,7 +13,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-26, macos-15]
+        os: [macos-26-intel]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     permissions:
@@ -23,3 +23,24 @@ jobs:
         with:
           persist-credentials: false
       - run: swiftc -swift-version 5 trial/probe.swift -o probe && ./probe
+  trial:
+    name: Trial
+    runs-on: macos-26-intel
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
+      CLIPCUT_REAL_CAPTURE: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: build
+        run: swift build --build-tests -Xswiftc -warnings-as-errors
+      - run: python3 scripts/run-tests.py --limit 400 -- swift test --skip-build --filter 'ClipCutCaptureTests|ClipCutExportTests|PreviewMovie|FilmFrames'
+      - run: |
+          sed -i '' '/RecordedColors.name(on: buffer)/d' Sources/ClipCutCapture/SyntheticCaptureSource.swift && sed -i '' '/AVVideoColorPropertiesKey/d' Sources/ClipCutCapture/MovieWriter.swift && git diff --stat && swift build --build-tests
+        if: always() && steps.build.conclusion == 'success'
+      - run: "! python3 scripts/run-tests.py --limit 300 -- swift test --skip-build --filter 'RecorderTests'"
+        if: always() && steps.build.conclusion == 'success'
