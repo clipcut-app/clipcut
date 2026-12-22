@@ -99,6 +99,18 @@ import Testing
         #expect(pasteboard.string(forType: .fileURL) == file.absoluteString)
     }
 
+    /// The icon service is not asked during a drag: the main thread would wait for it.
+    @Test func aDragShowsTheIconItWasGiven() throws {
+        let bitmap = try #require(
+            NSBitmapImageRep(
+                bitmapDataPlanes: nil, pixelsWide: 96, pixelsHigh: 96, bitsPerSample: 8, samplesPerPixel: 4,
+                hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
+        view.icon = bitmap.cgImage
+        let shown = try #require(view.draggingItem(for: file, at: .zero).imageComponents?.first)
+        #expect((shown.contents as? NSImage)?.size == NSSize(width: 48, height: 48))
+        #expect(FileChipView.finderIcon(of: file) == nil)
+    }
+
     @Test func aDragCarriesTheFileItself() throws {
         let item = view.draggingItem(for: file, at: NSPoint(x: 20, y: 18))
         #expect(item.item as? NSURL == file as NSURL)

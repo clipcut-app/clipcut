@@ -14,6 +14,8 @@ struct FileChipView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var isHeld = false
     @State private var hasSettled = false
+    /// The file's Finder icon, for a drag.
+    @State private var icon: CGImage?
 
     var body: some View {
         Button(action: show) {
@@ -38,7 +40,7 @@ struct FileChipView: View {
         // The button keeps the keys and VoiceOver. The pointer goes to the view on top,
         // which can tell a click from the start of a drag.
         .overlay {
-            FileDragArea(file: chip.file.url, click: show, hold: { isHeld = $0 })
+            FileDragArea(file: chip.file.url, icon: icon, click: show, hold: { isHeld = $0 })
                 .accessibilityHidden(true)
         }
         .pointerStyle(.grabIdle)
@@ -52,6 +54,18 @@ struct FileChipView: View {
         .opacity(hasSettled ? 1 : 0)
         .offset(x: hasSettled || reduceMotion ? 0 : 4)
         .onAppear { withAnimation(.clamp()) { hasSettled = true } }
+        .task(id: chip.file.url) {
+            icon = await Task.detached { [file = chip.file.url] in Self.finderIcon(of: file) }.value
+        }
+    }
+
+    /// The icon Finder shows for a file, drawn once, or nil if the file is gone. macOS gets
+    /// icons from a service that can take minutes to answer, so never on the main thread.
+    nonisolated static func finderIcon(of file: URL) -> CGImage? {
+        guard FileManager.default.fileExists(atPath: file.path) else { return nil }
+        // Twice the size it is shown at, for a Retina display.
+        var place = CGRect(x: 0, y: 0, width: FileDragView.iconSide * 2, height: FileDragView.iconSide * 2)
+        return NSWorkspace.shared.icon(forFile: file.path).cgImage(forProposedRect: &place, context: nil, hints: nil)
     }
 
     /// Puts the file on a pasteboard, so it pastes as a file.
@@ -134,6 +148,7 @@ struct WidthLimit: Layout {
 /// Takes the pointer over the chip.
 private struct FileDragArea: NSViewRepresentable {
     let file: URL
+    let icon: CGImage?
     let click: () -> Void
     let hold: (Bool) -> Void
 
@@ -141,6 +156,7 @@ private struct FileDragArea: NSViewRepresentable {
 
     func updateNSView(_ view: FileDragView, context: Context) {
         view.file = file
+        view.icon = icon
         view.onClick = click
         view.onHold = hold
         view.toolTip = FileChip.tooltip
@@ -151,6 +167,8 @@ private struct FileDragArea: NSViewRepresentable {
 /// up without having moved.
 final class FileDragView: NSView, NSDraggingSource {
     var file: URL?
+    /// What the pointer carries. A symbol of a film stands in until the icon has been read.
+    var icon: CGImage?
     var onClick: (() -> Void)?
     /// Called with true as the button goes down, and false as it goes up or a drag starts.
     var onHold: ((Bool) -> Void)?
@@ -163,6 +181,7 @@ final class FileDragView: NSView, NSDraggingSource {
 
     /// How far the pointer moves before a press is a drag.
     static let slop = 4.0
+    nonisolated static let iconSide = 48.0
 
     override var mouseDownCanMoveWindow: Bool { false }
 
@@ -206,10 +225,12 @@ final class FileDragView: NSView, NSDraggingSource {
     /// The file under its Finder icon, centred on the pointer.
     func draggingItem(for file: URL, at point: NSPoint) -> NSDraggingItem {
         let item = NSDraggingItem(pasteboardWriter: file as NSURL)
-        let side = 48.0
+        let side = Self.iconSide
+        let picture =
+            icon.map { NSImage(cgImage: $0, size: NSSize(width: side, height: side)) }
+            ?? NSImage(systemSymbolName: "film", accessibilityDescription: nil)
         item.setDraggingFrame(
-            NSRect(x: point.x - side / 2, y: point.y - side / 2, width: side, height: side),
-            contents: NSWorkspace.shared.icon(forFile: file.path))
+            NSRect(x: point.x - side / 2, y: point.y - side / 2, width: side, height: side), contents: picture)
         return item
     }
 
