@@ -1,0 +1,87 @@
+import Synchronization
+
+/// Sees to it that a recording gets its first picture.
+///
+/// On a very busy Mac the system sometimes loses the first picture of a stream. It then sends
+/// only frames that say nothing has changed, so a recording of a still screen would run on
+/// with no picture until something moves. Taking a screenshot of the same content makes the
+/// system send the stream its picture. The screenshot itself is let go of.
+///
+/// The first picture normally comes within a few hundredths of a second. This looks for it a
+/// quarter of a second after the start, asks only while there is none, and is over once there
+/// is one, so it costs a recording that has its picture one look.
+final class FirstPictureWatch: Sendable {
+    typealias Ask = @Sendable () async -> Void
+    typealias CanShow = @Sendable () -> Bool
+
+    private struct State {
+        var hasEnded = false
+        var pause = Duration.zero
+        var canShow: CanShow?
+        var ask: Ask?
+        var task: Task<Void, Never>?
+    }
+
+    private let state = Mutex(State())
+    static let pause = Duration.milliseconds(250)
+    /// How often to look before giving up: ten seconds, for a Mac that is busy but gets there.
+    static let looks = 40
+    /// Looks from one ask to the next: a second. An ask that is never answered holds up none
+    /// of the later ones.
+    static let looksPerAsk = 4
+
+    /// Sets what makes the system send the picture, and whether there can be one now: a
+    /// minimised window has none, and is waited for. Without this `start` does nothing.
+    func prepare(pause: Duration = FirstPictureWatch.pause, canShow: @escaping CanShow, ask: @escaping Ask) {
+        state.withLock { state in
+            state.pause = pause
+            state.canShow = canShow
+            state.ask = ask
+        }
+    }
+
+    /// Call this once the stream runs. `failed` is called if there is still no picture after
+    /// the last look. Does nothing once the recording has ended.
+    func start(hasPicture: @escaping @Sendable () -> Bool, failed: @escaping @Sendable () -> Void) {
+        state.withLock { state in
+            guard !state.hasEnded, let canShow = state.canShow, let ask = state.ask else { return }
+            state.task = Task.detached { [pause = state.pause] in
+                // The end of the recording cancels this task, and the asks with it.
+                await withTaskGroup(of: Void.self) { group in
+                    let came = await Self.follow(hasPicture: hasPicture, canShow: canShow) {
+                        group.addTask { if !Task.isCancelled { await ask() } }
+                    } wait: {
+                        try await Task.sleep(for: pause)
+                    }
+                    if !came { failed() }
+                }
+            }
+        }
+    }
+
+    func end() {
+        state.withLock { state in
+            state.hasEnded = true
+            state.canShow = nil
+            state.ask = nil
+            state.task?.cancel()
+            state.task = nil
+        }
+    }
+
+    /// Calls `ask` after the first look that finds no picture, and then after every
+    /// `looksPerAsk`. Looks while there can be no picture don't count. `wait` comes before
+    /// each look, and ends this by throwing. Returns `false` only if the last look found none.
+    static func follow(
+        hasPicture: () -> Bool, canShow: () -> Bool, ask: () -> Void, wait: () async throws -> Void
+    ) async -> Bool {
+        var look = 0
+        while look < looks {
+            guard (try? await wait()) != nil, !hasPicture() else { return true }
+            guard canShow() else { continue }
+            if look.isMultiple(of: looksPerAsk) { ask() }
+            look += 1
+        }
+        return false
+    }
+}

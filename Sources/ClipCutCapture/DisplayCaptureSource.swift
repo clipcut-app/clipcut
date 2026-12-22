@@ -129,13 +129,15 @@ public final class DisplayCaptureSource: CaptureSource {
         let pointer = PointerSlot()
         let watch = WindowWatch()
         let icons = DesktopIconWatch()
+        let first = FirstPictureWatch()
         let channel = SampleChannel { [self] in
             pointer.end()
             watch.end()
             icons.end()
+            first.end()
             end(recording)
         }
-        let output = StreamOutput(channel: channel, pointer: pointer, watch: watch, icons: icons)
+        let output = StreamOutput(channel: channel, pointer: pointer, watch: watch, icons: icons, first: first)
         do throws(CaptureError) {
             let stream = try await makeStream(configuration, output)
             let session = Session(recording: recording, stream: stream, output: output)
@@ -164,10 +166,14 @@ public final class DisplayCaptureSource: CaptureSource {
                 return state.session?.recording != recording
             }
             if ended { try? await stream.stopCapture() }
+            first.start(hasPicture: { [channel] in channel.hasPicture }) { [channel] in
+                channel.failWithNoPicture(.interrupted("the system sent no picture"))
+            }
         } catch {
             pointer.end()
             watch.end()
             icons.end()
+            first.end()
             state.withLock { state in
                 state.isStarting = false
                 if state.session?.recording == recording { state.session = nil }
@@ -223,6 +229,7 @@ public final class DisplayCaptureSource: CaptureSource {
         } catch {
             throw captureError(for: error)
         }
+        output.first.prepare(canShow: { CGDisplayIsAsleep(wanted) == 0 }, ask: screenshot(filter, settings))
         // Pointer positions count from the recorded part's top left, which moves with the
         // display if it moves on the global grid.
         let offset = region.offset
@@ -305,6 +312,7 @@ public final class DisplayCaptureSource: CaptureSource {
         } catch {
             throw captureError(for: error)
         }
+        output.first.prepare(canShow: { windowState(chosen)?.isOnScreen == true }, ask: screenshot(filter, settings))
         output.watch.start(window: chosen, queue: output.queue) { [channel = output.channel] in
             channel.fail(.sourceUnavailable("the window closed"))
         }
@@ -361,6 +369,22 @@ public final class DisplayCaptureSource: CaptureSource {
         return settings
     }
 
+    /// Takes a picture of just what a stream with this filter and these settings records, and
+    /// lets go of it.
+    private static func screenshot(
+        _ filter: SCContentFilter, _ settings: SCStreamConfiguration
+    ) -> FirstPictureWatch.Ask {
+        // Neither is changed once the stream is made.
+        nonisolated(unsafe) let filter = filter
+        nonisolated(unsafe) let settings = settings
+        return {
+            do {
+                let shot = try await SCScreenshotManager.captureSampleBuffer(contentFilter: filter, configuration: settings)
+                print("SHOT \(settings.width)x\(settings.height) picture \(shot.imageBuffer != nil)")
+            } catch { print("SHOT \(settings.width)x\(settings.height) failed \(error)") }
+        }
+    }
+
     /// This process, as the application the filter leaves out, so its windows are never
     /// recorded, including ones it opens after the start. The system lists a process only
     /// while it has a window, and nothing else names it: asking for this process's own
@@ -393,17 +417,19 @@ public final class DisplayCaptureSource: CaptureSource {
         let pointer: PointerSlot
         let watch: WindowWatch
         let icons: DesktopIconWatch
+        let first: FirstPictureWatch
         let clock = RecordingClock()
         let queue = DispatchQueue(label: "io.github.clipcut-app.display-capture", qos: .userInteractive)
 
         init(
             channel: SampleChannel, pointer: PointerSlot = PointerSlot(), watch: WindowWatch = WindowWatch(),
-            icons: DesktopIconWatch = DesktopIconWatch()
+            icons: DesktopIconWatch = DesktopIconWatch(), first: FirstPictureWatch = FirstPictureWatch()
         ) {
             self.channel = channel
             self.pointer = pointer
             self.watch = watch
             self.icons = icons
+            self.first = first
         }
 
         /// Starts offering pointer events to the channel, on this output's clock.
@@ -452,6 +478,7 @@ public final class DisplayCaptureSource: CaptureSource {
         /// count as earlier than it, and be left out in its place.
         func receive(_ status: SCFrameStatus?, at nanoseconds: Int64, picture: CVPixelBuffer?) {
             guard nanoseconds <= Self.now().addingReportingOverflow(Self.longestLead).partialValue else { return }
+            if !channel.hasPicture { print("ST \(ObjectIdentifier(self).hashValue >> 4 & 0xffff) \(status?.rawValue ?? -1) \(picture != nil)") }
             switch status {
             case .complete:
                 guard let picture else { return }

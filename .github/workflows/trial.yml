@@ -8,18 +8,37 @@ on:
 permissions: {}
 
 jobs:
-  windows:
-    name: Trial (still windows, busy app)
+  first:
+    name: Trial (windows and scrolls)
     runs-on: macos-26-intel
-    timeout-minutes: 40
+    timeout-minutes: 50
     permissions:
       contents: read
     env:
       DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
+      CLIPCUT_REAL_CAPTURE: "1"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - run: swiftc -swift-version 5 trial/window.swift -o window && ./window
-      - if: always()
-        run: swiftc -swift-version 5 trial/deaf.swift -o deaf && ./deaf
+      - id: build
+        run: swift build --build-tests
+      - run: python3 scripts/run-tests.py --limit 560 -- swift test --skip-build --filter LossTrial
+        if: always() && steps.build.conclusion == 'success'
+      - name: Posted clicks, again and again
+        if: always() && steps.build.conclusion == 'success'
+        run: |
+          python3 - <<'P'
+          import glob, os, subprocess, time
+          end, runs, bad = time.time() + 900, 0, 0
+          hogs = [subprocess.Popen(['/usr/bin/yes'], stdout=subprocess.DEVNULL) for _ in range(12)]
+          while time.time() < end and len(glob.glob('/tmp/deaf-*.txt')) < 5:
+              runs += 1
+              r = subprocess.run(['swift', 'test', '--skip-build', '--filter', 'postedClicksAndScrollsAreHeard'], capture_output=True, text=True)
+              if r.returncode:
+                  bad += 1
+                  print('\n'.join(l[:600] for l in r.stdout.splitlines() if 'QA pointer,' in l or 'Expectation failed' in l or 'nothing was heard' in l), flush=True)
+          for h in hogs: h.kill()
+          print('RUNS', runs, 'failed', bad)
+          for f in glob.glob('/tmp/deaf-*.txt'): print(open(f).read())
+          P
