@@ -108,18 +108,6 @@ import Testing
         #expect(frame(project, [move(0, 0.25, 1079.75)]) == [-7.75, 1073.75, 34, 46])
     }
 
-    @Test func theCursorHasItsRecordedSize() {
-        var project = makeProject(style: edgeToEdge)
-        for (value, expected) in [
-            (1.0, [956, 537, 17, 23]), (2, [952, 534, 34, 46]), (3, [948, 531, 51, 69]),
-            // Not known, and values no display has: as if it were 2.
-            (nil, [952, 534, 34, 46]), (0, [952, 534, 34, 46]), (.nan, [952, 534, 34, 46]),
-        ] as [(Double?, [Double])] {
-            project.recording.pixelsPerPoint = value
-            #expect(frame(project, [move(0, 960, 540)]) == expected, "\(String(describing: value))")
-        }
-    }
-
     @Test func theCursorSizeFollowsTheProject() {
         var project = makeProject(style: edgeToEdge)
         project.cursor.scale = 3

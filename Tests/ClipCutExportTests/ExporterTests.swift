@@ -151,6 +151,46 @@ import Testing
         }
     }
 
+    /// Players that use the curve a movie names show these colours as they were drawn.
+    @Test func theMovieNamesItsColorsAndShowsAGreyAsDrawn() async throws {
+        try await withTemporaryFolder { folder in
+            var recording = try await TestRecording.make(in: folder, frames: 6, rate: 30)
+            recording.project.style.background = .solid(RGBAColor(red: 128, green: 128, blue: 128))
+            let movies = try destination(in: folder)
+
+            let result = try await Exporter.export(
+                recording.project, in: recording.package, toFolder: movies, name: "grey")
+
+            let asset = AVURLAsset(url: result.url)
+            let track = try #require(try await asset.loadTracks(withMediaType: .video).first)
+            let format = try #require(try await track.load(.formatDescriptions).first)
+            func name(_ key: CFString) -> String? {
+                CMFormatDescriptionGetExtension(format, extensionKey: key) as? String
+            }
+            #expect(name(kCMFormatDescriptionExtension_ColorPrimaries) == AVVideoColorPrimaries_ITU_R_709_2)
+            #expect(name(kCMFormatDescriptionExtension_TransferFunction) == AVVideoTransferFunction_IEC_sRGB)
+            #expect(name(kCMFormatDescriptionExtension_YCbCrMatrix) == AVVideoYCbCrMatrix_ITU_R_709_2)
+
+            // A still picture has the curve the movie names, and drawing it here uses it.
+            let image = try await AVAssetImageGenerator(asset: asset).image(at: .zero).image
+            let space = try #require(CGColorSpace(name: CGColorSpace.sRGB))
+            var pixels = [UInt8](repeating: 0, count: 320 * 180 * 4)
+            try pixels.withUnsafeMutableBytes { bytes in
+                let context = try #require(
+                    CGContext(
+                        data: bytes.baseAddress, width: 320, height: 180, bitsPerComponent: 8, bytesPerRow: 320 * 4,
+                        space: space, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue))
+                context.draw(image, in: CGRect(x: 0, y: 0, width: 320, height: 180))
+            }
+            // In the background, away from the recording and its shadow. Marked with the curve
+            // of Rec. 709 it would be 139.
+            for (x, y) in [(4, 4), (315, 4)] {
+                let pixel = Array(pixels[(y * 320 + x) * 4..<(y * 320 + x) * 4 + 3])
+                #expect(pixel.allSatisfy { abs(Int($0) - 128) <= 5 }, "the background at \(x), \(y) is \(pixel)")
+            }
+        }
+    }
+
     @Test func aZoomFollowsTheRecordedPointer() async throws {
         try await withTemporaryFolder { folder in
             var recording = try await TestRecording.make(in: folder, frames: 60, rate: 30)
@@ -222,6 +262,7 @@ import Testing
             // The arrow's body is below and right of its tip: 3 and 10 pixels at two pixels
             // to a point. Up and left of the tip, and far from it, the picture is the recording.
             let cursorless = (0..<30).filter { difference(frame: $0, x: 103, y: 90) <= 90 }
+            if !cursorless.isEmpty { printExportLog() }
             #expect(cursorless.isEmpty, "\(with.frames[15].pixel(x: 103, y: 90))")
             #expect(difference(frame: 15, x: 80, y: 60) < 30)
             #expect(difference(frame: 15, x: 250, y: 150) < 30)

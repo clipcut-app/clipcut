@@ -19,13 +19,13 @@ report a problem in private, email
 ```sh
 swift build
 swift test
-swift format lint --strict --recursive Package.swift Sources Tests Fuzz
+swift format lint --strict --recursive Package.swift Sources Tests
 ```
 
 `swift format` ships with the Swift toolchain. To fix formatting in place:
 
 ```sh
-swift format format --in-place --recursive Package.swift Sources Tests Fuzz
+swift format format --in-place --recursive Package.swift Sources Tests
 ```
 
 ### Building the app
@@ -53,8 +53,7 @@ The entitlements must match the list in [SECURITY.md](SECURITY.md), and the
 Info.plist may not ask for any extra permission. `scripts/check-app-config.py`
 checks both in CI, so changing an entitlement means changing SECURITY.md in the
 same pull request. It also fails if code under `Sources` calls anything that needs
-Input Monitoring or Accessibility, such as an event tap, or that reads which keys are
-pressed.
+Input Monitoring or Accessibility, such as an event tap.
 
 Read [ARCHITECTURE.md](ARCHITECTURE.md) before changing code. The short version:
 `ClipCutCore` must not import anything but Foundation, every edit goes through
@@ -82,21 +81,6 @@ Anything that changes what `project.json` or `events.jsonl` can contain needs:
 - a new fixture in `Tests/ClipCutCoreTests/Fixtures`, keeping the old ones,
 - an update to [docs/project-format.md](docs/project-format.md).
 
-### Fuzzing the file decoders
-
-Project packages can come from anyone, so every night CI feeds made-up files to the
-code that opens `project.json` and `events.jsonl`. To do the same on Linux:
-
-```sh
-scripts/fuzz.sh 60                     # a minute for each decoder
-scripts/fuzz.sh 600 12345              # with the seed of a run that failed
-scripts/fuzz.sh project .build/fuzz/found/project/<file>   # one input, with the reason
-```
-
-The targets are in `Fuzz`. A failed run shows only which decoder failed, how, and the
-seed, because the log is public. Report the input in private, as
-[SECURITY.md](SECURITY.md) says, and turn it into a unit test with the fix.
-
 ### Changes to how frames look
 
 Render tests compare whole frames with the pictures in
@@ -123,7 +107,7 @@ on any branch under Actions, CI, Run workflow.
 | --- | --- |
 | Core (Linux) | Formatting, build with warnings as errors, tests |
 | macOS build and tests | Full package build and tests, including a Metal render check, and the app's signature and launch. Skipped when a pull request only changes docs, change notes or top-level Markdown |
-| Capture tests under ThreadSanitizer | The capture tests built with ThreadSanitizer. Runs when capture code, Core, the package, `scripts/run-tests.py` or `ci.yml` changes. Like the other macOS tests, a run of no tests fails |
+| Capture tests under ThreadSanitizer | The capture tests built with ThreadSanitizer. Runs when capture code, Core, the package or `ci.yml` changes |
 | Dependency licenses, Dependency review | License allowlist and known vulnerabilities |
 | Repository hygiene | Title format, change note, size warning, files that must not be committed |
 | Secret scan, Workflow lint | Security checks |

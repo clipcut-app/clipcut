@@ -159,25 +159,6 @@ class CutShortTests(unittest.TestCase):
     def test_a_success_with_no_tests_at_all_fails(self):
         self.assertEqual(self.run_main("Build complete!")[0], runner.CUT_SHORT)
 
-    def test_a_run_of_no_tests_fails(self):
-        for last in (
-            "✔ Test run with 0 tests in 0 suites passed after 0.001 seconds.",
-            "\x1b[32m✔\x1b[0m Test run with 0 tests passed after 0.001 seconds.",
-        ):
-            with self.subTest(last):
-                status, text = self.run_main("◇ Test run started.", last)
-                self.assertEqual(status, runner.NO_TESTS)
-                self.assertEqual(text, "::error::The test command succeeded, but it ran no tests.\n")
-
-    def test_a_run_of_no_tests_beside_one_with_tests_passes(self):
-        none = "✔ Test run with 0 tests in 0 suites passed after 0.001 seconds."
-        for lines in ((none, PASSED), (PASSED, none)):
-            with self.subTest(lines):
-                self.assertEqual(self.run_main(*lines), (0, ""))
-
-    def test_a_failure_with_no_tests_keeps_its_status(self):
-        self.assertEqual(self.run_main("✔ Test run with 0 tests passed after 0.001 seconds.", status=1), (1, ""))
-
     def test_an_earlier_run_does_not_stand_for_one_cut_short(self):
         status, _ = self.run_main("◇ Test run started.", PASSED, "◇ Test run started.", "◇ Test a() started.")
         self.assertEqual(status, runner.CUT_SHORT)

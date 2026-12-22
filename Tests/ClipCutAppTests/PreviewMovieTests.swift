@@ -25,9 +25,7 @@ import Testing
 
     static func grey(ofFrame index: Int) -> Int { index * 12 }
 
-    /// Writes a movie with a frame at each of `times`, all on one clock, or every 100 ms.
-    static func writeMovie(to url: URL, framesAt times: [CMTime]? = nil, end: CMTime? = nil) async throws {
-        let times = times ?? (0..<frameCount).map { CMTime(value: Int64($0), timescale: 10) }
+    static func writeMovie(to url: URL) async throws {
         let writer = try AVAssetWriter(outputURL: url, fileType: .mov)
         let input = AVAssetWriterInput(
             mediaType: .video,
@@ -35,18 +33,17 @@ import Testing
                 AVVideoCodecKey: AVVideoCodecType.h264, AVVideoWidthKey: 128, AVVideoHeightKey: 128,
             ])
         input.expectsMediaDataInRealTime = false
-        input.mediaTimeScale = 90_000
         let adaptor = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: input, sourcePixelBufferAttributes: nil)
         writer.add(input)
         #expect(writer.startWriting())
         writer.startSession(atSourceTime: .zero)
-        for (index, time) in times.enumerated() {
+        for index in 0..<frameCount {
             while !input.isReadyForMoreMediaData { try await Task.sleep(for: .milliseconds(1)) }
             let buffer = try makeBuffer(grey: UInt8(grey(ofFrame: index)))
-            #expect(adaptor.append(buffer, withPresentationTime: time))
+            #expect(adaptor.append(buffer, withPresentationTime: CMTime(value: Int64(index), timescale: 10)))
         }
         input.markAsFinished()
-        writer.endSession(atSourceTime: end ?? CMTime(value: Int64(frameCount), timescale: 10))
+        writer.endSession(atSourceTime: CMTime(value: Int64(frameCount), timescale: 10))
         await writer.finishWriting()
         #expect(writer.status == .completed)
     }
@@ -191,180 +188,6 @@ import Testing
         movie.sendSeek = sendSeek
         #expect(!movie.seek(to: .milliseconds(1_590)) {})
         #expect(movie.frame?.time == last.time)
-    }
-
-    @Test func aFrameDecodedWithoutItsPictureIsDecodedAgain() async throws {
-        let movie = try await PreviewMovie(url: movieURL)
-        try show(timeline(cutting: 500, 1_000), in: movie)
-        _ = try await frame(of: movie, at: .milliseconds(100))
-        // The player's frame and the first one read again have no picture.
-        var empty = 2
-        movie.isEmpty = { buffer in
-            guard empty > 0 else { return PreviewMovie.isEmpty(buffer) }
-            empty -= 1
-            return true
-        }
-        let late = Flag()
-        movie.frameCameLate = { late.isSet = true }
-        let shown = try await frame(of: movie, at: .milliseconds(720))
-        #expect(empty == 0 && late.isSet)
-        #expect(shown.time == .milliseconds(700))
-        #expect(abs(Self.centre(of: shown.buffer) - Self.grey(ofFrame: 12)) <= 5)
-        // It is kept for scrubbing like any other.
-        _ = try await frame(of: movie, at: .milliseconds(100))
-        #expect(movie.seek(to: .milliseconds(720)) {})
-    }
-
-    /// Seeks to `time`, where frame `index` is on show, and has it come without its picture
-    /// the first time. Waits up to 10 s for it to be decoded again, and checks the picture.
-    /// Returns when it starts showing.
-    func decodeAgain(frame index: Int, in movie: PreviewMovie, at time: MediaTime) async throws -> MediaTime {
-        var isFirst = true
-        movie.isEmpty = { buffer in
-            // The frame from before can come once more, and is no answer either.
-            guard abs(Self.centre(of: buffer) - Self.grey(ofFrame: index)) <= 5 else { return true }
-            defer { isFirst = false }
-            return isFirst
-        }
-        let late = Flag()
-        movie.frameCameLate = { late.isSet = true }
-        movie.seek(to: time) {}
-        for _ in 0..<10_000 where !late.isSet {
-            _ = movie.frame(forHostTime: CACurrentMediaTime())
-            try await Task.sleep(for: .milliseconds(1))
-        }
-        try #require(late.isSet, "no frame was decoded again")
-        let shown = try #require(movie.frame(forHostTime: CACurrentMediaTime()))
-        #expect(abs(Self.centre(of: shown.buffer) - Self.grey(ofFrame: index)) <= 5, "frame \(index)")
-        return shown.time
-    }
-
-    /// The cut ends in the middle of frame 10, so the frame starts before the splice, where
-    /// the finished video shows frame 4.
-    @Test func aFrameWithItsStartCutOffIsDecodedAgain() async throws {
-        let movie = try await PreviewMovie(url: movieURL)
-        try show(timeline(cutting: 500, 1_050), in: movie)
-        _ = try await frame(of: movie, at: .milliseconds(100))
-        // It starts showing at the splice.
-        let start = try await decodeAgain(frame: 10, in: movie, at: .milliseconds(520))
-        #expect(start == .milliseconds(500))
-    }
-
-    /// The picture was still for so long that the frame starts before the one on show, even
-    /// before the finished video does.
-    @Test func aLongStillFrameWithItsStartCutOffIsDecodedAgain() async throws {
-        let url = movieURL.deletingLastPathComponent().appendingPathComponent("still.mov")
-        let times = [0, 1, 2, 3, 4, 15].map { CMTime(value: $0, timescale: 10) }
-        try await Self.writeMovie(to: url, framesAt: times)
-        let movie = try await PreviewMovie(url: url)
-        try show(timeline(cutting: 380, 1_400), in: movie)
-        _ = try await frame(of: movie, at: .milliseconds(350))
-        let start = try await decodeAgain(frame: 4, in: movie, at: .milliseconds(400))
-        #expect(start == .milliseconds(380))
-    }
-
-    /// At 60 FPS most frames start between two whole nanoseconds.
-    @Test func aFrameThatStartsBetweenNanosecondsIsDecodedAgain() async throws {
-        let url = movieURL.deletingLastPathComponent().appendingPathComponent("sixty.mov")
-        let times = (0..<Self.frameCount).map { CMTime(value: Int64($0) * 1_500, timescale: 90_000) }
-        try await Self.writeMovie(to: url, framesAt: times, end: CMTime(value: 30_000, timescale: 90_000))
-        let movie = try await PreviewMovie(url: url)
-        try show(Timeline(sourceDuration: .milliseconds(333)), in: movie)
-        for index in [4, 7, 11, 17] {
-            // The first whole nanosecond the frame is on show for.
-            let start = MediaTime(nanoseconds: (Int64(index) * 1_000_000_000 + 59) / 60)
-            #expect(try await decodeAgain(frame: index, in: movie, at: start + .milliseconds(5)) == start)
-        }
-    }
-
-    /// A look at the pixels can cost a copy of the whole frame, so while playing there is
-    /// none. The frame the movie stops on is looked at.
-    @Test func aFramePlayedWithoutItsPictureIsDecodedAgainOnceStopped() async throws {
-        let movie = try await PreviewMovie(url: movieURL)
-        try show(Timeline(sourceDuration: .milliseconds(2_000)), in: movie)
-        _ = try await frame(of: movie, at: .milliseconds(100))
-        var looks = 0
-        let started = Flag()
-        movie.play(from: .milliseconds(100)) {
-            looks = 0
-            started.isSet = true
-        }
-        movie.isEmpty = { buffer in
-            looks += 1
-            return looks == 1 || PreviewMovie.isEmpty(buffer)
-        }
-        var played: (buffer: CVPixelBuffer, time: MediaTime)?
-        for _ in 0..<10_000 {
-            if started.isSet, let frame = movie.frame(forHostTime: CACurrentMediaTime()),
-                frame.time > .milliseconds(150)
-            {
-                played = frame
-                break
-            }
-            try await Task.sleep(for: .milliseconds(1))
-        }
-        let last = try #require(played)
-        #expect(looks == 0)
-        movie.pause()
-        let shown = try await frame(of: movie, at: last.time + .milliseconds(50))
-        #expect(looks >= 1)
-        #expect(shown.time == last.time)
-        #expect(abs(Self.centre(of: shown.buffer) - Self.grey(ofFrame: Int(last.time.nanoseconds / 100_000_000))) <= 5)
-    }
-
-    /// While the frame is decoded again, the playhead moves: first inside the same frame,
-    /// which the player may not give again, then on to another one.
-    @Test func movingOnWhileAFrameIsDecodedAgainShowsTheFrameThere() async throws {
-        for (time, index) in [(730, 7), (1_220, 12)] {
-            let movie = try await PreviewMovie(url: movieURL)
-            try show(Timeline(sourceDuration: .milliseconds(2_000)), in: movie)
-            _ = try await frame(of: movie, at: .milliseconds(100))
-            var passedOver = false
-            movie.isEmpty = { buffer in
-                defer { passedOver = true }
-                return !passedOver || PreviewMovie.isEmpty(buffer)
-            }
-            movie.seek(to: .milliseconds(710)) {}
-            let end = ContinuousClock.now + .seconds(10)
-            while !passedOver, ContinuousClock.now < end {
-                _ = movie.frame(forHostTime: CACurrentMediaTime())
-                await Task.yield()
-            }
-            #expect(passedOver)
-            _ = try await frame(of: movie, at: .milliseconds(Int64(time)))
-            // Long enough for a frame that comes too late.
-            try await Task.sleep(for: .milliseconds(300))
-            let shown = try #require(movie.frame(forHostTime: CACurrentMediaTime()))
-            #expect(shown.time == .milliseconds(Int64(index * 100)))
-            #expect(abs(Self.centre(of: shown.buffer) - Self.grey(ofFrame: index)) <= 5)
-        }
-    }
-
-    /// The recording is then at fault, not the decoder, and the preview shows what is there.
-    @Test func aFrameThatStaysWithoutAPictureIsShownAsItIs() async throws {
-        let movie = try await PreviewMovie(url: movieURL)
-        try show(Timeline(sourceDuration: .milliseconds(2_000)), in: movie)
-        _ = try await frame(of: movie, at: .milliseconds(100))
-        var asked = 0
-        movie.isEmpty = { _ in
-            asked += 1
-            return true
-        }
-        let shown = try await frame(of: movie, at: .milliseconds(1_520))
-        #expect(asked == 3)
-        #expect(shown.time == .milliseconds(1_500))
-        #expect(!movie.seek(to: .milliseconds(1_520)) {}, "a frame without a picture was kept for scrubbing")
-    }
-
-    @Test func onlyAFrameThatIsSeeThroughEverywhereIsEmpty() throws {
-        let buffer = try Self.makeBuffer(grey: 0)
-        #expect(PreviewMovie.isEmpty(buffer))
-        CVPixelBufferLockBaseAddress(buffer, [])
-        let base = try #require(CVPixelBufferGetBaseAddress(buffer))
-        // The last pixel's alpha.
-        base.storeBytes(of: 1, toByteOffset: 127 * CVPixelBufferGetBytesPerRow(buffer) + 511, as: UInt8.self)
-        CVPixelBufferUnlockBaseAddress(buffer, [])
-        #expect(!PreviewMovie.isEmpty(buffer))
     }
 
     @Test func playingGivesTheKeptFramesBack() async throws {

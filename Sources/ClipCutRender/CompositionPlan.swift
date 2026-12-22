@@ -22,9 +22,10 @@ public struct CompositionPlan: Sendable {
     /// The project's cursor size, clamped to its documented range.
     let cursorScale: Double
 
-    /// Recording pixels in a point of the recorded display, which sets the size of the
-    /// cursor at a scale of 1. 2 for a recording that does not say.
-    let pixelsPerPoint: Double
+    /// Pixels in a point of the recorded display, which sets the size of the cursor at a
+    /// scale of 1. Recordings do not store it yet, so this is the value of every Mac
+    /// display made for some years.
+    static let pixelsPerPoint = 2.0
 
     /// Gradient ends in Oklab with straight alpha. A solid background has equal ends.
     let backgroundFrom: SIMD4<Float>
@@ -60,7 +61,6 @@ public struct CompositionPlan: Sendable {
         recordingWidth = max(1, project.recording.pixelWidth)
         recordingHeight = max(1, project.recording.pixelHeight)
         let recording = project.recording
-        pixelsPerPoint = recording.assumedPixelsPerPoint
         let isSameSize = cursor?.pixelWidth == recording.pixelWidth && cursor?.pixelHeight == recording.pixelHeight
         cursorPath = isSameSize ? cursor : nil
         cursorScale = project.cursor.scale.isNaN ? 1 : project.cursor.scale.clamped(to: CursorSettings.scaleRange)

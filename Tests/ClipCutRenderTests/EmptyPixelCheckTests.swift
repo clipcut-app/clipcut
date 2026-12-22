@@ -31,8 +31,9 @@ extension GPUTests.CompositorTests {
     @Test(arguments: [MTLPixelFormat.bgra8Unorm_srgb, .bgra8Unorm])
     func anOpaqueRecordingIsNeverFoundEmpty(format: MTLPixelFormat) throws {
         for style in [
-            Style(padding: 0, cornerRadius: 0, shadow: 0), Style(padding: 0.1, cornerRadius: 0.2, shadow: 1),
-            Style(padding: 0.037, cornerRadius: 0.5, shadow: 0.5),
+            Style(padding: 0, cornerRadius: 0, shadow: 0),
+            Style(padding: 0.1, cornerRadius: Style.cornerRadiusRange.upperBound, shadow: 1),
+            Style(padding: 0.037, cornerRadius: Style.cornerRadiusRange.upperBound, shadow: 0.5),
         ] {
             for size in [(64, 64), (639, 361), (97, 203), (16, 16)] {
                 for side in [2, 64, 301] {
@@ -59,7 +60,8 @@ extension GPUTests.CompositorTests {
             #expect(try findsEmptyPixels(in: bare, side: 64, emptyAt: spot, target: (120, 120)), "\(spot)")
         }
         // Behind a rounded corner the pixel is not drawn, so nothing is missing.
-        let round = makeZoomProject([], size: 64, style: Style(padding: 0, cornerRadius: 0.5, shadow: 0))
+        let round = makeZoomProject(
+            [], size: 64, style: Style(padding: 0, cornerRadius: Style.cornerRadiusRange.upperBound, shadow: 0))
         #expect(try !findsEmptyPixels(in: round, side: 64, emptyAt: (0, 0), target: (64, 64)))
     }
 

@@ -101,7 +101,7 @@ extension CompositionPlan {
         let shownX = (position.x / Double(recordingWidth) - Double(crop.x)) / Double(crop.z)
         let shownY = (position.y / Double(recordingHeight) - Double(crop.y)) / Double(crop.w)
         // Output pixels in a point of the cursor picture.
-        let unit = pixelsPerPoint * cursorScale * Double(rect.width) / Double(recordingWidth) / Double(crop.z)
+        let unit = Self.pixelsPerPoint * cursorScale * Double(rect.width) / Double(recordingWidth) / Double(crop.z)
         let frame = CursorFrame(
             x: Double(rect.x) + shownX * Double(rect.width) - metrics.hotSpotX * unit,
             y: Double(rect.y) + shownY * Double(rect.height) - metrics.hotSpotY * unit,

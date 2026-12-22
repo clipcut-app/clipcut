@@ -67,14 +67,10 @@ public enum CaptureSample: Sendable {
 public struct CaptureFrame: @unchecked Sendable {
     public var time: MediaTime
     public var pixelBuffer: CVPixelBuffer
-    /// Frame pixels in one point of what is recorded, when the recording started. `nil` if
-    /// the source does not know it. A recording keeps the value of its first frame.
-    public var pixelsPerPoint: Double?
 
-    public init(time: MediaTime, pixelBuffer: CVPixelBuffer, pixelsPerPoint: Double? = nil) {
+    public init(time: MediaTime, pixelBuffer: CVPixelBuffer) {
         self.time = time
         self.pixelBuffer = pixelBuffer
-        self.pixelsPerPoint = pixelsPerPoint
     }
 }
 

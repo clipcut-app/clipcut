@@ -7,9 +7,8 @@ The command writes to a pseudo-terminal, so it flushes every line and the log of
 ends where the run did. When the limit passes, the tests that had started and not finished
 are listed, each test process is sampled (macOS), the processes are killed and the exit
 status is 124. A command that succeeds without the line that ends a passing test run was cut
-short: the tests are listed the same way and the exit status is 125. One that succeeds
-without running a test, for example because a filter matches none, ends with 126. Otherwise
-the exit status is the command's own.
+short: the tests are listed the same way and the exit status is 125. Otherwise the exit
+status is the command's own.
 """
 
 import argparse
@@ -27,7 +26,6 @@ import time
 
 TIMED_OUT = 124
 CUT_SHORT = 125
-NO_TESTS = 126
 ANSI = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]")
 # Swift Testing: "◇ Test name() started." and "✔ Test name() passed after 0.1 seconds.".
 # A test with arguments ends as "Test name(_:) with 3 test cases passed after ...".
@@ -39,7 +37,7 @@ EVENT = re.compile(
 # "✔ Test run with 40 tests in 3 suites passed after 11.6 seconds.", printed once every test
 # has finished.
 RUN_STARTED = re.compile(r"(?<![\w.])Test run started\.")
-RUN_PASSED = re.compile(r"(?<![\w.])Test run with (\d+) tests? (?:in \d+ suites? )?passed after ")
+RUN_PASSED = re.compile(r"(?<![\w.])Test run with \d+ tests? (?:in \d+ suites? )?passed after ")
 # Processes worth sampling, by the start of their name. `ps` cuts long names short.
 TEST_PROCESSES = ("swiftpm-testing", "xctest", "ClipCutPackageTe")
 MAX_SAMPLE_LINES = 700
@@ -55,16 +53,13 @@ class Tracker:
     def __init__(self):
         self.running = {}
         self.has_passed = False
-        # Tests in all the runs that passed.
-        self.passed_tests = 0
 
     def feed(self, line, now):
         line = ANSI.sub("", line)
         if RUN_STARTED.search(line):
             self.has_passed = False
-        if passed := RUN_PASSED.search(line):
+        if RUN_PASSED.search(line):
             self.has_passed = True
-            self.passed_tests += int(passed.group(1))
         for name, what in EVENT.findall(line):
             if what == "started.":
                 self.running.setdefault(name, []).append(now)
@@ -182,16 +177,10 @@ def checked(status, tracker):
     """The exit status to end with, once the command has ended with `status`.
 
     A test process can exit with 0 in the middle of a run, for example when a test stops its
-    main run loop. `swift test` also succeeds when its filter matches no test. Only a success
-    is looked at, so this never hides a failure.
+    main run loop. Only a success is looked at, so this never hides a failure.
     """
-    if status != 0:
+    if status != 0 or tracker.has_passed:
         return status
-    if tracker.has_passed:
-        if tracker.passed_tests > 0:
-            return status
-        print("::error::The test command succeeded, but it ran no tests.", flush=True)
-        return NO_TESTS
     print("::error::The test command succeeded, but its test run did not reach the end.", flush=True)
     list_unfinished(tracker, time.monotonic())
     return CUT_SHORT

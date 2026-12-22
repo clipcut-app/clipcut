@@ -148,9 +148,7 @@ final class SampleChannel: Sendable {
                 time > newest.time,
                 time - newest.time >= Self.repeatInterval
             else { return .leftOut }
-            var again = newest
-            again.time = time
-            return state.take(again, isRepeat: true)
+            return state.take(CaptureFrame(time: time, pixelBuffer: newest.pixelBuffer), isRepeat: true)
         }
         settle(outcome)
     }
@@ -200,11 +198,10 @@ final class SampleChannel: Sendable {
             state.waitingFrame = nil
             let hasBegun = state.firstFrame == nil
             state.firstFrame = nil
-            if hasBegun, let time, var newest = state.newestFrame, time > newest.time,
+            if hasBegun, let time, let newest = state.newestFrame, time > newest.time,
                 time < ProjectLimits.maxDuration
             {
-                newest.time = time
-                state.waitingFrame = newest
+                state.waitingFrame = CaptureFrame(time: time, pixelBuffer: newest.pixelBuffer)
             }
             state.newestFrame = nil
             return (state.takeReader(), true)

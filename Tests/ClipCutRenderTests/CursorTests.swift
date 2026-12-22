@@ -240,6 +240,14 @@ extension GPUTests.CompositorTests {
         }
     }
 
+    /// One faint pixel is something to see.
+    @Test func onlyAnArrowWithNothingInItIsBlank() {
+        var pixels = [UInt8](repeating: 0, count: 4 * 6)
+        #expect(CursorBitmap.isBlank(pixels))
+        pixels[23] = 1
+        #expect(!CursorBitmap.isBlank(pixels))
+    }
+
     /// AppKit can say for a while that the arrow has no size.
     @Test @MainActor func anArrowThatCannotBeReadIsAskedForAgain() async throws {
         let arrow = CursorBitmap(

@@ -1,6 +1,6 @@
 # Project format
 
-Format version 3. This document is the reference for anyone reading or writing
+Format version 1. This document is the reference for anyone reading or writing
 ClipCut projects, including other tools and scripts. The Swift types in
 `Sources/ClipCutCore` are the implementation; when the two disagree, that is a bug.
 
@@ -43,15 +43,14 @@ resolves outside the package, including through a symbolic link, is refused.
 
 ```json
 {
-  "formatVersion": 3,
+  "formatVersion": 2,
   "id": "6F1C2D3E-4A5B-4C6D-8E7F-112233445566",
   "createdAt": "2026-12-18T12:00:00Z",
   "recording": {
     "video": "media/screen.mov",
     "events": "events.jsonl",
     "pixelWidth": 3024,
-    "pixelHeight": 1964,
-    "pixelsPerPoint": 2
+    "pixelHeight": 1964
   },
   "timeline": {
     "sourceDuration": 30000000000,
@@ -85,7 +84,7 @@ resolves outside the package, including through a symbolic link, is refused.
 
 | Key | Type | Notes |
 | --- | --- | --- |
-| `formatVersion` | integer | `3`. Older versions are migrated when opened. Files with a higher number are refused with a message to update ClipCut. |
+| `formatVersion` | integer | `2`. Older versions are migrated when opened. Files with a higher number are refused with a message to update ClipCut. |
 | `id` | UUID string | Stable identity of the project. |
 | `createdAt` | ISO 8601 string | When the project was created. |
 
@@ -96,7 +95,6 @@ resolves outside the package, including through a symbolic link, is refused.
 | `video` | path | The recorded video. |
 | `events` | path, optional | The pointer event log. Without it the cursor cannot be redrawn or followed. |
 | `pixelWidth`, `pixelHeight` | integer | Size of the recording in pixels, 1 to 16384. |
-| `pixelsPerPoint` | number, optional | Recording pixels in one point of the recorded display, 1 to 4: 2 on a Retina display. It gives the cursor its recorded size. Leave it out when it is not known; the cursor is then sized as if it were 2. A value that is out of range or not a number counts as not known, and is dropped when ClipCut saves. |
 
 ### `timeline`
 
@@ -210,4 +208,3 @@ fixture in `Tests/ClipCutCoreTests/Fixtures` that must keep opening.
 | --- | --- |
 | 1 | First version. |
 | 2 | `style.cornerRadius` is a fraction of the frame's shorter side, at most 32/450; version 1 measured it against the recording's shorter side, up to 0.25. `style.padding` is at most 128/450; version 1 allowed 0.4. Migration multiplies the radius by `1 - 2 × padding`, then caps both. |
-| 3 | Adds `recording.pixelsPerPoint`. Migration leaves it out. |

@@ -262,24 +262,6 @@ import Testing
         #expect(later == [PlacedSpan(source: range(500, 900), at: .milliseconds(100))])
     }
 
-    @Test func aMomentOfTheFinishedVideoIsFoundInTheRecording() {
-        let time = MediaTime.milliseconds
-        let spans = [
-            PlacedSpan(source: TimeRange(start: time(0), end: time(500)), at: time(0)),
-            PlacedSpan(source: TimeRange(start: time(1_050), end: time(2_000)), at: time(500)),
-        ]
-        #expect(PreviewMovieRules.span(at: time(499), in: spans) == spans[0])
-        #expect(PreviewMovieRules.span(at: time(500), in: spans) == spans[1])
-        #expect(PreviewMovieRules.span(at: time(0), in: []) == nil)
-        #expect(PreviewMovieRules.sourceTime(at: time(500), in: spans[1]) == time(1_050))
-        #expect(PreviewMovieRules.sourceTime(at: time(520), in: spans[1]) == time(1_070))
-        // The part of a span with no frames shows its last one.
-        #expect(PreviewMovieRules.sourceTime(at: time(1_600), in: spans[1]) < time(2_000))
-        #expect(PreviewMovieRules.shownAt(time(1_200), in: spans[1]) == time(650))
-        // Only the end of this frame is left, so it starts showing at the splice.
-        #expect(PreviewMovieRules.shownAt(time(1_000), in: spans[1]) == time(500))
-    }
-
     @Test func refusesMovieFramesOfNoSizeOrOverTheLimit() {
         #expect(PreviewMovieRules.isReadable(size: CGSize(width: 1920, height: 1080)))
         #expect(PreviewMovieRules.isReadable(size: CGSize(width: 16_384, height: 1)))

@@ -52,10 +52,6 @@ extension Project {
         check(
             dimensions.contains(recording.pixelHeight), "recording.pixelHeight",
             "must be between 1 and \(dimensions.upperBound)")
-        if let pixelsPerPoint = recording.pixelsPerPoint {
-            checkRange(
-                pixelsPerPoint, Recording.pixelsPerPointRange, "recording.pixelsPerPoint", RangeMessage.pixelsPerPoint)
-        }
 
         let source = TimeRange(start: .zero, end: timeline.sourceDuration)
         check(
@@ -119,7 +115,6 @@ extension Project {
 
 /// Built once, so a file with thousands of out-of-range values does not format each message again.
 private enum RangeMessage {
-    static let pixelsPerPoint = rangeMessage(Recording.pixelsPerPointRange, pixels: false)
     static let padding = rangeMessage(Style.paddingRange, pixels: true)
     static let cornerRadius = rangeMessage(Style.cornerRadiusRange, pixels: true)
     static let shadow = rangeMessage(Style.shadowRange, pixels: false)

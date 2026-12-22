@@ -6,7 +6,7 @@ import Foundation
 /// applied when the video is previewed or exported. See `docs/project-format.md`.
 public struct Project: Hashable, Sendable, Codable {
     /// The format version this build writes. Older versions are migrated on load.
-    public static let currentFormatVersion = 3
+    public static let currentFormatVersion = 2
 
     public var formatVersion: Int
     public var id: UUID
@@ -45,44 +45,12 @@ public struct Recording: Hashable, Sendable, Codable {
     public var events: String?
     public var pixelWidth: Int
     public var pixelHeight: Int
-    /// Recording pixels in one point of the recorded display, from 1 to 4, for
-    /// giving the cursor its recorded size. `nil` when it is not known, as in every project of
-    /// format version 1 or 2.
-    public var pixelsPerPoint: Double?
 
-    public static let pixelsPerPointRange = 1.0...4.0
-
-    /// ``pixelsPerPoint`` for drawing. Where it is not known this is 2, the value of a
-    /// Retina display.
-    public var assumedPixelsPerPoint: Double { Self.possible(pixelsPerPoint) ?? 2 }
-
-    /// - Parameter pixelsPerPoint: A value no display has is stored as not known. It only
-    ///   sizes the cursor, so it must not keep a recording from being saved.
-    public init(
-        video: String, events: String? = nil, pixelWidth: Int, pixelHeight: Int, pixelsPerPoint: Double? = nil
-    ) {
+    public init(video: String, events: String? = nil, pixelWidth: Int, pixelHeight: Int) {
         self.video = video
         self.events = events
         self.pixelWidth = pixelWidth
         self.pixelHeight = pixelHeight
-        self.pixelsPerPoint = Self.possible(pixelsPerPoint)
-    }
-
-    /// A `pixelsPerPoint` that is out of range or not a number is read as not known, so it
-    /// does not keep the project from opening.
-    public init(from decoder: any Decoder) throws {
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        self.init(
-            video: try container.decode(String.self, forKey: .video),
-            events: try container.decodeIfPresent(String.self, forKey: .events),
-            pixelWidth: try container.decode(Int.self, forKey: .pixelWidth),
-            pixelHeight: try container.decode(Int.self, forKey: .pixelHeight),
-            pixelsPerPoint: try? container.decodeIfPresent(Double.self, forKey: .pixelsPerPoint))
-    }
-
-    private static func possible(_ value: Double?) -> Double? {
-        guard let value, pixelsPerPointRange.contains(value) else { return nil }
-        return value
     }
 }
 
