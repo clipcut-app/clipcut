@@ -10,6 +10,7 @@ public final class RecordedPackage: Sendable {
     private struct State {
         var folder: PackageFolder?
         var writerIsStuck = false
+        var isUnwanted = false
     }
 
     private let state = Mutex(State())
@@ -19,6 +20,14 @@ public final class RecordedPackage: Sendable {
     func hold(_ folder: PackageFolder) {
         state.withLock { $0.folder = folder }
     }
+
+    /// Says that the recording will be removed once it has ended, so ending it should not
+    /// wait for an encoder that is too busy for its first or last frame.
+    public func willBeRemoved() {
+        state.withLock { $0.isUnwanted = true }
+    }
+
+    var isUnwanted: Bool { state.withLock { $0.isUnwanted } }
 
     /// The movie writer stopped answering, and may still open its movie or write to it.
     func leaveToItsWriter() {

@@ -49,6 +49,38 @@ import Testing
         }
     }
 
+    @Test func aRecordingThatWillBeRemovedDoesNotWaitForABusyEncoder() async throws {
+        try await withFolder { folder in
+            var frames: [CaptureFrame] = []
+            for try await sample in try await source().start() {
+                if case .frame(let frame) = sample { frames.append(frame) }
+            }
+            // From the last frame on the encoder is too busy, and the recording is unwanted.
+            let isBusy = Atomic(false)
+            let timesAsked = Atomic(0)
+            var scripted = ScriptedSource(frames: frames, hookBeforeFrame: frames.count - 1)
+            scripted.hook = { [recorded] in
+                recorded.willBeRemoved()
+                isBusy.store(true, ordering: .relaxed)
+            }
+            let source = scripted
+            var live = Recorder.Settings()
+            live.holdsEncoderBusy = {
+                guard isBusy.load(ordering: .relaxed) else { return false }
+                timesAsked.add(1, ordering: .relaxed)
+                return true
+            }
+            let settings = live
+            _ = try await Recorder.record(
+                source, to: folder.appendingPathComponent("new.clipcut"), settings: settings, recorded: recorded)
+            // Once when the frame came and once at the end. Waiting asks every millisecond.
+            let asked = timesAsked.load(ordering: .relaxed)
+            #expect(asked == 2)
+            #expect(recorded.remove() == nil)
+            #expect(try contents(folder).isEmpty)
+        }
+    }
+
     @Test func aPackageAlreadyAtTheDestinationIsNotTouched() async throws {
         try await withFolder { folder in
             let package = folder.appendingPathComponent("earlier.clipcut")
