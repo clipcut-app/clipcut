@@ -27,6 +27,8 @@ struct ScreenAskTests {
     @MainActor final class Reads {
         var count = 0
         var answer = RecorderToolbarController.ScreenAnswer.allowed
+        /// Runs while the read waits for its answer.
+        var meanwhile: () -> Void = {}
     }
 
     let engine = Engine()
@@ -46,6 +48,7 @@ struct ScreenAskTests {
         }
         toolbar.readScreen = { [reads] in
             reads.count += 1
+            reads.meanwhile()
             return reads.answer
         }
         toolbar.show(takingFocus: false)
@@ -89,6 +92,22 @@ struct ScreenAskTests {
         #expect(toolbar.model.status.shown == .screenAsking)
         try await wait { engine.starts == 1 }
         #expect(reads.count == 1)
+        toolbar.hide()
+    }
+
+    @Test func aModeChangeWhileMacOSIsAskingMeansNothingIsFilmed() async throws {
+        // On to Area and back, so there is something to film when the yes comes.
+        reads.meanwhile = { [toolbar] in
+            toolbar.model.stepMode(by: -1)
+            toolbar.model.stepMode(by: 1)
+        }
+        toolbar.toggleRecording()
+        toolbar.pressStatusButton()
+        try await wait { reads.count == 1 }
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(toolbar.model.canRecord)
+        #expect(engine.starts == 0)
+        #expect(toolbar.model.status.shown == nil)
         toolbar.hide()
     }
 
