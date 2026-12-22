@@ -250,7 +250,8 @@ final class TimelineModel {
         viewMoves += 1
         let number = viewMoves
         Task { [weak self] in
-            try? await Task.sleep(for: .milliseconds(150))
+            // Longer than the pause between two notches of a mouse wheel turned slowly.
+            try? await Task.sleep(for: .milliseconds(500))
             self?.viewStoodStill(number)
         }
     }

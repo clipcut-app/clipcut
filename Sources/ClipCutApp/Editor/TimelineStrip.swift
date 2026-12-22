@@ -229,7 +229,7 @@ struct TimelineStrip: View {
                     })
 
         ZoomButtons(
-            timeline: timeline, viewport: timeline.restingViewport, width: width,
+            timeline: timeline, viewport: timeline.restingViewport, width: width, selected: timeline.selectedZoom?.id,
             near: [focusedZoom, spokenZoom], focused: $focusedZoom, spoken: $spokenZoom
         )
         .equatable()
@@ -426,21 +426,23 @@ private struct ZoomButtons: View, Equatable {
     let timeline: TimelineModel
     let viewport: TimelineViewport
     let width: Double
+    /// Handed over, because reading it here would lay the buttons out again at each step of
+    /// marking a span.
+    let selected: String?
     /// The zoom that has the keyboard, and the one VoiceOver is on. Those around them get a
     /// button too.
     let near: [String?]
     let focused: FocusState<String?>.Binding
     let spoken: AccessibilityFocusState<String?>.Binding
 
-    /// The zooms, and which of them is selected, are observed in the body.
+    /// The zooms are observed in the body.
     nonisolated static func == (one: ZoomButtons, other: ZoomButtons) -> Bool {
         one.timeline === other.timeline && one.viewport == other.viewport && one.width == other.width
-            && one.near == other.near
+            && one.selected == other.selected && one.near == other.near
     }
 
     var body: some View {
         let scale = viewport.scale(for: timeline.film, in: width)
-        let selected = timeline.selectedZoom?.id
         ZStack(alignment: .topLeading) {
             ForEach(pressable(timeline.zooms, scale: scale)) { zoom in
                 let place = ZoomLaneDrawing.pressed(ZoomLaneDrawing.box(zoom, scale: scale), width: width)
@@ -471,7 +473,7 @@ private struct ZoomButtons: View, Equatable {
         func places(of ids: [String?]) -> [Int] { ids.compactMap { id in zooms.firstIndex { $0.id == id } } }
         return TimelineLayout.inReach(
             zoomsAt: zooms.map(\.span.start), scale: scale, fit: viewport.fit(for: timeline.film, in: width),
-            width: width, selected: Set(places(of: [timeline.selectedZoom?.id])),
+            width: width, selected: Set(places(of: [selected])),
             near: Set(places(of: near))
         ).map { zooms[$0] }
     }
