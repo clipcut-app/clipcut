@@ -116,7 +116,19 @@ import Testing
             _ = try await Recorder.record(try source(), to: package, settings: patient, recorded: recorded)
             try Data("notes".utf8).write(to: package.appendingPathComponent("notes.txt"))
             #expect(isSame(recorded.remove(), package))
-            #expect(try contents(package) == ["notes.txt"])
+            #expect(try contents(package) == (whole + ["notes.txt"]).sorted())
+        }
+    }
+
+    @Test func filesTheSystemAddsDoNotKeepThePackage() async throws {
+        try await withFolder { folder in
+            let package = folder.appendingPathComponent("new.clipcut")
+            _ = try await Recorder.record(try source(), to: package, settings: patient, recorded: recorded)
+            for name in [".DS_Store", "media/.DS_Store", "media/._screen.mov"] {
+                try Data("system".utf8).write(to: package.appendingPathComponent(name))
+            }
+            #expect(recorded.remove() == nil)
+            #expect(try contents(folder).isEmpty)
         }
     }
 
@@ -146,6 +158,25 @@ import Testing
             await #expect(throws: RecordingError.writeFailed("the encoder stopped answering")) {
                 try await Recorder.record(try source(), to: package, settings: settings, recorded: recorded)
             }
+            #expect(isSame(recorded.remove(), package))
+            let left = try contents(package)
+            #expect(left == ["media"])
+        }
+    }
+
+    @Test func theMovieOfAWriterThatStoppedAnsweringIsRemoved() async throws {
+        try await withFolder { folder in
+            let package = folder.appendingPathComponent("stuck.clipcut")
+            let stuck = DispatchSemaphore(value: 0)
+            defer { stuck.signal() }
+            var limited = patient
+            limited.encoderLimit = .milliseconds(2000)
+            limited.whenMovieFinishes = { stuck.wait() }
+            let settings = limited
+            await #expect(throws: RecordingError.writeFailed("the encoder stopped answering")) {
+                try await Recorder.record(try source(), to: package, settings: settings, recorded: recorded)
+            }
+            #expect(try contents(package).contains("media/screen.mov"))
             #expect(isSame(recorded.remove(), package))
             let left = try contents(package)
             #expect(left == ["media"])

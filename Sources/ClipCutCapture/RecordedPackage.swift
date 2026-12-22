@@ -27,13 +27,17 @@ public final class RecordedPackage: Sendable {
 
     /// Removes the recording. Call it once `Recorder.record` has returned or thrown.
     ///
-    /// Returns where the package is if it is still there: it was moved while it was being
-    /// recorded, something in it could not be removed or is not the recording's, or its
-    /// movie writer stopped answering. Returns `nil` when nothing is left, which includes a
-    /// recording that never made a package.
+    /// Returns where the package is if it is still there. It is left whole when it was moved
+    /// while it was being recorded, when the movie cannot be removed, or when it holds
+    /// something that is not the recording's. If its movie writer stopped answering, its
+    /// files are removed and its folders stay, because the writer opens its movie by path
+    /// and may still go on. Returns `nil` when nothing is left, which includes a recording
+    /// that never made a package.
     public func remove() -> URL? {
         let (folder, writerIsStuck) = state.withLock { ($0.folder, $0.writerIsStuck) }
         guard let folder else { return nil }
-        return writerIsStuck ? folder.currentURL : folder.removeRecording()
+        guard writerIsStuck else { return folder.removeRecording() }
+        if folder.isAtItsPath { folder.removeFiles() }
+        return folder.currentURL
     }
 }

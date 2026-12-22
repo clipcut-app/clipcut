@@ -20,9 +20,10 @@ enum StatusMessage: Equatable, Sendable {
     /// Capture could not start. Lasts until the next Record press, a mode change or the
     /// bar hides.
     case startFailed
-    /// Discard could not delete the recording at this package. Lasts until its button is
-    /// pressed, the next Record press, a mode change or the bar hides.
-    case discardFailed(URL)
+    /// Discard could not delete the recording at this package, or left it alone because it
+    /// was `moved` out of the folder it was recorded in. Lasts until its button is pressed,
+    /// the next Record press, a mode change or the bar hides.
+    case discardFailed(URL, moved: Bool)
     /// Stop was pressed, and the movie at this package was filmed but could not be
     /// finished; `diskFull` when the disk ran out of room. Lasts as `discardFailed` does,
     /// and stands as high: the file left needs the person to act.
@@ -38,7 +39,8 @@ enum StatusMessage: Equatable, Sendable {
             "macOS will ask about your screen and audio. ClipCut records the screen only, never sound."
         case .screenWaiting: "Waiting for macOS to answer."
         case .startFailed: RecordingFlow.startFailedSentence
-        case .discardFailed: "Could not delete the recording. It is still in ~/Movies/ClipCut."
+        case .discardFailed(_, moved: true): "Could not delete the recording. It was moved to another folder."
+        case .discardFailed(_, moved: false): "Could not delete the recording. It is still in ~/Movies/ClipCut."
         case .saveFailed(_, diskFull: true): "Disk full. Could not finish saving the recording."
         case .saveFailed(_, diskFull: false): "Could not finish saving the recording. It is in ~/Movies/ClipCut."
         case .displayGone(let name): "That display is gone. Switched to \(name)."
@@ -62,6 +64,14 @@ enum StatusMessage: Equatable, Sendable {
         case .startFailed: 2
         case .displayGone: 1
         }
+    }
+
+    /// After a discard that left the recording at `package`, when `folder` is where it was made.
+    static func discardLeft(_ package: URL, recordedIn folder: URL) -> StatusMessage {
+        let now = package.deletingLastPathComponent().resolvingSymlinksInPath().path(percentEncoded: false)
+        let made = folder.resolvingSymlinksInPath().path(percentEncoded: false)
+        func trimmed(_ path: String) -> Substring { path.hasSuffix("/") ? path.dropLast() : path[...] }
+        return .discardFailed(package, moved: trimmed(now) != trimmed(made))
     }
 
     static let displayGoneLasts = Duration.seconds(6)

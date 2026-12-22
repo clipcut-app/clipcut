@@ -348,6 +348,21 @@ import Testing
         _ = await discarding.value
     }
 
+    @Test func aDiscardDuringAStopStillRemovesTheRecording() async throws {
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let engine = engine()
+        #expect(await engine.start(.display(1)))
+        let package = try #require(engine.package)
+        try await Task.sleep(for: .milliseconds(200))
+        // The app quits, and Discard is pressed before it has.
+        let finishing = Task { await engine.finish() }
+        let discarding = Task { await engine.discard() }
+        #expect(await discarding.value == nil)
+        await finishing.value
+        #expect(!FileManager.default.fileExists(atPath: package.path))
+        #expect(!engine.isRecording)
+    }
+
     @Test func finishingWhileRecordingStopsAndSaves() async throws {
         defer { try? FileManager.default.removeItem(at: folder) }
         let engine = engine()

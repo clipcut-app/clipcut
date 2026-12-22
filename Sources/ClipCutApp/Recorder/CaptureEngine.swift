@@ -318,7 +318,8 @@ final class CaptureEngine: RecordingEngine {
     /// Ends the recording and removes its package, also while it is still starting. Returns
     /// where the package is when it could not be removed, or was moved in the meantime.
     @discardableResult func discard() async -> URL? {
-        guard let take, let source else { return nil }
+        // Held here, because a stop under way for the same take can finish first and clear them.
+        guard let take, let source, let recorded else { return nil }
         let package = package
         ending = true
         defer { endingDone() }
@@ -329,8 +330,7 @@ final class CaptureEngine: RecordingEngine {
         _ = await take.value
         // Off the main actor, because removing a long movie can take a moment. The take
         // counts as running until then, so no other recording starts in between.
-        let recorded = recorded
-        let left = await Task.detached { recorded?.remove() }.value
+        let left = await Task.detached { recorded.remove() }.value
         end(take)
         if self.package == package { self.package = nil }
         return left

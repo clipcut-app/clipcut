@@ -29,8 +29,8 @@ jobs:
           python3 - <<'P'
           p = "Sources/ClipCutCapture/RecordedPackage.swift"
           s = open(p).read()
-          a = "        return writerIsStuck ? folder.currentURL : folder.removeRecording()\n"
-          assert a in s
+          i = s.index("        guard writerIsStuck else"); j = s.index("    }\n}", i)
+          a = s[i:j]
           s = s.replace(a, """        _ = writerIsStuck
                   do { try FileManager.default.removeItem(at: folder.url) } catch CocoaError.fileNoSuchFile {
                   } catch { return folder.url }

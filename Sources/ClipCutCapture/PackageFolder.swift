@@ -168,16 +168,59 @@ final class PackageFolder: Sendable {
     }
 
     /// Removes the files a recording writes, then the folders, and returns where the package
-    /// is if any of it is left. Anything else in the package is not this recording's, so it
-    /// stays, and the package with it.
+    /// is if it is still there.
     ///
-    /// Removes nothing from a package that is no longer at its path: whoever moved it may
-    /// want it. The movie goes first, so one that cannot be removed leaves a whole recording.
+    /// Leaves the whole package as it is when it is no longer at its path, since whoever
+    /// moved it may want it, and when something that is not the recording's is in it. The
+    /// movie goes first, so one that cannot be removed leaves a whole recording as well.
     func removeRecording() -> URL? {
-        guard isAtItsPath, unlinkat(media, Self.movieName, 0) == 0 || errno == ENOENT else { return currentURL }
-        for name in [ProjectFile.fileName, Self.eventsName] { unlinkat(root, name, 0) }
+        guard isAtItsPath, holdsOnlyTheRecording, removeFiles() else { return currentURL }
         removeFolders()
         return currentURL
+    }
+
+    /// Removes the files a recording writes and leaves the folders. `false` if the movie
+    /// could not be removed, which leaves the other files as well.
+    @discardableResult func removeFiles() -> Bool {
+        guard unlinkat(media, Self.movieName, 0) == 0 || errno == ENOENT else { return false }
+        for name in [ProjectFile.fileName, Self.eventsName] { unlinkat(root, name, 0) }
+        for folder in [media, root] {
+            for name in Self.names(in: folder) ?? [] where Self.isTheSystems(name) { unlinkat(folder, name, 0) }
+        }
+        return true
+    }
+
+    private var holdsOnlyTheRecording: Bool {
+        guard let inRoot = Self.names(in: root), let inMedia = Self.names(in: media) else { return false }
+        let own = [Self.mediaName, ProjectFile.fileName, Self.eventsName]
+        return inRoot.allSatisfy { own.contains($0) || Self.isTheSystems($0) }
+            && inMedia.allSatisfy { $0 == Self.movieName || Self.isTheSystems($0) }
+    }
+
+    /// Files macOS adds by itself: the Finder's, when someone looks into the package, and
+    /// those that keep a file's attributes on a volume that has no room for them.
+    private static func isTheSystems(_ name: String) -> Bool { name == ".DS_Store" || name.hasPrefix("._") }
+
+    /// The names in a folder, or `nil` if it cannot be read.
+    private static func names(in folder: Int32) -> [String]? {
+        // Opened again, because reading moves a position that copies of a descriptor share.
+        let descriptor = openat(folder, ".", O_RDONLY | O_DIRECTORY | O_CLOEXEC)
+        guard descriptor >= 0 else { return nil }
+        guard let stream = fdopendir(descriptor) else {
+            close(descriptor)
+            return nil
+        }
+        defer { closedir(stream) }
+        var names: [String] = []
+        while let entry = readdir(stream) {
+            let name = withUnsafePointer(to: &entry.pointee.d_name) {
+                $0.withMemoryRebound(to: CChar.self, capacity: MemoryLayout.size(ofValue: $0.pointee)) {
+                    String(cString: $0)
+                }
+            }
+            if name != ".", name != ".." { names.append(name) }
+        }
+        return names
     }
 
     /// Removes the two folders if they are empty.
