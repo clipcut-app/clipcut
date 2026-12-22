@@ -146,6 +146,67 @@ import Testing
         #expect(mismatched.view(at: .seconds(2)).center == middle)
     }
 
+    /// Leaving is one move to outside the area, and nothing until the pointer comes back.
+    @Test func theViewStaysWhereThePointerWasLastSeenUntilItComesBack() {
+        let inside = [move(0, 400, 250), move(1.5, 950, 200)]
+        let zoomed = project([region(1, 9, scale: 2)])
+        for out in [move(1.6, 1000, 200), move(1.6, 980, -1), move(1.6, -1, -1)] {
+            let camera = ZoomCamera(project: zoomed, events: inside + [out, move(5, 300, 400)])
+            let stayed = ZoomCamera(project: zoomed, events: inside)
+            for milliseconds in stride(from: 1000, through: 4990, by: 10) {
+                let time = MediaTime.milliseconds(Int64(milliseconds))
+                #expect(camera.view(at: time) == stayed.view(at: time))
+            }
+            // Back inside, it goes to the pointer without a jump.
+            var last = camera.view(at: .milliseconds(4990)).center
+            for milliseconds in stride(from: 5000, through: 7000, by: 10) {
+                let center = camera.view(at: .milliseconds(Int64(milliseconds))).center
+                #expect(center.x <= last.x + 1e-12 && last.x - center.x < 0.05)
+                last = center
+            }
+            #expect(abs(last.x - 0.3) < 1e-3 && abs(last.y - 0.75) < 1e-9)
+        }
+    }
+
+    @Test func aPointerThatStartsOutsideCountsAsWhereItFirstComesIn() {
+        let zoomed = project([region(1, 5, scale: 2)])
+        let camera = ZoomCamera(project: zoomed, events: [move(0, 1000, 100), move(3, 400, 200)])
+        for seconds in [1.6, 2.9, 3.0, 3.5, 4.9] {
+            let center = camera.view(at: .seconds(seconds)).center
+            #expect(abs(center.x - 0.4) < 1e-9 && abs(center.y - 0.4) < 1e-9)
+        }
+        // One that never comes in is followed nowhere.
+        let never = ZoomCamera(project: zoomed, events: [move(0, 1000, 100)])
+        #expect(never.view(at: .seconds(3)).center == middle)
+    }
+
+    /// The views of a pointer that stays inside, written down before positions outside were left out.
+    @Test func aPointerThatStaysInsideIsFollowedAsItWas() {
+        let events = [
+            move(0, 0, 0), move(0.9, 410, 120), move(1.204, 733.25, 499.75), move(1.206, 740, 480),
+            InputEvent(time: .seconds(1.7), kind: .press(.left, x: 999.75, y: 260)), move(2.4, 512, 0),
+            move(2.5, 88, 77),
+        ]
+        let camera = ZoomCamera(project: project([region(1, 3, scale: 4)]), events: events)
+        let expected: [(Int64, Double, Double, Double)] = [
+            (1100, 1.2073378840733695, 0.4141342755791594, 0.4141342755791594),
+            (1250, 2.9818557223456343, 0.3842450427055234, 0.2724697846141747),
+            (1400, 3.7851172353663896, 0.5897372342971726, 0.6583018999904762),
+            (1650, 4.0, 0.718268374924619, 0.875),
+            (1800, 4.0, 0.802805653109486, 0.8313599942694814),
+            (2100, 4.0, 0.875, 0.5595654457024746),
+            (2450, 4.0, 0.875, 0.47492020164368615),
+            (2600, 4.0, 0.5975994476174018, 0.2520056052525613),
+            (2900, 4.0, 0.1461214549010419, 0.16073993849567492),
+            (3000, 4.0, 0.125, 0.15661532086790758),
+            (3200, 2.1220145849401613, 0.23562514770090495, 0.23562514770090495),
+        ]
+        for (milliseconds, scale, x, y) in expected {
+            let view = camera.view(at: .milliseconds(milliseconds))
+            #expect(abs(view.scale - scale) < 1e-12 && abs(view.center.x - x) < 1e-12 && abs(view.center.y - y) < 1e-12)
+        }
+    }
+
     @Test func followingNeverOvershootsThePointer() {
         let events = [move(0, 200, 250), move(2, 800, 250)]
         let camera = ZoomCamera(project: project([region(1, 6, scale: 4)]), events: events)
