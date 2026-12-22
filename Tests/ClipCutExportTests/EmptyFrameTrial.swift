@@ -93,4 +93,47 @@ extension ExporterTests {
             print("TRIAL cost \(name) the check, 3840x2160: fastest \(all[0]) ms, median \(all[30]) ms of the GPU")
         }
     }
+
+    /// Pictures put on the GPU the way the cursor's was, and the way it is now.
+    @Test func trialPictures() throws {
+        let device = try RenderDevice()
+        let (width, height) = (280, 400)
+        let pixels = [UInt8](repeating: 255, count: width * height * 4)
+        var (before, now, sends) = (0, 0, 0)
+        let began = ContinuousClock.now
+        var rounds = 0
+        while rounds < 400, ContinuousClock.now - began < .seconds(30) {
+            rounds += 1
+            try autoreleasepool {
+                let descriptor = MTLTextureDescriptor.texture2DDescriptor(
+                    pixelFormat: .rgba8Unorm_srgb, width: width, height: height, mipmapped: true)
+                descriptor.usage = [.shaderRead, .renderTarget]
+                let texture = device.device.makeTexture(descriptor: descriptor)!
+                let commands = device.queue.makeCommandBuffer()!
+                let blit = commands.makeBlitCommandEncoder()!
+                let arrived = device.device.makeBuffer(length: pixels.count, options: .storageModeShared)!
+                texture.replace(
+                    region: MTLRegionMake2D(0, 0, width, height), mipmapLevel: 0, withBytes: pixels,
+                    bytesPerRow: width * 4)
+                blit.generateMipmaps(for: texture)
+                blit.copy(
+                    from: texture, sourceSlice: 0, sourceLevel: 0, sourceOrigin: MTLOriginMake(0, 0, 0),
+                    sourceSize: MTLSizeMake(width, height, 1), to: arrived, destinationOffset: 0,
+                    destinationBytesPerRow: width * 4, destinationBytesPerImage: pixels.count)
+                blit.endEncoding()
+                commands.commit()
+                commands.waitUntilCompleted()
+                if memcmp(pixels, arrived.contents(), pixels.count) != 0 { before += 1 }
+                let metrics = CursorMetrics(width: 28, height: 40, hotSpotX: 0, hotSpotY: 0)
+                do {
+                    _ = try CursorPicture(
+                        pixels: pixels, width: width, height: height, metrics: metrics, device: device,
+                        sending: { _, _ in sends += 1 })
+                } catch {
+                    now += 1
+                }
+            }
+        }
+        print("TRIAL pictures: \(before) of \(rounds) empty the old way; now \(sends) sends, \(now) lost")
+    }
 }

@@ -73,8 +73,11 @@ extension OwnWindowCaptureTests {
 
     @Test(.enabled(if: RealCapture.isAllowed)) func desktopIconsAreLeftOutWhenAsked() async throws {
         try await Self.withFileOnDesktop { icons in
-            let everywhere = (0..<2304).map {
-                CGPoint(x: (Double($0 % 64) + 0.5) / 64, y: (Double($0 / 64) + 0.5) / 36)
+            var everywhere: [CGPoint] = []
+            for y in 0..<36 {
+                for x in 0..<64 {
+                    everywhere.append(CGPoint(x: (Double(x) + 0.5) / 64, y: (Double(y) + 0.5) / 36))
+                }
             }
             let settings = DisplayCaptureSource.Configuration(displayID: CGMainDisplayID(), framesPerSecond: 30)
             var hiding = settings
@@ -146,12 +149,13 @@ extension OwnWindowCaptureTests {
                 space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
             )?.draw(picture, in: CGRect(x: 0, y: 0, width: width, height: height))
         }
-        return stride(from: 2, to: height, by: 4).flatMap { y in
-            stride(from: 2, to: width, by: 4).compactMap { x in
-                pixels[(y * width + x) * 4 + 3] > 230
-                    ? CGPoint(x: (Double(x) + 0.5) / Double(width), y: (Double(y) + 0.5) / Double(height)) : nil
+        var places: [CGPoint] = []
+        for y in stride(from: 2, to: height, by: 4) {
+            for x in stride(from: 2, to: width, by: 4) where pixels[(y * width + x) * 4 + 3] > 230 {
+                places.append(CGPoint(x: (Double(x) + 0.5) / Double(width), y: (Double(y) + 0.5) / Double(height)))
             }
         }
+        return places
     }
 
     /// The brightness at `places` in each frame of a recording of about three seconds.
@@ -181,7 +185,8 @@ extension OwnWindowCaptureTests {
         try await Task.sleep(for: .seconds(3))
         await source.stop()
         let all = try await watching.value
-        print("TRIAL \(all.count) frames, \(places.count) places, first \(all.first?.prefix(24) ?? []), last \(all.last?.prefix(24) ?? [])")
+        let ends = (all.first?.prefix(24) ?? [], all.last?.prefix(24) ?? [])
+        print("TRIAL \(all.count) frames, \(places.count) places, first \(ends.0), last \(ends.1)")
         return all
     }
 
@@ -192,7 +197,10 @@ extension OwnWindowCaptureTests {
         let row = CVPixelBufferGetBytesPerRowOfPlane(picture, 0)
         let (width, height) = (CVPixelBufferGetWidth(picture), CVPixelBufferGetHeight(picture))
         let bytes = base.assumingMemoryBound(to: UInt8.self)
-        return places.map { bytes[Int($0.y * Double(height)) * row + Int($0.x * Double(width))] }
+        return places.map { place in
+            let (x, y) = (Int(place.x * Double(width)), Int(place.y * Double(height)))
+            return bytes[y * row + x]
+        }
     }
 
     /// The share of places whose brightness differs, from 0 to 1.

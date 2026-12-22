@@ -1,4 +1,5 @@
 import AppKit
+import Foundation
 import Metal
 
 /// The picture drawn as the cursor, ready for the GPU. Make one and use it for every frame.
@@ -14,9 +15,19 @@ public struct CursorPicture {
     ///   - metrics: The picture's size in points, 1 to 256 a side, and its hot spot inside
     ///     it. The picture can have any number of pixels to a point; more keeps a large
     ///     cursor sharp.
-    public init(pixels: [UInt8], width: Int, height: Int, metrics: CursorMetrics, device renderDevice: RenderDevice)
-        throws
-    {
+    public init(
+        pixels: [UInt8], width: Int, height: Int, metrics: CursorMetrics, device renderDevice: RenderDevice
+    ) throws {
+        try self.init(
+            pixels: pixels, width: width, height: height, metrics: metrics, device: renderDevice, sending: { _, _ in })
+    }
+
+    /// `sending` is called with the bytes on their way to the GPU and which attempt it is,
+    /// counted from 1. Tests change them there.
+    init(
+        pixels: [UInt8], width: Int, height: Int, metrics: CursorMetrics, device renderDevice: RenderDevice,
+        sending: (UnsafeMutableRawBufferPointer, Int) -> Void
+    ) throws {
         guard (1...1024).contains(width), (1...1024).contains(height), pixels.count == width * height * 4 else {
             throw RenderError.invalidCursor("needs 1 to 1024 pixels a side and four bytes for each")
         }
@@ -36,22 +47,50 @@ public struct CursorPicture {
                 stored[channel] = UInt8((Self.encoded(Self.linear(straight) * alpha) * 255).rounded())
             }
         }
+        // A picture can reach the GPU empty, and every frame would then lack its cursor, so
+        // it is read back and sent again if it is not what was sent.
+        var texture: (any MTLTexture)?
+        for attempt in 1...3 where texture == nil {
+            texture = try Self.send(stored, width: width, height: height, to: renderDevice) { sending($0, attempt) }
+        }
+        guard let texture else { throw RenderError.commandFailed("the cursor's picture did not reach the GPU") }
+        self.metrics = metrics
+        self.texture = texture
+    }
+
+    /// Puts the picture and its smaller sizes on the GPU, or returns `nil` if other bytes
+    /// than those in `stored` arrived. The texture is the GPU's own: nothing copies it from
+    /// this process's memory again later.
+    private static func send(
+        _ stored: [UInt8], width: Int, height: Int, to renderDevice: RenderDevice,
+        sending: (UnsafeMutableRawBufferPointer) -> Void
+    ) throws -> (any MTLTexture)? {
+        let device = renderDevice.device
         let descriptor = MTLTextureDescriptor.texture2DDescriptor(
             pixelFormat: .rgba8Unorm_srgb, width: width, height: height, mipmapped: true)
+        descriptor.storageMode = .private
         descriptor.usage = [.shaderRead, .renderTarget]
-        guard let texture = renderDevice.device.makeTexture(descriptor: descriptor),
+        guard let texture = device.makeTexture(descriptor: descriptor),
+            let source = device.makeBuffer(bytes: stored, length: stored.count, options: .storageModeShared),
+            let arrived = device.makeBuffer(length: stored.count, options: .storageModeShared),
             let commands = renderDevice.queue.makeCommandBuffer(), let blit = commands.makeBlitCommandEncoder()
         else { throw RenderError.resourceAllocation("a cursor picture") }
-        texture.replace(
-            region: MTLRegionMake2D(0, 0, width, height), mipmapLevel: 0, withBytes: stored, bytesPerRow: width * 4)
+        sending(UnsafeMutableRawBufferPointer(start: source.contents(), count: stored.count))
+        let (origin, size) = (MTLOriginMake(0, 0, 0), MTLSizeMake(width, height, 1))
+        blit.copy(
+            from: source, sourceOffset: 0, sourceBytesPerRow: width * 4, sourceBytesPerImage: stored.count,
+            sourceSize: size, to: texture, destinationSlice: 0, destinationLevel: 0, destinationOrigin: origin)
         // A picture of one pixel has no smaller sizes to make.
         if texture.mipmapLevelCount > 1 { blit.generateMipmaps(for: texture) }
+        blit.copy(
+            from: texture, sourceSlice: 0, sourceLevel: 0, sourceOrigin: origin, sourceSize: size, to: arrived,
+            destinationOffset: 0, destinationBytesPerRow: width * 4, destinationBytesPerImage: stored.count)
         blit.endEncoding()
         commands.commit()
         commands.waitUntilCompleted()
         if let error = commands.error { throw RenderError.commandFailed(String(describing: error)) }
-        self.metrics = metrics
-        self.texture = texture
+        let isWhole = stored.withUnsafeBytes { memcmp($0.baseAddress!, arrived.contents(), $0.count) == 0 }
+        return isWhole ? texture : nil
     }
 
     /// Puts a bitmap on the GPU. This waits for the GPU, so call it off the main actor.
