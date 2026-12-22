@@ -92,7 +92,7 @@ resolves outside the package, including through a symbolic link, is refused.
 
 | Key | Type | Notes |
 | --- | --- | --- |
-| `video` | path | The recorded video. |
+| `video` | path | The recorded video. ClipCut stores sRGB values with the Rec. 709 matrix and names both in the movie. |
 | `events` | path, optional | The pointer event log. Without it the cursor cannot be redrawn or followed. |
 | `pixelWidth`, `pixelHeight` | integer | Size of the recording in pixels, 1 to 16384. |
 
