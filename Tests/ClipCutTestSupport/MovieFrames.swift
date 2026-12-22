@@ -11,6 +11,10 @@ public enum MovieFrames {
     /// Frames that were empty each time the movie was read.
     public struct StayedEmpty: Error, Equatable {
         public let seconds: [Double]
+
+        public init(seconds: [Double]) {
+            self.seconds = seconds
+        }
     }
 
     /// Every frame in the order the file gives them, as BGRA, through `body`, which must

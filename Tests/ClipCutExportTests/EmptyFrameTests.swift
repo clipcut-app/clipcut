@@ -80,7 +80,8 @@ extension ExporterTests {
         named name: String, settings: ExportSettings = ExportSettings(),
         arrow: @escaping @Sendable () async throws -> CursorBitmap
     ) async throws -> (frames: Int, cursors: Int) {
-        let (frames, cursors) = (Mutex(0), Mutex(0))
+        let frames = Mutex(0)
+        let cursors = Mutex(0)
         try await withTemporaryFolder { folder in
             var recording = try await TestRecording.make(in: folder, frames: 6, rate: 30)
             let movies = try destination(in: folder)
