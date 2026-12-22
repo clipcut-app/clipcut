@@ -186,6 +186,8 @@ private final class Log: Sendable {
         }
         let folder = saveFolder(patience: .milliseconds(50))
         #expect(await folder.place() == .init(url: standard, skipped: clips))
+        // The look may not have begun yet on a busy machine.
+        while asked.paths.isEmpty { try await Task.sleep(for: .milliseconds(10)) }
         // The second recording waits for the same answer and holds up no other thread.
         #expect(await folder.place() == .init(url: standard, skipped: clips))
         #expect(asked.paths.count == 1)

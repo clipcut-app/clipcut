@@ -186,6 +186,8 @@ final class CaptureEngine: RecordingEngine {
         // Called off while the folder was looked for.
         guard !Task.isCancelled else { return .failure(.cannotCreatePackage("the recording was called off")) }
         let package = await Self.newPackage(in: folder, isStandard: isStandard, at: date)
+        // Or while a slow disk was read.
+        guard !Task.isCancelled else { return .failure(.cannotCreatePackage("the recording was called off")) }
         self.package = package
         return await Self.record(source, to: package, report: report)
     }

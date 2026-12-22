@@ -117,7 +117,11 @@ import Testing
     func calledOffWhileLookingForTheFolderKeepsTheLastRecording(_ quitting: Bool) async throws {
         defer { try? FileManager.default.removeItem(at: folder) }
         let answers = DispatchSemaphore(value: 0)
-        let (saveFolder, _, forget) = try chosenFolder(resolving: { answers.wait() })
+        let (looks, look) = AsyncStream.makeStream(of: Void.self)
+        let (saveFolder, _, forget) = try chosenFolder(resolving: {
+            look.yield()
+            answers.wait()
+        })
         defer { forget() }
         defer { answers.signal() }
         let engine = CaptureEngine(folder: folder, saveFolder: saveFolder, ownWindows: ownWindows) {
@@ -132,7 +136,12 @@ import Testing
 
         // The folder doesn't answer this time.
         let started = Task { await engine.start(.display(1)) }
-        while !engine.isRecording { await Task.yield() }
+        var looked = 0
+        for await _ in looks {
+            looked += 1
+            if looked == 2 { break }
+        }
+        #expect(engine.isRecording)
         if quitting { await engine.finish() } else { #expect(await engine.discard() == nil) }
         #expect(await started.value == false)
         #expect(!engine.isRecording)
@@ -143,6 +152,7 @@ import Testing
     }
 
     /// A save folder set to a new "Clips" in `folder`, and what removes its setting again.
+    /// It waits for an answer longer than a test may take.
     private func chosenFolder(
         resolving: @escaping @Sendable () -> Void = {}, remaking: (@Sendable (URL) throws -> Void)? = nil
     ) throws -> (SaveFolder, clips: URL, forget: () -> Void) {
@@ -163,7 +173,7 @@ import Testing
             return bookmark
         }
         let saveFolder = SaveFolder(
-            standard: folder, defaults: defaults, bookmarks: bookmarks, patience: .seconds(20))
+            standard: folder, defaults: defaults, bookmarks: bookmarks, patience: .seconds(600))
         return (saveFolder, clips, { defaults.removePersistentDomain(forName: suite) })
     }
 
@@ -200,9 +210,10 @@ import Testing
         defer { try? FileManager.default.removeItem(at: folder) }
         let inner = try SyntheticCaptureSource(.init(width: 320, height: 200, framesPerSecond: 30, pacing: .realTime))
         let (made, sourceMade) = AsyncStream.makeStream(of: Void.self)
+        let (starts, sourceStarts) = AsyncStream.makeStream(of: Void.self)
         let engine = CaptureEngine(folder: folder, ownWindows: ownWindows) { _ in
             sourceMade.yield()
-            return SlowStart(inner: inner)
+            return HeldStart(inner: inner, asked: sourceStarts)
         }
         let started = Task { await engine.start(.display(1)) }
         // The engine sets up the take right after making the source, before it first waits,
@@ -210,7 +221,10 @@ import Testing
         for await _ in made { break }
         #expect(engine.isRecording)
         // Before the take has its package, and once the source is starting in it.
-        while hasPackage, !FileManager.default.fileExists(atPath: engine.package?.path ?? "") { await Task.yield() }
+        if hasPackage {
+            for await _ in starts { break }
+            #expect(FileManager.default.fileExists(atPath: try #require(engine.package).path))
+        }
         await engine.discard()
         #expect(await started.value == false)
         #expect(!engine.isRecording)
@@ -392,14 +406,14 @@ import Testing
             folder: folder, ownWindows: ownWindows,
             makeSource: { _ in
                 sourceMade.yield()
-                return SlowStart(inner: inner)
+                return HeldStart(inner: inner)
             }, now: { date })
         let started = Task { await engine.start(.display(1)) }
         // The engine sets up the take right after making the source, before it first waits,
         // so once the source is made the take is there to discard.
         for await _ in made { break }
         // Known once the take has found that every name is taken.
-        while engine.package == nil { await Task.yield() }
+        while engine.package == nil { try await Task.sleep(for: .milliseconds(10)) }
         #expect(await engine.discard() == nil)
         #expect(await started.value == false)
         for url in taken {
@@ -572,12 +586,14 @@ import Testing
     }
 }
 
-/// A source whose start takes a moment, as ScreenCaptureKit's does.
-private struct SlowStart: CaptureSource {
+/// A source that says when it is asked to start, and starts only once the take is called off.
+private struct HeldStart: CaptureSource {
     let inner: SyntheticCaptureSource
+    var asked: AsyncStream<Void>.Continuation?
 
     func start() async throws(CaptureError) -> SyntheticCaptureSource.Samples {
-        try? await Task.sleep(for: .milliseconds(200))
+        asked?.yield()
+        try? await Task.sleep(for: .seconds(3600))
         return try await inner.start()
     }
 
