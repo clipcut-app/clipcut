@@ -200,7 +200,7 @@ private struct PreviewStage: View {
         .onAppear {
             guard let status = model.cutShort else { return }
             // Not lost to what is read of the new window itself.
-            var text = AttributedString(status.text)
+            var text = AttributedString(status.spoken)
             text.accessibilitySpeechAnnouncementPriority = .high
             AccessibilityNotification.Announcement(text).post()
         }
@@ -231,6 +231,7 @@ private struct StatusLine: View {
                 .foregroundStyle(Color(Palette.text))
                 .multilineTextAlignment(.trailing)
                 .fixedSize(horizontal: false, vertical: true)
+                .accessibilityLabel(status.spoken)
             if case .editsNotKept = status {
                 Button(action: retry) {
                     Text("Try again").textStyle(Typography.label).padding(.horizontal, Spacing.s3)

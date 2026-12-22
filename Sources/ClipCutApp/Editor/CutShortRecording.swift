@@ -51,9 +51,9 @@ enum CutShortRecording {
         if isRecent { return .mayBeRecording }
         if hasNoMovie { return .empty }
 
-        guard info(of: movie).kind == S_IFREG, let isPlayable = hasIndex(movie) else { return nil }
-        guard isPlayable else { return .empty }
-        guard let length = try? await Self.length(of: movie) else { return nil }
+        guard info(of: movie).kind == S_IFREG else { return nil }
+        // Only a movie that surely holds nothing is called empty.
+        guard let length = try? await Self.length(of: movie) else { return hasNoIndex(movie) ? .empty : nil }
         return length > .zero ? .recoverable(length: length) : .empty
     }
 
@@ -64,14 +64,16 @@ enum CutShortRecording {
         return max(.zero, PreviewMovie.mediaTime(try await asset.load(.duration)))
     }
 
-    /// The size of the movie and when it was last written to. It changes every few seconds
-    /// while something records, whatever the clocks say.
+    /// Which package it is, the size of its movie and when that was last written to. These
+    /// change every few seconds while something records, whatever the clocks say.
     static func stamp(of url: URL) -> Stamp {
-        let movie = info(of: url.resolvingSymlinksInPath().appendingPathComponent(Recorder.videoPath))
-        return Stamp(size: movie.size, modified: movie.modified)
+        let package = url.resolvingSymlinksInPath()
+        let movie = info(of: package.appendingPathComponent(Recorder.videoPath))
+        return Stamp(package: .init(of: package), size: movie.size, modified: movie.modified)
     }
 
     struct Stamp: Equatable {
+        var package: EditorPackage.Identity?
         var size: Int64
         var modified: Date?
     }
@@ -93,33 +95,16 @@ enum CutShortRecording {
             modified: Date(timeIntervalSince1970: Double(time.tv_sec) + Double(time.tv_nsec) / 1e9))
     }
 
-    /// Whether the movie has the index that players need (its `moov` atom), whole. It is
-    /// written with the first fragment, so a movie cut short before that has frames nothing
-    /// can find. Nil if the file is not a movie.
-    private static func hasIndex(_ movie: URL) -> Bool? {
-        guard let file = try? FileHandle(forReadingFrom: movie) else { return nil }
-        defer { try? file.close() }
-        guard let size = try? file.seekToEnd() else { return nil }
-        if size == 0 { return false }
-        var offset: UInt64 = 0
-        // The index is among the first few atoms. A file with more before it is left to AVFoundation.
-        for _ in 0..<64 {
-            guard (try? file.seek(toOffset: offset)) != nil else { return nil }
-            let header = [UInt8]((try? file.read(upToCount: 16)) ?? Data())
-            let kind = header.dropFirst(4).prefix(4)
-            if offset == 0, !kind.elementsEqual("ftyp".utf8) { return nil }
-            guard header.count >= 8 else { return false }
-            var length = number(header[0..<4])
-            if length == 1, header.count == 16 { length = number(header[8..<16]) }
-            // An atom still being written has no length yet, or one that passes the end.
-            guard length >= 8, length <= size - offset else { return false }
-            if kind.elementsEqual("moov".utf8) { return true }
-            offset += length
-        }
-        return true
+    /// Whether the movie surely has nothing to play: the index that players need, its `moov`
+    /// atom, is nowhere in it. It is written with the first fragment, so a movie cut short
+    /// before that has frames nothing can find. A movie that has one, or is too long to look
+    /// through, may only have failed to load.
+    private static func hasNoIndex(_ movie: URL) -> Bool {
+        guard let bytes = try? BoundedFile.contents(of: movie, limit: longestWithoutIndex) else { return false }
+        guard !bytes.isEmpty else { return true }
+        return bytes.dropFirst(4).starts(with: Data("ftyp".utf8)) && bytes.range(of: Data("moov".utf8)) == nil
     }
 
-    private static func number(_ bytes: ArraySlice<UInt8>) -> UInt64 {
-        bytes.reduce(0) { $0 << 8 | UInt64($1) }
-    }
+    /// Far more than the two seconds before a recording's first fragment.
+    private static let longestWithoutIndex = 64 * 1024 * 1024
 }

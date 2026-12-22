@@ -118,7 +118,8 @@ final class EditorWindows {
             let answer = await askAboutCutShort(state, url)
             // It may have been a recording under way, which ended and was opened meanwhile.
             let wasOpenedAgain = openedAgain.remove(path) != nil
-            guard answer == .recover else {
+            // Whatever was answered, only a movie that plays and was left alone is recovered.
+            guard answer == .recover, case .recoverable = state else {
                 guard wasOpenedAgain, await CutShortRecording.state(of: url) == nil else { return }
                 opening.remove(path)
                 return await open(url)

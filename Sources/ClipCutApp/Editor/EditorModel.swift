@@ -19,7 +19,7 @@ enum EditorStatus: Equatable {
     /// A span is marked on the timeline, and cutting it would leave too little film.
     case tooLittleLeft
     /// The recording was cut short, and its missing project has just been made.
-    case cutShort(length: String)
+    case cutShort(length: String, spoken: String)
 
     var text: String {
         switch self {
@@ -36,8 +36,17 @@ enum EditorStatus: Equatable {
         // The stuck export keeps the encoder until ClipCut quits, so a retry alone may stall too.
         case .stalled: "Save stopped: no progress for a minute. Quit and reopen ClipCut, then try again."
         case .tooLittleLeft: "At least 0.5 s has to stay."
-        case .cutShort(let length): "This recording was cut short. Everything up to \(length) is here."
+        case .cutShort(let length, _): Self.cutShortText(length)
         }
+    }
+
+    /// The same for VoiceOver, with a length in words.
+    var spoken: String {
+        if case .cutShort(_, let length) = self { Self.cutShortText(length) } else { text }
+    }
+
+    private static func cutShortText(_ length: String) -> String {
+        "This recording was cut short. Everything up to \(length) is here."
     }
 
     /// The line comes with Show in Finder.
@@ -109,8 +118,9 @@ final class EditorModel {
             PreviewPlayback(plan: $0, isRateKnown: false)
         }
         isMediaMissing = opened.isMediaMissing
+        let length = opened.project.timeline.sourceDuration
         cutShort =
-            wasCutShort ? EditorStatus.cutShort(length: Self.savedLength(opened.project.timeline.sourceDuration)) : nil
+            wasCutShort ? .cutShort(length: Self.savedLength(length), spoken: PreviewPlayback.spoken(length)) : nil
         hasPointerData = opened.project.recording.events != nil
         hasClicks = opened.project.zoom.regions.isEmpty ? nil : true
         self.autosave = autosave ?? ProjectAutosave(write: { [package = opened.package] in try package.write($0) })
