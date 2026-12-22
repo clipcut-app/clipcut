@@ -18,7 +18,7 @@ struct TimelineDrawing: View {
 
     let film: TimelineFilm
     let scale: TimelineScale
-    let mark: TimelineMark?
+    var mark: TimelineMark?
     let selectedSplice: String?
     let frameAspect: Double
     /// Splices whose lines and labels wait: the film there is still sliding.
@@ -31,42 +31,74 @@ struct TimelineDrawing: View {
     static let rulerLabel = TypeStyle(family: .mono, size: 10, lineHeight: 12, weight: 400)
     static let removedLabel = TypeStyle(family: .mono, size: 10, lineHeight: 12, weight: 600)
 
+    /// Drawn in layers, so a mark that is being dragged is all that is drawn again. The film
+    /// under it can have a picture every few points and hundreds of cuts.
     var body: some View {
-        Canvas { context, size in
-            context.translateBy(x: Self.bleed, y: 0)
-            // What shows: the strip and the bleed either side of it. Film can run on a long
-            // way past both, and a project can hold thousands of cuts, so every part is
-            // drawn only where it shows.
-            let view = Shown(from: -Self.bleed, to: size.width - Self.bleed)
-            drawRuler(&context, view)
-            drawTrimmedEnd(&context, from: scale.x(of: .zero), to: scale.x(of: film.start), view)
-            drawTrimmedEnd(&context, from: scale.x(of: film.end), to: scale.x(of: film.length), view)
-            drawFilm(&context, view)
-            let labelRoom = room(in: view)
-            // A splice's line leans 6 pt either side of its place.
-            let splices = film.splices.map { (splice: $0, x: scale.x(of: $0.position)) }
-                .filter { $0.x >= view.from - 8 && $0.x <= view.to + 8 && !movingSplices.contains($0.splice.id) }
-            let labelled = drawRemovedLabels(&context, splices.filter { $0.x >= view.from && $0.x <= view.to })
-            if let mark { drawMark(&context, mark, labelRoom) }
-            // A line is 2.5 pt wide, so one within a point of the last adds nothing to see.
-            var lines = Path()
-            var lastLine = -Double.infinity
-            for (_, x) in splices where x - lastLine >= 1 {
-                lines.move(to: CGPoint(x: x + 6, y: Self.filmTop - 6))
-                lines.addLine(to: CGPoint(x: x - 6, y: Self.filmTop + Self.filmHeight + 6))
-                lastLine = x
-            }
-            context.stroke(
-                lines, with: .color(Color(Palette.splice)),
-                style: StrokeStyle(lineWidth: Strokes.mark, lineCap: .square))
-            for (splice, x) in splices where labelled.contains(splice.id) {
-                drawSpliceLabel(&context, splice, at: x, labelRoom)
-            }
-            drawHandle(&context, at: scale.x(of: film.start))
-            drawHandle(&context, at: scale.x(of: film.end))
+        var unmarked = self
+        unmarked.mark = nil
+        return ZStack {
+            Layer(drawing: unmarked, draw: .film)
+            if mark != nil { Layer(drawing: self, draw: .mark) }
+            Layer(drawing: unmarked, draw: .splices)
         }
         .padding(.horizontal, -Self.bleed)
         .accessibilityHidden(true)
+    }
+
+    /// A view of its own, which SwiftUI draws again only when what it is given has changed.
+    private struct Layer: View {
+        enum Part { case film, mark, splices }
+
+        let drawing: TimelineDrawing
+        let draw: Part
+
+        var body: some View {
+            Canvas { context, size in
+                context.translateBy(x: bleed, y: 0)
+                // What shows: the strip and the bleed either side of it. Film can run on a
+                // long way past both, and a project can hold thousands of cuts, so every
+                // part is drawn only where it shows.
+                let view = Shown(from: -bleed, to: size.width - bleed)
+                switch draw {
+                case .film: drawing.drawGround(&context, view)
+                case .mark: if let mark = drawing.mark { drawing.drawMark(&context, mark, drawing.room(in: view)) }
+                case .splices: drawing.drawSplices(&context, view)
+                }
+            }
+        }
+    }
+
+    /// The ruler, and the film from end to end.
+    private func drawGround(_ context: inout GraphicsContext, _ view: Shown) {
+        drawRuler(&context, view)
+        drawTrimmedEnd(&context, from: scale.x(of: .zero), to: scale.x(of: film.start), view)
+        drawTrimmedEnd(&context, from: scale.x(of: film.end), to: scale.x(of: film.length), view)
+        drawFilm(&context, view)
+    }
+
+    /// The splices' lines, what they and the trims removed, and the handles.
+    private func drawSplices(_ context: inout GraphicsContext, _ view: Shown) {
+        let labelRoom = room(in: view)
+        // A splice's line leans 6 pt either side of its place.
+        let splices = film.splices.map { (splice: $0, x: scale.x(of: $0.position)) }
+            .filter { $0.x >= view.from - 8 && $0.x <= view.to + 8 && !movingSplices.contains($0.splice.id) }
+        let labelled = drawRemovedLabels(&context, splices.filter { $0.x >= view.from && $0.x <= view.to })
+        // A line is 2.5 pt wide, so one within a point of the last adds nothing to see.
+        var lines = Path()
+        var lastLine = -Double.infinity
+        for (_, x) in splices where x - lastLine >= 1 {
+            lines.move(to: CGPoint(x: x + 6, y: Self.filmTop - 6))
+            lines.addLine(to: CGPoint(x: x - 6, y: Self.filmTop + Self.filmHeight + 6))
+            lastLine = x
+        }
+        context.stroke(
+            lines, with: .color(Color(Palette.splice)),
+            style: StrokeStyle(lineWidth: Strokes.mark, lineCap: .square))
+        for (splice, x) in splices where labelled.contains(splice.id) {
+            drawSpliceLabel(&context, splice, at: x, labelRoom)
+        }
+        drawHandle(&context, at: scale.x(of: film.start))
+        drawHandle(&context, at: scale.x(of: film.end))
     }
 
     /// The part of the canvas that shows, in the strip's points.
