@@ -289,6 +289,8 @@ struct OwnWindowCaptureTests {
         }
         // One window is asked about, however many are open.
         #expect(DisplayCaptureSource.windowInfo(window.id).count == 1)
+        #expect(DisplayCaptureSource.isOnAwakeDisplay(try #require(DisplayCaptureSource.windowBounds(window))))
+        #expect(DisplayCaptureSource.isOnAwakeDisplay(CGRect(x: -90_000, y: -90_000, width: 10, height: 10)))
         let clock = ContinuousClock()
         let calls = 200
         let each = (0..<calls).map { _ in clock.measure { _ = DisplayCaptureSource.windowState(window) } }.sorted()
