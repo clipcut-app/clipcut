@@ -51,6 +51,16 @@ def is_running(pid):
     return state != "Z"
 
 
+def ends_within(pid, seconds):
+    """Whether the process has gone by then. The system takes a moment to end a killed one."""
+    deadline = time.monotonic() + seconds
+    while is_running(pid):
+        if time.monotonic() > deadline:
+            return False
+        time.sleep(0.02)
+    return True
+
+
 class TrackerTests(unittest.TestCase):
     def feed(self, *lines):
         tracker = runner.Tracker()
@@ -248,9 +258,11 @@ class RunTests(unittest.TestCase):
         self.assertIn("no newline\n::error::The tests did not finish within 3 seconds.\n", text)
         self.assertIn("Started and not finished (1):\n  hangs() (started ", text)
         self.assertNotIn("  fine()", text)
+        # The runner has collected the command itself. The other two sleep for ten minutes, so
+        # one that was not killed is still there after the wait.
         self.assertFalse(is_running(command), "the command is still running")
-        self.assertFalse(is_running(child), "a process the command started is still running")
-        self.assertFalse(is_running(orphan), "a process whose parent had gone is still running")
+        self.assertTrue(ends_within(child, 10), "a process the command started is still running")
+        self.assertTrue(ends_within(orphan, 10), "a process whose parent had gone is still running")
 
     def test_a_command_that_closes_its_output_and_hangs_is_still_stopped(self):
         started = time.monotonic()
