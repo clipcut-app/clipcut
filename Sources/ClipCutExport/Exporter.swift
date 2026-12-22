@@ -153,7 +153,7 @@ public enum Exporter {
 /// The pictures an export draws from, on their way to the GPU.
 struct ExportPictures: Sendable {
     var arrow: @Sendable () async throws -> CursorBitmap = {
-        try await MainActor.run { try CursorBitmap.systemArrow() }
+        try await CursorBitmap.systemArrow()
     }
     /// Called with each frame of the recording that is about to be drawn.
     var recorded: @Sendable (FrameReader.Frame) -> FrameReader.Frame = { $0 }
@@ -252,18 +252,12 @@ private actor ExportSession {
         var arrow: CursorBitmap?
         if !events.isEmpty {
             // AppKit is read on the main actor; the picture goes to the GPU on this queue.
-            // An arrow that cannot be read is asked for again a moment later, and again
-            // after longer and longer waits, 1.5 seconds in all.
             var failure = ""
-            for wait in [0, 100, 200, 400, 800] where arrow == nil {
-                if wait > 0 { try? await Task.sleep(for: .milliseconds(wait)) }
-                guard !Task.isCancelled else { throw .cancelled }
-                do {
-                    arrow = try await pictures.arrow()
-                } catch {
-                    failure = String(describing: error)
-                    exportLog.error("The system's arrow could not be read: \(failure, privacy: .public)")
-                }
+            do {
+                arrow = try await pictures.arrow()
+            } catch {
+                failure = String(describing: error)
+                exportLog.error("The system's arrow could not be read: \(failure, privacy: .public)")
             }
             guard !Task.isCancelled else { throw .cancelled }
             // Without the cursor the video would look finished, and is not.

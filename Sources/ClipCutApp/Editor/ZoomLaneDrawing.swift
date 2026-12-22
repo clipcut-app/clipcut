@@ -53,6 +53,13 @@ struct ZoomLaneDrawing: View {
         return (left, max(scale.x(of: zoom.span.end), left + 2 * Strokes.mark))
     }
 
+    /// Where a zoom's button is, across a strip `width` points wide: the part of its box that
+    /// shows, or the edge of the strip it is past.
+    static func pressed(_ box: (left: Double, right: Double), width: Double) -> (middle: Double, width: Double) {
+        let (left, right) = (min(max(box.left, 0), width), min(max(box.right, 0), width))
+        return ((left + right) / 2, max(right - left, 2 * Strokes.mark))
+    }
+
     /// How far the second box round a selected bar reaches past the bar.
     static let ring = 1 + Strokes.mark
     static func hasRing(_ box: (left: Double, right: Double)) -> Bool { box.right - box.left < 12 }

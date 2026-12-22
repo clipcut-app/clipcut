@@ -101,29 +101,12 @@ extension ExporterTests {
         return (frames.withLock { $0 }, cursors.withLock { $0 })
     }
 
-    @Test func anArrowThatCannotBeReadIsTriedAgain() async throws {
-        let tries = Mutex(0)
-        let result = try await exportWithCursor(named: "late") {
-            let attempt = tries.withLock { tries in
-                tries += 1
-                return tries
-            }
-            guard attempt == 3 else { throw RenderError.invalidCursor("nothing in it") }
-            return try await MainActor.run { try CursorBitmap.systemArrow() }
-        }
-        #expect(tries.withLock { $0 } == 3)
-        #expect(result.frames == 6 && result.cursors == 1)
-    }
-
     @Test func withoutAnArrowTheExportFailsAndSaysWhy() async throws {
-        let tries = Mutex(0)
         let error = await #expect(throws: ExportError.self) {
             _ = try await exportWithCursor(named: "arrowless") {
-                tries.withLock { $0 += 1 }
                 throw RenderError.invalidCursor("nothing in it")
             }
         }
-        #expect(tries.withLock { $0 } == 5)
         guard case .renderFailed(let detail) = error else {
             Issue.record("ended with \(String(describing: error))")
             return

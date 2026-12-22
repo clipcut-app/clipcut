@@ -1,4 +1,6 @@
 import AppKit
+import ClipCutCapture
+import os
 
 /// Opens recordings in editor windows: one window per recording, and opening one that is
 /// already open brings its window forward.
@@ -6,9 +8,22 @@ import AppKit
 final class EditorWindows {
     /// Tests keep windows off screen: ordering one in waits on the window server.
     private let showsWindows: Bool
+    /// Asks what to do with a recording that was cut short, before anything in it changes.
+    private let askAboutCutShort: @MainActor (CutShortRecording.State, URL) async -> CutShortAnswer
 
-    init(showsWindows: Bool = true) {
+    enum CutShortAnswer { case recover, leave }
+
+    /// Until there is a question to ask, a recording that was cut short gets the same alert
+    /// as a project that can't be read, and is left as it is.
+    init(
+        showsWindows: Bool = true,
+        askAboutCutShort: @escaping @MainActor (CutShortRecording.State, URL) async -> CutShortAnswer = {
+            EditorWindows.alert(.unreadable, package: $1)
+            return .leave
+        }
+    ) {
         self.showsWindows = showsWindows
+        self.askAboutCutShort = askAboutCutShort
         focus.undoTyping = { [weak self] redo in
             guard let self, let controller = windows.values.first(where: { $0.model === focus.model }) else { return }
             controller.undoTyping(redo: redo)
@@ -23,16 +38,27 @@ final class EditorWindows {
     private var closing: [EditorPackage.Identity: (number: Int, task: Task<Void, Never>)] = [:]
     private var closes = 0
     private var opening: Set<String> = []
+    /// Recordings that were opened again while they were being opened.
+    private var openedAgain: Set<String> = []
 
     /// Opens the project package at `url`. A project that cannot be opened gets an alert
     /// and no window.
     func open(_ url: URL) async {
+        await open(url, wasCutShort: false)
+    }
+
+    /// `wasCutShort` once this has just made the missing project of a recording.
+    private func open(_ url: URL, wasCutShort: Bool) async {
         if let controller = controller(for: url) {
             bringForward(controller)
             return
         }
         let path = url.standardizedFileURL.path
-        guard opening.insert(path).inserted else { return }
+        guard opening.insert(path).inserted else {
+            openedAgain.insert(path)
+            return
+        }
+        openedAgain.remove(path)
         defer { opening.remove(path) }
 
         // A window on this package that just closed may still be saving: reading before
@@ -64,10 +90,10 @@ final class EditorWindows {
             // A window reached by another path closed while this one was reading.
             if closing[identity] != nil {
                 opening.remove(path)
-                await open(url)
+                await open(url, wasCutShort: wasCutShort)
                 return
             }
-            let model = EditorModel(opened)
+            let model = EditorModel(opened, wasCutShort: wasCutShort)
             let controller = EditorWindowController(model: model)
             controller.onClose = { [weak self] in self?.closed(identity, model) }
             controller.onKeyChange = { [weak self, weak model, weak controller] isKey in
@@ -85,9 +111,47 @@ final class EditorWindows {
             windows[identity] = controller
             bringForward(controller)
         case .failure(let failure):
-            Self.alert(failure, package: url)
+            let stamp = CutShortRecording.stamp(of: url)
+            guard failure == .unreadable, let state = await CutShortRecording.state(of: url) else {
+                return Self.alert(failure, package: url)
+            }
+            let answer = await askAboutCutShort(state, url)
+            // It may have been a recording under way, which ended and was opened meanwhile.
+            let wasOpenedAgain = openedAgain.remove(path) != nil
+            // Whatever was answered, only a movie that plays and was left alone is recovered.
+            guard answer == .recover, case .recoverable = state else {
+                guard wasOpenedAgain, await CutShortRecording.state(of: url) == nil else { return }
+                opening.remove(path)
+                return await open(url)
+            }
+            guard CutShortRecording.stamp(of: url) == stamp else {
+                _ = await askAboutCutShort(.mayBeRecording, url)
+                return
+            }
+            let result = await Self.recover(url)
+            switch result {
+            case nil, .hasProject:
+                opening.remove(path)
+                await open(url, wasCutShort: result == nil)
+            case .beingWritten: _ = await askAboutCutShort(.beingWritten, url)
+            case .writeFailed: _ = await askAboutCutShort(.notWritten, url)
+            case .notARecording, .noMovie, .unreadableMovie: Self.alert(.unreadable, package: url)
+            }
         }
     }
+
+    /// Makes the project of a recording that was cut short. Returns why it could not.
+    private static func recover(_ url: URL) async -> RecoveryError? {
+        do throws(RecoveryError) {
+            try await RecordingRecovery.recover(url)
+            return nil
+        } catch {
+            log.error("A cut short recording was not recovered: \(error.description, privacy: .private)")
+            return error
+        }
+    }
+
+    private static let log = Logger(subsystem: "io.github.clipcut-app.ClipCut", category: "editor")
 
     /// Whether any recording is open, counting windows that are minimised or hidden with ⌘H.
     var hasOpenWindow: Bool { !windows.isEmpty }
