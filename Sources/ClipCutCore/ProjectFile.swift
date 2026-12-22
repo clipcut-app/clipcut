@@ -75,6 +75,8 @@ public enum ProjectFile {
         }
         // Two parsers read the file, and may each take another one of two repeated keys.
         guard project.formatVersion == version else { throw .malformed("formatVersion has more than one value") }
+        // Some parsers take a fraction of a second, which is not written.
+        project.createdAt = Date(timeIntervalSince1970: project.createdAt.timeIntervalSince1970.rounded(.down))
         for step in steps { step(&project) }
         project.formatVersion = Project.currentFormatVersion
 
