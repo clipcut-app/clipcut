@@ -127,7 +127,8 @@ import Testing
                 try await Recorder.record(ScriptedSource(frames: []), to: package, recorded: recorded)
             }
             #expect(recorded.remove() == nil)
-            #expect(try contents(folder).isEmpty)
+            let left = try contents(folder)
+            #expect(left.isEmpty)
         }
     }
 
@@ -146,7 +147,8 @@ import Testing
                 try await Recorder.record(try source(), to: package, settings: settings, recorded: recorded)
             }
             #expect(isSame(recorded.remove(), package))
-            #expect(try contents(package) == ["media"])
+            let left = try contents(package)
+            #expect(left == ["media"])
         }
     }
 }
