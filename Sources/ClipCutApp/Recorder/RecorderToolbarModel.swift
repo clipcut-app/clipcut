@@ -77,6 +77,7 @@ enum ToolbarKeyCode {
 final class RecorderToolbarModel {
     static let modeKey = "recorder.mode"
     static let countdownKey = "recorder.countdownOn"
+    static let hidesDesktopIconsKey = "recorder.hidesDesktopIcons"
     static let screenAskSeenKey = "recorder.screenAskSeen"
     /// The spec offers one countdown length: Off or 3 s.
     static let countdownLength = 3
@@ -117,6 +118,11 @@ final class RecorderToolbarModel {
     var countdownOn: Bool {
         didSet { defaults.set(countdownOn, forKey: Self.countdownKey) }
     }
+    /// Whether recordings leave out the icons on the desktop. Off by default. A recording
+    /// that has started keeps to what it was then.
+    var hidesDesktopIcons: Bool {
+        didSet { defaults.set(hidesDesktopIcons, forKey: Self.hidesDesktopIconsKey) }
+    }
 
     /// Whether Continue was pressed on the sentence that says macOS is about to ask about
     /// the screen. Kept, so the sentence shows once per Mac.
@@ -156,6 +162,7 @@ final class RecorderToolbarModel {
         self.defaults = defaults
         mode = defaults.string(forKey: Self.modeKey).flatMap(RecordingMode.init(rawValue:)) ?? .display
         screenAskSeen = defaults.bool(forKey: Self.screenAskSeenKey)
+        hidesDesktopIcons = defaults.bool(forKey: Self.hidesDesktopIconsKey)
         countdownOn = defaults.object(forKey: Self.countdownKey) == nil || defaults.bool(forKey: Self.countdownKey)
     }
 
