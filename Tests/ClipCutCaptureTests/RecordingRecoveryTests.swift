@@ -1,0 +1,262 @@
+import AVFoundation
+import ClipCutCore
+import Foundation
+import Testing
+
+@testable import ClipCutCapture
+
+/// Making the project of a recording that was cut short.
+@Suite(.movieTurn) struct RecordingRecoveryTests {
+    let files = FileManager.default
+    let patient = Recorder.Settings(dropsFramesWhenBusy: false)
+    let videoPath = "media/screen.mov"
+
+    func withFolder(_ body: (URL) async throws -> Void) async throws {
+        let folder = files.temporaryDirectory.appendingPathComponent("clipcut-\(UUID().uuidString)")
+        try files.createDirectory(at: folder, withIntermediateDirectories: false)
+        defer { try? files.removeItem(at: folder) }
+        try await body(folder)
+    }
+
+    /// Clicks at 0.1 s and 4 s, which plan two zooms.
+    func source(
+        frames: Int? = 150, pacing: SyntheticCaptureSource.Pacing = .immediate
+    ) throws -> SyntheticCaptureSource {
+        try SyntheticCaptureSource(
+            .init(
+                width: 320, height: 180, framesPerSecond: 30, frameCount: frames,
+                pointerEvents: [
+                    InputEvent(time: .milliseconds(100), kind: .press(.left, x: 10, y: 10)),
+                    InputEvent(time: .milliseconds(160), kind: .release(.left, x: 10, y: 10)),
+                    InputEvent(time: .milliseconds(4_000), kind: .press(.left, x: 50, y: 10)),
+                ], pacing: pacing))
+    }
+
+    /// A package with a whole movie and events file, and no project. Returns the project it had.
+    func cutShort(_ package: URL, frames: Int = 150) async throws -> Project {
+        let outcome = try await Recorder.record(try source(frames: frames), to: package, settings: patient)
+        try files.removeItem(at: package.appendingPathComponent("project.json"))
+        return outcome.project
+    }
+
+    func contents(_ folder: URL) throws -> [String] { try files.subpathsOfDirectory(atPath: folder.path).sorted() }
+
+    func length(_ movie: URL) async throws -> Double { try await AVURLAsset(url: movie).load(.duration).seconds }
+
+    @Test func theProjectIsTheOneTheRecordingWouldHaveSaved() async throws {
+        try await withFolder { folder in
+            let package = folder.appendingPathComponent("cut.clipcut")
+            let lost = try await cutShort(package)
+            // What a crash while the project was being written leaves.
+            try Data("{".utf8).write(to: package.appendingPathComponent(".project.json.partial"))
+
+            #expect(try await RecordingRecovery.project(for: package).recording == lost.recording)
+            #expect(!files.fileExists(atPath: package.appendingPathComponent("project.json").path))
+
+            let project = try await RecordingRecovery.recover(package)
+            #expect(try ProjectFile.load(package: package) == project)
+            #expect(project.recording == lost.recording)
+            #expect(project.recording.events == "events.jsonl")
+            #expect(project.zoom.regions.count == 2)
+            #expect(project.zoom.regions.map(\.range.start) == lost.zoom.regions.map(\.range.start))
+            #expect(project.zoom.isEnabled == lost.zoom.isEnabled)
+            #expect(abs(project.timeline.sourceDuration.seconds - lost.timeline.sourceDuration.seconds) < 0.001)
+            let saved = package.appendingPathComponent("project.json").path
+            #expect(try files.attributesOfItem(atPath: saved)[.posixPermissions] as? Int == 0o600)
+        }
+    }
+
+    @Test func aCopyOfAMovieStillBeingWrittenIsRecovered() async throws {
+        try await withFolder { folder in
+            let live = folder.appendingPathComponent("live.clipcut")
+            let package = folder.appendingPathComponent("killed.clipcut")
+            let source = try source(frames: nil, pacing: .realTime)
+            var settings = patient
+            settings.fragmentInterval = .milliseconds(250)
+            let recording = Task { [settings] in try await Recorder.record(source, to: live, settings: settings) }
+
+            // The package as it is on disk now is what a killed app would leave.
+            let movie = package.appendingPathComponent(videoPath)
+            var playable = 0.0
+            while playable < 0.5 {
+                try await Task.sleep(for: .milliseconds(100))
+                try? files.removeItem(at: package)
+                guard (try? files.copyItem(at: live, to: package)) != nil else { continue }
+                playable = (try? await length(movie)) ?? 0
+            }
+            // The one being recorded is left alone.
+            await #expect(throws: RecoveryError.beingWritten) { try await RecordingRecovery.recover(live) }
+            await source.stop()
+            let whole = try await recording.value.project
+
+            let project = try await RecordingRecovery.recover(package)
+            #expect(try ProjectFile.load(package: package) == project)
+            #expect(project.validate().isEmpty)
+            #expect(project.recording.pixelWidth == 320)
+            #expect(project.recording.pixelHeight == 180)
+            #expect(abs(project.timeline.sourceDuration.seconds - playable) < 0.001)
+            #expect(project.timeline.sourceDuration <= whole.timeline.sourceDuration)
+
+            // A movie that ends in part of a fragment plays up to the one before it.
+            let torn = folder.appendingPathComponent("torn.clipcut")
+            try files.copyItem(at: package, to: torn)
+            try files.removeItem(at: torn.appendingPathComponent("project.json"))
+            let handle = try FileHandle(forWritingTo: torn.appendingPathComponent(videoPath))
+            try handle.truncate(atOffset: try handle.seekToEnd() - 200)
+            try handle.close()
+            let shorter = try await RecordingRecovery.recover(torn)
+            #expect(shorter.timeline.sourceDuration > .zero)
+            #expect(shorter.timeline.sourceDuration <= project.timeline.sourceDuration)
+        }
+    }
+
+    @Test func aProjectThatIsThereIsNeverReplaced() async throws {
+        try await withFolder { folder in
+            let package = folder.appendingPathComponent("whole.clipcut")
+            let file = package.appendingPathComponent("project.json")
+            _ = try await cutShort(package, frames: 6)
+            // A project that cannot be read may be a newer version's. A link may lead to one.
+            try Data("newer".utf8).write(to: file)
+            await #expect(throws: RecoveryError.hasProject) { try await RecordingRecovery.recover(package) }
+            #expect(try Data(contentsOf: file) == Data("newer".utf8))
+
+            let held = try #require(PackageFolder(opening: package))
+            #expect(throws: RecordingError.self) { try held.writeProject(Data("{}".utf8), replacing: false) }
+            #expect(try Data(contentsOf: file) == Data("newer".utf8))
+            #expect(try contents(package) == ["events.jsonl", "media", videoPath, "project.json"])
+
+            try files.removeItem(at: file)
+            try files.createSymbolicLink(atPath: file.path, withDestinationPath: "nowhere")
+            await #expect(throws: RecoveryError.hasProject) { try await RecordingRecovery.recover(package) }
+        }
+    }
+
+    @Test func aMovieThatCannotBeReadIsRefusedAndNothingIsWritten() async throws {
+        try await withFolder { folder in
+            let package = folder.appendingPathComponent("bad.clipcut")
+            let movie = package.appendingPathComponent(videoPath)
+            _ = try await cutShort(package, frames: 6)
+            let aside = folder.appendingPathComponent("aside.mov")
+            try files.moveItem(at: movie, to: aside)
+
+            await #expect(throws: RecoveryError.noMovie) { try await RecordingRecovery.recover(package) }
+
+            try files.createSymbolicLink(at: movie, withDestinationURL: aside)
+            await #expect(throws: RecoveryError.unreadableMovie("it is not a file")) {
+                try await RecordingRecovery.recover(package)
+            }
+
+            try files.removeItem(at: movie)
+            try Data("not a movie".utf8).write(to: movie)
+            await expectUnreadable(package)
+
+            // A movie that only lists where another file keeps its frames.
+            try files.removeItem(at: movie)
+            try Data().write(to: movie)
+            let outside = AVURLAsset(url: aside)
+            let reference = try AVMutableMovie(settingsFrom: nil, options: nil)
+            let whole = CMTimeRange(start: .zero, duration: try await outside.load(.duration))
+            try reference.insertTimeRange(whole, of: outside, at: .zero, copySampleData: false)
+            try reference.writeHeader(to: movie, fileType: .mov, options: .truncateDestinationToMovieHeaderOnly)
+            await #expect(throws: RecoveryError.unreadableMovie("it keeps frames in another file")) {
+                try await RecordingRecovery.recover(package)
+            }
+            #expect(try contents(package) == ["events.jsonl", "media", videoPath])
+        }
+    }
+
+    private func expectUnreadable(_ package: URL) async {
+        do {
+            try await RecordingRecovery.recover(package)
+            Issue.record("a file that is not a movie was recovered")
+        } catch .unreadableMovie {
+        } catch {
+            Issue.record(error)
+        }
+    }
+
+    @Test func eventsThatDoNotLoadAreLeftOut() async throws {
+        try await withFolder { folder in
+            let package = folder.appendingPathComponent("cut.clipcut")
+            _ = try await cutShort(package, frames: 6)
+            let events = package.appendingPathComponent("events.jsonl")
+            try Data("not events".utf8).write(to: events)
+            let project = try await RecordingRecovery.recover(package)
+            #expect(project.recording.events == nil)
+            #expect(project.zoom.regions.isEmpty)
+            #expect(try Data(contentsOf: events) == Data("not events".utf8))
+        }
+    }
+
+    @Test func eventsThatEndInTheMiddleOfALineAreKeptUpToIt() async throws {
+        try await withFolder { folder in
+            let package = folder.appendingPathComponent("cut.clipcut")
+            let lost = try await cutShort(package)
+            let events = package.appendingPathComponent("events.jsonl")
+            let whole = try Data(contentsOf: events)
+            for torn in ["{\"t\":123,\"ty", String(repeating: "x", count: InputEventLog.maxLineLength)] {
+                try (whole + Data(torn.utf8)).write(to: events)
+                let project = try await RecordingRecovery.project(for: package)
+                #expect(project.recording.events == "events.jsonl")
+                #expect(project.zoom.regions.count == lost.zoom.regions.count)
+                #expect(try Data(contentsOf: events) == whole)
+            }
+        }
+    }
+
+    @Test func onlyAPackageIsOpened() async throws {
+        try await withFolder { folder in
+            let package = folder.appendingPathComponent("cut.clipcut")
+            await #expect(throws: RecoveryError.notARecording) { try await RecordingRecovery.recover(package) }
+            _ = try await cutShort(package, frames: 1)
+
+            let other = folder.appendingPathComponent("folder")
+            try files.copyItem(at: package, to: other)
+            await #expect(throws: RecoveryError.notARecording) { try await RecordingRecovery.recover(other) }
+
+            // A package whose media folder is somewhere else.
+            let linked = folder.appendingPathComponent("linked.clipcut")
+            try files.createDirectory(at: linked, withIntermediateDirectories: false)
+            try files.createSymbolicLink(
+                at: linked.appendingPathComponent("media"), withDestinationURL: package.appendingPathComponent("media"))
+            await #expect(throws: RecoveryError.notARecording) { try await RecordingRecovery.recover(linked) }
+
+            // A link to a package is a way to the package. Its one frame is enough.
+            let link = folder.appendingPathComponent("link.clipcut")
+            try files.createSymbolicLink(at: link, withDestinationURL: package)
+            #expect(try await RecordingRecovery.recover(link).timeline.sourceDuration > .zero)
+            #expect(files.fileExists(atPath: package.appendingPathComponent("project.json").path))
+        }
+    }
+
+    @Test func aPackageWhoseWriterStoppedAnsweringIsNotRecoveredInTheSameRun() async throws {
+        try await withFolder { folder in
+            let package = folder.appendingPathComponent("stuck.clipcut")
+            let stuck = DispatchSemaphore(value: 0)
+            defer { stuck.signal() }
+            var limited = patient
+            limited.finishLimit = .milliseconds(300)
+            limited.whenMovieFinishes = { stuck.wait() }
+            let settings = limited
+            await #expect(throws: RecordingError.writeFailed("the encoder stopped answering", movieKept: true)) {
+                try await Recorder.record(try source(frames: 6), to: package, settings: settings)
+            }
+            await #expect(throws: RecoveryError.beingWritten) { try await RecordingRecovery.recover(package) }
+            // Also under another name.
+            let renamed = folder.appendingPathComponent("renamed.clipcut")
+            try files.moveItem(at: package, to: renamed)
+            await #expect(throws: RecoveryError.beingWritten) { try await RecordingRecovery.recover(renamed) }
+            #expect(!files.fileExists(atPath: renamed.appendingPathComponent("project.json").path))
+        }
+    }
+
+    @Test func emptyFoldersAreSaidToHaveNoMovie() async throws {
+        try await withFolder { folder in
+            let package = folder.appendingPathComponent("empty.clipcut")
+            let media = package.appendingPathComponent("media")
+            try files.createDirectory(at: media, withIntermediateDirectories: true)
+            await #expect(throws: RecoveryError.noMovie) { try await RecordingRecovery.recover(package) }
+            #expect(try contents(package) == ["media"])
+        }
+    }
+}

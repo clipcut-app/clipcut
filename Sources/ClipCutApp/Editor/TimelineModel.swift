@@ -21,6 +21,8 @@ final class TimelineModel {
     /// The handle being dragged, how many changes the drag has made so far, and where
     /// the playhead was on the film when the handle was pressed.
     private var dragged: (end: TimelineRules.End, changes: Int, place: MediaTime)?
+    /// The handle an arrow key last moved, and the editor's count of edits after it.
+    private var nudged: (end: TimelineRules.End, edits: Int)?
     /// The last thing VoiceOver was told, and its number: the same words twice are two.
     private(set) var said: (speech: TimelineSpeech, number: Int)?
     /// The last cut or put back as a move of the film, its number, and the count of
@@ -439,13 +441,20 @@ final class TimelineModel {
     }
 
     /// ← and → on a focused handle: one frame, or one second with Shift, for which the
-    /// caller passes the frame rate.
-    func nudgeTrim(_ end: TimelineRules.End, frames: Int) {
+    /// caller passes the frame rate. A key held down repeats, and its repeats join the first
+    /// press as one step for Undo, unless something else was edited in between.
+    func nudgeTrim(_ end: TimelineRules.End, frames: Int, isRepeat: Bool = false) {
         guard takesEdits, let rate = editor.playback?.plan.framesPerSecond, rate > 0 else { return }
         let frames = Int64(min(max(frames, -600), 600))
         let step = MediaTime(nanoseconds: frames * 1_000_000_000 / Int64(rate))
         let film = film
-        trim(TimelineRules.trim(end, movedTo: (end == .start ? film.start : film.end) + step, on: film))
+        let joins = isRepeat && nudged.map { $0 == (end, editor.edits) } ?? false
+        let range = TimelineRules.trim(end, movedTo: (end == .start ? film.start : film.end) + step, on: film)
+        if trim(range, mergingWithLast: joins) {
+            nudged = (end, editor.edits)
+        } else if !isRepeat {
+            nudged = nil
+        }
         // A handle moved by the keyboard stays in sight.
         reveal(end == .start ? self.film.start : self.film.end)
     }
