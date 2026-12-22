@@ -63,6 +63,33 @@ import Testing
         #expect(!FileManager.default.fileExists(atPath: package.appending(path: "project.json").path))
     }
 
+    @Test func eachRecordingGoesToTheSaveFolderAsItIsThen() async throws {
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let suite = "CaptureEngineTests-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let clips = folder.appending(path: "Clips", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: clips, withIntermediateDirectories: true)
+        let saveFolder = SaveFolder(
+            standard: folder, defaults: defaults, bookmarks: .files(creating: [], resolving: []))
+        let engine = CaptureEngine(folder: folder, saveFolder: saveFolder, ownWindows: ownWindows) {
+            _ throws(CaptureError) in
+            try SyntheticCaptureSource(.init(width: 320, height: 200, framesPerSecond: 30, pacing: .realTime))
+        }
+        func recordedIn() async throws -> String {
+            #expect(await engine.start(.display(1)))
+            try await Task.sleep(for: .milliseconds(300))
+            #expect(await engine.stop()?.isSaved == true)
+            return try #require(engine.package).deletingLastPathComponent().lastPathComponent
+        }
+        try saveFolder.choose(clips)
+        #expect(try await recordedIn() == "Clips")
+        #expect(engine.folder.lastPathComponent == "Clips")
+        // Gone by the next recording, which is saved all the same.
+        try FileManager.default.removeItem(at: clips)
+        #expect(try await recordedIn() == folder.lastPathComponent)
+    }
+
     @Test func measuresDiskSpaceOnlyWhileRecording() async throws {
         defer { try? FileManager.default.removeItem(at: folder) }
         let engine = engine()
