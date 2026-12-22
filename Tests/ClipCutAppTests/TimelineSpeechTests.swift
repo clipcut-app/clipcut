@@ -111,6 +111,38 @@ extension TimelineModelTests {
         #expect(timeline.film.trimmedFromEnd == seconds(1))
     }
 
+    @Test func anArrowHeldOnAHandleIsOneStepForUndo() throws {
+        let timeline = try makeTimeline()
+        func hold(_ end: TimelineRules.End, forward: Bool, wholeSecond: Bool = false, times: Int) {
+            for press in 0..<times {
+                timeline.pressArrow(on: end, forward: forward, wholeSecond: wholeSecond, isRepeat: press > 0)
+            }
+        }
+        try timeline.editor.apply(.cut(range(20, 22)))
+        hold(.start, forward: true, times: 150)
+        let trimmed = timeline.film.trimmedFromStart
+        #expect(trimmed > seconds(2.4))
+        // Pressed again and held with Shift: a step of its own.
+        hold(.start, forward: true, wholeSecond: true, times: 3)
+        #expect(timeline.film.trimmedFromStart == trimmed + seconds(3))
+        timeline.editor.undo()
+        #expect(timeline.film.trimmedFromStart == trimmed)
+        // A repeat after Undo joins nothing, nor does one after another edit.
+        timeline.pressArrow(on: .start, forward: true, wholeSecond: true, isRepeat: true)
+        try timeline.editor.apply(.setPadding(0.1))
+        timeline.pressArrow(on: .start, forward: true, wholeSecond: true, isRepeat: true)
+        timeline.editor.undo()
+        #expect(timeline.editor.project.style.padding == 0.1)
+        #expect(timeline.film.trimmedFromStart == trimmed + seconds(1))
+        timeline.editor.undo()
+        timeline.editor.undo()
+        #expect(timeline.film.trimmedFromStart == trimmed)
+        // The whole first hold goes in one, and the cut before it is still there.
+        timeline.editor.undo()
+        #expect(timeline.film.trimmedFromStart == .zero)
+        #expect(timeline.film.splices.count == 1)
+    }
+
     @Test func deleteOnAFocusedSplicePutsItBackChosenOrNot() throws {
         let timeline = try makeTimeline()
         try timeline.editor.apply(.cut(range(10, 14)))
