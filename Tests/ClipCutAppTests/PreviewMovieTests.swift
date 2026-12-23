@@ -414,8 +414,8 @@ import Testing
 
     /// What an item sends when macOS's video service stops under it.
     private func fail(_ movie: PreviewMovie) throws {
-        NotificationCenter.default.post(
-            name: AVPlayerItem.failedToPlayToEndTimeNotification, object: try #require(movie.item))
+        let item = try #require(movie.item)
+        NotificationCenter.default.post(name: AVPlayerItem.failedToPlayToEndTimeNotification, object: item)
     }
 
     @Test func aMovieWhosePlayerGivesUpIsOpenedAgainOnce() async throws {
