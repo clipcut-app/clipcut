@@ -38,27 +38,24 @@ final class EditorWindows {
     private var closing: [EditorPackage.Identity: (number: Int, task: Task<Void, Never>)] = [:]
     private var closes = 0
     private var opening: Set<String> = []
-    /// Recordings that were opened again while they were being opened.
-    private var openedAgain: Set<String> = []
+    /// Recordings that were opened again while they were being opened, and whether that was
+    /// as one that was cut short.
+    private var openedAgain: [String: Bool] = [:]
 
     /// Opens the project package at `url`. A project that cannot be opened gets an alert
-    /// and no window.
-    func open(_ url: URL) async {
-        await open(url, wasCutShort: false)
-    }
-
-    /// `wasCutShort` once this has just made the missing project of a recording.
-    private func open(_ url: URL, wasCutShort: Bool) async {
+    /// and no window. `wasCutShort` when its project was made of what a recording had written
+    /// before it failed: the window then says that the end is missing.
+    func open(_ url: URL, wasCutShort: Bool = false) async {
         if let controller = controller(for: url) {
             bringForward(controller)
             return
         }
         let path = url.standardizedFileURL.path
         guard opening.insert(path).inserted else {
-            openedAgain.insert(path)
+            openedAgain[path] = wasCutShort || openedAgain[path] == true
             return
         }
-        openedAgain.remove(path)
+        openedAgain[path] = nil
         defer { opening.remove(path) }
 
         // A window on this package that just closed may still be saving: reading before
@@ -87,6 +84,7 @@ final class EditorWindows {
                 bringForward(controller)
                 return
             }
+            let wasCutShort = wasCutShort || openedAgain[path] == true
             // A window reached by another path closed while this one was reading.
             if closing[identity] != nil {
                 opening.remove(path)
@@ -117,12 +115,12 @@ final class EditorWindows {
             }
             let answer = await askAboutCutShort(state, url)
             // It may have been a recording under way, which ended and was opened meanwhile.
-            let wasOpenedAgain = openedAgain.remove(path) != nil
+            let asCutShort = openedAgain.removeValue(forKey: path)
             // Whatever was answered, only a movie that plays and was left alone is recovered.
             guard answer == .recover, case .recoverable = state else {
-                guard wasOpenedAgain, await CutShortRecording.state(of: url) == nil else { return }
+                guard let asCutShort, await CutShortRecording.state(of: url) == nil else { return }
                 opening.remove(path)
-                return await open(url)
+                return await open(url, wasCutShort: asCutShort)
             }
             guard CutShortRecording.stamp(of: url) == stamp else {
                 _ = await askAboutCutShort(.mayBeRecording, url)
@@ -132,7 +130,7 @@ final class EditorWindows {
             switch result {
             case nil, .hasProject:
                 opening.remove(path)
-                await open(url, wasCutShort: result == nil)
+                await open(url, wasCutShort: result == nil || asCutShort == true)
             case .beingWritten: _ = await askAboutCutShort(.beingWritten, url)
             case .writeFailed: _ = await askAboutCutShort(.notWritten, url)
             case .notARecording, .noMovie, .unreadableMovie: Self.alert(.unreadable, package: url)

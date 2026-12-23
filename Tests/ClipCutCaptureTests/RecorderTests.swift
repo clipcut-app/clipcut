@@ -405,7 +405,8 @@ import Testing
             let package = folder.appendingPathComponent("stopped.clipcut")
             let other = try PackageFolder(creatingAt: folder.appendingPathComponent("other.clipcut"))
             other.endWriting()
-            reserve.fill(in: other)
+            reserve.make(in: other)
+            reserve.fill()
             #expect(reserve.held > 0)
             await #expect(throws: RecordingError.writeFailed("the encoder stopped taking frames", movieKept: true)) {
                 try await Recorder.record(source, to: package, settings: settings.above)

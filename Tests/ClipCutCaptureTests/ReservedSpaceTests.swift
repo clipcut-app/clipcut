@@ -19,7 +19,8 @@ import Testing
             let folder = try PackageFolder(creatingAt: package)
             defer { folder.endWriting() }
             let reserve = ReservedSpace()
-            reserve.fill(in: folder)
+            reserve.make(in: folder)
+            reserve.fill()
             #expect(reserve.held >= ReservedSpace.size)
             #expect(try FileManager.default.contentsOfDirectory(atPath: package.path) == ["media"])
             reserve.free()
@@ -32,14 +33,88 @@ import Testing
         try await withPackage { package in
             let folder = try PackageFolder(creatingAt: package)
             defer { folder.endWriting() }
-            let reserve = ReservedSpace()
-            reserve.free()
-            reserve.fill(in: folder)
-            #expect(reserve.held == 0)
+            let early = ReservedSpace()
+            early.free()
+            early.make(in: folder)
+            early.fill()
+            #expect(early.held == 0)
+            let late = ReservedSpace()
+            late.make(in: folder)
+            late.free()
+            late.fill()
+            #expect(late.held == 0)
         }
     }
 
-    @Test(.timeLimit(.minutes(1))) func aRecordingHoldsItUntilItFinishesItsMovie() async throws {
+    /// A disk that is spinning up, or has stopped answering, can take any time to store it.
+    @Test(.timeLimit(.minutes(1))) func aRecordingEndsWithoutWaitingForTheDiskToTakeIt() async throws {
+        try await withPackage { package in
+            let disk = SlowDisk()
+            defer { disk.answer.signal() }
+            let reserve = ReservedSpace(whenWritten: { disk.store($0) })
+            var slow = Recorder.Settings(dropsFramesWhenBusy: false)
+            slow.makeReserve = { reserve }
+            slow.maxDuration = .milliseconds(500)
+            let settings = slow
+            let stops = Atomic(0)
+            let source = CountingStops(
+                try SyntheticCaptureSource(.init(width: 320, height: 180, framesPerSecond: 30, pacing: .realTime))
+            ) { stops.add(1, ordering: .sequentiallyConsistent) }
+            // Ends by itself, at the longest it may be, and has to stop its source then.
+            let recording = Task { try await Recorder.record(source, to: package, settings: settings) }
+            let ended = await Limited.run(for: .seconds(20)) { await recording.result }
+            #expect(ended != nil, "the recording waits for the disk")
+            #expect(stops.load(ordering: .sequentiallyConsistent) > 0)
+            _ = try ended?.get()
+            #expect(reserve.held == 0)
+            #expect(disk.hasFile)
+
+            // Once the disk answers the file goes, although nobody asks for it any more.
+            disk.answer.signal()
+            while disk.hasFile { try await Task.sleep(for: .milliseconds(20)) }
+        }
+    }
+
+    struct CountingStops: CaptureSource {
+        let inner: SyntheticCaptureSource
+        let stopped: @Sendable () -> Void
+
+        init(_ inner: SyntheticCaptureSource, stopped: @escaping @Sendable () -> Void) {
+            self.inner = inner
+            self.stopped = stopped
+        }
+
+        func start() async throws(CaptureError) -> SyntheticCaptureSource.Samples { try await inner.start() }
+
+        func stop() async {
+            stopped()
+            await inner.stop()
+        }
+    }
+
+    /// Holds up whoever stores the file until it is told to answer.
+    final class SlowDisk: Sendable {
+        let answer = DispatchSemaphore(value: 0)
+        private let stored = Mutex<(descriptor: Int32, file: UInt64)?>(nil)
+
+        /// Whether the file is still open. Another file can have its descriptor by now.
+        var hasFile: Bool {
+            stored.withLock { stored in
+                var info = stat()
+                guard let stored, fstat(stored.descriptor, &info) == 0 else { return false }
+                return UInt64(info.st_ino) == stored.file
+            }
+        }
+
+        func store(_ descriptor: Int32) {
+            var info = stat()
+            fstat(descriptor, &info)
+            stored.withLock { $0 = (descriptor, UInt64(info.st_ino)) }
+            answer.wait()
+        }
+    }
+
+    @Test(.timeLimit(.minutes(1))) func aRecordingHoldsItUntilItsMovieIsFinished() async throws {
         try await withPackage { package in
             let reserve = ReservedSpace()
             let atTheFinish = Atomic(-1)
@@ -56,7 +131,8 @@ import Testing
             await source.stop()
             _ = try await ended
             let held = atTheFinish.load(ordering: .sequentiallyConsistent)
-            #expect(held == 0)
+            #expect(held >= ReservedSpace.size)
+            #expect(reserve.held == 0)
             #expect(
                 try FileManager.default.contentsOfDirectory(atPath: package.path).sorted() == ["media", "project.json"])
         }
