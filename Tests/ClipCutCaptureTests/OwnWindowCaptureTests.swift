@@ -509,9 +509,22 @@ struct OwnWindowCaptureTests {
 /// The test process as an app that can show windows. Everything that shows one or listens
 /// for events starts it first, as ClipCut is an app before it does either.
 @MainActor enum TestApp {
-    static func start() {
+    private static var hadWindow = false
+    static func start(listener: Bool = false) {
+        let way = ProcessInfo.processInfo.environment["TRIAL_FIRST"]
+        if listener, way == "none" { return }
         let app = NSApplication.shared
         if app.activationPolicy() == .prohibited { app.setActivationPolicy(.accessory) }
+        guard way == "window", !hadWindow else { return }
+        hadWindow = true
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 8, height: 8), styleMask: .borderless, backing: .buffered,
+            defer: false)
+        window.isReleasedWhenClosed = false
+        window.orderFrontRegardless()
+        window.display()
+        CATransaction.flush()
+        window.close()
     }
 }
 

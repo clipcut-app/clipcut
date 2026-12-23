@@ -166,6 +166,6 @@ struct BusySource: CaptureSource {
         defer { CVPixelBufferUnlockBaseAddress(buffer, []) }
         guard let base = CVPixelBufferGetBaseAddress(buffer) else { return }
         let size = min(CVPixelBufferGetDataSize(buffer), noise.count / 2)
-        noise.withUnsafeBytes { memcpy(base, $0.baseAddress! + Int.random(in: 0..<(noise.count / 2)), size) }
+        noise.withUnsafeBytes { _ = memcpy(base, $0.baseAddress! + Int.random(in: 0..<(noise.count / 2)), size) }
     }
 }
