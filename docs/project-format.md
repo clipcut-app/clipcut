@@ -93,7 +93,7 @@ resolves outside the package, including through a symbolic link, is refused.
 
 | Key | Type | Notes |
 | --- | --- | --- |
-| `video` | path | The recorded video. |
+| `video` | path | The recorded video. ClipCut stores sRGB values with the Rec. 709 matrix and names both in the movie. |
 | `events` | path, optional | The pointer event log. Without it the cursor cannot be redrawn or followed. |
 | `pixelWidth`, `pixelHeight` | integer | Size of the recording in pixels, 1 to 16384. |
 | `pixelsPerPoint` | number, optional | Recording pixels in one point of the recorded display, 1 to 4: 2 on a Retina display. It is there to give the cursor its recorded size; for now ClipCut sizes every cursor as if it were 2. Leave it out when it is not known, which also reads as 2. A value that is out of range or not a number counts as not known, and is dropped when ClipCut saves. |
