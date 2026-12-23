@@ -83,6 +83,7 @@ import Testing
     /// Needs a session with a pointer, so it runs with the real-screen tests.
     @Test(.enabled(if: RealCapture.isAskedFor), .timeLimit(.minutes(1)))
     func aListenerPlacesTheStillPointerAndStops() async throws {
+        await TestApp.start()
         let clock = RecordingClock()
         _ = clock.frameTime(at: DisplayCaptureSource.StreamOutput.now())
         let heard = Mutex<[InputEvent]>([])
@@ -166,6 +167,7 @@ import Testing
     /// Stops land at random points of a listener's life, some from two places at once.
     @Test(.enabled(if: RealCapture.isAskedFor), .timeLimit(.minutes(1)))
     func listenersStoppedAtAnyMomentEndCleanly() async throws {
+        await TestApp.start()
         let clock = RecordingClock()
         _ = clock.frameTime(at: DisplayCaptureSource.StreamOutput.now())
         weak var last: PointerListener?
@@ -244,8 +246,7 @@ private enum PostedInput {
 
     /// A window of the process that starts the other one, where that one clicks beside its own.
     @MainActor static func otherWindow() -> NSWindow {
-        let app = NSApplication.shared
-        if app.activationPolicy() == .prohibited { app.setActivationPolicy(.accessory) }
+        TestApp.start()
         return grayWindow(x: 160)
     }
 

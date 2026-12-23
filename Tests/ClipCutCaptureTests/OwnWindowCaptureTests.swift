@@ -237,8 +237,8 @@ struct OwnWindowCaptureTests {
         await marker.close()
     }
 
-    /// A window made twice as wide, twice as tall, or half the size, while it records.
-    @Test(.enabled(if: RealCapture.isAllowed), arguments: [(2.0, 1.0), (1.0, 2.0), (0.5, 0.5)])
+    /// A window made twice as wide, twice as tall, or smaller both ways, while it records.
+    @Test(.enabled(if: RealCapture.isAllowed), arguments: [(2.0, 1.0), (1.0, 2.0), (0.5, 0.25)])
     func aResizedWindowIsScaledToFitFromTheTopLeft(wider: Double, taller: Double) async throws {
         let display = CGMainDisplayID()
         let marker = await MarkerWindow(on: display)
@@ -257,7 +257,7 @@ struct OwnWindowCaptureTests {
         }
         try await Self.wait { newest.withLock { $0?.marker } != nil }
         let first = newest.withLock { $0?.marker }
-        // Half the scale, with room on the right or below, or twice the scale and no room.
+        // Half the scale, with room on the right or below, or twice the scale with room below.
         let side = await MainActor.run {
             var frame = marker.window.frame
             frame.origin.x -= frame.width * (wider - 1) / 2
@@ -506,6 +506,15 @@ struct OwnWindowCaptureTests {
     }
 }
 
+/// The test process as an app that can show windows. Everything that shows one or listens
+/// for events starts it first, as ClipCut is an app before it does either.
+@MainActor enum TestApp {
+    static func start() {
+        let app = NSApplication.shared
+        if app.activationPolicy() == .prohibited { app.setActivationPolicy(.accessory) }
+    }
+}
+
 /// A borderless window filled with pure green, in the middle of a display and above
 /// other windows.
 @MainActor final class MarkerWindow {
@@ -513,8 +522,7 @@ struct OwnWindowCaptureTests {
     let window: NSWindow
 
     init(on display: CGDirectDisplayID) {
-        let app = NSApplication.shared
-        if app.activationPolicy() == .prohibited { app.setActivationPolicy(.accessory) }
+        TestApp.start()
         let screen =
             NSScreen.screens.first {
                 ($0.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value == display
@@ -543,8 +551,7 @@ struct OwnWindowCaptureTests {
 
     static func ensure() async {
         if window == nil {
-            let app = NSApplication.shared
-            if app.activationPolicy() == .prohibited { app.setActivationPolicy(.accessory) }
+            TestApp.start()
             let keeper = NSWindow(
                 contentRect: NSRect(x: 0, y: 0, width: 24, height: 24), styleMask: .borderless, backing: .buffered,
                 defer: false)
