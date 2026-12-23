@@ -7,12 +7,14 @@ import Testing
 /// Records onto a small disk until it is full. Prints numbers only.
 @Suite(.serialized) struct FullDiskTrial {
     @Test(arguments: ["APFS", "HFS+", "ExFAT"], [0, 256]) func untilFull(_ system: String, _ reserveKB: Int) async throws {
+        say("FULL \(system) \(reserveKB) begins")
         let base = FileManager.default.temporaryDirectory.appending(path: "full-\(UUID().uuidString)")
         let mount = base.appending(path: "mount")
         try FileManager.default.createDirectory(at: mount, withIntermediateDirectories: true)
         let image = base.appending(path: "disk.dmg")
         #expect(run("/usr/bin/hdiutil", "create", "-size", "64m", "-fs", system, "-volname", "Full", image.path) == 0)
         #expect(run("/usr/bin/hdiutil", "attach", "-nobrowse", "-mountpoint", mount.path, image.path) == 0)
+        say("FULL \(system) \(reserveKB) mounted, free \(free(mount))")
         defer {
             _ = run("/usr/bin/hdiutil", "detach", "-force", mount.path)
             try? FileManager.default.removeItem(at: base)
@@ -28,7 +30,7 @@ import Testing
             let wrote = write(file, block, reserveKB * 1024)
             fsync(file)
             close(file)
-            print("FULL \(system) reserve \(wrote)")
+            say("FULL \(system) reserve \(wrote)")
         }
         let start = free(mount)
         let package = mount.appending(path: "Full.clipcut")
@@ -38,30 +40,37 @@ import Testing
                 pointerEvents: (0..<2000).map {
                     InputEvent(time: .milliseconds(Int64($0) * 20), kind: .move(x: Double($0 % 2000), y: 100))
                 }))
-        do {
-            let outcome = try await Recorder.record(source, to: package, settings: .init(dropsFramesWhenBusy: false))
-            print("FULL \(system) \(reserveKB) finished whole, \(outcome.writtenFrames) frames")
-        } catch {
-            print("FULL \(system) \(reserveKB) ended: \(error)")
+        let began = ContinuousClock.now
+        let ended = await Limited.run(for: .seconds(75)) { () async -> String in
+            do {
+                let outcome = try await Recorder.record(
+                    source, to: package, settings: .init(dropsFramesWhenBusy: false))
+                return "finished whole, \(outcome.writtenFrames) frames"
+            } catch {
+                return "ended: \(error)"
+            }
         }
+        say("FULL \(system) \(reserveKB) after \(ContinuousClock.now - began): \(ended ?? "STILL RECORDING")")
         let movie = package.appending(path: "media/screen.mov")
         let size = (try? FileManager.default.attributesOfItem(atPath: movie.path)[.size] as? NSNumber)?.intValue ?? -1
-        print("FULL \(system) \(reserveKB) free \(start) then \(free(mount)), movie \(size)")
+        say("FULL \(system) \(reserveKB) free \(start) then \(free(mount)), movie \(size)")
         for attempt in 1...2 {
             do {
                 let project = try await RecordingRecovery.recover(package)
-                print(
+                say(
                     "FULL \(system) \(reserveKB) try \(attempt) recovered \(project.timeline.sourceDuration.seconds) s events \(project.recording.events ?? "none")"
                 )
                 break
             } catch {
-                print("FULL \(system) \(reserveKB) try \(attempt): \(error), free \(free(mount))")
+                say("FULL \(system) \(reserveKB) try \(attempt): \(error), free \(free(mount))")
             }
             unlink(reserve.path)
             sync()
-            print("FULL \(system) \(reserveKB) without the reserve: free \(free(mount))")
+            say("FULL \(system) \(reserveKB) without the reserve: free \(free(mount))")
         }
     }
+
+    private func say(_ line: String) { FileHandle.standardError.write(Data((line + "\n").utf8)) }
 
     private func free(_ url: URL) -> Int {
         var info = statfs()

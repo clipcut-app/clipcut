@@ -214,7 +214,7 @@ private struct QuietButtonBody: ViewModifier {
             .oneLine()
             .padding(.horizontal, 16)
             .frame(height: height)
-            .overlay { EdgeBox(color: isEnabled ? Palette.border : Palette.divider) }
+            .overlay { EdgeBox() }
             .contentShape(Rectangle())
     }
 }

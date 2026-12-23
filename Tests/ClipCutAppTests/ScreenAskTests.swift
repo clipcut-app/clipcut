@@ -193,9 +193,12 @@ struct ScreenAskTests {
         defer { window.close() }
         try seeTheSentence()
         toolbar.model.choose(.window)
-        toolbar.model.window = WindowChoice(
+        let choice = WindowChoice(
             id: UInt32(window.windowNumber), processID: ProcessInfo.processInfo.processIdentifier, app: "Tests",
             title: "Test")
+        // The window server lists a new window a moment later, and Record drops one it doesn't.
+        try await wait { WindowPickerController.exists(choice) }
+        toolbar.model.window = choice
         try #require(toolbar.isPicking)
         toolbar.toggleRecording()
         #expect(!toolbar.isPicking)

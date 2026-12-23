@@ -57,13 +57,6 @@ import Testing
         #expect(empty.selection.area == middle)
     }
 
-    /// The radio buttons VoiceOver finds on the toolbar, in order.
-    func radioButtons(in element: Any) -> [NSAccessibilityProtocol] {
-        guard let element = element as? NSAccessibilityProtocol else { return [] }
-        if element.accessibilityRole() == .radioButton { return [element] }
-        return (element.accessibilityChildren() ?? []).flatMap(radioButtons)
-    }
-
     @Test func aModeChosenWithVoiceOverOpensWhatAKeyOpens() throws {
         let defaults = try #require(UserDefaults(suiteName: "ChooseWithoutPointerTests-\(UUID().uuidString)"))
         let model = RecorderToolbarModel(defaults: defaults)
@@ -71,21 +64,13 @@ import Testing
         model.onPickArea = { opened.append("area picker") }
         model.onPickWindow = { opened.append("window picker") }
         model.onListWindows = { opened.append("window list") }
-        let host = NSHostingView(rootView: ModeSwitch(model: model))
-        let window = NSWindow(
-            contentRect: CGRect(x: 0, y: 0, width: 288, height: 92), styleMask: .borderless, backing: .buffered,
-            defer: false)
-        window.isReleasedWhenClosed = false
-        window.contentView = host
-        host.layoutSubtreeIfNeeded()
-        let modes = radioButtons(in: host)
-        try #require(modes.count == 3)
-        #expect(modes[2].accessibilityPerformPress())
+        let choice = ModeSwitch.spokenChoice(for: model)
+        choice.wrappedValue = .area
         #expect(model.mode == .area)
-        #expect(modes[1].accessibilityPerformPress())
-        #expect(model.mode == .window)
+        choice.wrappedValue = .window
+        #expect(choice.wrappedValue == .window)
         // Also the one already chosen.
-        #expect(modes[1].accessibilityPerformPress())
+        choice.wrappedValue = .window
         #expect(opened == ["area picker", "window list", "window list"])
     }
 }

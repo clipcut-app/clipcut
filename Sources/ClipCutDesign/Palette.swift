@@ -77,6 +77,7 @@ public enum Palette {
     public static let divider = bench600
     /// Borders and dividers with Increase Contrast on.
     public static let edgeIncreased = acetate400
+    public static let edgeIncreasedDisabled = bench700
     /// Keyboard focus: the box shape, 2 px, outside the part.
     public static let focus = acetate800
     public static let selection = marker

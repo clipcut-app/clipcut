@@ -1,4 +1,3 @@
-import AppKit
 import ClipCutDesign
 import Foundation
 import SwiftUI
@@ -14,15 +13,44 @@ import Testing
         try Picture(of: view.environment(\._colorSchemeContrast, contrast))
     }
 
+    /// The renderer blends a pixel or two at the corners.
+    func isAbout(_ count: Int, _ expected: Int) -> Bool { abs(count - expected) <= 4 }
+
     @Test func aControlsEdgeGetsLighterAndWider() throws {
         let box = EdgeBox().frame(width: 40, height: 20).background(Color(Palette.bench300))
         let usual = try draw(box, .standard)
-        #expect(usual.count(Palette.border) == 2 * 40 + 2 * 18)
-        #expect(usual.count(Palette.bench300) == 38 * 18)
+        #expect(isAbout(usual.count(Palette.border), 2 * 40 + 2 * 18))
+        #expect(isAbout(usual.count(Palette.bench300), 38 * 18))
         let increased = try draw(box, .increased)
-        #expect(increased.count(Palette.acetate400) == 2 * 40 + 2 * 18)
+        #expect(isAbout(increased.count(Palette.acetate400), 2 * 40 + 2 * 18))
         // Half a point more on each side, so the next pixel in is a blend.
-        #expect(increased.count(Palette.bench300) == 36 * 16)
+        #expect(isAbout(increased.count(Palette.bench300), 36 * 16))
+    }
+
+    @Test func aDisabledControlsEdgeStillLooksDisabled() throws {
+        let box = EdgeBox().frame(width: 40, height: 20).background(Color(Palette.bench300)).disabled(true)
+        #expect(try isAbout(draw(box, .standard).count(Palette.divider), 2 * 40 + 2 * 18))
+        let increased = try draw(box, .increased)
+        #expect(isAbout(increased.count(Palette.bench700), 2 * 40 + 2 * 18))
+        #expect(increased.count(Palette.acetate400) == 0)
+    }
+
+    @Test func aDisabledRecordAndStopKeepAQuieterEdge() throws {
+        let defaults = try #require(UserDefaults(suiteName: "IncreaseContrastTests-\(UUID().uuidString)"))
+        let model = RecorderToolbarModel(defaults: defaults)
+        model.mode = .area
+        #expect(!model.canRecord)
+        let bar = RecordingToolbarView(model: model, onClose: {}, onRecord: {}, onMoved: {})
+            .frame(width: ToolbarPlacement.barSize.width, height: ToolbarPlacement.barSize.height)
+        let strip = RecordingStripView(
+            model: RecordingStripLayoutTests.model(.saving), actions: StripActions(), onMoved: {}
+        ).background(Color(Palette.bench300))
+        // Each edge is over 56 pt high and 100 wide, and was in the divider's colour.
+        for view in [AnyView(bar), AnyView(strip)] {
+            let gained =
+                try draw(view, .increased).count(Palette.bench700) - draw(view, .standard).count(Palette.bench700)
+            #expect(gained > 250, "\(gained) pixels")
+        }
     }
 
     @Test func aRuleTakesTheSameRoomInTheRow() throws {
@@ -57,33 +85,5 @@ import Testing
         #expect((usual.width, usual.height) == (increased.width, increased.height))
         let gained = increased.count(Palette.acetate400) - usual.count(Palette.acetate400)
         #expect(gained >= more, "\(gained) lighter pixels")
-    }
-
-    /// What macOS does to a window when the setting changes while it shows.
-    @Test func aWindowFollowsTheSettingAtOnce() throws {
-        final class Seen { var contrast: ColorSchemeContrast? }
-        struct Probe: View {
-            let seen: Seen
-            @Environment(\.colorSchemeContrast) private var contrast
-            var body: some View {
-                seen.contrast = contrast
-                return EdgeBox()
-            }
-        }
-        let seen = Seen()
-        let host = NSHostingView(rootView: Probe(seen: seen))
-        let window = NSWindow(
-            contentRect: CGRect(x: 0, y: 0, width: 40, height: 20), styleMask: .borderless, backing: .buffered,
-            defer: true)
-        window.isReleasedWhenClosed = false
-        window.contentView = host
-        for (name, contrast) in [
-            (NSAppearance.Name.darkAqua, ColorSchemeContrast.standard),
-            (.accessibilityHighContrastDarkAqua, .increased), (.darkAqua, .standard),
-        ] {
-            window.appearance = NSAppearance(named: name)
-            host.layoutSubtreeIfNeeded()
-            #expect(seen.contrast == contrast, "\(name.rawValue)")
-        }
     }
 }

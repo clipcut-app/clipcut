@@ -142,7 +142,7 @@ private struct RecordLabel: View {
         .frame(height: 56)
         .background(isEnabled ? Color(Palette.splice) : .clear)
         .overlay {
-            if !isEnabled { EdgeBox(color: Palette.divider) }
+            if !isEnabled { EdgeBox() }
         }
     }
 
@@ -204,12 +204,16 @@ struct ModeSwitch: View {
             settledMode = target
         }
         .accessibilityRepresentation {
-            // A choice made with VoiceOver opens what the same choice by key opens.
-            Picker("Mode", selection: Binding(get: { model.mode }, set: { model.choose($0, byKeyboard: true) })) {
+            Picker("Mode", selection: Self.spokenChoice(for: model)) {
                 ForEach(RecordingMode.allCases, id: \.self) { Text($0.title).tag($0) }
             }
             .pickerStyle(.radioGroup)
         }
+    }
+
+    /// A mode chosen with VoiceOver opens what the same choice by key opens.
+    static func spokenChoice(for model: RecorderToolbarModel) -> Binding<RecordingMode> {
+        Binding(get: { model.mode }, set: { model.choose($0, byKeyboard: true) })
     }
 
     /// The chosen mode's label is bold, so the choice never rests on colour alone.
