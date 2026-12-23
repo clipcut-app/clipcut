@@ -163,8 +163,7 @@ public struct CompositionPlan: Sendable {
         if case .linearGradient(_, _, let angle) = style.background, angle.isFinite {
             // 0 degrees runs left to right and 90 top to bottom, with y pointing down.
             // As in CSS, the gradient line is long enough for the corners to reach both ends.
-            // Any finite angle is allowed, and a huge one would overflow in radians.
-            let radians = angle.truncatingRemainder(dividingBy: 360) * .pi / 180
+            let radians = angle * .pi / 180
             let direction = (x: cos(radians), y: sin(radians))
             let length = abs(Double(width) * direction.x) + abs(Double(height) * direction.y)
             let step = (x: direction.x / length, y: direction.y / length)

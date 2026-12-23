@@ -17,6 +17,11 @@ enum RecordingTarget: Equatable, Sendable {
 final class CaptureEngine: RecordingEngine {
     /// Makes the source for what is filmed. Tests pass a synthetic source.
     typealias SourceMaker = @MainActor (RecordingTarget) throws(CaptureError) -> any CaptureSource
+    /// Records a source into the package at a URL, and reports once whether it started.
+    typealias Film =
+        @Sendable (
+            any CaptureSource, URL, RecordedPackage, _ report: @escaping @Sendable (Bool) -> Void
+        ) async -> Result<Recorder.Outcome, RecordingError>
 
     /// Where the last recording went, or the first will go.
     private(set) var folder: URL
@@ -74,6 +79,8 @@ final class CaptureEngine: RecordingEngine {
     }
     /// Removes a discarded recording. Runs off the main actor. Tests replace it.
     var removeRecording: @Sendable (RecordedPackage) -> URL? = { $0.remove() }
+    /// Films a source into a package. Tests replace it with one whose writing fails.
+    var record: Film = { await CaptureEngine.record($0, to: $1, recorded: $2, report: $3) }
     /// How long to wait after an interruption before looking: the stream can stop before
     /// macOS has finished taking an unplugged display away.
     var interruptionSettle: Duration = .milliseconds(500)
@@ -212,7 +219,7 @@ final class CaptureEngine: RecordingEngine {
         // Or while a slow disk was read.
         guard !Task.isCancelled else { return .failure(.cannotCreatePackage("the recording was called off")) }
         self.package = package
-        return await Self.record(source, to: package, recorded: recorded, report: report)
+        return await record(source, package, recorded, report)
     }
 
     /// Reads the disk, so it runs off the main actor. Only ~/Movies/ClipCut is made when it
@@ -226,8 +233,8 @@ final class CaptureEngine: RecordingEngine {
         return unusedPackage(in: folder, at: date)
     }
 
-    /// A take that ended without a stop or discard: its source failed, or it reached the
-    /// longest a project allows. What was filmed is saved.
+    /// A take that ended without a stop or discard: its source or its writing failed, or it
+    /// reached the longest a project allows. What was filmed is saved.
     private func takeEnded(
         _ ended: Task<Result<Recorder.Outcome, RecordingError>, Never>,
         _ result: Result<Recorder.Outcome, RecordingError>
@@ -238,11 +245,13 @@ final class CaptureEngine: RecordingEngine {
             return
         }
         var reason = StopNotice.Reason.other
-        if case .success(let outcome) = result {
-            reason = await self.reason(for: outcome.captureError)
-            // A Stop or Discard pressed while looking ends the take as usual.
-            guard take == ended, !ending else { return }
+        var recovered: Duration?
+        switch result {
+        case .success(let outcome): reason = await self.reason(for: outcome.captureError)
+        case .failure(let error): recovered = await Self.recover(package, after: error)
         }
+        // A Stop or Discard pressed meanwhile ends the take as usual.
+        guard take == ended, !ending else { return }
         end(ended)
         switch result {
         case .success(let outcome):
@@ -254,8 +263,19 @@ final class CaptureEngine: RecordingEngine {
             // leads somewhere else: Show in Finder then opens the folder.
             let kept = package.map { FileManager.default.fileExists(atPath: $0.path) } ?? false
             if error == .packageMoved || !kept { package = nil }
-            onEnded?(Self.ending(after: error, kept: kept, diskFull: Self.isNearlyFull(folder)))
+            onEnded?(
+                Self.ending(after: error, kept: kept, diskFull: Self.isNearlyFull(folder), recovered: recovered))
         }
+    }
+
+    /// Makes the project of a recording whose writing failed part of the way, so the editor
+    /// can open what was filmed. Returns how long that is, or nil if there is no project: the
+    /// disk can be too full for that as well.
+    private static func recover(_ package: URL?, after error: RecordingError) async -> Duration? {
+        guard case .writeFailed(_, movieKept: true) = error, let package,
+            let project = try? await RecordingRecovery.recover(package)
+        else { return nil }
+        return .nanoseconds(project.timeline.sourceDuration.nanoseconds)
     }
 
     /// Why capture stopped. After an interruption, looks at the display and access first.
@@ -295,12 +315,17 @@ final class CaptureEngine: RecordingEngine {
     }
 
     /// How a take that failed by itself ended. `Recorder` keeps nothing when no frame was
-    /// written (`kept` is false); a write that failed later keeps the movie but not a project
-    /// to open.
-    static func ending(after error: RecordingError, kept: Bool, diskFull: Bool) -> CaptureEnding {
+    /// written (`kept` is false); a write that failed later keeps the movie, and `recovered`
+    /// is how much of it a project has been made for.
+    static func ending(
+        after error: RecordingError, kept: Bool, diskFull: Bool, recovered: Duration? = nil
+    ) -> CaptureEnding {
         switch error {
         case .noFrames, .capture, .destinationExists, .cannotCreatePackage: .nothingFilmed
-        case .writeFailed: kept ? .unsaved(diskFull ? .diskFull : .writeFailed) : .nothingFilmed
+        case .writeFailed where !kept: .nothingFilmed
+        case .writeFailed:
+            recovered.map { .saved(diskFull ? .diskFull : .writeFailed, length: $0) }
+                ?? .unsaved(diskFull ? .diskFull : .writeFailed)
         // The take's path leads elsewhere now, so whether frames were kept cannot be told
         // from it; Show in Finder then opens the folder.
         case .packageMoved: .unsaved(.writeFailed)
@@ -432,7 +457,7 @@ final class CaptureEngine: RecordingEngine {
     }
 
     /// Records `source`, reporting once whether it started.
-    nonisolated private static func record<Source: CaptureSource>(
+    nonisolated static func record<Source: CaptureSource>(
         _ source: Source, to package: URL, recorded: RecordedPackage, report: @escaping @Sendable (Bool) -> Void
     ) async -> Result<Recorder.Outcome, RecordingError> {
         do throws(RecordingError) {

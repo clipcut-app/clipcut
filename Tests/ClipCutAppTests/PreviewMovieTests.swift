@@ -6,7 +6,6 @@ import ClipCutRender
 import ClipCutTestSupport
 import CoreVideo
 import Metal
-import Synchronization
 import Testing
 
 @testable import ClipCutApp
@@ -379,8 +378,7 @@ import Testing
         movie.pause()
     }
 
-    /// The preview of a package that holds this suite's movie.
-    private func makePreview() throws -> PreviewLayerView {
+    @Test func aPreviewBehindAnotherWindowOrStoppedKeepsNoFrames() async throws {
         let folder = movieURL.deletingLastPathComponent()
         let package = folder.appendingPathComponent("Recording.clipcut")
         try ProjectFile.save(
@@ -389,26 +387,7 @@ import Testing
                 duration: .milliseconds(2_000)), package: package)
         try FileManager.default.copyItem(at: movieURL, to: package.appendingPathComponent("screen.mov"))
         let model = EditorModel(try EditorPackage.open(package))
-        return PreviewLayerView(model: model, playback: try #require(model.playback))
-    }
-
-    @Test func thePreviewWaitsForItsShaderWithoutHoldingUpTheWindow() async throws {
-        let view = try makePreview()
-        // Made off the main actor, so it can't be there before this test first waits.
-        #expect(view.renderer == nil)
-        for _ in 0..<10_000 where view.renderer == nil { try await Task.sleep(for: .milliseconds(1)) }
-        #expect(view.renderer != nil)
-        view.stop()
-    }
-
-    @Test func theShaderIsCompiledOffTheMainThread() async throws {
-        let threads = Mutex<[Bool]>([])
-        _ = try await PreviewRenderer.make { threads.withLock { $0.append(Thread.isMainThread) } }
-        #expect(threads.withLock { $0 } == [false])
-    }
-
-    @Test func aPreviewBehindAnotherWindowOrStoppedKeepsNoFrames() async throws {
-        let view = try makePreview()
+        let view = PreviewLayerView(model: model, playback: try #require(model.playback))
         let window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 160, height: 90), styleMask: .titled, backing: .buffered,
             defer: true)
@@ -483,7 +462,7 @@ import Testing
         let preview = try compositor.makeTarget(width: 160, height: 90)
         try await Self.finish(try renderer.draw(frame, plan: plan, cursor: nil, at: .milliseconds(250), into: preview))
         let direct = try compositor.makeTarget(width: 160, height: 90)
-        let texture = try renderer.textures.texture(for: frame)
+        let texture = try #require(renderer.texture(for: frame))
         let commands = try #require(compositor.renderDevice.queue.makeCommandBuffer())
         try compositor.encode(plan, frame: texture.texture, at: .milliseconds(250), into: direct, on: commands)
         commands.commit()

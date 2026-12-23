@@ -11,27 +11,27 @@ import SwiftUI
 @MainActor
 final class PreviewRenderer {
     let compositor: Compositor
-    let textures: FrameTextures
-
-    /// Makes a renderer once the shader is compiled, which happens off the main actor: the
-    /// first editor window since launch would stall for it. Tests pass their own `compile`.
-    static func make(
-        compile: @escaping @Sendable () throws -> Void = {
-            try Compositor.prepare(for: RenderDevice(), pixelFormat: .bgra8Unorm)
-        }
-    ) async throws -> PreviewRenderer {
-        try await inBackground(compile)
-        return try PreviewRenderer()
-    }
-
-    @concurrent nonisolated private static func inBackground(_ work: @Sendable () throws -> Void) async throws {
-        try work()
-    }
+    private let textures: CVMetalTextureCache
 
     init() throws {
         let device = try RenderDevice()
         compositor = try Compositor(device: device, pixelFormat: .bgra8Unorm)
-        textures = try FrameTextures(device: device.device)
+        var cache: CVMetalTextureCache?
+        guard CVMetalTextureCacheCreate(nil, nil, device.device, nil, &cache) == kCVReturnSuccess, let cache else {
+            throw RenderError.resourceAllocation("a texture cache")
+        }
+        textures = cache
+    }
+
+    /// A texture over a decoded BGRA frame, without copying it. The texture is only valid
+    /// while `owner` is alive.
+    func texture(for buffer: CVPixelBuffer) -> (texture: any MTLTexture, owner: CVMetalTexture)? {
+        var owner: CVMetalTexture?
+        let status = CVMetalTextureCacheCreateTextureFromImage(
+            nil, textures, buffer, nil, .bgra8Unorm, CVPixelBufferGetWidth(buffer), CVPixelBufferGetHeight(buffer), 0,
+            &owner)
+        guard status == kCVReturnSuccess, let owner, let texture = CVMetalTextureGetTexture(owner) else { return nil }
+        return (texture, owner)
     }
 
     /// Composes `buffer` as the finished frame at `time` into `target`, and commits.
@@ -41,7 +41,7 @@ final class PreviewRenderer {
         _ buffer: CVPixelBuffer, plan: CompositionPlan, cursor: CursorPicture?, at time: MediaTime,
         into target: any MTLTexture, present drawable: (any MTLDrawable)? = nil
     ) throws -> any MTLCommandBuffer {
-        let frame = try textures.texture(for: buffer)
+        guard let frame = texture(for: buffer) else { throw RenderError.invalidFrame("a frame the GPU can't read") }
         guard let commands = compositor.renderDevice.queue.makeCommandBuffer() else {
             throw RenderError.resourceAllocation("a command buffer")
         }
@@ -49,8 +49,8 @@ final class PreviewRenderer {
         if let drawable { commands.present(drawable) }
         // The frame's texture lives on its decoded buffer: keep both until the GPU is done.
         // Only kept alive here, never used, so it can cross to the GPU's thread.
-        nonisolated(unsafe) let backing = frame.backing
-        commands.addCompletedHandler { _ in withExtendedLifetime(backing) {} }
+        nonisolated(unsafe) let owner = frame.owner
+        commands.addCompletedHandler { _ in withExtendedLifetime(owner) {} }
         commands.commit()
         return commands
     }
@@ -90,10 +90,7 @@ final class PreviewLayerView: NSView {
     private let model: EditorModel
     private let playback: PreviewPlayback
     private let metalLayer = CAMetalLayer()
-    /// Nil until its shader is compiled, and for good on a Mac where that fails.
-    private(set) var renderer: PreviewRenderer?
-    /// Whether `renderer` is as it will stay. Nothing is drawn or played before.
-    private var isPrepared = false
+    private let renderer: PreviewRenderer?
     private(set) var movie: PreviewMovie?
     private var link: CADisplayLink?
     private var plan: CompositionPlan
@@ -114,6 +111,7 @@ final class PreviewLayerView: NSView {
     init(model: EditorModel, playback: PreviewPlayback) {
         self.model = model
         self.playback = playback
+        renderer = try? PreviewRenderer()
         planned = model.project
         plan = CompositionPlan(project: model.project)
         super.init(frame: .zero)
@@ -121,28 +119,15 @@ final class PreviewLayerView: NSView {
         metalLayer.pixelFormat = .bgra8Unorm
         metalLayer.colorspace = CGColorSpace(name: CGColorSpace.sRGB)
         metalLayer.framebufferOnly = true
+        metalLayer.device = renderer?.compositor.renderDevice.device
         layer = metalLayer
         setAccessibilityElement(false)
         loadPointer()
-        Task { await prepareRenderer() }
         Task { await openMovie() }
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("not used") }
-
-    private func prepareRenderer() async {
-        do {
-            let made = try await PreviewRenderer.make()
-            metalLayer.device = made.compositor.renderDevice.device
-            renderer = made
-        } catch {
-            Self.log.error("Could not make the preview's renderer: \(String(describing: error), privacy: .public)")
-        }
-        isPrepared = true
-        redraw.invalidate()
-        changed()
-    }
 
     private func openMovie() async {
         let movie: PreviewMovie
@@ -167,14 +152,12 @@ final class PreviewLayerView: NSView {
     }
 
     /// Reads the pointer events and makes the cursor's picture, once, in the background.
-    /// It needs the GPU but not the shader, so it doesn't wait for the renderer: the
-    /// inspector's cursor and zoom controls wait for this.
     private func loadPointer() {
-        guard model.project.recording.events != nil, let made = try? RenderDevice() else { return }
+        guard let renderer, model.project.recording.events != nil else { return }
         let project = model.project
         let package = model.package.currentURL
         // Only used to make the picture, which Metal allows from any thread.
-        nonisolated(unsafe) let device = made
+        nonisolated(unsafe) let device = renderer.compositor.renderDevice
         Task { [weak self] in
             // AppKit is read here, on the main actor. Without the arrow no cursor is drawn.
             var read: CursorBitmap?
@@ -227,7 +210,6 @@ final class PreviewLayerView: NSView {
             return
         }
         redraw.wake()
-        guard isPrepared else { return }
         if link == nil, window != nil {
             let link = displayLink(target: self, selector: #selector(refresh(_:)))
             link.add(to: .main, forMode: .common)

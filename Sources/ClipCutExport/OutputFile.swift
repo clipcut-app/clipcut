@@ -7,7 +7,7 @@ import Synchronization
     import Glibc
 #endif
 
-/// The file an export is written to: a hidden file in the destination folder while the
+/// The file an export is written to, a video or a single picture: a hidden file in the destination folder while the
 /// encoder works, moved to its real name once it is complete.
 ///
 /// A file under the real name is therefore always a whole video, and a save that fails or
@@ -24,6 +24,7 @@ import Synchronization
 /// opened its file.
 final class OutputFile: Sendable {
     static let fileExtension = "mp4"
+    static let pictureExtension = "png"
     /// The longest name taken, in UTF-8 bytes, which leaves room for a number and the extension.
     static let maxNameLength = 200
 
@@ -40,6 +41,7 @@ final class OutputFile: Sendable {
     /// The unfinished file's name in the folder: hidden, and different for every save.
     let temporaryName: String
     private let name: String
+    private let fileExtension: String
     private let openedAt: URL
     let folder: Int32
     private let usesExclusiveRename: Bool
@@ -50,11 +52,13 @@ final class OutputFile: Sendable {
     /// - Parameters:
     ///   - folder: An existing folder. A link to one is followed.
     ///   - name: The file's name without its extension.
+    ///   - fileExtension: What the name ends in.
     ///   - numbersTakenNames: Whether a name that is taken gets a number. If not, the move fails.
     ///   - usesExclusiveRename: `false` in tests, to move the file the way it is moved on
     ///     a volume that cannot rename without replacing.
     init(
-        in folder: URL, name: String, numbersTakenNames: Bool = true, usesExclusiveRename: Bool = true
+        in folder: URL, name: String, fileExtension: String = OutputFile.fileExtension, numbersTakenNames: Bool = true,
+        usesExclusiveRename: Bool = true
     ) throws(ExportError) {
         guard Self.isValid(name) else { throw .invalidFileName }
         guard folder.isFileURL else { throw .destinationUnavailable("it is not a file location") }
@@ -64,7 +68,7 @@ final class OutputFile: Sendable {
         // The name is part of the hidden file's name, and that file is made and removed
         // here. A folder that cannot be written to, or a volume that cannot store the
         // name, is so found out now and not after the whole video has been encoded.
-        let temporaryName = ".\(name).\(UUID().uuidString).\(Self.fileExtension)"
+        let temporaryName = ".\(name).\(UUID().uuidString).\(fileExtension)"
         let probe = openat(descriptor, temporaryName, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600)
         guard probe >= 0 else {
             let code = errno
@@ -76,6 +80,7 @@ final class OutputFile: Sendable {
         self.folder = descriptor
         self.openedAt = folder
         self.name = name
+        self.fileExtension = fileExtension
         self.temporaryName = temporaryName
         self.usesExclusiveRename = usesExclusiveRename
         highestNumber = numbersTakenNames ? 10_000 : 1
@@ -114,6 +119,23 @@ final class OutputFile: Sendable {
         }
     }
 
+    /// Writes the whole unfinished file at once. A video is written by the encoder instead.
+    func write(_ data: Data) throws(ExportError) {
+        let descriptor = openat(
+            folder, temporaryName, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o666)
+        guard descriptor >= 0 else { throw .writing(errno) }
+        defer { close(descriptor) }
+        var rest = data[...]
+        while !rest.isEmpty {
+            let count = rest.withUnsafeBytes { Foundation.write(descriptor, $0.baseAddress, $0.count) }
+            if count > 0 {
+                rest = rest.dropFirst(count)
+            } else if errno != EINTR {
+                throw .writing(errno)
+            }
+        }
+    }
+
     /// Moves the finished file to its name, or to the first numbered name that is free.
     ///
     /// Throws `destinationChanged` if the encoder's file is not in the folder, which means
@@ -136,7 +158,7 @@ final class OutputFile: Sendable {
         whenChecked?()
 
         for number in 1...max(1, highestNumber ?? self.highestNumber) {
-            let candidate = (number == 1 ? name : "\(name)-\(number)") + "." + Self.fileExtension
+            let candidate = (number == 1 ? name : "\(name)-\(number)") + "." + fileExtension
             let failure = usesExclusiveRename ? renameExclusively(to: candidate) : renameOverPlaceholder(to: candidate)
             switch failure {
             case 0:

@@ -1,5 +1,4 @@
 import ClipCutCore
-import CoreVideo
 import Metal
 import Testing
 
@@ -324,68 +323,26 @@ extension GPUTests {
             #expect(made == 0, "encoding 60 frames made \(made) GPU resources")
         }
 
-        @Test func theShaderIsCompiledOnceForEachFormat() throws {
-            let device = renderDevice.device
-            let pipelines = CompositorPipelines()
-            func compiled(_ format: MTLPixelFormat) throws -> Int {
-                try DeviceAllocationCounter.compiling(on: device) {
-                    _ = try pipelines.pipeline(for: format, on: device)
-                }
-            }
-            // A library and a pipeline.
-            #expect(try compiled(.bgra8Unorm) == 2)
-            #expect(try compiled(.bgra8Unorm) == 0)
-            #expect(try compiled(.rgba16Float) == 2)
-            #expect(try compiled(.bgra8Unorm) == 0)
-        }
-
-        @Test func aSecondCompositorCompilesNothing() throws {
-            try Compositor.prepare(for: renderDevice, pixelFormat: .bgra8Unorm)
-            // Preview and export each make their own device value, for the same GPU.
-            let other = try RenderDevice()
-            let compiled = try DeviceAllocationCounter.compiling(on: other.device) {
-                _ = try Compositor(device: other, pixelFormat: .bgra8Unorm)
-            }
-            #expect(compiled == 0)
-        }
-
         @Test func allocationCounterSeesEveryKindOfResource() throws {
             let device = renderDevice.device
-            let buffer = try makeBuffer(width: 8, height: 8, pixels: [UInt8](repeating: 0, count: 8 * 8 * 4))
-            let surface = try #require(CVPixelBufferGetIOSurface(buffer)?.takeUnretainedValue())
-            let descriptor = MTLTextureDescriptor.texture2DDescriptor(
-                pixelFormat: .bgra8Unorm, width: 8, height: 8, mipmapped: false)
-            let heap = MTLHeapDescriptor()
-            heap.size = 65_536
-            heap.storageMode = .private
-            // One of each kind.
-            let calls = try DeviceAllocationCounter.calls(on: device) {
-                _ = try #require(device.makeTexture(descriptor: descriptor))
-                _ = try #require(device.makeTexture(descriptor: descriptor, iosurface: surface, plane: 0))
-                _ = try #require(device.makeBuffer(length: 256, options: .storageModeShared))
-                _ = try #require(device.makeBuffer(bytes: [UInt8](repeating: 0, count: 16), length: 16, options: []))
-                // Asked for only: a virtual Mac has no heap to give.
-                _ = device.makeHeap(descriptor: heap)
-                _ = try #require(device.makeSamplerState(descriptor: MTLSamplerDescriptor()))
-                _ = try CompositorPipelines().pipeline(for: .bgra8Unorm, on: device)
+            let pipelines = try DeviceAllocationCounter.counting(on: device) {
+                _ = try Compositor(device: renderDevice, pixelFormat: .bgra8Unorm)
             }
-            for method in DeviceAllocationCounter.methods {
-                #expect(calls[method, default: 0] >= 1, "\(method) was not counted")
+            // A library, a pipeline and a sampler.
+            #expect(pipelines >= 3)
+            let textures = try DeviceAllocationCounter.counting(on: device) {
+                _ = try compositor.makeTarget(width: 8, height: 8)
             }
-        }
-
-        /// Calls from another scope, like those of other tests, are not counted.
-        @Test func allocationCounterKeepsScopesApart() {
-            let device = renderDevice.device
-            var inner = 0
-            let outer = DeviceAllocationCounter.counting(on: device) {
+            #expect(textures >= 1)
+            let buffers = DeviceAllocationCounter.counting(on: device) {
                 _ = device.makeBuffer(length: 256, options: .storageModeShared)
-                inner = DeviceAllocationCounter.counting(on: device) {
-                    for _ in 0..<2 { _ = device.makeBuffer(length: 256, options: .storageModeShared) }
-                }
+                _ = device.makeBuffer(bytes: [UInt8](repeating: 0, count: 16), length: 16, options: [])
             }
-            #expect(inner == 2)
-            #expect(outer == 1)
+            #expect(buffers >= 2)
+            // Calls outside a counting scope, like those from other tests, are not counted.
+            let before = DeviceAllocationCounter.total
+            _ = device.makeBuffer(length: 256, options: .storageModeShared)
+            #expect(DeviceAllocationCounter.total == before)
         }
 
         @Test func refusesTimesOutsideTheEditedVideo() throws {

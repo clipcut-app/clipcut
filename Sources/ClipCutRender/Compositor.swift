@@ -7,8 +7,7 @@ import Metal
 ///
 /// Preview and export both draw through this type, so what you see is what you export.
 /// Create one per thread that renders; it reuses its pass descriptor between frames.
-/// The first one for a GPU and format compiles the shader, which later ones share; see
-/// ``prepare(for:pixelFormat:)``. After `init`, encoding a frame allocates no textures or buffers.
+/// After the pipeline is built in `init`, encoding a frame allocates no textures or buffers.
 public final class Compositor {
     public let renderDevice: RenderDevice
     /// The pixel format of every target this compositor draws into.
@@ -30,24 +29,22 @@ public final class Compositor {
         .bgra8Unorm, .bgra8Unorm_srgb, .rgba8Unorm, .rgba8Unorm_srgb, .rgba16Float,
     ]
 
-    /// Compiles the shader, unless that was done before. It can take a few hundred
-    /// milliseconds, so before making a compositor on the main thread, call this on another.
-    public static func prepare(for renderDevice: RenderDevice, pixelFormat: MTLPixelFormat = .bgra8Unorm) throws {
-        _ = try sharedPipeline(for: pixelFormat, on: renderDevice.device)
-    }
-
-    private static func sharedPipeline(
-        for pixelFormat: MTLPixelFormat, on device: any MTLDevice
-    ) throws -> any MTLRenderPipelineState {
-        guard supportedPixelFormats.contains(pixelFormat) else {
+    public init(device renderDevice: RenderDevice, pixelFormat: MTLPixelFormat = .bgra8Unorm) throws {
+        guard Self.supportedPixelFormats.contains(pixelFormat) else {
             throw RenderError.unsupportedPixelFormat(pixelFormat.rawValue)
         }
-        return try CompositorPipelines.shared.pipeline(for: pixelFormat, on: device)
-    }
-
-    public init(device renderDevice: RenderDevice, pixelFormat: MTLPixelFormat = .bgra8Unorm) throws {
         let device = renderDevice.device
-        pipeline = try Self.sharedPipeline(for: pixelFormat, on: device)
+        do {
+            let library = try device.makeLibrary(source: Self.shaderSource, options: nil)
+            let descriptor = MTLRenderPipelineDescriptor()
+            descriptor.label = "ClipCut compositor"
+            descriptor.vertexFunction = library.makeFunction(name: "compositor_vertex")
+            descriptor.fragmentFunction = library.makeFunction(name: "compositor_fragment")
+            descriptor.colorAttachments[0].pixelFormat = pixelFormat
+            pipeline = try device.makeRenderPipelineState(descriptor: descriptor)
+        } catch {
+            throw RenderError.shaderCompilation(String(describing: error))
+        }
 
         let samplerDescriptor = MTLSamplerDescriptor()
         samplerDescriptor.minFilter = .linear

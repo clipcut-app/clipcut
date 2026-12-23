@@ -88,6 +88,26 @@ import Testing
         }
     }
 
+    @Test func writesAPictureItself() throws {
+        try withFolder { folder in
+            let file = try OutputFile(in: folder, name: "a", fileExtension: OutputFile.pictureExtension)
+            // Longer than one write takes on most systems.
+            let picture = Data((0..<3_000_000).map { UInt8(truncatingIfNeeded: $0) })
+            try file.write(picture)
+            #expect(file.temporaryName.hasSuffix(".png"))
+            #expect(try names(in: folder) == [file.temporaryName])
+            #expect(try file.moveIntoPlace().name == "a.png")
+            #expect(try Data(contentsOf: folder.appendingPathComponent("a.png")) == picture)
+
+            // A link under the hidden name is not followed.
+            let other = try OutputFile(in: folder, name: "b", fileExtension: OutputFile.pictureExtension)
+            try FileManager.default.createSymbolicLink(
+                atPath: folder.appendingPathComponent(other.temporaryName).path, withDestinationPath: "a.png")
+            #expect(throws: ExportError.self) { try other.write(Data()) }
+            #expect(try Data(contentsOf: folder.appendingPathComponent("a.png")) == picture)
+        }
+    }
+
     @Test(arguments: [true, false])
     func takesOnlyTheNameItWasAskedTo(exclusiveRename: Bool) throws {
         try withFolder { folder in
