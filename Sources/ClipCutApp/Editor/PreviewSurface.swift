@@ -11,38 +11,27 @@ import SwiftUI
 @MainActor
 final class PreviewRenderer {
     let compositor: Compositor
-    private let textures: CVMetalTextureCache
+    let textures: FrameTextures
 
     /// Makes a renderer once the shader is compiled, which happens off the main actor: the
-    /// first editor window since launch would stall for it.
-    static func make() async throws -> PreviewRenderer {
-        try await compileShader()
+    /// first editor window since launch would stall for it. Tests pass their own `compile`.
+    static func make(
+        compile: @escaping @Sendable () throws -> Void = {
+            try Compositor.prepare(for: RenderDevice(), pixelFormat: .bgra8Unorm)
+        }
+    ) async throws -> PreviewRenderer {
+        try await inBackground(compile)
         return try PreviewRenderer()
     }
 
-    @concurrent nonisolated private static func compileShader() async throws {
-        try Compositor.prepare(for: RenderDevice(), pixelFormat: .bgra8Unorm)
+    @concurrent nonisolated private static func inBackground(_ work: @Sendable () throws -> Void) async throws {
+        try work()
     }
 
     init() throws {
         let device = try RenderDevice()
         compositor = try Compositor(device: device, pixelFormat: .bgra8Unorm)
-        var cache: CVMetalTextureCache?
-        guard CVMetalTextureCacheCreate(nil, nil, device.device, nil, &cache) == kCVReturnSuccess, let cache else {
-            throw RenderError.resourceAllocation("a texture cache")
-        }
-        textures = cache
-    }
-
-    /// A texture over a decoded BGRA frame, without copying it. The texture is only valid
-    /// while `owner` is alive.
-    func texture(for buffer: CVPixelBuffer) -> (texture: any MTLTexture, owner: CVMetalTexture)? {
-        var owner: CVMetalTexture?
-        let status = CVMetalTextureCacheCreateTextureFromImage(
-            nil, textures, buffer, nil, .bgra8Unorm, CVPixelBufferGetWidth(buffer), CVPixelBufferGetHeight(buffer), 0,
-            &owner)
-        guard status == kCVReturnSuccess, let owner, let texture = CVMetalTextureGetTexture(owner) else { return nil }
-        return (texture, owner)
+        textures = try FrameTextures(device: device.device)
     }
 
     /// Composes `buffer` as the finished frame at `time` into `target`, and commits.
@@ -52,7 +41,7 @@ final class PreviewRenderer {
         _ buffer: CVPixelBuffer, plan: CompositionPlan, cursor: CursorPicture?, at time: MediaTime,
         into target: any MTLTexture, present drawable: (any MTLDrawable)? = nil
     ) throws -> any MTLCommandBuffer {
-        guard let frame = texture(for: buffer) else { throw RenderError.invalidFrame("a frame the GPU can't read") }
+        let frame = try textures.texture(for: buffer)
         guard let commands = compositor.renderDevice.queue.makeCommandBuffer() else {
             throw RenderError.resourceAllocation("a command buffer")
         }
@@ -60,8 +49,8 @@ final class PreviewRenderer {
         if let drawable { commands.present(drawable) }
         // The frame's texture lives on its decoded buffer: keep both until the GPU is done.
         // Only kept alive here, never used, so it can cross to the GPU's thread.
-        nonisolated(unsafe) let owner = frame.owner
-        commands.addCompletedHandler { _ in withExtendedLifetime(owner) {} }
+        nonisolated(unsafe) let backing = frame.backing
+        commands.addCompletedHandler { _ in withExtendedLifetime(backing) {} }
         commands.commit()
         return commands
     }
@@ -134,6 +123,7 @@ final class PreviewLayerView: NSView {
         metalLayer.framebufferOnly = true
         layer = metalLayer
         setAccessibilityElement(false)
+        loadPointer()
         Task { await prepareRenderer() }
         Task { await openMovie() }
     }
@@ -150,7 +140,6 @@ final class PreviewLayerView: NSView {
             Self.log.error("Could not make the preview's renderer: \(String(describing: error), privacy: .public)")
         }
         isPrepared = true
-        loadPointer()
         redraw.invalidate()
         changed()
     }
@@ -178,12 +167,12 @@ final class PreviewLayerView: NSView {
     }
 
     /// Reads the pointer events and makes the cursor's picture, once, in the background.
+    /// It needs the GPU but not the shader, so it doesn't wait for the renderer: the
+    /// inspector's cursor and zoom controls wait for this.
     private func loadPointer() {
-        guard let renderer, model.project.recording.events != nil else { return }
+        guard model.project.recording.events != nil else { return }
         let project = model.project
         let package = model.package.currentURL
-        // Only used to make the picture, which Metal allows from any thread.
-        nonisolated(unsafe) let device = renderer.compositor.renderDevice
         Task { [weak self] in
             // AppKit is read here, on the main actor. Without the arrow no cursor is drawn.
             var read: CursorBitmap?
@@ -193,11 +182,13 @@ final class PreviewLayerView: NSView {
                 Self.log.error("No cursor is drawn in the preview: \(String(describing: error), privacy: .public)")
             }
             let arrow = read
-            // Up to 64 MiB to read and check, and a wait for the GPU, so never on the main actor.
-            let loaded = await Task.detached(priority: .userInitiated) {
-                PreviewPointer.load(project: project, package: package, arrow: arrow, device: device)
+            // Up to 64 MiB to read and check, and a wait for the GPU, which can have to start
+            // first, so never on the main actor.
+            let loaded = await Task.detached(priority: .userInitiated) { () -> PreviewPointer? in
+                guard let device = try? RenderDevice() else { return nil }
+                return PreviewPointer.load(project: project, package: package, arrow: arrow, device: device)
             }.value
-            guard let self else { return }
+            guard let self, let loaded else { return }
             pointer = loaded
             model.pointerDataRead(isEmpty: loaded.isEmpty, hasClicks: loaded.hasClicks)
             plan = makePlan()
