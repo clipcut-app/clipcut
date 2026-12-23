@@ -72,6 +72,8 @@ public enum Recorder {
         var fragmentInterval = MediaTime.milliseconds(2000)
         /// Shorter in tests.
         var maxDuration = ProjectLimits.maxDuration
+        /// Makes the space held back for the project. A test keeps it, to look at it.
+        var makeReserve: @Sendable () -> ReservedSpace = { ReservedSpace() }
         /// Called just before and just after the writer opens the movie, so a test can change
         /// what the package's path means in between.
         var whenMovieOpens: (@Sendable (_ opened: Bool) -> Void)?
@@ -138,10 +140,15 @@ public enum Recorder {
             folder.endWriting()
             throw .capture(error)
         }
+        let reserve = settings.makeReserve()
+        // Beside the recording: a slow disk must not hold up its first frames.
+        Task.detached(priority: .utility) { reserve.fill(in: folder) }
         var take = Take(folder: folder, settings: settings, recorded: recorded)
         defer { if !take.writerIsStuck, !take.writerIsOpen { folder.endWriting() } }
         do throws(RecordingError) {
             let captureError = try await take.write(samples)
+            // Finishing the movie and saving the project need room too.
+            reserve.free()
             if !take.sourceEnded {
                 await source.stop()
                 take.sourceEnded = true
@@ -170,6 +177,7 @@ public enum Recorder {
             outcome.pointerEvents = hasEvents ? take.events?.count ?? 0 : 0
             return outcome
         } catch {
+            reserve.free()
             if !take.sourceEnded { await source.stop() }
             defer { if take.writerIsStuck { recorded?.leaveToItsWriter() } }
             // Kept on disk with a movie that is kept, for recovery.

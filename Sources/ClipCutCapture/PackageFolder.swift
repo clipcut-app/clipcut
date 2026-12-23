@@ -234,6 +234,19 @@ final class PackageFolder: Sendable {
         return descriptor >= 0 ? EventsFile(descriptor: descriptor) : nil
     }
 
+    /// Makes a file in the package and removes its name, so it is gone once it is closed.
+    /// `nil` if either fails.
+    func makeUnnamedFile() -> Int32? {
+        let name = ".\(UUID().uuidString).reserved"
+        let descriptor = openat(root, name, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600)
+        guard descriptor >= 0 else { return nil }
+        guard unlinkat(root, name, 0) == 0 else {
+            close(descriptor)
+            return nil
+        }
+        return descriptor
+    }
+
     /// Cuts the events file down to its first `length` bytes, if it still has the `size` it
     /// had when it was read. `true` if it has that length afterwards.
     func cutEvents(from size: Int, to length: Int) -> Bool {

@@ -10,9 +10,9 @@ permissions: {}
 
 jobs:
   windows:
-    name: Trial (window tests)
+    name: Trial (window tests, a full disk)
     runs-on: macos-26-intel
-    timeout-minutes: 40
+    timeout-minutes: 60
     permissions:
       contents: read
     env:
@@ -23,7 +23,19 @@ jobs:
         with:
           persist-credentials: false
       - run: swift build --build-tests -Xswiftc -warnings-as-errors
+      - name: Recorder tests
+        timeout-minutes: 6
+        run: >-
+          python3 scripts/run-tests.py --limit 300 --
+          swift test --skip-build --filter 'ReservedSpaceTests|RecorderTests|RecordedPackageTests|RecordingRecoveryTests|CaptureEngineTests'
+      - name: Record onto a small disk until it is full
+        if: ${{ !cancelled() }}
+        timeout-minutes: 12
+        run: >-
+          python3 scripts/run-tests.py --limit 660 --
+          swift test --skip-build --filter FullDiskTrial
       - name: Which tests keep the window from being listed
+        if: ${{ !cancelled() }}
         timeout-minutes: 20
         shell: bash
         run: |
