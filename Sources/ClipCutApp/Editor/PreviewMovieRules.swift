@@ -45,6 +45,18 @@ enum PreviewMovieRules {
         span.at + (max(start, span.source.start) - span.source.start)
     }
 
+    /// Whether a movie that failed is opened again: once, and again only when the last time
+    /// was over a minute ago, so one that fails each time is not opened forever.
+    static func opensAgain(after last: ContinuousClock.Instant?, at now: ContinuousClock.Instant) -> Bool {
+        last.map { now - $0 > .seconds(60) } ?? true
+    }
+
+    /// Whether a player that stopped at `time` has played a movie of length `duration` to its
+    /// end. It can stop up to a frame or so early.
+    static func isEnd(_ time: MediaTime, of duration: MediaTime) -> Bool {
+        duration - time <= .milliseconds(250)
+    }
+
     /// Whether a movie's frames have a size the renderer takes: at least a pixel, and no
     /// side over the project's limit.
     static func isReadable(size: CGSize) -> Bool {

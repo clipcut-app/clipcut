@@ -64,9 +64,14 @@ final class EditorModel {
     private(set) var project: Project
     /// The recording's movie is gone. The preview says so, and nothing can be edited.
     let isMediaMissing: Bool
-    /// The movie is there but the preview could not open it: not a movie, refused, or
-    /// unreadable. The preview says so, and nothing can be edited, as with a missing one.
+    /// The movie is there but can't be opened: not a movie, refused, or unreadable. The
+    /// preview says so, and nothing can be edited, as with a missing one.
     private(set) var isMovieUnreadable = false
+    /// The preview can't play or draw a movie that isn't unreadable. It says so until Play is
+    /// pressed or the film's length changes, and is then given another try. Editing and saving
+    /// go on, since a cut can take out what failed.
+    private(set) var hasPreviewFailed = false
+    @ObservationIgnored private var hasOpenedMovie = false
     /// The recording has pointer events, so there is a cursor to size and follow. The
     /// project says so until the preview has read them.
     private(set) var hasPointerData: Bool
@@ -136,9 +141,26 @@ final class EditorModel {
 
     var canEdit: Bool { !isMediaMissing && !isMovieUnreadable }
 
-    /// The preview could not open the recording's movie.
+    /// The preview could not open the recording's movie. One it had open before is no reason
+    /// to stop editing.
     func movieCouldNotBeRead() {
-        isMovieUnreadable = true
+        if hasOpenedMovie {
+            previewFailed()
+        } else {
+            isMovieUnreadable = true
+            playback?.pause()
+        }
+    }
+
+    /// The preview can't play or draw the movie it opened, or can't draw at all.
+    func previewFailed() {
+        hasPreviewFailed = true
+        playback?.pause()
+    }
+
+    /// Something is played: a preview that failed is given another try.
+    func openPreviewAgain() {
+        hasPreviewFailed = false
     }
 
     /// The preview has read the recording's pointer events. `isEmpty` when it found none
@@ -236,7 +258,10 @@ final class EditorModel {
         let shown = timelineChanged ? playback?.sourceTime : nil
         project = history.project
         edits += 1
-        if timelineChanged { timelineChanges += 1 }
+        if timelineChanged {
+            timelineChanges += 1
+            openPreviewAgain()
+        }
         if zoomsChanged { zoomChanges += 1 }
         saver.clearStatus()
         autosave.edited(project)
@@ -249,6 +274,7 @@ final class EditorModel {
 
     /// Records the movie's frame rate, read when the preview opens it.
     func setRecordingFramesPerSecond(_ rate: Double) {
+        hasOpenedMovie = true
         guard rate != recordingFramesPerSecond else { return }
         recordingFramesPerSecond = rate
         replan()

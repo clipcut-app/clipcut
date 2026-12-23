@@ -144,15 +144,18 @@ private struct PreviewStage: View {
     /// and the frame moves up to stay clear of it.
     @State private var rowHeight = 30.0
 
+    static let cantPlay = "ClipCut can't play the recording in this project."
+    private var cannotPlay: Bool { model.isMovieUnreadable || model.hasPreviewFailed }
+
     var body: some View {
         ZStack {
             Color(Palette.bench000)
-            if model.isMediaMissing || model.isMovieUnreadable {
+            if model.isMediaMissing || cannotPlay {
                 VStack(spacing: Spacing.s4) {
                     Text(
                         model.isMediaMissing
                             ? "The recording file is missing from this project."
-                            : "ClipCut can't play the recording in this project."
+                            : Self.cantPlay
                     )
                     .textStyle(Typography.body)
                     .foregroundStyle(Color(Palette.text))
@@ -191,6 +194,12 @@ private struct PreviewStage: View {
             }
             .padding(.horizontal, Spacing.s6)
             .padding(.bottom, Spacing.s4)
+        }
+        .onChange(of: cannotPlay) { _, cannotPlay in
+            if cannotPlay { AccessibilityNotification.Announcement(Self.cantPlay).post() }
+        }
+        .onChange(of: model.playback?.isPlaying) { _, isPlaying in
+            if isPlaying == true { model.openPreviewAgain() }
         }
         .onChange(of: timeline.cutLeavesTooLittle) { _, refused in
             if refused, timeline.status == .tooLittleLeft {
