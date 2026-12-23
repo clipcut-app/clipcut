@@ -81,6 +81,9 @@ public final class DisplayCaptureSource: CaptureSource {
 
     public let configuration: Configuration
     private let makeStream: StreamMaker
+    /// How long the system has to start a stream. It takes well under a second. By now the
+    /// screen has been read once, so none of its questions is still open.
+    private let startLimit: Duration
     private let state = Mutex(State())
 
     private struct State {
@@ -107,12 +110,15 @@ public final class DisplayCaptureSource: CaptureSource {
         }
     }
 
-    init(_ configuration: Configuration, makeStream: @escaping StreamMaker) throws(CaptureError) {
+    init(
+        _ configuration: Configuration, startLimit: Duration = .seconds(10), makeStream: @escaping StreamMaker
+    ) throws(CaptureError) {
         guard Self.framesPerSecondRange.contains(configuration.framesPerSecond) else {
             throw .invalidConfiguration("frame rate must be 1 to 240 frames per second")
         }
         self.configuration = configuration
         self.makeStream = makeStream
+        self.startLimit = startLimit
     }
 
     public func start() async throws(CaptureError) -> LiveSamples {
@@ -129,52 +135,90 @@ public final class DisplayCaptureSource: CaptureSource {
         let pointer = PointerSlot()
         let watch = WindowWatch()
         let icons = DesktopIconWatch()
+        let first = FirstPictureWatch()
         let channel = SampleChannel { [self] in
             pointer.end()
             watch.end()
             icons.end()
+            first.end()
             end(recording)
         }
-        let output = StreamOutput(channel: channel, pointer: pointer, watch: watch, icons: icons)
-        do throws(CaptureError) {
-            let stream = try await makeStream(configuration, output)
-            let session = Session(recording: recording, stream: stream, output: output)
-            let stopWasAsked = state.withLock { state -> Bool in
-                if state.stopWasAsked {
-                    state.isStarting = false
-                } else {
-                    state.session = session
-                }
-                return state.stopWasAsked
+        let output = StreamOutput(channel: channel, pointer: pointer, watch: watch, icons: icons, first: first)
+        let started = await Limited.run(for: startLimit) { () async -> Result<Void, CaptureError> in
+            do throws(CaptureError) { return .success(try await self.start(recording, output)) } catch {
+                return .failure(error)
             }
-            // Stopped before there was a stream: it is never started, and the samples are empty.
-            guard !stopWasAsked else {
-                channel.stop()
-                return LiveSamples(channel)
-            }
-            do {
-                try await stream.startCapture()
-            } catch {
-                throw Self.captureError(for: error)
-            }
-            // The samples can end while the stream is still starting. It is stopped here
-            // then, because the stop sent at that moment came before it was running.
-            let ended = state.withLock { state -> Bool in
-                state.isStarting = false
-                return state.session?.recording != recording
-            }
-            if ended { try? await stream.stopCapture() }
-        } catch {
+        }
+        switch started {
+        case .success: return LiveSamples(channel)
+        case .failure(let error):
             pointer.end()
             watch.end()
             icons.end()
+            first.end()
             state.withLock { state in
                 state.isStarting = false
                 if state.session?.recording == recording { state.session = nil }
             }
             throw error
+        case nil:
+            giveUp(recording)
+            // Ends the pointer and the watches too.
+            channel.stop()
+            throw .interrupted("the system did not start the capture in time")
         }
-        return LiveSamples(channel)
+    }
+
+    /// Makes the stream of the start numbered `recording` and starts it. It may go on after
+    /// `giveUp`, and then leaves nothing running.
+    private func start(_ recording: Int, _ output: StreamOutput) async throws(CaptureError) {
+        let stream = try await makeStream(configuration, output)
+        let session = Session(recording: recording, stream: stream, output: output)
+        let goesOn = state.withLock { state -> Bool in
+            guard state.isStarting, state.recording == recording else { return false }
+            if state.stopWasAsked {
+                state.isStarting = false
+            } else {
+                state.session = session
+            }
+            return !state.stopWasAsked
+        }
+        // Stopped before there was a stream: it is never started, and the samples are empty.
+        guard goesOn else { return output.channel.stop() }
+        do {
+            try await stream.startCapture()
+        } catch {
+            throw Self.captureError(for: error)
+        }
+        // The samples can end while the stream is still starting. It is stopped here
+        // then, because the stop sent at that moment came before it was running.
+        let ended = state.withLock { state -> Bool in
+            guard state.isStarting, state.recording == recording else { return true }
+            state.isStarting = false
+            return state.session?.recording != recording
+        }
+        guard !ended else {
+            try? await stream.stopCapture()
+            return
+        }
+        output.first.start(hasPicture: { [channel = output.channel] in channel.hasPicture }) {
+            [channel = output.channel] in
+            channel.failWithNoPicture(.interrupted("the system sent no picture"))
+        }
+    }
+
+    /// The system did not answer in time. The source is free again, and a stream that starts
+    /// later is stopped by the start that waits for it. One that started just now is stopped here.
+    private func giveUp(_ recording: Int) {
+        let running = state.withLock { state -> Session? in
+            guard state.recording == recording else { return nil }
+            defer {
+                state.isStarting = false
+                state.session = nil
+            }
+            return state.isStarting ? nil : state.session
+        }
+        if let running { Task.detached { try? await running.stream.stopCapture() } }
     }
 
     public func stop() async {
@@ -223,6 +267,8 @@ public final class DisplayCaptureSource: CaptureSource {
         } catch {
             throw captureError(for: error)
         }
+        let isAwake: FirstPictureWatch.CanShow = { CGDisplayIsAsleep(wanted) == 0 }
+        output.first.prepare(canShow: isAwake, ask: screenshot(filter, settings, for: output))
         // Pointer positions count from the recorded part's top left, which moves with the
         // display if it moves on the global grid.
         let offset = region.offset
@@ -235,10 +281,16 @@ public final class DisplayCaptureSource: CaptureSource {
         if configuration.hidesDesktopIcons {
             // A stream takes a new filter from any thread, and refuses it unless it is running.
             nonisolated(unsafe) let running = stream
+            nonisolated(unsafe) let settings = settings
             output.icons.start(leftOut: leftOut, open: iconWindows) { icons, before in
                 let content = try await shareableContent()
                 let (filter, leftOut) = try displayFilter(wanted, leavingOut: icons, in: content)
-                if leftOut != before { try await running.updateContentFilter(filter) }
+                if leftOut != before {
+                    // A first picture that is still asked for leaves the same icons out, and one
+                    // taken with the old filter no longer counts.
+                    output.first.prepare(canShow: isAwake, ask: screenshot(filter, settings, for: output))
+                    try await running.updateContentFilter(filter)
+                }
                 return leftOut
             }
         }
@@ -297,18 +349,17 @@ public final class DisplayCaptureSource: CaptureSource {
         let scale = Double(filter.pointPixelScale)
         let region = try CaptureRegion(display: filter.contentRect.size, scale: scale, area: nil)
         let settings = streamSettings(width: region.width, height: region.height, configuration)
-        let trial = ProcessInfo.processInfo.environment["TRIAL_SCALING"] ?? ""
-        if trial != "defaults" {
-            settings.scalesToFit = trial != "noscale"
-            settings.preservesAspectRatio = trial != "noaspect"
-        }
-        print("TRIAL scaling \(trial): \(settings.scalesToFit) \(settings.preservesAspectRatio)")
+        // Up as well as down. Down is what a stream does by itself, and it keeps the shape.
+        settings.scalesToFit = true
         let stream = SCStream(filter: filter, configuration: settings, delegate: output)
         do {
             try stream.addStreamOutput(output, type: .screen, sampleHandlerQueue: output.queue)
         } catch {
             throw captureError(for: error)
         }
+        output.first.prepare(
+            canShow: { windowState(chosen).map { $0.isOnScreen && isOnAwakeDisplay($0.bounds) } ?? false },
+            ask: screenshot(filter, settings, for: output))
         output.watch.start(window: chosen, queue: output.queue) { [channel = output.channel] in
             channel.fail(.sourceUnavailable("the window closed"))
         }
@@ -343,6 +394,16 @@ public final class DisplayCaptureSource: CaptureSource {
         return (bounds, (info[kCGWindowIsOnscreen as String] as? Bool) ?? false)
     }
 
+    /// Whether a display that shows part of these bounds is awake. Also true if none shows any:
+    /// a window is filmed wherever it is.
+    static func isOnAwakeDisplay(_ bounds: CGRect) -> Bool {
+        var displays = [CGDirectDisplayID](repeating: 0, count: 16)
+        var count: UInt32 = 0
+        guard CGGetDisplaysWithRect(bounds, UInt32(displays.count), &displays, &count) == .success, count > 0
+        else { return true }
+        return displays.prefix(Int(count)).contains { CGDisplayIsAsleep($0) == 0 }
+    }
+
     /// What the window server says of one window: one entry, or none once it has closed.
     /// Never the whole list, which grows with every window that is open.
     static func windowInfo(_ id: CGWindowID) -> [[String: Any]] {
@@ -363,6 +424,28 @@ public final class DisplayCaptureSource: CaptureSource {
         settings.colorMatrix = CGDisplayStream.yCbCrMatrix_ITU_R_709_2
         settings.colorSpaceName = CGColorSpace.sRGB
         return settings
+    }
+
+    /// Takes a picture of just what a stream with this filter and these settings records, for
+    /// an output that has none. Of a display it often makes the system send the stream's own
+    /// picture too, but not of a window.
+    private static func screenshot(
+        _ filter: SCContentFilter, _ settings: SCStreamConfiguration, for output: StreamOutput
+    ) -> FirstPictureWatch.Ask {
+        // Neither is changed once the stream is made.
+        nonisolated(unsafe) let filter = filter
+        nonisolated(unsafe) let settings = settings
+        return { isCurrent in
+            let asked = StreamOutput.now()
+            let shot = try? await SCScreenshotManager.captureSampleBuffer(
+                contentFilter: filter, configuration: settings)
+            // A picture of another size or format would end the recording at the stream's next one.
+            guard let picture = shot?.imageBuffer, CVPixelBufferGetWidth(picture) == settings.width,
+                CVPixelBufferGetHeight(picture) == settings.height,
+                CVPixelBufferGetPixelFormatType(picture) == settings.pixelFormat
+            else { return }
+            output.receiveFirst(picture, askedAt: asked, isCurrent: isCurrent)
+        }
     }
 
     /// This process, as the application the filter leaves out, so its windows are never
@@ -397,17 +480,19 @@ public final class DisplayCaptureSource: CaptureSource {
         let pointer: PointerSlot
         let watch: WindowWatch
         let icons: DesktopIconWatch
+        let first: FirstPictureWatch
         let clock = RecordingClock()
         let queue = DispatchQueue(label: "io.github.clipcut-app.display-capture", qos: .userInteractive)
 
         init(
             channel: SampleChannel, pointer: PointerSlot = PointerSlot(), watch: WindowWatch = WindowWatch(),
-            icons: DesktopIconWatch = DesktopIconWatch()
+            icons: DesktopIconWatch = DesktopIconWatch(), first: FirstPictureWatch = FirstPictureWatch()
         ) {
             self.channel = channel
             self.pointer = pointer
             self.watch = watch
             self.icons = icons
+            self.first = first
         }
 
         /// Starts offering pointer events to the channel, on this output's clock.
@@ -465,6 +550,20 @@ public final class DisplayCaptureSource: CaptureSource {
                 if let time = clock.time(at: nanoseconds) { channel.repeatNewestFrame(at: time) }
             default:
                 break
+            }
+        }
+
+        /// Takes a picture that was asked for at `nanoseconds`, unless the stream has sent one
+        /// since or it is no longer wanted. It shows that moment or a later one, so whatever the
+        /// stream sends for a later change comes after it. On the stream's queue, so the two
+        /// never cross.
+        func receiveFirst(
+            _ picture: CVPixelBuffer, askedAt nanoseconds: Int64, isCurrent: @escaping @Sendable () -> Bool
+        ) {
+            let frame = CaptureFrame(time: .zero, pixelBuffer: picture)
+            queue.async { [self] in
+                guard isCurrent(), !channel.hasPicture else { return }
+                receive(.complete, at: nanoseconds, picture: frame.pixelBuffer)
             }
         }
 

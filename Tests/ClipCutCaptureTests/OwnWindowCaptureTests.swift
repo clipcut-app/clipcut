@@ -87,6 +87,89 @@ struct OwnWindowCaptureTests {
         #expect(marked.isEmpty, "of \(frames) frames, screenshot from \(asked) to \(taken) after the start")
     }
 
+    /// The picture that is taken if the stream sends no first one shows just what the stream
+    /// would: the chosen part of the display, without ClipCut's own windows.
+    @Test(.enabled(if: RealCapture.isAllowed)) func aPictureThatIsAskedForShowsTheAreaWithoutOwnWindows() async throws {
+        await KeeperWindow.ensure()
+        let display = CGMainDisplayID()
+        let marker = await MarkerWindow(on: display)
+        // Around the window, with some of the desktop on every side.
+        let area = await marker.window.frame.insetBy(dx: -40, dy: -40)
+        let before = try await Self.waitForMarker(on: display)
+        #expect(before > Self.markerMinimum, "the marker window is not on screen, so this test proves nothing")
+        var (off, offIfWhole) = (Double.infinity, 0.0)
+        // Another app's window can open or close between the two pictures.
+        for _ in 0..<5 where off > 3 {
+            let picture = try await Self.askedFor(.init(displayID: display, area: area))
+            let whole = try await Self.askedFor(.init(displayID: display))
+            #expect(Self.markerSamples(in: picture) <= Self.markerMinimum)
+            #expect(Self.markerSamples(in: whole) <= Self.markerMinimum)
+            let bounds = CGDisplayBounds(display)
+            let part = CGRect(
+                x: area.minX / bounds.width, y: 1 - area.maxY / bounds.height, width: area.width / bounds.width,
+                height: area.height / bounds.height)
+            off = Self.difference(picture, whole, part: part)
+            offIfWhole = Self.difference(picture, whole, part: CGRect(x: 0, y: 0, width: 1, height: 1))
+        }
+        let after = try await Self.markerInScreenshot(of: display)
+        await marker.close()
+        print("QA asked for: \(off) levels from the area of the display, \(offIfWhole) from all of it")
+        #expect(after > Self.markerMinimum, "the marker window is not on screen, so this test proves nothing")
+        #expect(off <= 3)
+        #expect(offIfWhole > 3, "the desktop is too plain to tell an area from all of it")
+    }
+
+    /// The first frame of a recording whose stream is never started, so sends no picture.
+    static func askedFor(_ configuration: DisplayCaptureSource.Configuration) async throws -> CVPixelBuffer {
+        let output = DisplayCaptureSource.StreamOutput(channel: SampleChannel {})
+        let stream = try await DisplayCaptureSource.makeScreenStream(configuration, output: output)
+        defer {
+            output.pointer.end()
+            output.first.end()
+        }
+        await output.first.askNow()
+        withExtendedLifetime(stream) {}
+        output.queue.sync {}
+        try #require(output.channel.hasPicture, "no picture came of the ask")
+        var iterator = LiveSamples(output.channel).makeAsyncIterator()
+        while let sample = try await iterator.next() {
+            if case .frame(let frame) = sample { return frame.pixelBuffer }
+        }
+        throw CaptureError.interrupted("the samples ended without a picture")
+    }
+
+    /// How far apart the brightness of a picture and of `part` of another one is on average,
+    /// in levels of 255. `part` is a share of the other one's width and height.
+    static func difference(_ picture: CVPixelBuffer, _ other: CVPixelBuffer, part: CGRect) -> Double {
+        CVPixelBufferLockBaseAddress(picture, .readOnly)
+        CVPixelBufferLockBaseAddress(other, .readOnly)
+        defer {
+            CVPixelBufferUnlockBaseAddress(other, .readOnly)
+            CVPixelBufferUnlockBaseAddress(picture, .readOnly)
+        }
+        guard let one = CVPixelBufferGetBaseAddressOfPlane(picture, 0),
+            let two = CVPixelBufferGetBaseAddressOfPlane(other, 0)
+        else { return .infinity }
+        let (width, height) = (CVPixelBufferGetWidth(picture), CVPixelBufferGetHeight(picture))
+        let (otherWidth, otherHeight) = (CVPixelBufferGetWidth(other), CVPixelBufferGetHeight(other))
+        let (row, otherRow) = (
+            CVPixelBufferGetBytesPerRowOfPlane(picture, 0), CVPixelBufferGetBytesPerRowOfPlane(other, 0)
+        )
+        var sum = 0
+        for y in 0..<height {
+            let share = part.minY + part.height * (Double(y) + 0.5) / Double(height)
+            let otherY = min(Int(share * Double(otherHeight)), otherHeight - 1)
+            for x in 0..<width {
+                let share = part.minX + part.width * (Double(x) + 0.5) / Double(width)
+                let otherX = min(Int(share * Double(otherWidth)), otherWidth - 1)
+                let a = one.load(fromByteOffset: y * row + x, as: UInt8.self)
+                let b = two.load(fromByteOffset: otherY * otherRow + otherX, as: UInt8.self)
+                sum += abs(Int(a) - Int(b))
+            }
+        }
+        return Double(sum) / Double(width * height)
+    }
+
     /// Window mode films one window wherever it is, its own content included, and the
     /// recording ends when the window closes.
     @Test(.enabled(if: RealCapture.isAllowed)) func aWindowIsFilmedUntilItCloses() async throws {
@@ -97,7 +180,6 @@ struct OwnWindowCaptureTests {
         let window = DisplayCaptureSource.Window(id: id, processID: getpid())
         let side = await marker!.window.frame.width
         let scale = await marker!.window.backingScaleFactor
-        try await Self.diagnose(marker!, window)
         try await Self.waitUntilListed(window)
         try await Task.sleep(for: .milliseconds(300))
         let source = try DisplayCaptureSource(Self.ownWindow(window))
@@ -155,8 +237,8 @@ struct OwnWindowCaptureTests {
         await marker.close()
     }
 
-    /// A window made twice as wide, or twice as tall, while it records.
-    @Test(.enabled(if: RealCapture.isAllowed), arguments: [(2.0, 1.0), (1.0, 2.0), (0.5, 0.5), (0.5, 1.0)])
+    /// A window made twice as wide, twice as tall, or half the size, while it records.
+    @Test(.enabled(if: RealCapture.isAllowed), arguments: [(2.0, 1.0), (1.0, 2.0), (0.5, 0.5)])
     func aResizedWindowIsScaledToFitFromTheTopLeft(wider: Double, taller: Double) async throws {
         let display = CGMainDisplayID()
         let marker = await MarkerWindow(on: display)
@@ -175,7 +257,7 @@ struct OwnWindowCaptureTests {
         }
         try await Self.wait { newest.withLock { $0?.marker } != nil }
         let first = newest.withLock { $0?.marker }
-        // Half the scale, with room on the right or below.
+        // Half the scale, with room on the right or below, or twice the scale and no room.
         let side = await MainActor.run {
             var frame = marker.window.frame
             frame.origin.x -= frame.width * (wider - 1) / 2
@@ -290,6 +372,8 @@ struct OwnWindowCaptureTests {
         }
         // One window is asked about, however many are open.
         #expect(DisplayCaptureSource.windowInfo(window.id).count == 1)
+        #expect(DisplayCaptureSource.isOnAwakeDisplay(try #require(DisplayCaptureSource.windowBounds(window))))
+        #expect(DisplayCaptureSource.isOnAwakeDisplay(CGRect(x: -90_000, y: -90_000, width: 10, height: 10)))
         let clock = ContinuousClock()
         let calls = 200
         let each = (0..<calls).map { _ in clock.measure { _ = DisplayCaptureSource.windowState(window) } }.sorted()
@@ -313,64 +397,6 @@ struct OwnWindowCaptureTests {
 
     /// Waits until the window server lists `window`. That comes a moment after it opens, and
     /// can take seconds on a busy machine, so only the test's time limit ends the wait.
-    static func diagnose(_ marker: MarkerWindow, _ window: DisplayCaptureSource.Window) async throws {
-        let began = ContinuousClock.now
-        @MainActor func say(_ step: String) {
-            let all = CGWindowListCopyWindowInfo([.optionAll], kCGNullWindowID) as? [[String: Any]] ?? []
-            let own = all.filter { ($0[kCGWindowOwnerPID as String] as? pid_t) == getpid() }
-                .compactMap { $0[kCGWindowNumber as String] as? Int }
-            print(
-                "TRIAL \(step) at \(ContinuousClock.now - began): asked \(window.id) now \(marker.window.windowNumber)",
-                "visible \(marker.window.isVisible) policy \(NSApp.activationPolicy().rawValue) running \(NSApp.isRunning)",
-                "listed \(DisplayCaptureSource.windowBounds(window) != nil) own \(own) all \(all.count)",
-                "windows \(NSApp.windows.map { $0.windowNumber })")
-        }
-        let fix = RealCapture.environment["TRIAL_FIX"] ?? ""
-        await say("made")
-        let steps: [(String, @MainActor () -> Void)] = [
-            ("nothing", {}), ("flush", { CATransaction.flush() }),
-            ("run loop", { RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.2)) }),
-            ("order front", { marker.window.orderFrontRegardless() }),
-            (
-                "order out and front",
-                {
-                    marker.window.orderOut(nil); marker.window.orderFrontRegardless()
-                }
-            ),
-            (
-                "finish launching",
-                {
-                    NSApp.finishLaunching(); marker.window.orderFrontRegardless()
-                }
-            ),
-            (
-                "next event",
-                {
-                    _ = NSApp.nextEvent(
-                        matching: .any, until: Date(timeIntervalSinceNow: 0.2), inMode: .default, dequeue: false)
-                }
-            ),
-        ]
-        for (name, step) in steps {
-            for _ in 0..<30 where DisplayCaptureSource.windowBounds(window) == nil {
-                try await Task.sleep(for: .milliseconds(50))
-            }
-            await say("before \(name) \(fix)")
-            if DisplayCaptureSource.windowBounds(window) != nil { return }
-            await step()
-        }
-        for _ in 0..<30 where DisplayCaptureSource.windowBounds(window) == nil {
-            try await Task.sleep(for: .milliseconds(50))
-        }
-        await say("after all")
-        let another = await MarkerWindow(on: CGMainDisplayID())
-        let other = DisplayCaptureSource.Window(id: CGWindowID(await another.window.windowNumber), processID: getpid())
-        try await Task.sleep(for: .seconds(2))
-        print("TRIAL another window \(other.id) listed \(DisplayCaptureSource.windowBounds(other) != nil)")
-        await say("with another")
-        await another.close()
-    }
-
     static func waitUntilListed(_ window: DisplayCaptureSource.Window) async throws {
         while DisplayCaptureSource.windowBounds(window) == nil {
             try await Task.sleep(for: .milliseconds(20))

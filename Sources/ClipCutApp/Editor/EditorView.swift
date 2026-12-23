@@ -15,6 +15,7 @@ struct EditorView: View {
     let chrome: EditorChrome
     let onShowInFinder: () -> Void
     let onShowFolder: () -> Void
+    @Environment(\.colorSchemeContrast) private var contrast
 
     var body: some View {
         // While an MP4 saves the timeline and inspector dim and take no input, so the file
@@ -29,13 +30,13 @@ struct EditorView: View {
                 PreviewStage(
                     model: model, timeline: timeline, onShowInFinder: onShowInFinder, onShowFolder: onShowFolder)
                 InspectorView(inspector: inspector)
-                    .opacity(held ? 0.4 : 1)
+                    .opacity(held ? contrast.heldOpacity : 1)
                     .allowsHitTesting(!held)
                     .frame(width: Self.inspectorWidth)
                     .overlay(alignment: .leading) { rule(.vertical) }
             }
             EditorTimeline(model: model, timeline: timeline)
-                .opacity(held ? 0.4 : 1)
+                .opacity(held ? contrast.heldOpacity : 1)
                 .allowsHitTesting(!held)
                 .frame(height: Self.timelineHeight)
                 .overlay(alignment: .top) { rule(.horizontal) }
@@ -47,8 +48,10 @@ struct EditorView: View {
 
     private func rule(_ axis: Axis) -> some View {
         Rectangle()
-            .fill(Color(Palette.bench500))
-            .frame(width: axis == .vertical ? Strokes.hair : nil, height: axis == .horizontal ? Strokes.hair : nil)
+            .fill(Color(contrast.edge(Palette.bench500)))
+            .frame(
+                width: axis == .vertical ? contrast.hairline : nil,
+                height: axis == .horizontal ? contrast.hairline : nil)
     }
 }
 
@@ -256,6 +259,7 @@ private struct SaveRow: View {
     let saver: MP4Saver
     let stop: () -> Void
     @State private var quarter = 0
+    @Environment(\.colorSchemeContrast) private var contrast
 
     private var fraction: Double {
         switch saver.state {
@@ -268,11 +272,11 @@ private struct SaveRow: View {
         let percent = Int((fraction * 100).rounded(.down))
         HStack(spacing: Spacing.s3) {
             Canvas { context, size in
-                let line = Color(Palette.bench600)
+                let line = Color(contrast.edge(Palette.bench600))
                 context.fill(Path(CGRect(x: 0, y: 10, width: size.width, height: 2)), with: .color(line))
                 for tick in 0..<10 {
                     let x = (size.width * Double(tick) / 10).rounded()
-                    context.fill(Path(CGRect(x: x, y: 4, width: 1, height: 14)), with: .color(line))
+                    context.fill(Path(CGRect(x: x, y: 4, width: contrast.hairline, height: 14)), with: .color(line))
                 }
                 let filled = CGRect(x: 0, y: 8, width: (size.width * fraction).rounded(), height: 6)
                 context.fill(Path(filled), with: .color(Color(Palette.acetate800)))
@@ -348,6 +352,7 @@ private struct PreviewFrame: View {
     let playback: PreviewPlayback
     let bottomMargin: Double
     @Environment(\.displayScale) private var displayScale
+    @Environment(\.colorSchemeContrast) private var contrast
     @FocusState private var isFocused: Bool
 
     var body: some View {
@@ -361,8 +366,7 @@ private struct PreviewFrame: View {
                 // rules, so a background close to the stage colour still has an edge. The
                 // frame sits on whole pixels and the hair is whole points, so it stays sharp.
                 .overlay {
-                    Rectangle().strokeBorder(Color(Palette.bench500), lineWidth: Strokes.hair)
-                        .padding(-Strokes.hair)
+                    EdgeBox(color: Palette.bench500).padding(-contrast.hairline)
                 }
                 .overlay {
                     if isFocused {
@@ -419,9 +423,7 @@ struct EditorButtonStyle: ButtonStyle {
                 // Kept to the button: by default a colour fills on into the title bar above the header.
                 .background(fill.map { Color($0) } ?? Color.clear, ignoresSafeAreaEdges: [])
                 .overlay {
-                    if let edge {
-                        Rectangle().strokeBorder(Color(edge), lineWidth: Strokes.hair)
-                    }
+                    if kind == .quiet || !isEnabled { EdgeBox() }
                 }
                 .contentShape(Rectangle())
                 .brightness(configuration.isPressed ? -0.08 : 0)
@@ -442,11 +444,6 @@ struct EditorButtonStyle: ButtonStyle {
 
         private var fill: DesignColor? {
             isEnabled && kind == .primary ? Palette.acetate800 : nil
-        }
-
-        private var edge: DesignColor? {
-            guard isEnabled else { return Palette.divider }
-            return kind == .quiet ? Palette.border : nil
         }
     }
 }

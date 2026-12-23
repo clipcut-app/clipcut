@@ -10,55 +10,117 @@ permissions: {}
 
 jobs:
   windows:
-    name: Trial (window tests, a full disk)
+    name: Trial (all changes on main, window probe)
     runs-on: macos-26-intel
-    timeout-minutes: 60
+    timeout-minutes: 40
     permissions:
       contents: read
     env:
       DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
       CLIPCUT_REAL_CAPTURE: "1"
+      SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH: "24"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Which calls keep a first window from being listed
+        timeout-minutes: 5
+        shell: bash
+        run: |
+          mkdir "$RUNNER_TEMP/probe" && cd "$RUNNER_TEMP/probe"
+          cat > probe.swift <<'SWIFT'
+          import AppKit
+
+          @MainActor func window() -> NSWindow {
+              let app = NSApplication.shared
+              if app.activationPolicy() == .prohibited { app.setActivationPolicy(.accessory) }
+              let window = NSWindow(
+                  contentRect: NSRect(x: 100, y: 100, width: 80, height: 80), styleMask: .borderless, backing: .buffered,
+                  defer: false)
+              window.isReleasedWhenClosed = false
+              window.level = .screenSaver
+              window.orderFrontRegardless()
+              window.display()
+              CATransaction.flush()
+              return window
+          }
+          func isListed(_ number: Int) -> Bool {
+              let all = CGWindowListCopyWindowInfo([.optionIncludingWindow], CGWindowID(number)) as? [[String: Any]] ?? []
+              return all.contains { ($0[kCGWindowOwnerPID as String] as? pid_t) == getpid() }
+          }
+          @MainActor func spin(_ seconds: Double) { RunLoop.main.run(until: Date(timeIntervalSinceNow: seconds)) }
+          @MainActor func monitors() -> [Any] {
+              let mask: NSEvent.EventTypeMask = [.leftMouseDown, .scrollWheel]
+              return [
+                  NSEvent.addGlobalMonitorForEvents(matching: mask) { _ in },
+                  NSEvent.addLocalMonitorForEvents(matching: mask) { $0 },
+              ].compactMap { $0 }
+          }
+          func readElsewhere() {
+              let done = DispatchSemaphore(value: 0)
+              DispatchQueue(label: "read", qos: .userInteractive).async {
+                  _ = CGEvent(source: nil)?.location
+                  _ = NSEvent.pressedMouseButtons
+                  done.signal()
+              }
+              done.wait()
+          }
+          @main struct Main {
+              @MainActor static func main() {
+                  setvbuf(stdout, nil, _IONBF, 0)
+                  let way = CommandLine.arguments[1]
+                  var held: [Any] = []
+                  switch way {
+                  case "global": held = [NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown]) { _ in } as Any]
+                  case "local": held = [NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown]) { $0 } as Any]
+                  case "monitors": held = monitors()
+                  case "monitors-wait": held = monitors(); spin(0.3)
+                  case "monitors-removed": for monitor in monitors() { NSEvent.removeMonitor(monitor) }
+                  case "cgevent": _ = CGEvent(source: nil)?.location
+                  case "buttons": _ = NSEvent.pressedMouseButtons
+                  case "read-elsewhere": readElsewhere()
+                  case "read-monitors": readElsewhere(); held = monitors()
+                  case "app-monitors": _ = NSApplication.shared; held = monitors()
+                  case "app-read-monitors": _ = NSApplication.shared; readElsewhere(); held = monitors()
+                  case "app-policy-monitors": NSApplication.shared.setActivationPolicy(.accessory); held = monitors()
+                  case "app-monitors-wait": _ = NSApplication.shared; held = monitors(); spin(0.3)
+                  case "monitors-app-wait": held = monitors(); _ = NSApplication.shared; spin(0.3)
+                  default: break
+                  }
+                  let before = NSApplication.shared.activationPolicy().rawValue
+                  let first = window()
+                  for _ in 0..<20 where !isListed(first.windowNumber) { spin(0.1) }
+                  let second = window()
+                  for _ in 0..<10 where !isListed(second.windowNumber) { spin(0.1) }
+                  print("PROBE \(way): policy before \(before), first window \(isListed(first.windowNumber)), second \(isListed(second.windowNumber)) \(held.count)")
+                  exit(0)
+              }
+          }
+          SWIFT
+          swiftc -swift-version 6 -parse-as-library probe.swift -o probe
+          for round in 1 2; do
+            for way in plain global local monitors monitors-wait monitors-removed cgevent buttons read-elsewhere \
+              read-monitors app-monitors app-read-monitors app-policy-monitors app-monitors-wait monitors-app-wait; do
+              ./probe $way || true
+            done
+          done
       - run: swift build --build-tests -Xswiftc -warnings-as-errors
-      - name: Recorder tests
-        timeout-minutes: 6
-        run: >-
-          python3 scripts/run-tests.py --limit 300 --
-          swift test --skip-build --filter 'ReservedSpaceTests|RecorderTests|RecordedPackageTests|RecordingRecoveryTests|CaptureEngineTests'
-      - name: Record onto a small disk until it is full
-        if: ${{ !cancelled() }}
-        timeout-minutes: 12
-        run: >-
-          python3 scripts/run-tests.py --limit 660 --
-          swift test --skip-build --filter FullDiskTrial
-      - name: Which tests keep the window from being listed
-        if: ${{ !cancelled() }}
-        timeout-minutes: 20
+      - name: Few tests at a time
+        timeout-minutes: 8
         shell: bash
         run: |
           one=aWindowIsFilmedUntilItCloses
-          for filter in "$one" "$one|PointerListenerTests" "$one|SyntheticCaptureSourceTests" \
-            "$one|PointerListenerTests|SyntheticCaptureSourceTests" \
-            "$one|listenersStoppedAtAnyMomentEndCleanly" "$one|aListenerPlacesTheStillPointerAndStops" \
-            "$one|postedClicksAndScrollsAreHeard" "$one|readsButtonsAndScrolls|listensForNoKeys" \
-            "$one|readingThePointerIsCheap"; do
-            for round in 1 2; do
-              echo "TRIAL ==== $filter, round $round"
+          for filter in "$one|aListenerPlacesTheStillPointerAndStops" "$one|PointerListenerTests" \
+            "$one|PointerListenerTests|SyntheticCaptureSourceTests" "$one|listenersStoppedAtAnyMomentEndCleanly"; do
+            for round in 1 2 3; do
+              echo "==== $filter, round $round"
               python3 scripts/run-tests.py --limit 100 -- swift test --skip-build --filter "$filter" 2>&1 |
-                grep -E "TRIAL|QA window|Test run with|aWindowIsFilmedUntilItCloses\(\) (passed|failed|recorded)" || true
+                grep -E "Test run with|recorded an issue"
             done
           done
-      - name: What the scaling settings do
+      - name: Capture and app tests
         if: ${{ !cancelled() }}
-        timeout-minutes: 12
-        shell: bash
-        run: |
-          for scaling in on noscale noaspect defaults; do
-            echo "TRIAL ==== scaling $scaling"
-            TRIAL_SCALING=$scaling python3 scripts/run-tests.py --limit 170 -- \
-              swift test --skip-build --filter aResizedWindowIsScaledToFitFromTheTopLeft 2>&1 |
-              grep -E "TRIAL|QA resized|Test run with|(passed|failed|recorded)" || true
-          done
+        timeout-minutes: 10
+        run: >-
+          python3 scripts/run-tests.py --limit 480 --
+          swift test --skip-build --filter 'ClipCutAppTests|ClipCutCaptureTests'

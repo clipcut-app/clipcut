@@ -18,6 +18,11 @@
               - Sources/ClipCutCore/ProjectValidation.swift
               - Sources/ClipCutCore/InputEvents.swift
               - Sources/ClipCutCore/BoundedFile.swift
+              # They work through the pointer events and zooms of a file anyone could have made.
+              - Sources/ClipCutCore/ZoomCamera.swift
+              - Sources/ClipCutCore/ZoomPlanner.swift
+              - Sources/ClipCutRender/CursorPath.swift
+              - Sources/ClipCutRender/CompositionPlan.swift
               - Sources/ClipCutCommandLine/**
               - Sources/ClipCutCapture/**
               - Sources/ClipCutExport/**
@@ -29,16 +34,19 @@
               # so all of it is reviewed too.
               - Sources/ClipCutApp/Recorder/**
               # Outside the editor: code that opens a package; the save folder setting,
-              # which keeps a security-scoped bookmark and picks where recordings are written.
-              - Sources/ClipCutApp/**/*Package*.swift
-              - Sources/ClipCutApp/**/*SaveFolder*.swift
-              - Sources/ClipCutApp/**/*Bookmark*.swift
+              # which keeps a security-scoped bookmark and picks where recordings are written;
+              # the app delegate, which decides which files from Finder are opened. Globs are
+              # case-sensitive, so each word is given with a small first letter too.
+              - Sources/ClipCutApp/Shell/AppDelegate.swift
+              - Sources/ClipCutApp/**/*[Pp]ackage*.swift
+              - Sources/ClipCutApp/**/*[Ss]ave[Ff]older*.swift
+              - Sources/ClipCutApp/**/*[Bb]ookmark*.swift
               # App code that opens a recording's movie or its pointer events, or
               # otherwise handles a recording, and the code that writes one.
-              - Sources/ClipCutApp/**/*Movie*.swift
-              - Sources/ClipCutApp/**/*Events*.swift
-              - Sources/ClipCutApp/**/*Recording*.swift
-              - Sources/ClipCutApp/**/*Capture*.swift
+              - Sources/ClipCutApp/**/*[Mm]ovie*.swift
+              - Sources/ClipCutApp/**/*[Ee]vents*.swift
+              - Sources/ClipCutApp/**/*[Rr]ecording*.swift
+              - Sources/ClipCutApp/**/*[Cc]apture*.swift
               - "**/*.entitlements"
               - "**/Info.plist"
               - SECURITY.md
