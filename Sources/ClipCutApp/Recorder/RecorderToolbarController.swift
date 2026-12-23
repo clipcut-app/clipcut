@@ -107,7 +107,7 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
     private let windowPicker = WindowPickerController()
     /// Either picker covers the screen: the area picker on the bar's display, the window
     /// picker on every display.
-    private var isPicking: Bool { picker.isOpen || windowPicker.isOpen }
+    var isPicking: Bool { picker.isOpen || windowPicker.isOpen }
     private let countdown = CountdownPanel()
     private let slip = StatusSlipPanel()
     private var slipShown: StatusMessage?
@@ -286,14 +286,17 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
         apply { $0.record(countdown: model.countdownSeconds, reduceMotion: reduceMotion, refresh: refresh) }
     }
 
-    /// ⇧⌘2: starts on the bar's display when nothing runs, and stops while recording. A
-    /// hidden bar comes back on the display under the pointer first.
+    /// ⇧⌘2: starts on the bar's display when nothing runs, and stops while recording. While
+    /// an area or a window is being chosen it does what Record does. A hidden bar comes back
+    /// on the display under the pointer first.
     func toggleRecording() {
         // While the strip says why capture stopped, ⇧⌘2 ends that at once and records again.
         apply { $0.endStopNotice() }
         if flow.isRecording {
             apply { $0.stop() }
-        } else if flow.phase == .idle, !isPicking {
+        } else if flow.phase == .idle, isPicking {
+            if model.canRecord { onRecord() }
+        } else if flow.phase == .idle {
             if !wantsVisible { show(takingFocus: false) }
             startRecording()
         }
