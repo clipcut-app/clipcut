@@ -113,9 +113,17 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
     private let panel = RecorderToolbarPanel()
     private let picker: AreaPickerController
     private let windowPicker = WindowPickerController()
-    /// Either picker covers the screen: the area picker on the bar's display, the window
-    /// picker on every display.
-    var isPicking: Bool { picker.isOpen || windowPicker.isOpen }
+    let displayPicker = DisplayPickerController()
+    /// The display picker was opened by key or with VoiceOver, so the bar takes the keyboard
+    /// back when it closes.
+    private var displayPickerTookKeys = false
+    /// A picker covers the screen: the area picker on the bar's display, the window and
+    /// display pickers on every display.
+    var isPicking: Bool { picker.isOpen || windowPicker.isOpen || displayPicker.isOpen }
+    /// The connected displays, the main one first. Tests replace it.
+    var displays: @MainActor () -> [BarDisplay] = { NSScreen.screens.compactMap { BarDisplay($0) } }
+    /// The same, with a number where two share a name.
+    private var namedDisplays: [BarDisplay] { DisplayPick.numbered(displays()) }
     private let countdown = CountdownPanel()
     private let slip = StatusSlipPanel()
     private var slipShown: StatusMessage?
@@ -146,6 +154,7 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
         positions = ToolbarPositions(defaults: defaults)
         picker = AreaPickerController(defaults: defaults)
         super.init()
+        model.onPickDisplay = { [weak self] byKeyboard in self?.openDisplayPicker(byKeyboard: byKeyboard) }
         model.onPickArea = { [weak self] in self?.openPicker() }
         model.onPickWindow = { [weak self] in self?.openWindowPicker() }
         model.onListWindows = { [weak self] in self?.showWindowList() }
@@ -162,6 +171,10 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
             self?.pickerClosed(confirmed: false)
         }
         windowPicker.onCancel = { [weak self] in self?.pickerClosed(confirmed: false) }
+        displayPicker.onClose = { [weak self] display, fromPicker in
+            self?.displayPickerClosed(choosing: display, fromPicker: fromPicker)
+        }
+        displayPicker.announce = { [weak self] name in self?.announce(name) }
         var view = RecordingToolbarView(
             model: model, onClose: { [weak self] in self?.hide() }, onRecord: { [weak self] in self?.onRecord() },
             onMoved: { [weak self] in self?.saveSpot() })
@@ -184,8 +197,7 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
             if flow.phase != .idle {
                 apply { $0.escape() }
             } else if isPicking {
-                picker.cancel()
-                windowPicker.cancel()
+                cancelPickers()
             } else {
                 hide()
             }
@@ -217,6 +229,13 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
         updateSlip()
         if model.mode != .area { picker.cancel() }
         if model.mode != .window { windowPicker.cancel() }
+        if model.mode != .display { displayPicker.cancel() }
+    }
+
+    private func cancelPickers() {
+        picker.cancel()
+        windowPicker.cancel()
+        displayPicker.cancel()
     }
 
     var isVisible: Bool { wantsVisible }
@@ -230,8 +249,7 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
             return
         }
         // The picker belongs to the bar's display; bringing the bar back ends it.
-        picker.cancel()
-        windowPicker.cancel()
+        cancelPickers()
         model.keyFocus = .modes
         panel.makeKeyAndOrderFront(nil)
     }
@@ -267,8 +285,9 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
             if model.mode == .area { picker.confirm() }
             return
         }
-        // Record keeps the window already chosen, if any, and films it.
+        // Record keeps the window or the display already chosen, and films it.
         windowPicker.cancel()
+        displayPicker.cancel()
         startRecording()
     }
 
@@ -324,6 +343,8 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
         if flow.isRecording {
             apply { $0.stop() }
         } else if flow.phase == .idle, isPicking {
+            // One that has closed leaves nothing to film, so the picker stays open.
+            dropClosedWindow()
             if model.canRecord { onRecord() }
         } else if flow.phase == .idle {
             if !wantsVisible { show(takingFocus: false) }
@@ -704,6 +725,28 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
         raiseBarOverPicker()
     }
 
+    /// Pressing Display with two or more displays covers them with the display picker. The bar
+    /// stays above it at full strength: Record films the display in the readout throughout.
+    private func openDisplayPicker(byKeyboard: Bool) {
+        let displays = namedDisplays
+        guard displays.count > 1 else { return }
+        displayPicker.open(displays, toolbarOn: barDisplay)
+        displayPickerTookKeys = byKeyboard
+        raiseBarOverPicker()
+        clearPlates()
+    }
+
+    /// The bar goes to the display that was chosen, unless it is there already.
+    private func displayPickerClosed(choosing display: BarDisplay?, fromPicker: Bool) {
+        pickerClosed(confirmed: false)
+        guard fromPicker, wantsVisible, flow.phase == .idle else { return }
+        if let display, display.id != barDisplay {
+            appear(on: display, takingFocus: displayPickerTookKeys)
+        } else if displayPickerTookKeys {
+            focus()
+        }
+    }
+
     /// A chosen window that has closed is no longer chosen: the readout says no window is
     /// chosen and Record is off.
     private func dropClosedWindow() {
@@ -799,23 +842,25 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
         dropClosedWindow()
         let pointer = NSEvent.mouseLocation
         // NSMouseInRect counts a display's top and right edges, where the pointer can rest.
-        let screens = NSScreen.screens
-        guard let screen = screens.first(where: { NSMouseInRect(pointer, $0.frame, false) }) ?? NSScreen.main else {
-            return
-        }
-        picker.cancel()
-        windowPicker.cancel()
+        let displays = namedDisplays
+        guard let display = displays.first(where: { NSMouseInRect(pointer, $0.frame, false) }) ?? displays.first
+        else { return }
+        cancelPickers()
         wantsVisible = true
         engine?.prepare()
         // Shown again during the fade after a save: it comes back as the toolbar.
         model.showsStrip = false
         model.lampLit = false
         model.stopNotice = nil
-        model.displayName = screen.localizedName
-        barDisplay = screen.displayIdentifier
         checkScreenAccess()
-        let offset = screen.displayIdentifier.flatMap(positions.offset(forDisplay:))
-        let target = ToolbarPlacement.frame(display: screen.frame, visible: screen.visibleFrame, savedOffset: offset)
+        appear(on: display, takingFocus: takingFocus)
+    }
+
+    /// Brings the bar up on a display, at its saved spot there.
+    private func appear(on display: BarDisplay, takingFocus: Bool) {
+        model.displayName = display.name
+        barDisplay = display.id
+        let target = spot(on: display)
 
         // Fades in and drops 4 pt into place; with Reduce Motion it appears in place.
         let animate = !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
@@ -836,13 +881,18 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
         updateSlip()
     }
 
+    /// The bar's saved spot on a display, or centred above its bottom.
+    private func spot(on display: BarDisplay) -> CGRect {
+        ToolbarPlacement.frame(
+            display: display.frame, visible: display.visible, savedOffset: positions.offset(forDisplay: display.id))
+    }
+
     /// Fades the bar out. Nothing is recorded while it is hidden.
     func hide() {
         // The strip stays up while recording; Stop or Discard ends it.
         guard flow.phase == .idle else { return }
         wantsVisible = false
-        picker.cancel()
-        windowPicker.cancel()
+        cancelPickers()
         model.status.clearAfterPress()
         model.status.clearDisplayGone()
         dropScreenAsk(hiding: true)
@@ -873,6 +923,12 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
 
     func windowDidMove(_ notification: Notification) {
         placeSlip()
+        clearPlates()
+    }
+
+    /// The display picker's words keep clear of the bar and the slip under it.
+    private func clearPlates() {
+        displayPicker.toolbar = slipShown == nil ? panel.frame : panel.frame.union(slip.frame)
     }
 
     // MARK: StatusSlip
@@ -1092,12 +1148,14 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
 
     /// Display mode films the display the bar is on.
     func windowDidChangeScreen(_ notification: Notification) {
-        // The picker covers the display the bar was on; a bar dragged to another display ends it.
+        // The area picker covers the display the bar was on, and the display picker outlines
+        // it; a bar dragged to another display ends them.
         picker.cancel()
+        displayPicker.cancel()
         // macOS moves the bar off a display that was unplugged, before or after it says that
         // the displays changed.
         if leaveMissingDisplay() { return }
-        if let screen = panel.screen { model.displayName = screen.localizedName }
+        if let display = DisplayPick.display(under: panel.frame, in: namedDisplays) { model.displayName = display.name }
         updateArea()
     }
 
@@ -1111,18 +1169,17 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
     /// and says so. Returns whether it did. Once capture starts it notices by itself, and the
     /// strip says so; if nothing came of it, this looks again as the bar comes back.
     @discardableResult private func leaveMissingDisplay() -> Bool {
-        let screens = NSScreen.screens
+        let displays = namedDisplays
         // With no display at all, as while they sleep, the bar waits for one to come back.
-        guard let main = screens.first else { return false }
+        guard let main = displays.first else { return false }
         let counting = Self.isCounting(flow.phase)
         guard flow.phase == .idle || counting else { return false }
-        guard wantsVisible, let barDisplay,
-            !screens.contains(where: { $0.displayIdentifier == barDisplay })
-        else {
-            self.barDisplay = panel.screen?.displayIdentifier ?? self.barDisplay
+        guard wantsVisible, let barDisplay, !displays.contains(where: { $0.id == barDisplay }) else {
+            self.barDisplay = DisplayPick.display(under: panel.frame, in: displays)?.id ?? self.barDisplay
             return false
         }
-        self.barDisplay = main.displayIdentifier
+        self.barDisplay = main.id
+        displayPicker.cancel()
         if counting { apply { $0.escape() } }
         // A recording that could not be deleted or saved still needs the person to act.
         let leftBehind = model.status.all.filter {
@@ -1140,19 +1197,18 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
         } else {
             model.mode = .display
         }
-        let offset = main.displayIdentifier.flatMap(positions.offset(forDisplay:))
-        let frame = ToolbarPlacement.frame(display: main.frame, visible: main.visibleFrame, savedOffset: offset)
+        let frame = spot(on: main)
         NSAnimationContext.runAnimationGroup { context in
             // Ends a move still running from the bar's opening.
             context.duration = 0
             panel.animator().setFrame(frame, display: true)
         }
-        model.displayName = main.localizedName
+        model.displayName = main.name
         updateArea()
         // This says why a start failed.
         model.status.clear { $0 == .startFailed }
         for message in leftBehind { model.status.set(message) }
-        sayDisplayGone(switchedTo: main.localizedName)
+        sayDisplayGone(switchedTo: main.name)
         return true
     }
 
@@ -1169,6 +1225,14 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
     private func clearDisplayGone() {
         model.status.clearDisplayGone()
         updateSlip()
+    }
+}
+
+extension BarDisplay {
+    /// Nil for a screen without a display number, which macOS never lists.
+    @MainActor init?(_ screen: NSScreen) {
+        guard let id = screen.displayIdentifier else { return nil }
+        self.init(id: id, name: screen.localizedName, frame: screen.frame, visible: screen.visibleFrame)
     }
 }
 
