@@ -10,7 +10,7 @@ permissions: {}
 
 jobs:
   windows:
-    name: Trial (all changes on main, a full disk, window probe)
+    name: Trial (all changes on main, a full disk, window probe 2)
     runs-on: macos-26-intel
     timeout-minutes: 60
     permissions:
