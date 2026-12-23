@@ -20,7 +20,9 @@ import Testing
     let hasRemoved = Flag()
 
     final class Flag: Sendable {
-        let isSet = Atomic(false)
+        private let state = Mutex(false)
+        var isSet: Bool { state.withLock { $0 } }
+        func set() { state.withLock { $0 = true } }
     }
 
     init() throws {
@@ -32,7 +34,7 @@ import Testing
         engine.removeRecording = { [mayRemove, hasRemoved] in
             begun.finish()
             mayRemove.wait()
-            defer { hasRemoved.isSet.store(true, ordering: .sequentiallyConsistent) }
+            defer { hasRemoved.set() }
             return $0.remove()
         }
         app = AppDelegate(engine: engine, editors: EditorWindows(showsWindows: false))
@@ -68,11 +70,11 @@ import Testing
         let quitting = Task {
             await app.finishWork(within: .seconds(600))
             // It waits for the recorder too.
-            #expect(hasRemoved.isSet.load(ordering: .sequentiallyConsistent))
+            #expect(hasRemoved.isSet)
         }
         while try ProjectFile.load(package: edited) == before { try await Task.sleep(for: .milliseconds(5)) }
         #expect(try ProjectFile.load(package: edited) == model.project)
-        #expect(!hasRemoved.isSet.load(ordering: .sequentiallyConsistent))
+        #expect(!hasRemoved.isSet)
         mayRemove.signal()
         await quitting.value
         #expect(!FileManager.default.fileExists(atPath: discarded.path))
@@ -83,7 +85,7 @@ import Testing
         defer { try? FileManager.default.removeItem(at: folder) }
         let (_, discard) = try await discarding()
         await app.finishWork(within: .milliseconds(100))
-        #expect(!hasRemoved.isSet.load(ordering: .sequentiallyConsistent))
+        #expect(!hasRemoved.isSet)
         mayRemove.signal()
         _ = await discard.value
     }
