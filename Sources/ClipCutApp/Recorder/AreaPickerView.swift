@@ -4,9 +4,11 @@ import ClipCutDesign
 /// A borderless panel over one whole display, menu bar and Dock included, where the area
 /// is drawn. It takes keys without making ClipCut the active app.
 final class AreaPickerPanel: NSPanel {
-    init(screen: NSScreen) {
+    convenience init(screen: NSScreen) { self.init(frame: screen.frame) }
+
+    init(frame: CGRect) {
         super.init(
-            contentRect: screen.frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+            contentRect: frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         isFloatingPanel = true
         level = .statusBar
         collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
@@ -24,7 +26,7 @@ final class AreaPickerPanel: NSPanel {
         // asks for them. The area itself is clear, and pressing in it must move the area,
         // not select text in the window under it.
         ignoresMouseEvents = false
-        setFrame(screen.frame, display: false)
+        setFrame(frame, display: false)
     }
 
     override var canBecomeKey: Bool { true }

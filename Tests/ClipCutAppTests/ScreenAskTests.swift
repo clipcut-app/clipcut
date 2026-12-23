@@ -221,6 +221,19 @@ struct ScreenAskTests {
         #expect(!toolbar.isPicking)
     }
 
+    @Test func theShortcutLeavesThePickerOpenWhenTheChosenWindowHasClosed() async throws {
+        try seeTheSentence()
+        toolbar.model.choose(.window)
+        toolbar.model.window = WindowChoice(
+            id: .max, processID: ProcessInfo.processInfo.processIdentifier, app: "Tests", title: "Closed")
+        toolbar.toggleRecording()
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(toolbar.isPicking)
+        #expect(toolbar.model.window == nil)
+        #expect(engine.starts == 0)
+        toolbar.hide()
+    }
+
     /// A Mac where macOS never answers.
     func recordWithoutAnAnswer() throws {
         try seeTheSentence()
