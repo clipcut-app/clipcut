@@ -131,6 +131,9 @@ public enum Recorder {
     ) async throws(RecordingError) -> Outcome {
         let folder = try PackageFolder(creatingAt: package)
         recorded?.hold(folder)
+        // With the folders: once the source runs, nothing waits for the disk before it is stopped.
+        let reserve = settings.makeReserve()
+        reserve.make(in: folder)
         let samples: Source.Samples
         do throws(CaptureError) {
             samples = try await source.start()
@@ -140,15 +143,13 @@ public enum Recorder {
             folder.endWriting()
             throw .capture(error)
         }
-        let reserve = settings.makeReserve()
-        // Beside the recording: a slow disk must not hold up its first frames.
-        Task.detached(priority: .utility) { reserve.fill(in: folder) }
+        // Beside the recording: a slow disk must not hold up its first frames, nor a thread
+        // that other tasks need.
+        DispatchQueue.global(qos: .utility).async { reserve.fill() }
         var take = Take(folder: folder, settings: settings, recorded: recorded)
         defer { if !take.writerIsStuck, !take.writerIsOpen { folder.endWriting() } }
         do throws(RecordingError) {
             let captureError = try await take.write(samples)
-            // Finishing the movie and saving the project need room too.
-            reserve.free()
             if !take.sourceEnded {
                 await source.stop()
                 take.sourceEnded = true
@@ -161,6 +162,8 @@ public enum Recorder {
             // A last frame that could not be written still says how long the recording went on.
             let end = min((take.busyFrame?.time ?? last) + take.lastFrameLength, settings.maxDuration)
             try await take.finish(movie, at: end)
+            // Not before: a movie that has the room takes all of it, and leaves none for the project.
+            reserve.free()
             let hasEvents = take.events?.finish() ?? false
             if take.events != nil, !hasEvents { folder.removeEvents() }
             var project = Project(
@@ -177,8 +180,9 @@ public enum Recorder {
             outcome.pointerEvents = hasEvents ? take.events?.count ?? 0 : 0
             return outcome
         } catch {
-            reserve.free()
             if !take.sourceEnded { await source.stop() }
+            // For the project that can still be made of what was written.
+            reserve.free()
             defer { if take.writerIsStuck { recorded?.leaveToItsWriter() } }
             // Kept on disk with a movie that is kept, for recovery.
             _ = take.events?.finish()

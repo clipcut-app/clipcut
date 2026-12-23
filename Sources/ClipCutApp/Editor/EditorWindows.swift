@@ -42,13 +42,9 @@ final class EditorWindows {
     private var openedAgain: Set<String> = []
 
     /// Opens the project package at `url`. A project that cannot be opened gets an alert
-    /// and no window.
-    func open(_ url: URL) async {
-        await open(url, wasCutShort: false)
-    }
-
-    /// `wasCutShort` once this has just made the missing project of a recording.
-    private func open(_ url: URL, wasCutShort: Bool) async {
+    /// and no window. `wasCutShort` when its project was made of what a recording had written
+    /// before it failed: the window then says that the end is missing.
+    func open(_ url: URL, wasCutShort: Bool = false) async {
         if let controller = controller(for: url) {
             bringForward(controller)
             return

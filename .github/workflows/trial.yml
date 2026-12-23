@@ -10,9 +10,9 @@ permissions: {}
 
 jobs:
   windows:
-    name: Trial (all changes on main, window probe)
+    name: Trial (all changes on main, a full disk, window probe)
     runs-on: macos-26-intel
-    timeout-minutes: 40
+    timeout-minutes: 60
     permissions:
       contents: read
     env:
@@ -123,4 +123,19 @@ jobs:
         timeout-minutes: 10
         run: >-
           python3 scripts/run-tests.py --limit 480 --
-          swift test --skip-build --filter 'ClipCutAppTests|ClipCutCaptureTests'
+          swift test --skip-build --filter 'ClipCutAppTests|ClipCutCaptureTests' --skip FullDiskTrial
+      - name: Record onto a small disk until it is full
+        if: ${{ !cancelled() }}
+        timeout-minutes: 16
+        run: >-
+          python3 scripts/run-tests.py --limit 900 --
+          swift test --skip-build --filter FullDiskTrial
+      - name: Without scaling up, the resize test has to fail
+        if: ${{ !cancelled() }}
+        timeout-minutes: 10
+        shell: bash
+        run: |
+          sed -i '' 's/settings.scalesToFit = true/settings.scalesToFit = false/' Sources/ClipCutCapture/DisplayCaptureSource.swift
+          git diff --stat
+          swift build --build-tests 2>&1 | tail -3
+          if python3 scripts/run-tests.py --limit 200 -- swift test --skip-build --filter aResizedWindowIsScaledToFitFromTheTopLeft; then exit 1; fi

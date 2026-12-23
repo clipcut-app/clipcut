@@ -242,6 +242,9 @@ final class PackageFolder: Sendable {
         guard descriptor >= 0 else { return nil }
         guard unlinkat(root, name, 0) == 0 else {
             close(descriptor)
+            // Some volumes refuse to remove a file that is open. One left behind would keep
+            // Discard from removing the package.
+            unlinkat(root, name, 0)
             return nil
         }
         return descriptor

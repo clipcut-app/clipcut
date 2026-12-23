@@ -187,6 +187,16 @@ import Testing
         #expect(controller.timeline.status == .tooLittleLeft)
     }
 
+    /// As Stop opens a recording whose project was made of what had been written.
+    @Test func aRecordingWithItsProjectOpensWithTheLineToo() async throws {
+        try await RecordingRecovery.recover(package)
+        let windows = EditorWindows(showsWindows: false)
+        await windows.open(package, wasCutShort: true)
+        let controller = try #require(windows.controller(for: package))
+        defer { controller.window.close() }
+        #expect(controller.timeline.status == .cutShort(length: "0:03", spoken: "3 seconds"))
+    }
+
     @Test func leavingItChangesNothing() async throws {
         let before = try files()
         let windows = EditorWindows(showsWindows: false) { _, _ in .leave }

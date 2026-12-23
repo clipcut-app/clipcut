@@ -23,9 +23,8 @@ struct RecordingFlow: Equatable, Sendable {
         /// that takes longer than 400 ms.
         case stopping(showsSaving: Bool)
         case discarding
-        /// Capture stopped by itself: the strip shows why for a few seconds, then goes, or
-        /// opens back into the toolbar when nothing was saved.
-        case stopNotice(saved: Bool)
+        /// Capture stopped by itself: the strip shows why for a few seconds, then goes.
+        case stopNotice
     }
 
     enum Event: Equatable, Sendable {
@@ -44,10 +43,11 @@ struct RecordingFlow: Equatable, Sendable {
         case unfold
         /// Show the start-failed sentence under the toolbar and announce it.
         case startFailed
-        case openEditor
+        /// `wasCutShort` when the last seconds are missing, which the editor then says.
+        case openEditor(wasCutShort: Bool)
         /// Show why capture stopped on the strip, with the lamp out, and announce it. `length`
-        /// is how much was saved, when known; otherwise the strip's own time.
-        case showStopNotice(StopNotice.Reason, length: Duration?)
+        /// is how much was saved.
+        case showStopNotice(StopNotice.Reason, length: Duration)
         /// Open the editor on the saved recording while the strip still shows why it stopped.
         case openEditorBehindStrip
         /// The strip fades out after its notice, the editor already open.
@@ -189,7 +189,7 @@ struct RecordingFlow: Equatable, Sendable {
     /// Capture `id` ended: it could not start, a stop or discard finished, or it stopped by
     /// itself. `saved` is whether a recording was written. The phase decides what follows:
     /// the editor for a saved recording, the toolbar otherwise.
-    mutating func captureEnded(_ id: Int, saved: Bool) -> [Effect] {
+    mutating func captureEnded(_ id: Int, saved: Bool, wasCutShort: Bool = false) -> [Effect] {
         guard id == capture else { return [] }
         let ended = phase
         let ran = captureRuns
@@ -200,7 +200,7 @@ struct RecordingFlow: Equatable, Sendable {
         case .starting:
             return [.startFailed]
         case .recording, .confirmingDiscard, .stopping:
-            return saved ? [.openEditor] : [.unfold]
+            return saved ? [.openEditor(wasCutShort: wasCutShort)] : [.unfold]
         case .discarding, .idle, .countdown, .flash, .stopNotice:
             // A discard while capture was still starting never showed the strip.
             return ran ? [.unfold] : []
@@ -209,10 +209,10 @@ struct RecordingFlow: Equatable, Sendable {
 
     /// Capture `id` stopped by itself while recording: its source went away or failed,
     /// writing failed, or it reached the longest a project allows. The strip says why, and
-    /// the editor opens on what was saved. When nothing was filmed it counts as a failed start.
+    /// the editor opens on what was saved. Without anything to open it ends as a stop does.
     mutating func captureStopped(_ id: Int, _ ending: CaptureEnding) -> [Effect] {
         // A stop or discard already under way ends as those do.
-        guard id == capture, isRecording else { return captureEnded(id, saved: ending.isSaved) }
+        guard id == capture, isRecording else { return stopFinished(id, ending) }
         capture = nil
         captureRuns = false
         switch ending {
@@ -220,14 +220,15 @@ struct RecordingFlow: Equatable, Sendable {
             move(to: .idle)
             return [.unfold, .startFailed]
         case .saved(let reason, let length):
-            move(to: .stopNotice(saved: true))
+            move(to: .stopNotice)
             return [
                 .showStopNotice(reason, length: length), .openEditorBehindStrip,
                 .wait(StopNotice.lasts, .stopNoticeEnded, step: step),
             ]
-        case .unsaved(let reason):
-            move(to: .stopNotice(saved: false))
-            return [.showStopNotice(reason, length: nil), .wait(StopNotice.lasts, .stopNoticeEnded, step: step)]
+        case .unsaved:
+            // The controller says so under the toolbar, with a button that leads to the movie.
+            move(to: .idle)
+            return [.unfold]
         }
     }
 
@@ -236,7 +237,7 @@ struct RecordingFlow: Equatable, Sendable {
     /// could not be finished is the controller's to name; nothing filmed is a failed start.
     mutating func stopFinished(_ id: Int, _ ending: CaptureEnding) -> [Effect] {
         guard id == capture, case .stopping = phase, ending == .nothingFilmed else {
-            return captureEnded(id, saved: ending.isSaved)
+            return captureEnded(id, saved: ending.isSaved, wasCutShort: ending.isCutShort)
         }
         return captureEnded(id, saved: false) + [.startFailed]
     }
@@ -244,9 +245,9 @@ struct RecordingFlow: Equatable, Sendable {
     /// ⇧⌘2 while the strip says why capture stopped: the notice ends at once, so a new
     /// recording can start.
     mutating func endStopNotice() -> [Effect] {
-        guard case .stopNotice(let saved) = phase else { return [] }
+        guard phase == .stopNotice else { return [] }
         move(to: .idle)
-        return saved ? [.hideStrip] : [.unfold]
+        return [.hideStrip]
     }
 
     /// Shown in place of the time while a slow stop writes the last fragment.
