@@ -76,11 +76,27 @@ import Testing
         return try (3..<Int(Self.stage.width) - 2).contains { try !isSame(color(picture, $0, row), ground) }
     }
 
+    /// Puts pictures of the window where CI keeps the frames that differ from their golden ones.
+    func keep(_ pictures: [String: NSBitmapImageRep]) throws {
+        guard let path = ProcessInfo.processInfo.environment["CLIPCUT_GOLDEN_FAILURES"] else { return }
+        let folder = URL(filePath: path)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        for (name, picture) in pictures {
+            let data = try #require(picture.representation(using: .png, properties: [:]))
+            try data.write(to: folder.appending(path: "status-line-\(name).actual.png"))
+        }
+    }
+
     @Test func twoWrappedLinesStayClearOfTheFrameAndTryAgainStaysPut() async throws {
         let model = controller.model
         try model.apply(.setPadding(0))
         await model.settle()
         #expect(controller.timeline.status == .editsNotKept(folder: Self.folderName))
+        // The readout beside the line gets longer once the movie's frame rate is known, which
+        // wraps the line at other words.
+        _ = try draw()
+        for _ in 0..<10_000 where model.recordingFramesPerSecond == 0 { try await Task.sleep(for: .milliseconds(1)) }
+        try #require(model.recordingFramesPerSecond > 0)
         let alone = try draw()
         // The line wraps: with its margins it takes more than a row of 30 and 24 more.
         #expect(Self.stage.height - alone.frame.maxY >= 60)
@@ -88,7 +104,8 @@ import Testing
         model.saveMP4()
         #expect(controller.timeline.statusOfSave != nil)
         let saving = try draw()
-        #expect(alone.frame.maxY - saving.frame.maxY >= 44, "\(saving.frame) after \(alone.frame)")
+        // A line that doesn't wrap takes a row of 30 and the 8 between the two.
+        #expect(alone.frame.maxY - saving.frame.maxY > 38, "\(saving.frame) after \(alone.frame)")
         await settle()
         fake.end(.failure(.writeFailed("no")))
         await settle()
@@ -107,11 +124,15 @@ import Testing
         }
 
         // The line about edits is drawn in the same place, with Try again.
-        var moved = 0
+        var (moved, area) = (0, NSRect.null)
         for row in Int(alone.frame.maxY.rounded(.up)) + 8..<Int(Self.stage.height) - 1 {
             for x in 2..<Int(Self.stage.width) - 2
-            where try !isSame(color(alone.picture, x, row), color(failed.picture, x, row)) { moved += 1 }
+            where try !isSame(color(alone.picture, x, row), color(failed.picture, x, row)) {
+                moved += 1
+                area = area.union(NSRect(x: x, y: row, width: 1, height: 1))
+            }
         }
-        #expect(moved == 0, "\(moved) points of the lower line changed")
+        #expect(moved == 0, "\(moved) points of the lower line changed, in \(area)")
+        if moved > 0 { try keep(["alone": alone.picture, "failed": failed.picture]) }
     }
 }
