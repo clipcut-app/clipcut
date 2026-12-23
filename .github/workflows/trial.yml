@@ -35,3 +35,49 @@ jobs:
         run: >-
           python3 scripts/run-tests.py --limit 540 --keep "$RUNNER_TEMP/crash-reports" --
           swift test --skip-build --filter FullDiskTrial
+      - name: What a dark app sees when Increase Contrast is turned on
+        if: ${{ !cancelled() }}
+        timeout-minutes: 3
+        run: |
+          cat > contrast.swift <<'SWIFT'
+          import AppKit
+          import SwiftUI
+
+          struct Probe: View {
+              @Environment(\.colorSchemeContrast) private var contrast
+              var body: some View {
+                  let _ = print("CONTRAST view \(contrast) system \(NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast)")
+                  Color.red.frame(width: 50, height: 50)
+              }
+          }
+          @main struct Main {
+              @MainActor static func main() {
+                  setvbuf(stdout, nil, _IONBF, 0)
+                  let app = NSApplication.shared
+                  app.appearance = NSAppearance(named: .darkAqua)
+                  let window = NSWindow(
+                      contentRect: CGRect(x: 100, y: 100, width: 50, height: 50), styleMask: .borderless,
+                      backing: .buffered, defer: false)
+                  window.contentView = NSHostingView(rootView: Probe())
+                  window.orderFrontRegardless()
+                  Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { _ in
+                      MainActor.assumeIsolated {
+                          print("CONTRAST now \(NSApp.effectiveAppearance.name.rawValue) system \(NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast)")
+                      }
+                  }
+                  Timer.scheduledTimer(withTimeInterval: 25, repeats: false) { _ in exit(0) }
+                  app.run()
+              }
+          }
+          SWIFT
+          swiftc -swift-version 6 -parse-as-library contrast.swift -o contrast
+          ./contrast &
+          sleep 6
+          defaults write com.apple.universalaccess increaseContrast -bool true || echo "CONTRAST can't be set"
+          osascript -e 'tell application "System Events" to tell appearance preferences to get dark mode' || true
+          sleep 6
+          killall -HUP universalaccessd || true
+          wait
+          ./contrast & sleep 5
+          defaults delete com.apple.universalaccess increaseContrast || true
+          wait
