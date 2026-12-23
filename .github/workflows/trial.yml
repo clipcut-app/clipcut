@@ -9,52 +9,76 @@ on:
 permissions: {}
 
 jobs:
-  tests:
-    name: Trial (no network, allocation counter)
+  probe:
+    name: Trial (menus and window sizes)
     runs-on: macos-26-intel
-    timeout-minutes: 25
+    timeout-minutes: 10
     permissions:
       contents: read
     env:
       DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-          fetch-depth: 0
-      - name: The control step
+      - name: Write the probe
         run: |
-          status=0
-          scripts/without-network.sh /usr/bin/nc -z 127.0.0.1 9 || status=$?
-          if [ "$status" -ne 137 ]; then
-            echo "::error::A connection was not stopped (status $status)."
-            exit 1
-          fi
-      - run: swift build --build-tests -Xswiftc -warnings-as-errors
-      - name: The GPU tests
-        run: |
-          python3 scripts/run-tests.py --limit 360 -- scripts/without-network.sh swift test --skip-build --disable-sandbox --filter ClipCutRenderTests
-      - name: A test that asks the network must fail
-        run: |
-          touch "$RUNNER_TEMP/started"
-          status=0
-          python3 scripts/run-tests.py --limit 120 --keep "$RUNNER_TEMP/crash-reports" -- scripts/without-network.sh swift test --skip-build --disable-sandbox --filter TrialRequest || status=$?
-          echo "status $status"
-          python3 scripts/show-crash-reports.py "$RUNNER_TEMP/started" "$RUNNER_TEMP/crash-reports"
-          test "$status" -ne 0
-  speed:
-    name: Trial benchmarks
-    runs-on: macos-26
-    timeout-minutes: 30
-    permissions:
-      contents: read
-    env:
-      DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - run: swift build -c release --package-path Benchmarks
+          cat > menu.swift <<'SWIFT'
+          import AppKit
+          import SwiftUI
+
+          @MainActor func dump() {
+              for item in NSApp.mainMenu?.items ?? [] {
+                  print("MENU \(item.title)")
+                  for sub in item.submenu?.items ?? [] {
+                      print("   \(sub.isSeparatorItem ? "---" : sub.title) key=\(sub.keyEquivalent) mods=\(sub.keyEquivalentModifierMask.rawValue) action=\(sub.action.map(String.init(describing:)) ?? "-")")
+                  }
+              }
+              guard let screen = NSScreen.main else { print("no screen"); exit(0) }
+              print("screen \(screen.frame) visible \(screen.visibleFrame)")
+              for height in [screen.visibleFrame.height + 40, screen.frame.height - 5, screen.frame.height + 200] {
+                  let window = NSWindow(
+                      contentRect: CGRect(x: 0, y: 0, width: 900, height: height),
+                      styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView], backing: .buffered,
+                      defer: true)
+                  window.isReleasedWhenClosed = false
+                  window.contentMinSize = NSSize(width: 800, height: 400)
+                  window.center()
+                  let before = window.frame
+                  window.makeKeyAndOrderFront(nil)
+                  print("asked \(height): centred \(before), shown \(window.frame)")
+                  window.orderOut(nil)
+              }
+              exit(0)
+          }
+
+          final class Delegate: NSObject, NSApplicationDelegate {
+              func applicationDidFinishLaunching(_ notification: Notification) {
+                  Task { @MainActor in
+                      NSApp.setActivationPolicy(.regular)
+                      NSApp.activate(ignoringOtherApps: true)
+                      try? await Task.sleep(for: .seconds(3))
+                      dump()
+                  }
+              }
+          }
+
+          @main struct Probe: App {
+              @NSApplicationDelegateAdaptor(Delegate.self) private var delegate
+              var body: some Scene {
+                  MenuBarExtra("Probe") { Button("Item") {} }
+                      .commands {
+                          #if REPLACED
+                              CommandGroup(replacing: .saveItem) { Button("Save MP4") {}.keyboardShortcut("s") }
+                          #else
+                              CommandGroup(before: .saveItem) { Button("Save MP4") {}.keyboardShortcut("s") }
+                          #endif
+                      }
+              }
+          }
+          SWIFT
       - run: |
-          build="$PWD/Benchmarks/.build/release/clipcut-benchmarks"
-          python3 scripts/compare-benchmarks.py --before "$build" --after "$build"
+          for flag in REPLACED KEPT; do
+            swiftc -swift-version 6 -parse-as-library -D "$flag" menu.swift -o "probe-$flag"
+            echo "== $flag"
+            "./probe-$flag" & pid=$!
+            (sleep 40; kill "$pid" 2>/dev/null) &
+            wait "$pid" || true
+          done
