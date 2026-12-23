@@ -27,6 +27,24 @@ enum PreviewMovieRules {
         return placed
     }
 
+    /// The kept span on show at `time` in the finished video.
+    static func span(at time: MediaTime, in spans: [PlacedSpan]) -> PlacedSpan? {
+        spans.last { $0.at <= time }
+    }
+
+    /// The time in the recording that `span` shows at `time`. Past the span's last frame, the
+    /// span's last moment.
+    static func sourceTime(at time: MediaTime, in span: PlacedSpan) -> MediaTime {
+        let last = span.source.end - MediaTime(nanoseconds: 1)
+        return min(max(span.source.start + (time - span.at), span.source.start), last)
+    }
+
+    /// When a frame that starts at `start` in the recording starts showing in `span`: at the
+    /// splice, if a cut left only its end.
+    static func shownAt(_ start: MediaTime, in span: PlacedSpan) -> MediaTime {
+        span.at + (max(start, span.source.start) - span.source.start)
+    }
+
     /// Whether a movie's frames have a size the renderer takes: at least a pixel, and no
     /// side over the project's limit.
     static func isReadable(size: CGSize) -> Bool {

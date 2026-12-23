@@ -229,7 +229,8 @@ public final class DisplayCaptureSource: CaptureSource {
         } catch {
             throw captureError(for: error)
         }
-        output.first.prepare(canShow: { CGDisplayIsAsleep(wanted) == 0 }, ask: screenshot(filter, settings))
+        let isAwake: FirstPictureWatch.CanShow = { CGDisplayIsAsleep(wanted) == 0 }
+        output.first.prepare(canShow: isAwake, ask: screenshot(filter, settings, for: output))
         // Pointer positions count from the recorded part's top left, which moves with the
         // display if it moves on the global grid.
         let offset = region.offset
@@ -242,10 +243,15 @@ public final class DisplayCaptureSource: CaptureSource {
         if configuration.hidesDesktopIcons {
             // A stream takes a new filter from any thread, and refuses it unless it is running.
             nonisolated(unsafe) let running = stream
+            nonisolated(unsafe) let settings = settings
             output.icons.start(leftOut: leftOut, open: iconWindows) { icons, before in
                 let content = try await shareableContent()
                 let (filter, leftOut) = try displayFilter(wanted, leavingOut: icons, in: content)
-                if leftOut != before { try await running.updateContentFilter(filter) }
+                if leftOut != before {
+                    try await running.updateContentFilter(filter)
+                    // A first picture that is still asked for leaves the same icons out.
+                    output.first.prepare(canShow: isAwake, ask: screenshot(filter, settings, for: output))
+                }
                 return leftOut
             }
         }
@@ -312,7 +318,8 @@ public final class DisplayCaptureSource: CaptureSource {
         } catch {
             throw captureError(for: error)
         }
-        output.first.prepare(canShow: { windowState(chosen)?.isOnScreen == true }, ask: screenshot(filter, settings))
+        output.first.prepare(
+            canShow: { windowState(chosen)?.isOnScreen == true }, ask: screenshot(filter, settings, for: output))
         output.watch.start(window: chosen, queue: output.queue) { [channel = output.channel] in
             channel.fail(.sourceUnavailable("the window closed"))
         }
@@ -369,19 +376,25 @@ public final class DisplayCaptureSource: CaptureSource {
         return settings
     }
 
-    /// Takes a picture of just what a stream with this filter and these settings records, and
-    /// lets go of it.
+    /// Takes a picture of just what a stream with this filter and these settings records, for
+    /// an output that has none. Of a display it often makes the system send the stream's own
+    /// picture too, but not of a window.
     private static func screenshot(
-        _ filter: SCContentFilter, _ settings: SCStreamConfiguration
+        _ filter: SCContentFilter, _ settings: SCStreamConfiguration, for output: StreamOutput
     ) -> FirstPictureWatch.Ask {
         // Neither is changed once the stream is made.
         nonisolated(unsafe) let filter = filter
         nonisolated(unsafe) let settings = settings
         return {
-            do {
-                let shot = try await SCScreenshotManager.captureSampleBuffer(contentFilter: filter, configuration: settings)
-                print("SHOT \(settings.width)x\(settings.height) picture \(shot.imageBuffer != nil)")
-            } catch { print("SHOT \(settings.width)x\(settings.height) failed \(error)") }
+            let asked = StreamOutput.now()
+            let shot = try? await SCScreenshotManager.captureSampleBuffer(
+                contentFilter: filter, configuration: settings)
+            // A picture of another size or format would end the recording at the stream's next one.
+            guard let picture = shot?.imageBuffer, CVPixelBufferGetWidth(picture) == settings.width,
+                CVPixelBufferGetHeight(picture) == settings.height,
+                CVPixelBufferGetPixelFormatType(picture) == settings.pixelFormat
+            else { return }
+            output.receiveFirst(picture, askedAt: asked)
         }
     }
 
@@ -478,7 +491,6 @@ public final class DisplayCaptureSource: CaptureSource {
         /// count as earlier than it, and be left out in its place.
         func receive(_ status: SCFrameStatus?, at nanoseconds: Int64, picture: CVPixelBuffer?) {
             guard nanoseconds <= Self.now().addingReportingOverflow(Self.longestLead).partialValue else { return }
-            if !channel.hasPicture { print("ST \(ObjectIdentifier(self).hashValue >> 4 & 0xffff) \(status?.rawValue ?? -1) \(picture != nil)") }
             switch status {
             case .complete:
                 guard let picture else { return }
@@ -487,6 +499,17 @@ public final class DisplayCaptureSource: CaptureSource {
                 if let time = clock.time(at: nanoseconds) { channel.repeatNewestFrame(at: time) }
             default:
                 break
+            }
+        }
+
+        /// Takes a picture that was asked for at `nanoseconds`, unless the stream has sent one
+        /// since. It shows that moment or a later one, so whatever the stream sends for a
+        /// later change comes after it. On the stream's queue, so the two never cross.
+        func receiveFirst(_ picture: CVPixelBuffer, askedAt nanoseconds: Int64) {
+            let frame = CaptureFrame(time: .zero, pixelBuffer: picture)
+            queue.async { [self] in
+                guard !channel.hasPicture else { return }
+                receive(.complete, at: nanoseconds, picture: frame.pixelBuffer)
             }
         }
 

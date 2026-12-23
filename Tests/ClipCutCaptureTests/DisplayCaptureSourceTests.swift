@@ -251,6 +251,31 @@ final class FakeStream: CaptureStream, Sendable {
         #expect(asked.load(ordering: .relaxed) == 3)
     }
 
+    /// The stream of a still window sends nothing even then, so the picture that was taken is
+    /// the recording's first. One that comes after another picture is left out.
+    @Test func thePictureThatWasAskedForIsTheFirst() async throws {
+        let pictures = [
+            CaptureFrame(time: .zero, pixelBuffer: try await picture()),
+            CaptureFrame(time: .zero, pixelBuffer: try await picture()),
+        ]
+        let output = DisplayCaptureSource.StreamOutput(channel: SampleChannel {})
+        var iterator = LiveSamples(output.channel).makeAsyncIterator()
+        output.receive(.idle, at: 900_000_000, picture: nil)
+        output.receiveFirst(pictures[0].pixelBuffer, askedAt: 1_000_000_000)
+        let first = try await iterator.next()
+        output.receiveFirst(pictures[1].pixelBuffer, askedAt: 1_100_000_000)
+        output.queue.sync {}
+        output.receive(.complete, at: 1_500_000_000, picture: pictures[1].pixelBuffer)
+        let second = try await iterator.next()
+        guard case .frame(let first) = first, case .frame(let second) = second else {
+            Issue.record("expected two frames, got \(String(describing: (first, second)))")
+            return
+        }
+        #expect(first.time == .zero && first.pixelBuffer === pictures[0].pixelBuffer)
+        #expect(second.time == .milliseconds(500) && second.pixelBuffer === pictures[1].pixelBuffer)
+        #expect(output.channel.framesLeftOut == 0)
+    }
+
     @Test func aRecordingThatNeverGetsAPictureEnds() async throws {
         let stream = FakeStream()
         let source = try makeSource(stream) { _ in }

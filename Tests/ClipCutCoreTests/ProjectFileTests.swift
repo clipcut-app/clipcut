@@ -13,11 +13,11 @@ import Testing
         try JSONSerialization.data(withJSONObject: object)
     }
 
-    func fixtureObject(_ name: String = "project-v2") throws -> [String: Any] {
+    func fixtureObject(_ name: String = "project-v3") throws -> [String: Any] {
         try #require(JSONSerialization.jsonObject(with: fixture(name)) as? [String: Any])
     }
 
-    @Test(arguments: ["project-v1", "project-v2"])
+    @Test(arguments: ["project-v1", "project-v2", "project-v3"])
     func fixturesStillOpen(_ name: String) throws {
         let project = try ProjectFile.decode(fixture(name))
         #expect(project.formatVersion == Project.currentFormatVersion)
@@ -73,9 +73,9 @@ import Testing
         }
     }
 
-    /// Numbers a parser may refuse, round to zero, or read as out of range. A version 1 file is
-    /// rewritten during migration, so whatever the platform's parser makes of them, the file
-    /// must be refused or open with values in range.
+    /// Numbers a parser may refuse, round to zero, or read as out of range. The step
+    /// from version 1 works with values nobody has checked yet, so whatever the platform's
+    /// parser makes of them, the file must be refused or open with values in range.
     @Test(arguments: ["1e999", "-1e999", "-123123e100000", "123e-10000000", "1234567890123456789012345678901234567890"])
     func version1FilesWithExtremeNumbersAreRefusedOrInRange(_ number: String) throws {
         let text = try #require(String(data: fixture("project-v1"), encoding: .utf8))
@@ -125,7 +125,10 @@ import Testing
     /// A migration changes only what its version changed.
     @Test func migrationKeepsEverythingElseInTheProject() throws {
         let old = try ProjectFile.decode(fixture("project-v1"))
-        var current = try ProjectFile.decode(fixture("project-v2"))
+        var current = try ProjectFile.decode(fixture("project-v3"))
+        #expect(current.recording.pixelsPerPoint == 1.5)
+        current.recording.pixelsPerPoint = nil
+        #expect(try ProjectFile.decode(fixture("project-v2")) == current)
         #expect(abs(old.style.cornerRadius - current.style.cornerRadius) < 1e-12)
         current.style.cornerRadius = old.style.cornerRadius
         #expect(old == current)
@@ -134,19 +137,22 @@ import Testing
     @Test(arguments: [(1, 2), (2, 1), (1, 99), (99, 1)])
     func aVersionGivenTwiceIsRefusedOrReadAsOne(first: Int, second: Int) throws {
         let text = try #require(String(data: fixture("project-v1"), encoding: .utf8))
-        let edited = text.replacingOccurrences(
-            of: #""formatVersion" : 1"#, with: #""formatVersion" : \#(first), "formatVersion" : \#(second)"#)
-        #expect(edited != text)
-        do {
-            let project = try ProjectFile.decode(Data(edited.utf8))
-            #expect(project.formatVersion == Project.currentFormatVersion)
-        } catch {
-            // Refused: also fine.
+        #expect(text.contains(#""formatVersion" : 1"#))
+        func file(_ versions: String) -> Data {
+            Data(text.replacingOccurrences(of: #""formatVersion" : 1"#, with: versions).utf8)
         }
+        let versions = [first, second].map { #""formatVersion" : \#($0)"# }
+        // Refused is also fine.
+        guard let project = try? ProjectFile.decode(file(versions.joined(separator: ", "))) else { return }
+        // Read as a file with only one of the two: versions 1 and 2 keep their style in
+        // other units, so a mix would show there.
+        let alone = versions.compactMap { try? ProjectFile.decode(file($0)) }
+        #expect(alone.contains(project))
     }
 
-    @Test func encodingRoundTrips() throws {
-        let project = try ProjectFile.decode(fixture("project-v2"))
+    @Test(arguments: ["project-v2", "project-v3"])
+    func encodingRoundTrips(_ name: String) throws {
+        let project = try ProjectFile.decode(fixture(name))
         let encoded = try ProjectFile.encode(project)
         #expect(try ProjectFile.decode(encoded) == project)
         #expect(try ProjectFile.encode(ProjectFile.decode(encoded)) == encoded)
@@ -281,7 +287,9 @@ import Testing
             // JSON writes each `"` as two bytes.
             let path = "media/" + String(repeating: "\"", count: ProjectLimits.maxPathLength - 6)
             var project = Project(
-                recording: Recording(video: path, events: path, pixelWidth: 16_384, pixelHeight: 16_384),
+                recording: Recording(
+                    video: path, events: path, pixelWidth: 16_384, pixelHeight: 16_384,
+                    pixelsPerPoint: 1.0000000000000002),
                 duration: ProjectLimits.maxDuration,
                 style: Style(
                     background: .linearGradient(

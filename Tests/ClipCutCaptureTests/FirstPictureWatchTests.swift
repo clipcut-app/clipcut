@@ -82,7 +82,21 @@ struct FirstPictureWatchTests {
         let watch = FirstPictureWatch()
         watch.prepare(pause: .milliseconds(1), canShow: { true }) { Issue.record("asked after the end") }
         watch.end()
+        watch.prepare(pause: .milliseconds(1), canShow: { true }) { Issue.record("asked after the end") }
         watch.start(hasPicture: { false }) { Issue.record("failed after the end") }
         try await Task.sleep(for: .milliseconds(200))
+    }
+
+    /// What is filmed can change while the picture is waited for: icons left out, for one.
+    @Test(.timeLimit(.minutes(1))) func theNewestWayToAskIsUsed() async throws {
+        let watch = FirstPictureWatch()
+        let (asked, ask) = AsyncStream.makeStream(of: String.self)
+        watch.prepare(pause: .milliseconds(1), canShow: { true }) { ask.yield("before") }
+        watch.start(hasPicture: { false }) {}
+        var names = asked.makeAsyncIterator()
+        #expect(await names.next() == "before")
+        watch.prepare(pause: .milliseconds(1), canShow: { true }) { ask.yield("after") }
+        while let name = await names.next(), name != "after" {}
+        watch.end()
     }
 }

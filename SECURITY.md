@@ -6,7 +6,7 @@ seriously and handled privately until a fix ships.
 ## Reporting a vulnerability
 
 Report it through GitHub's private vulnerability reporting:
-[open a private advisory](https://github.com/jackhendon/clipcut/security/advisories/new).
+[open a private advisory](https://github.com/clipcut-app/clipcut/security/advisories/new).
 Please do not open a public issue, pull request or discussion about it.
 
 Include what you found, how to reproduce it, the ClipCut and macOS versions, and
@@ -56,8 +56,7 @@ No microphone, camera, contacts, location or other access.
 While recording, ClipCut also records pointer position, clicks and scrolls, so the
 cursor can be drawn again. That needs no permission beyond Screen Recording. ClipCut
 never asks for key events, and does not use Input Monitoring or Accessibility: CI
-fails if the code calls anything that needs either. It also asks macOS how often each
-mouse button was pressed, to catch very short clicks, and never how often keys were.
+fails if the code calls anything that needs either.
 
 ### Entitlements
 

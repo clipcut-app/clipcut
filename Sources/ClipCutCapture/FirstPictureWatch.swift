@@ -4,8 +4,8 @@ import Synchronization
 ///
 /// On a very busy Mac the system sometimes loses the first picture of a stream. It then sends
 /// only frames that say nothing has changed, so a recording of a still screen would run on
-/// with no picture until something moves. Taking a screenshot of the same content makes the
-/// system send the stream its picture. The screenshot itself is let go of.
+/// with no picture until something moves. A screenshot of the same content is taken then, and
+/// is the recording's first picture.
 ///
 /// The first picture normally comes within a few hundredths of a second. This looks for it a
 /// quarter of a second after the start, asks only while there is none, and is over once there
@@ -30,10 +30,12 @@ final class FirstPictureWatch: Sendable {
     /// of the later ones.
     static let looksPerAsk = 4
 
-    /// Sets what makes the system send the picture, and whether there can be one now: a
-    /// minimised window has none, and is waited for. Without this `start` does nothing.
+    /// Sets how to ask for the picture, and whether there can be one now: a minimised window
+    /// has none, and is waited for. Without this `start` does nothing. Can be called again
+    /// while the recording runs, if what it films has changed.
     func prepare(pause: Duration = FirstPictureWatch.pause, canShow: @escaping CanShow, ask: @escaping Ask) {
         state.withLock { state in
+            guard !state.hasEnded else { return }
             state.pause = pause
             state.canShow = canShow
             state.ask = ask
@@ -44,12 +46,12 @@ final class FirstPictureWatch: Sendable {
     /// the last look. Does nothing once the recording has ended.
     func start(hasPicture: @escaping @Sendable () -> Bool, failed: @escaping @Sendable () -> Void) {
         state.withLock { state in
-            guard !state.hasEnded, let canShow = state.canShow, let ask = state.ask else { return }
-            state.task = Task.detached { [pause = state.pause] in
+            guard !state.hasEnded, let canShow = state.canShow, state.ask != nil else { return }
+            state.task = Task.detached { [self, pause = state.pause] in
                 // The end of the recording cancels this task, and the asks with it.
                 await withTaskGroup(of: Void.self) { group in
                     let came = await Self.follow(hasPicture: hasPicture, canShow: canShow) {
-                        group.addTask { if !Task.isCancelled { await ask() } }
+                        group.addTask { await self.state.withLock { $0.ask }?() }
                     } wait: {
                         try await Task.sleep(for: pause)
                     }

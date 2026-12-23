@@ -10,7 +10,7 @@ telemetry and no upload.
 > **Status:** early development. There is no app to download yet. What exists today
 > is the project format, the timeline maths and a command-line tool that works on
 > project files. The recorder and editor are being built in the open; see the
-> [issues](https://github.com/jackhendon/clipcut/issues).
+> [issues](https://github.com/clipcut-app/clipcut/issues).
 
 ## What version 1 will do
 
@@ -33,7 +33,7 @@ macOS 15 or later.
 You need Xcode 26 or later.
 
 ```sh
-git clone https://github.com/jackhendon/clipcut.git
+git clone https://github.com/clipcut-app/clipcut.git
 cd clipcut
 swift build
 swift test
@@ -54,10 +54,11 @@ swift run clipcut edit demo.clipcut cut 12 18.5
 swift run clipcut edit demo.clipcut padding 0.1
 swift run clipcut info demo.clipcut --json
 swift run clipcut export demo.clipcut --out demo.mp4 --size 1280x720
+swift run clipcut render demo.clipcut --at 3.5 --out frame.png
 ```
 
-Run `clipcut help` for every command. `export` needs macOS and a project with a
-recording in it.
+Run `clipcut help` for every command. `export` and `render` need macOS and a
+project with a recording in it.
 
 ## How it is built
 
