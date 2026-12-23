@@ -4,11 +4,9 @@ import ClipCutDesign
 /// A borderless panel over one whole display, menu bar and Dock included, where the area
 /// is drawn. It takes keys without making ClipCut the active app.
 final class AreaPickerPanel: NSPanel {
-    convenience init(screen: NSScreen) { self.init(frame: screen.frame) }
-
-    init(frame: CGRect) {
+    init(screen: NSScreen) {
         super.init(
-            contentRect: frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+            contentRect: screen.frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         isFloatingPanel = true
         level = .statusBar
         collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
@@ -26,7 +24,7 @@ final class AreaPickerPanel: NSPanel {
         // asks for them. The area itself is clear, and pressing in it must move the area,
         // not select text in the window under it.
         ignoresMouseEvents = false
-        setFrame(frame, display: false)
+        setFrame(screen.frame, display: false)
     }
 
     override var canBecomeKey: Bool { true }
@@ -37,7 +35,7 @@ final class AreaPickerPanel: NSPanel {
 /// Coordinates are the display's points with the origin at the bottom left, the same as
 /// `AreaSelection`, since the view fills the display.
 final class AreaPickerView: NSView {
-    static let hint = "Drag to draw an area, or press an arrow key. Record or Return films it, Esc goes back."
+    static let hint = "Drag to draw an area. Record or Return films it, Esc goes back."
 
     private(set) var selection: AreaSelection {
         didSet {
@@ -60,8 +58,6 @@ final class AreaPickerView: NSView {
     private let tagFont = DesignFonts.appKitFont(for: Typography.tag)
     private let hintFont = DesignFonts.appKitFont(for: Typography.label)
     private var dragging = false
-    /// The arrow press that made the first area is still held: its repeats don't move the area.
-    private var firstPressHeld = false
 
     init(selection: AreaSelection, scale: CGFloat) {
         self.selection = selection
@@ -144,14 +140,10 @@ final class AreaPickerView: NSView {
         let flags = event.modifierFlags
         if let arrow = Self.arrow(for: event.keyCode) {
             guard !dragging else { return }
-            if !event.isARepeat { firstPressHeld = selection.area == nil }
-            let step: CGFloat = flags.contains(.shift) ? 10 : 1
-            if firstPressHeld {
-                selection.makeFirst()
-            } else if flags.contains(.option) {
-                selection.resize(arrow, by: step)
+            if flags.contains(.option) {
+                selection.resize(arrow)
             } else {
-                selection.nudge(arrow, by: step)
+                selection.nudge(arrow, by: flags.contains(.shift) ? 10 : 1)
             }
             return
         }
@@ -197,7 +189,7 @@ final class AreaPickerView: NSView {
             drawHint()
             return
         }
-        let hairline: CGFloat = increaseContrast ? Strokes.hairIncreased : Strokes.hair
+        let hairline: CGFloat = increaseContrast ? 1.5 : Strokes.hair
         for line in selection.snapLines {
             fill(band(for: line, width: hairline + 2), Palette.markerInk)
             fill(band(for: line, width: hairline), Palette.marker)
@@ -262,7 +254,7 @@ final class AreaPickerView: NSView {
         fill(plate, Palette.bench300)
         // Increase Contrast moves dividers to acetate-400.
         let contrast = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
-        NSColor(contrast ? Palette.edgeIncreased : Palette.divider).setStroke()
+        NSColor(contrast ? Palette.acetate400 : Palette.divider).setStroke()
         let edge = NSBezierPath(rect: plate.insetBy(dx: 0.5, dy: 0.5))
         edge.lineWidth = 1
         edge.stroke()
@@ -294,13 +286,9 @@ final class AreaPickerView: NSView {
 
     // MARK: Accessibility
 
-    override func accessibilityValue() -> Any? { selection.accessibilityValue(scale: scale) }
-
-    /// VoiceOver's press makes the first area, as an arrow key does.
-    override func accessibilityPerformPress() -> Bool {
-        guard selection.area == nil, !dragging else { return false }
-        selection.makeFirst()
-        return true
+    override func accessibilityValue() -> Any? {
+        guard let area = selection.area else { return "No area chosen" }
+        return AreaSelection.accessibilityValue(for: area.size, scale: scale)
     }
 }
 

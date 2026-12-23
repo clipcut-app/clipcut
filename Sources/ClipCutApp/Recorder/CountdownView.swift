@@ -8,7 +8,6 @@ import SwiftUI
 struct CountdownView: View {
     /// The numeral now showing, or nil during the flash.
     let current: Int?
-    @Environment(\.colorSchemeContrast) private var contrast
 
     var body: some View {
         HStack(spacing: Self.gap) {
@@ -25,7 +24,7 @@ struct CountdownView: View {
                         .background(Color(Palette.bench300))
                         .overlay {
                             Rectangle().strokeBorder(
-                                Color(isCurrent ? Palette.marker : contrast.edge(Palette.divider)),
+                                Color(isCurrent ? Palette.marker : Palette.divider),
                                 lineWidth: isCurrent ? Strokes.mark : Self.edge)
                         }
                 }

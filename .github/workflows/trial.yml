@@ -9,8 +9,8 @@ on:
 permissions: {}
 
 jobs:
-  recorder:
-    name: Trial (toolbar and editor changes on main, a full disk)
+  windows:
+    name: Trial (window tests)
     runs-on: macos-26-intel
     timeout-minutes: 40
     permissions:
@@ -18,20 +18,35 @@ jobs:
     env:
       DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
       CLIPCUT_REAL_CAPTURE: "1"
-      SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH: "24"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - run: swift build --build-tests -Xswiftc -warnings-as-errors
-      - name: App tests
-        timeout-minutes: 8
-        run: >-
-          python3 scripts/run-tests.py --limit 400 --keep "$RUNNER_TEMP/crash-reports" --
-          swift test --skip-build --filter ClipCutAppTests
-      - name: Record onto a small disk until it is full
-        if: ${{ !cancelled() }}
+      - name: Which tests keep the window from being listed
         timeout-minutes: 20
-        run: >-
-          python3 scripts/run-tests.py --limit 1100 --keep "$RUNNER_TEMP/crash-reports" --
-          swift test --skip-build --filter FullDiskTrial
+        shell: bash
+        run: |
+          one=aWindowIsFilmedUntilItCloses
+          for filter in "$one" "$one|PointerListenerTests" "$one|SyntheticCaptureSourceTests" \
+            "$one|PointerListenerTests|SyntheticCaptureSourceTests" \
+            "$one|listenersStoppedAtAnyMomentEndCleanly" "$one|aListenerPlacesTheStillPointerAndStops" \
+            "$one|postedClicksAndScrollsAreHeard" "$one|readsButtonsAndScrolls|listensForNoKeys" \
+            "$one|readingThePointerIsCheap"; do
+            for round in 1 2; do
+              echo "TRIAL ==== $filter, round $round"
+              python3 scripts/run-tests.py --limit 100 -- swift test --skip-build --filter "$filter" 2>&1 |
+                grep -E "TRIAL|QA window|Test run with|aWindowIsFilmedUntilItCloses\(\) (passed|failed|recorded)" || true
+            done
+          done
+      - name: What the scaling settings do
+        if: ${{ !cancelled() }}
+        timeout-minutes: 12
+        shell: bash
+        run: |
+          for scaling in on noscale noaspect defaults; do
+            echo "TRIAL ==== scaling $scaling"
+            TRIAL_SCALING=$scaling python3 scripts/run-tests.py --limit 170 -- \
+              swift test --skip-build --filter aResizedWindowIsScaledToFitFromTheTopLeft 2>&1 |
+              grep -E "TRIAL|QA resized|Test run with|(passed|failed|recorded)" || true
+          done

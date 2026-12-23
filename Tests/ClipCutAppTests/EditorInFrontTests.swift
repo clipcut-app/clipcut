@@ -3,7 +3,6 @@ import Carbon
 import ClipCutCapture
 import ClipCutCore
 import Foundation
-import SwiftUI
 import Testing
 
 @testable import ClipCutApp
@@ -51,97 +50,6 @@ import Testing
         print("QA opened at login: \(seen)")
         #expect(!seen.toolbarAtLaunch)
         #expect(seen.toolbarOnceAskedFor)
-    }
-
-    @Test(.enabled(if: isAskedFor), .timeLimit(.minutes(1)))
-    func theFileMenuClosesTheWindowInFront() async throws {
-        if let path = ProcessInfo.processInfo.environment[RecordingApp.fileKey] {
-            try await MenusApp.run(savingTo: URL(fileURLWithPath: path))
-        }
-        let seen: MenusApp.Seen = try await RecordingApp.runInItsOwnProcess()
-        print("QA File menu: \(seen)")
-        #expect(seen.items == ["Close ⌘w", "Close All ⌥⌘w", "Save MP4 ⌘s", "Show MP4 in Finder ⇧⌘r"])
-        // Both ask the window first, as its close button does.
-        #expect(seen.askedByClose == 1)
-        #expect(seen.askedByCloseAll == 1)
-        #expect(seen.staysOpenWhenItSaysNo)
-    }
-}
-
-/// The app's own menus, as SwiftUI builds them, over a window that doesn't agree to close.
-private struct MenusApp: App {
-    struct Seen: Codable, Sendable {
-        var items: [String] = []
-        var askedByClose = 0
-        var askedByCloseAll = 0
-        var staysOpenWhenItSaysNo = false
-    }
-
-    @MainActor private final class Delegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
-        var asked = 0
-
-        func windowShouldClose(_ sender: NSWindow) -> Bool {
-            asked += 1
-            return false
-        }
-
-        func applicationDidFinishLaunching(_ notification: Notification) {
-            Task { await look() }
-        }
-
-        private func look() async {
-            let window = NSWindow(
-                contentRect: CGRect(x: 200, y: 200, width: 300, height: 200), styleMask: [.titled, .closable],
-                backing: .buffered, defer: false)
-            window.isReleasedWhenClosed = false
-            window.delegate = self
-            NSApp.setActivationPolicy(.regular)
-            NSApp.activate(ignoringOtherApps: true)
-            window.makeKeyAndOrderFront(nil)
-            for _ in 0..<100 where !window.isKeyWindow { try? await Task.sleep(for: .milliseconds(50)) }
-
-            var seen = Seen()
-            let file = NSApp.mainMenu?.items.first { $0.title == "File" }?.submenu
-            file?.update()
-            let items = (file?.items ?? []).filter { !$0.isSeparatorItem }
-            seen.items = items.map { "\($0.title) \(Self.keys(of: $0))" }
-            func press(_ title: String) -> Int {
-                asked = 0
-                if let index = file?.indexOfItem(withTitle: title), index >= 0 { file?.performActionForItem(at: index) }
-                return asked
-            }
-            seen.askedByClose = press("Close")
-            seen.askedByCloseAll = press("Close All")
-            seen.staysOpenWhenItSaysNo = window.isVisible
-            guard let path = ProcessInfo.processInfo.environment[RecordingApp.fileKey],
-                let data = try? JSONEncoder().encode(seen)
-            else { exit(2) }
-            try? data.write(to: URL(fileURLWithPath: path), options: .atomic)
-            exit(0)
-        }
-
-        private static func keys(of item: NSMenuItem) -> String {
-            let marks: [(NSEvent.ModifierFlags, String)] = [
-                (.control, "⌃"), (.option, "⌥"), (.shift, "⇧"), (.command, "⌘"),
-            ]
-            return marks.filter { item.keyEquivalentModifierMask.contains($0.0) }.map { $0.1 }.joined()
-                + item.keyEquivalent
-        }
-    }
-
-    @NSApplicationDelegateAdaptor(Delegate.self) private var delegate
-    private let focus = EditorFocus()
-
-    var body: some Scene {
-        MenuBarExtra("Menus") { EmptyView() }
-            .commands { EditorCommands(focus: focus) }
-    }
-
-    @MainActor static func run(savingTo file: URL) async throws -> Never {
-        // From the run loop, as `RecordingApp.launch` does.
-        RunLoop.main.perform { MainActor.assumeIsolated { MenusApp.main() } }
-        try await Task.sleep(for: .seconds(40))
-        exit(3)
     }
 }
 

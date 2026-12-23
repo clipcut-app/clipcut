@@ -92,7 +92,6 @@ private struct ChipStyle: ButtonStyle {
         let configuration: Configuration
         let isPressed: Bool
         @Environment(\.isFocused) private var isFocused
-        @Environment(\.colorSchemeContrast) private var contrast
 
         var body: some View {
             configuration.label
@@ -101,8 +100,7 @@ private struct ChipStyle: ButtonStyle {
                 .background(Color(Palette.bench300), ignoresSafeAreaEdges: [])
                 .overlay {
                     Rectangle().strokeBorder(
-                        Color(contrast.edge(Palette.border)),
-                        style: StrokeStyle(lineWidth: contrast.hairline, dash: [3, 3]))
+                        Color(Palette.border), style: StrokeStyle(lineWidth: Strokes.hair, dash: [3, 3]))
                 }
                 .brightness(isPressed ? -0.08 : 0)
                 .animation(.linear(duration: Motion.fade), value: isPressed)

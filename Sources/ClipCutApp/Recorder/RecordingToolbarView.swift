@@ -36,7 +36,7 @@ struct RecordingToolbarView: View {
         .background(alignment: .top) { Perforations().padding(.top, 5) }
         .background(alignment: .bottom) { Perforations().padding(.bottom, 5) }
         .background(Color(Palette.bench300))
-        .overlay(alignment: .top) { FloatTopEdge() }
+        .overlay(alignment: .top) { Color(Elevation.floatTopEdge).frame(height: Strokes.hair) }
         .clipShape(RoundedRectangle(cornerRadius: Corners.hairline))
         .focusEffectDisabled()  // ToolbarButtonStyle draws the design's focus box instead.
     }
@@ -118,7 +118,7 @@ struct RecordingToolbarView: View {
     }
 
     private func rule(margin: CGFloat) -> some View {
-        GroupRule(height: 44).padding(.horizontal, margin)
+        Color(Palette.divider).frame(width: Strokes.hair, height: 44).padding(.horizontal, margin)
     }
 
     // Size from the RecordingToolbar component; face and colour from the tokens.
@@ -142,7 +142,7 @@ private struct RecordLabel: View {
         .frame(height: 56)
         .background(isEnabled ? Color(Palette.splice) : .clear)
         .overlay {
-            if !isEnabled { EdgeBox() }
+            if !isEnabled { Rectangle().strokeBorder(Color(Palette.divider), lineWidth: Strokes.hair) }
         }
     }
 
@@ -152,7 +152,7 @@ private struct RecordLabel: View {
 
 /// Display, Window and Area, with the marker box around the chosen one.
 struct ModeSwitch: View {
-    let model: RecorderToolbarModel
+    @Bindable var model: RecorderToolbarModel
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// The mode whose label is bold. It follows the marker box, so it changes when the box
     /// arrives, or at once with Reduce Motion.
@@ -204,16 +204,11 @@ struct ModeSwitch: View {
             settledMode = target
         }
         .accessibilityRepresentation {
-            Picker("Mode", selection: Self.spokenChoice(for: model)) {
+            Picker("Mode", selection: $model.mode) {
                 ForEach(RecordingMode.allCases, id: \.self) { Text($0.title).tag($0) }
             }
             .pickerStyle(.radioGroup)
         }
-    }
-
-    /// A mode chosen with VoiceOver opens what the same choice by key opens.
-    static func spokenChoice(for model: RecorderToolbarModel) -> Binding<RecordingMode> {
-        Binding(get: { model.mode }, set: { model.choose($0, byKeyboard: true) })
     }
 
     /// The chosen mode's label is bold, so the choice never rests on colour alone.

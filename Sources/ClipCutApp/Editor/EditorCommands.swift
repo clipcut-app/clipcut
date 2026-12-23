@@ -5,8 +5,7 @@ struct EditorCommands: Commands {
     let focus: EditorFocus
 
     var body: some Commands {
-        // After, not instead: that group holds SwiftUI's own Close (⌘W) and Close All.
-        CommandGroup(after: .saveItem) {
+        CommandGroup(replacing: .saveItem) {
             Button("Save MP4") { focus.save() }
                 .keyboardShortcut("s")
                 .disabled(!focus.canSave)

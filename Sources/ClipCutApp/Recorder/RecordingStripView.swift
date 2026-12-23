@@ -44,7 +44,7 @@ struct RecordingStripView: View {
     private var stripParts: some View {
         HStack(spacing: Self.groupGap) {
             time
-            GroupRule(height: 44)
+            Color(Palette.divider).frame(width: Strokes.hair, height: 44)
             Button(action: actions.stop) {
                 HStack(spacing: 10) {
                     ToolbarIcon(glyph: .stop, size: 16)
@@ -214,7 +214,9 @@ private struct QuietButtonBody: ViewModifier {
             .oneLine()
             .padding(.horizontal, 16)
             .frame(height: height)
-            .overlay { EdgeBox() }
+            .overlay {
+                Rectangle().strokeBorder(Color(isEnabled ? Palette.border : Palette.divider), lineWidth: Strokes.hair)
+            }
             .contentShape(Rectangle())
     }
 }

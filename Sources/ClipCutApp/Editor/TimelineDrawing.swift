@@ -27,7 +27,6 @@ struct TimelineDrawing: View {
     var movingRuns: [TimelineFilm.Run]?
     /// The frames read from the recording so far, by the moment each shows.
     var frames: [MediaTime: FilmPicture] = [:]
-    @Environment(\.colorSchemeContrast) private var contrast
 
     static let rulerLabel = TypeStyle(family: .mono, size: 10, lineHeight: 12, weight: 400)
     static let removedLabel = TypeStyle(family: .mono, size: 10, lineHeight: 12, weight: 600)
@@ -93,9 +92,9 @@ struct TimelineDrawing: View {
         let (left, right) = (view.from, view.to)
         var ticks = Path()
         for x in scale.ticks(for: film, from: left, to: right) {
-            ticks.addRect(CGRect(x: x.rounded(), y: Self.ticksTop, width: contrast.hairline, height: Self.ticksHeight))
+            ticks.addRect(CGRect(x: x.rounded(), y: Self.ticksTop, width: Strokes.hair, height: Self.ticksHeight))
         }
-        context.fill(ticks, with: .color(Color(contrast.edge(Palette.divider))))
+        context.fill(ticks, with: .color(Color(Palette.divider)))
         for label in scale.labels(for: film, from: left, to: right) {
             context.draw(
                 text(label.text, Self.rulerLabel, Palette.textMuted), at: CGPoint(x: label.x.rounded(), y: 0),
@@ -123,11 +122,11 @@ struct TimelineDrawing: View {
                 stripes.move(to: CGPoint(x: x, y: rect.minY))
                 stripes.addLine(to: CGPoint(x: x - rect.height, y: rect.maxY))
             }
-            layer.stroke(stripes, with: .color(Color(contrast.hatching)), lineWidth: 4)
+            layer.stroke(stripes, with: .color(Color(Palette.bench500)), lineWidth: 4)
         }
         context.stroke(
-            Path(rect.insetBy(dx: contrast.hairline / 2, dy: contrast.hairline / 2)),
-            with: .color(Color(contrast.edge(Palette.border))), lineWidth: contrast.hairline)
+            Path(rect.insetBy(dx: Strokes.hair / 2, dy: Strokes.hair / 2)), with: .color(Color(Palette.border)),
+            lineWidth: Strokes.hair)
     }
 
     /// The film between the handles, one piece for each stretch between splices, with

@@ -81,7 +81,9 @@ private struct SwatchPicker: View {
             ForEach(BackgroundSwatch.allCases, id: \.self) { swatch in
                 Rectangle()
                     .fill(Color(swatch))
-                    .overlay { EdgeBox() }
+                    .overlay {
+                        Rectangle().strokeBorder(Color(Palette.border), lineWidth: Strokes.hair)
+                    }
                     .aspectRatio(1, contentMode: .fit)
                     .contentShape(Rectangle())
                     .onTapGesture { inspector.choose(swatch) }
@@ -139,7 +141,6 @@ private struct RulerSlider: View {
     let marks: Int
 
     @Environment(\.isEnabled) private var isEnabled
-    @Environment(\.colorSchemeContrast) private var contrast
     @FocusState private var isFocused: Bool
     /// Falls back to false when the drag ends, also when it is cancelled.
     @GestureState private var isHeld = false
@@ -215,39 +216,35 @@ private struct RulerSlider: View {
                 for mark in 0..<marks {
                     let x = size.width * Double(mark) / Double(marks)
                     context.fill(
-                        Path(CGRect(x: x, y: 4, width: contrast.hairline, height: 14)),
-                        with: .color(Color(contrast.edge(Palette.bench600, isEnabled: isEnabled))))
+                        Path(CGRect(x: x, y: 4, width: 1, height: 14)), with: .color(Color(Palette.bench600)))
                 }
                 // Over the ticks: how far the slider goes shows as one line.
                 context.fill(
                     Path(CGRect(x: 0, y: 10, width: size.width, height: 2)),
-                    with: .color(
-                        Color(contrast.edge(isEnabled ? Palette.border : Palette.bench600, isEnabled: isEnabled))))
+                    with: .color(Color(isEnabled ? Palette.border : Palette.bench600)))
                 let standard = slider.fraction(of: slider.standard) * size.width
                 context.fill(
-                    Path(CGRect(x: standard, y: 0, width: contrast.hairline, height: size.height)),
-                    with: .color(Color(isEnabled ? standardMark : contrast.edge(Palette.bench600, isEnabled: false))))
+                    Path(CGRect(x: standard, y: 0, width: 1, height: size.height)),
+                    with: .color(Color(isEnabled ? Palette.acetate400 : Palette.bench600)))
             }
             if isEnabled {
                 Rectangle()
                     .fill(Color(Palette.acetate800))
-                    // Taller than the track once that is nearly as light.
-                    .frame(width: thumb, height: contrast == .increased ? 4 : 2)
-                    .offset(y: contrast == .increased ? 9 : 10)
+                    .frame(width: thumb, height: 2)
+                    .offset(y: 10)
             }
             // Without its fill as well as its colour when it can't be moved.
             Rectangle()
                 .fill(Color(isEnabled ? Palette.marker : Palette.bench100))
                 .overlay {
-                    if !isEnabled { EdgeBox(color: Palette.bench700) }
+                    if !isEnabled {
+                        Rectangle().strokeBorder(Color(Palette.bench700), lineWidth: Strokes.hair)
+                    }
                 }
                 .frame(width: InspectorModel.thumbWidth, height: Self.height)
                 .offset(x: thumb - InspectorModel.thumbWidth / 2)
         }
     }
-
-    /// The mark at the slider's standard value stays lighter than the ticks beside it.
-    private var standardMark: DesignColor { contrast == .increased ? Palette.acetate600 : Palette.acetate400 }
 
     static let valueStyle = TypeStyle(family: .mono, size: 12, lineHeight: 18, weight: 600)
 }
@@ -298,7 +295,7 @@ private struct OffOnToggle: View {
         }
         .padding(Strokes.hair)
         .overlay {
-            EdgeBox()
+            Rectangle().strokeBorder(Color(isEnabled ? Palette.border : Palette.divider), lineWidth: Strokes.hair)
         }
         .overlay {
             if isFocused { FocusBox() }
@@ -350,7 +347,8 @@ private struct ValueField: View {
             .multilineTextAlignment(.trailing)
             .frame(width: 56)
             .background {
-                EdgeBox()
+                Rectangle()
+                    .strokeBorder(Color(Palette.border), lineWidth: Strokes.hair)
                     .padding(.horizontal, -Spacing.s1)
                     .padding(.vertical, -2)
             }

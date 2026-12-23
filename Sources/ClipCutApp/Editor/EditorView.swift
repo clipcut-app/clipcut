@@ -15,7 +15,6 @@ struct EditorView: View {
     let chrome: EditorChrome
     let onShowInFinder: () -> Void
     let onShowFolder: () -> Void
-    @Environment(\.colorSchemeContrast) private var contrast
 
     var body: some View {
         // While an MP4 saves the timeline and inspector dim and take no input, so the file
@@ -30,13 +29,13 @@ struct EditorView: View {
                 PreviewStage(
                     model: model, timeline: timeline, onShowInFinder: onShowInFinder, onShowFolder: onShowFolder)
                 InspectorView(inspector: inspector)
-                    .opacity(held ? contrast.heldOpacity : 1)
+                    .opacity(held ? 0.4 : 1)
                     .allowsHitTesting(!held)
                     .frame(width: Self.inspectorWidth)
                     .overlay(alignment: .leading) { rule(.vertical) }
             }
             EditorTimeline(model: model, timeline: timeline)
-                .opacity(held ? contrast.heldOpacity : 1)
+                .opacity(held ? 0.4 : 1)
                 .allowsHitTesting(!held)
                 .frame(height: Self.timelineHeight)
                 .overlay(alignment: .top) { rule(.horizontal) }
@@ -48,10 +47,8 @@ struct EditorView: View {
 
     private func rule(_ axis: Axis) -> some View {
         Rectangle()
-            .fill(Color(contrast.edge(Palette.bench500)))
-            .frame(
-                width: axis == .vertical ? contrast.hairline : nil,
-                height: axis == .horizontal ? contrast.hairline : nil)
+            .fill(Color(Palette.bench500))
+            .frame(width: axis == .vertical ? Strokes.hair : nil, height: axis == .horizontal ? Strokes.hair : nil)
     }
 }
 
@@ -143,8 +140,8 @@ private struct PreviewStage: View {
     let timeline: TimelineModel
     let onShowInFinder: () -> Void
     let onShowFolder: () -> Void
-    /// What is under the frame, as tall as it is drawn: a wrapped status line or a second
-    /// one grows it, and the frame moves up to stay clear of it.
+    /// The row under the frame, as tall as it is drawn: a wrapped status line grows it,
+    /// and the frame moves up to stay clear of it.
     @State private var rowHeight = 30.0
 
     var body: some View {
@@ -172,24 +169,21 @@ private struct PreviewStage: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         // Under the frame: what saving writes at the left, the status line at the right.
         .overlay(alignment: .bottom) {
-            VStack(alignment: .trailing, spacing: Spacing.s2) {
-                // Over the row, so Try again stays where it is as this comes and goes. As
-                // tall with a button as without one.
-                if let status = timeline.statusOfSave {
-                    line(status).frame(minHeight: 30)
+            HStack(alignment: .center, spacing: Spacing.s4) {
+                if model.canEdit, let playback = model.playback {
+                    Text(playback.readout)
+                        .textStyle(Typography.mono)
+                        .foregroundStyle(Color(Palette.textMuted))
+                        .fixedSize()
                 }
-                HStack(alignment: .center, spacing: Spacing.s4) {
-                    if model.canEdit, let playback = model.playback {
-                        Text(playback.readout)
-                            .textStyle(Typography.mono)
-                            .foregroundStyle(Color(Palette.textMuted))
-                            .fixedSize()
-                    }
-                    Spacer(minLength: 0)
-                    if let status = timeline.status { line(status) }
+                Spacer(minLength: 0)
+                if let status = timeline.status {
+                    StatusLine(
+                        status: status, retry: { Task { await model.retrySaving() } },
+                        showFolder: onShowFolder)
                 }
-                .frame(minHeight: 30)
             }
+            .frame(minHeight: 30)
             .onGeometryChange(for: Double.self) {
                 $0.size.height
             } action: {
@@ -212,25 +206,15 @@ private struct PreviewStage: View {
         }
         // Status messages are read when they appear.
         .onChange(of: model.statusNews) {
-            guard let status = model.status else { return }
-            var text = AttributedString(status.text)
-            // Save MP4 can apply an edit that can't be kept. What it says answers the press,
-            // so this waits until that has been read. After Try again this is the answer.
-            if timeline.statusOfSave != nil, !model.isNewsOfRetry {
-                text.accessibilitySpeechAnnouncementPriority = .low
-            }
-            AccessibilityNotification.Announcement(text).post()
+            if let status = model.status { AccessibilityNotification.Announcement(status.text).post() }
         }
         .onChange(of: model.saver.status) {
-            guard let status = model.saver.status else { return }
+            // A line about edits that could not be kept stays on show, and is what is read.
+            guard model.status == nil, let status = model.saver.status else { return }
             // The row says it is saving; the line says where once the save has ended.
             let text = if case .saving = status { "Saving MP4" } else { status.text }
             AccessibilityNotification.Announcement(text).post()
         }
-    }
-
-    private func line(_ status: EditorStatus) -> StatusLine {
-        StatusLine(status: status, retry: { Task { await model.retrySaving() } }, showFolder: onShowFolder)
     }
 }
 
@@ -272,7 +256,6 @@ private struct SaveRow: View {
     let saver: MP4Saver
     let stop: () -> Void
     @State private var quarter = 0
-    @Environment(\.colorSchemeContrast) private var contrast
 
     private var fraction: Double {
         switch saver.state {
@@ -285,11 +268,11 @@ private struct SaveRow: View {
         let percent = Int((fraction * 100).rounded(.down))
         HStack(spacing: Spacing.s3) {
             Canvas { context, size in
-                let line = Color(contrast.edge(Palette.bench600))
+                let line = Color(Palette.bench600)
                 context.fill(Path(CGRect(x: 0, y: 10, width: size.width, height: 2)), with: .color(line))
                 for tick in 0..<10 {
                     let x = (size.width * Double(tick) / 10).rounded()
-                    context.fill(Path(CGRect(x: x, y: 4, width: contrast.hairline, height: 14)), with: .color(line))
+                    context.fill(Path(CGRect(x: x, y: 4, width: 1, height: 14)), with: .color(line))
                 }
                 let filled = CGRect(x: 0, y: 8, width: (size.width * fraction).rounded(), height: 6)
                 context.fill(Path(filled), with: .color(Color(Palette.acetate800)))
@@ -365,7 +348,6 @@ private struct PreviewFrame: View {
     let playback: PreviewPlayback
     let bottomMargin: Double
     @Environment(\.displayScale) private var displayScale
-    @Environment(\.colorSchemeContrast) private var contrast
     @FocusState private var isFocused: Bool
 
     var body: some View {
@@ -379,7 +361,8 @@ private struct PreviewFrame: View {
                 // rules, so a background close to the stage colour still has an edge. The
                 // frame sits on whole pixels and the hair is whole points, so it stays sharp.
                 .overlay {
-                    EdgeBox(color: Palette.bench500).padding(-contrast.hairline)
+                    Rectangle().strokeBorder(Color(Palette.bench500), lineWidth: Strokes.hair)
+                        .padding(-Strokes.hair)
                 }
                 .overlay {
                     if isFocused {
@@ -436,7 +419,9 @@ struct EditorButtonStyle: ButtonStyle {
                 // Kept to the button: by default a colour fills on into the title bar above the header.
                 .background(fill.map { Color($0) } ?? Color.clear, ignoresSafeAreaEdges: [])
                 .overlay {
-                    if kind == .quiet || !isEnabled { EdgeBox() }
+                    if let edge {
+                        Rectangle().strokeBorder(Color(edge), lineWidth: Strokes.hair)
+                    }
                 }
                 .contentShape(Rectangle())
                 .brightness(configuration.isPressed ? -0.08 : 0)
@@ -457,6 +442,11 @@ struct EditorButtonStyle: ButtonStyle {
 
         private var fill: DesignColor? {
             isEnabled && kind == .primary ? Palette.acetate800 : nil
+        }
+
+        private var edge: DesignColor? {
+            guard isEnabled else { return Palette.divider }
+            return kind == .quiet ? Palette.border : nil
         }
     }
 }

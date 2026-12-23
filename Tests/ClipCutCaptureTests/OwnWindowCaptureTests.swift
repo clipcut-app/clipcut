@@ -97,6 +97,7 @@ struct OwnWindowCaptureTests {
         let window = DisplayCaptureSource.Window(id: id, processID: getpid())
         let side = await marker!.window.frame.width
         let scale = await marker!.window.backingScaleFactor
+        try await Self.diagnose(marker!, window)
         try await Self.waitUntilListed(window)
         try await Task.sleep(for: .milliseconds(300))
         let source = try DisplayCaptureSource(Self.ownWindow(window))
@@ -155,7 +156,7 @@ struct OwnWindowCaptureTests {
     }
 
     /// A window made twice as wide, or twice as tall, while it records.
-    @Test(.enabled(if: RealCapture.isAllowed), arguments: [(2.0, 1.0), (1.0, 2.0)])
+    @Test(.enabled(if: RealCapture.isAllowed), arguments: [(2.0, 1.0), (1.0, 2.0), (0.5, 0.5), (0.5, 1.0)])
     func aResizedWindowIsScaledToFitFromTheTopLeft(wider: Double, taller: Double) async throws {
         let display = CGMainDisplayID()
         let marker = await MarkerWindow(on: display)
@@ -312,6 +313,64 @@ struct OwnWindowCaptureTests {
 
     /// Waits until the window server lists `window`. That comes a moment after it opens, and
     /// can take seconds on a busy machine, so only the test's time limit ends the wait.
+    static func diagnose(_ marker: MarkerWindow, _ window: DisplayCaptureSource.Window) async throws {
+        let began = ContinuousClock.now
+        @MainActor func say(_ step: String) {
+            let all = CGWindowListCopyWindowInfo([.optionAll], kCGNullWindowID) as? [[String: Any]] ?? []
+            let own = all.filter { ($0[kCGWindowOwnerPID as String] as? pid_t) == getpid() }
+                .compactMap { $0[kCGWindowNumber as String] as? Int }
+            print(
+                "TRIAL \(step) at \(ContinuousClock.now - began): asked \(window.id) now \(marker.window.windowNumber)",
+                "visible \(marker.window.isVisible) policy \(NSApp.activationPolicy().rawValue) running \(NSApp.isRunning)",
+                "listed \(DisplayCaptureSource.windowBounds(window) != nil) own \(own) all \(all.count)",
+                "windows \(NSApp.windows.map { $0.windowNumber })")
+        }
+        let fix = RealCapture.environment["TRIAL_FIX"] ?? ""
+        await say("made")
+        let steps: [(String, @MainActor () -> Void)] = [
+            ("nothing", {}), ("flush", { CATransaction.flush() }),
+            ("run loop", { RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.2)) }),
+            ("order front", { marker.window.orderFrontRegardless() }),
+            (
+                "order out and front",
+                {
+                    marker.window.orderOut(nil); marker.window.orderFrontRegardless()
+                }
+            ),
+            (
+                "finish launching",
+                {
+                    NSApp.finishLaunching(); marker.window.orderFrontRegardless()
+                }
+            ),
+            (
+                "next event",
+                {
+                    _ = NSApp.nextEvent(
+                        matching: .any, until: Date(timeIntervalSinceNow: 0.2), inMode: .default, dequeue: false)
+                }
+            ),
+        ]
+        for (name, step) in steps {
+            for _ in 0..<30 where DisplayCaptureSource.windowBounds(window) == nil {
+                try await Task.sleep(for: .milliseconds(50))
+            }
+            await say("before \(name) \(fix)")
+            if DisplayCaptureSource.windowBounds(window) != nil { return }
+            await step()
+        }
+        for _ in 0..<30 where DisplayCaptureSource.windowBounds(window) == nil {
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        await say("after all")
+        let another = await MarkerWindow(on: CGMainDisplayID())
+        let other = DisplayCaptureSource.Window(id: CGWindowID(await another.window.windowNumber), processID: getpid())
+        try await Task.sleep(for: .seconds(2))
+        print("TRIAL another window \(other.id) listed \(DisplayCaptureSource.windowBounds(other) != nil)")
+        await say("with another")
+        await another.close()
+    }
+
     static func waitUntilListed(_ window: DisplayCaptureSource.Window) async throws {
         while DisplayCaptureSource.windowBounds(window) == nil {
             try await Task.sleep(for: .milliseconds(20))

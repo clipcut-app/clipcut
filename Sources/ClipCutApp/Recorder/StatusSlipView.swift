@@ -24,7 +24,7 @@ struct StatusSlipView: View {
                         .foregroundStyle(Color(Palette.acetate800))
                         .padding(.horizontal, 16)
                         .frame(height: 36)
-                        .overlay { EdgeBox() }
+                        .overlay { Rectangle().strokeBorder(Color(Palette.border), lineWidth: Strokes.hair) }
                         .contentShape(Rectangle())
                 }
                 .toolbarButton(focused: model.keyFocus == .statusButton)
@@ -34,7 +34,7 @@ struct StatusSlipView: View {
         .frame(height: StatusSlipPanel.height)
         .frame(maxWidth: ToolbarPlacement.barSize.width, alignment: .leading)
         .background(Color(Palette.bench300))
-        .overlay(alignment: .top) { FloatTopEdge() }
+        .overlay(alignment: .top) { Color(Elevation.floatTopEdge).frame(height: Strokes.hair) }
         .clipShape(RoundedRectangle(cornerRadius: Corners.hairline))
         .focusEffectDisabled()
         .accessibilityElement(children: .contain)

@@ -3,8 +3,7 @@ import ClipCutExport
 import Foundation
 import Observation
 
-/// A message in the status line under the preview. One shows at a time, but a save has a
-/// line of its own while edits can't be kept.
+/// A message in the status line under the preview. One shows at a time.
 enum EditorStatus: Equatable {
     /// Writing the project failed. Shown with Try again until a write succeeds.
     case editsNotKept(folder: String)
@@ -89,8 +88,6 @@ final class EditorModel {
     /// Counts each time the status line has news to read out, including the same
     /// message again after Try again fails.
     private(set) var statusNews = 0
-    /// The last news is what a press of Try again came to.
-    @ObservationIgnored private(set) var isNewsOfRetry = false
     /// Says that the recording was cut short, in the window that opens on it once it has
     /// been recovered. It gives way to any other line, and is gone once a save starts.
     private(set) var cutShort: EditorStatus?
@@ -267,10 +264,7 @@ final class EditorModel {
     func retrySaving() async {
         await autosave.saveNow()
         // Failing again leaves the same message, which still has to be read out.
-        if autosave.isFailing {
-            isNewsOfRetry = true
-            statusNews += 1
-        }
+        if autosave.isFailing { statusNews += 1 }
     }
 
     /// Saves anything not yet written, for when the window closes.
@@ -287,7 +281,6 @@ final class EditorModel {
     private func savingFailed(_ failing: Bool) {
         if failing {
             status = .editsNotKept(folder: folderName ?? EditorPackage.folderName(of: package.currentURL))
-            isNewsOfRetry = false
             statusNews += 1
         } else if case .editsNotKept = status {
             status = nil

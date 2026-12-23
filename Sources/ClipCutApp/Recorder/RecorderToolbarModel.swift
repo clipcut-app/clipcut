@@ -148,9 +148,6 @@ final class RecorderToolbarModel {
     /// Seconds of countdown before recording, or nil when the countdown is off.
     var countdownSeconds: Int? { countdownOn ? Self.countdownLength : nil }
 
-    /// Opens the display picker, when there is more than one display. Set by the toolbar's
-    /// controller.
-    @ObservationIgnored var onPickDisplay: (_ byKeyboard: Bool) -> Void = { _ in }
     /// Opens the area picker. Set by the toolbar's controller.
     @ObservationIgnored var onPickArea: () -> Void = {}
     /// Opens the window picker. Set by the toolbar's controller.
@@ -177,13 +174,12 @@ final class RecorderToolbarModel {
         return true
     }
 
-    /// A press on a mode, by click, key or Space. Pressing Display opens the display picker and
-    /// Area the area picker, also when it is already chosen. Window opens the window picker from a click, and the
+    /// A press on a mode, by click, key or Space. Pressing Area opens the area picker, also
+    /// when Area is already chosen. Window opens the window picker from a click, and the
     /// window list from a key, since the keyboard can't point. The arrows only change the
     /// choice.
     func choose(_ mode: RecordingMode, byKeyboard: Bool = false) {
         self.mode = mode
-        if mode == .display { onPickDisplay(byKeyboard) }
         if mode == .area { onPickArea() }
         if mode == .window {
             if byKeyboard && sourceIsMenu { onListWindows() } else { onPickWindow() }
@@ -294,15 +290,8 @@ final class RecorderToolbarModel {
 
     /// While a picker is open the bar sits at 40% above it. The area picker brings it back to
     /// full strength once there is an area, so Record reads as ready; the window picker closes
-    /// as a window is chosen, so the bar stays dimmed there. In Display mode a display is
-    /// always chosen, so the bar is never dimmed.
-    var dimsBarWhilePicking: Bool {
-        switch mode {
-        case .display: false
-        case .window: true
-        case .area: area == nil
-        }
-    }
+    /// as a window is chosen, so the bar stays dimmed there.
+    var dimsBarWhilePicking: Bool { mode != .area || area == nil }
 
     /// Record is off until there is something to film.
     var canRecord: Bool {

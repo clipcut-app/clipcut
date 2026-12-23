@@ -6,7 +6,6 @@ import ClipCutRender
 import ClipCutTestSupport
 import CoreVideo
 import Metal
-import Synchronization
 import Testing
 
 @testable import ClipCutApp
@@ -401,12 +400,6 @@ import Testing
         view.stop()
     }
 
-    @Test func theShaderIsCompiledOffTheMainThread() async throws {
-        let threads = Mutex<[Bool]>([])
-        _ = try await PreviewRenderer.make { threads.withLock { $0.append(Thread.isMainThread) } }
-        #expect(threads.withLock { $0 } == [false])
-    }
-
     @Test func aPreviewBehindAnotherWindowOrStoppedKeepsNoFrames() async throws {
         let view = try makePreview()
         let window = NSWindow(
@@ -483,7 +476,7 @@ import Testing
         let preview = try compositor.makeTarget(width: 160, height: 90)
         try await Self.finish(try renderer.draw(frame, plan: plan, cursor: nil, at: .milliseconds(250), into: preview))
         let direct = try compositor.makeTarget(width: 160, height: 90)
-        let texture = try renderer.textures.texture(for: frame)
+        let texture = try #require(renderer.texture(for: frame))
         let commands = try #require(compositor.renderDevice.queue.makeCommandBuffer())
         try compositor.encode(plan, frame: texture.texture, at: .milliseconds(250), into: direct, on: commands)
         commands.commit()

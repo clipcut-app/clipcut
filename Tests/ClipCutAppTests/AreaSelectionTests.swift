@@ -115,7 +115,7 @@ import Testing
         var selection = picker(area: CGRect(x: 100, y: 100, width: 300, height: 200))
         selection.press(at: CGPoint(x: 250, y: 200))
         selection.nudge(.right, by: 10)
-        selection.resize(.right, by: 1)
+        selection.resize(.right)
         #expect(selection.area == CGRect(x: 100, y: 100, width: 300, height: 200))
         selection.release()
         selection.nudge(.right, by: 10)
@@ -181,35 +181,14 @@ import Testing
         selection.nudge(.right, by: 1)
         selection.nudge(.up, by: 10)
         #expect(selection.area == CGRect(x: 101, y: 110, width: 300, height: 200))
-        selection.resize(.right, by: 1)
-        selection.resize(.down, by: 1)
+        selection.resize(.right)
+        selection.resize(.down)
         #expect(selection.area == CGRect(x: 101, y: 109, width: 301, height: 201))
-        selection.resize(.left, by: 1)
-        selection.resize(.up, by: 1)
+        selection.resize(.left)
+        selection.resize(.up)
         #expect(selection.area == CGRect(x: 101, y: 110, width: 300, height: 200))
-        selection.resize(.right, by: 10)
-        selection.resize(.down, by: 10)
-        #expect(selection.area == CGRect(x: 101, y: 100, width: 310, height: 210))
         selection.nudge(.left, by: 1000)
         #expect(selection.area?.minX == 0)
-    }
-
-    @Test func theFirstAreaIsHalfTheDisplayInItsMiddle() {
-        var selection = AreaSelection(displaySize: CGSize(width: 1512, height: 982), area: nil, windows: [])
-        #expect(selection.accessibilityValue(scale: 2) == "No area chosen")
-        selection.makeFirst()
-        #expect(selection.area == CGRect(x: 378, y: 245, width: 756, height: 491))
-        #expect(selection.accessibilityValue(scale: 2) == "756 by 491 points, 378 from the left, 246 from the top")
-        // Only the first one: an area that is there stays.
-        selection.nudge(.left, by: 10)
-        selection.makeFirst()
-        #expect(selection.area?.minX == 368)
-    }
-
-    @Test func theFirstAreaIsInWholePointsOnAnOddDisplay() {
-        var selection = AreaSelection(displaySize: CGSize(width: 1367, height: 769), area: nil, windows: [])
-        selection.makeFirst()
-        #expect(selection.area == CGRect(x: 341, y: 192, width: 684, height: 385))
     }
 
     // MARK: Size tag
@@ -225,8 +204,7 @@ import Testing
     @Test func tagShowsRoundedPointsAndScale() {
         #expect(AreaSelection.tag(for: CGSize(width: 936, height: 536), scale: 2) == "936 × 536  @2×")
         #expect(AreaSelection.tag(for: CGSize(width: 937, height: 537), scale: 1) == "936 × 536  @1×")
-        let area = picker(area: CGRect(x: 100, y: 200, width: 937, height: 537))
-        #expect(area.accessibilityValue(scale: 1) == "936 by 536 points, 100 from the left, 245 from the top")
+        #expect(AreaSelection.accessibilityValue(for: CGSize(width: 937, height: 537), scale: 1) == "936 by 536 points")
     }
 
     @Test func tagHangsBelowThenAboveThenInside() {

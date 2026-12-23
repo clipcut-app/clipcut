@@ -153,17 +153,13 @@ final class FakeStream: CaptureStream, Sendable {
     let calls = Mutex(Calls())
     let output = Mutex<DisplayCaptureSource.StreamOutput?>(nil)
     let startError: (any Error & Sendable)?
-    /// A start waits here, if there is one, whether or not its task is cancelled.
-    let startGate: Gate?
 
-    init(startError: (any Error & Sendable)? = nil, startGate: Gate? = nil) {
+    init(startError: (any Error & Sendable)? = nil) {
         self.startError = startError
-        self.startGate = startGate
     }
 
     func startCapture() async throws {
         calls.withLock { $0.starts += 1 }
-        await startGate?.wait()
         if let startError { throw startError }
     }
 
@@ -175,30 +171,6 @@ final class FakeStream: CaptureStream, Sendable {
     func waitForStops(_ count: Int) async -> Bool {
         for _ in 0..<30_000 where calls.withLock({ $0.stops }) < count { try? await Task.sleep(for: .milliseconds(1)) }
         return calls.withLock { $0.stops } == count
-    }
-}
-
-/// Holds whoever waits until it is opened, as a system that doesn't answer does: a cancelled
-/// task waits on.
-final class Gate: Sendable {
-    private let state = Mutex<(isOpen: Bool, waiting: [CheckedContinuation<Void, Never>])>((false, []))
-
-    func wait() async {
-        await withCheckedContinuation { waiter in
-            let isOpen = state.withLock { state -> Bool in
-                if !state.isOpen { state.waiting.append(waiter) }
-                return state.isOpen
-            }
-            if isOpen { waiter.resume() }
-        }
-    }
-
-    func open() {
-        let waiting = state.withLock { state in
-            defer { state = (true, []) }
-            return state.waiting
-        }
-        for waiter in waiting { waiter.resume() }
     }
 }
 
@@ -313,48 +285,6 @@ final class Gate: Sendable {
         await #expect(throws: CaptureError.interrupted("ExampleDomain error 3")) { _ = try await failing.start() }
         await #expect(throws: CaptureError.interrupted("ExampleDomain error 3")) { _ = try await failing.start() }
         #expect(stream.calls.withLock { $0.starts } == 2)
-    }
-
-    @Test func aStreamThatNeverStartsFailsAndLeavesTheSourceFree() async throws {
-        let gate = Gate()
-        let hung = FakeStream(startGate: gate)
-        let next = FakeStream()
-        let streams = Mutex([hung, next])
-        let source = try DisplayCaptureSource(.init(), startLimit: .seconds(1)) { _, _ in
-            streams.withLock { $0.removeFirst() }
-        }
-        await #expect(throws: CaptureError.interrupted("the system did not start the capture in time")) {
-            _ = try await source.start()
-        }
-        let samples = try await source.start()
-        #expect(next.calls.withLock { $0 } == .init(starts: 1, stops: 0))
-        // The first one starts after all, and is stopped. The recording since goes on.
-        gate.open()
-        #expect(await hung.waitForStops(1))
-        #expect(next.calls.withLock { $0 } == .init(starts: 1, stops: 0))
-        await #expect(throws: CaptureError.alreadyRunning) { _ = try await source.start() }
-        await source.stop()
-        for try await _ in samples {}
-        #expect(await next.waitForStops(1))
-    }
-
-    @Test func aStreamThatIsMadeTooLateIsNeverStarted() async throws {
-        let gate = Gate()
-        let stream = FakeStream()
-        let (made, done) = AsyncStream.makeStream(of: Void.self)
-        let source = try DisplayCaptureSource(.init(), startLimit: .seconds(1)) { _, _ in
-            await gate.wait()
-            defer { done.yield() }
-            return stream
-        }
-        await #expect(throws: CaptureError.interrupted("the system did not start the capture in time")) {
-            _ = try await source.start()
-        }
-        await source.stop()
-        gate.open()
-        for await _ in made { break }
-        try await Task.sleep(for: .milliseconds(100))
-        #expect(stream.calls.withLock { $0 } == .init(starts: 0, stops: 0))
     }
 
     @Test func aStreamThatFailsWhileRecordingFreesTheSource() async throws {

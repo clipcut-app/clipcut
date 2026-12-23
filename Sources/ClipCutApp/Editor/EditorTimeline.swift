@@ -194,7 +194,9 @@ private struct PlayButtonStyle: ButtonStyle {
                 .frame(width: 32, height: 32)
                 .background(isEnabled ? Color(Palette.acetate800) : Color.clear)
                 .overlay {
-                    if !isEnabled { EdgeBox() }
+                    if !isEnabled {
+                        Rectangle().strokeBorder(Color(Palette.divider), lineWidth: Strokes.hair)
+                    }
                 }
                 .contentShape(Rectangle())
                 .brightness(configuration.isPressed ? -0.08 : 0)

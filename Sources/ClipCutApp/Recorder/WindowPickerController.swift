@@ -163,7 +163,7 @@ final class WindowPickerController {
 
 /// One display's part of the window picker: the rest of the display dimmed, and the
 /// window under the pointer outlined just outside its edge.
-class WindowPickerView: NSView {
+final class WindowPickerView: NSView {
     var onMove: () -> Void = {}
     var onChoose: () -> Void = {}
     var onCancel: () -> Void = {}
