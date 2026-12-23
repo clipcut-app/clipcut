@@ -144,6 +144,17 @@ struct AreaSelection {
 
     // MARK: Keys
 
+    /// The first area without a pointer: half the display each way, in its middle.
+    mutating func makeFirst() {
+        guard press == nil, area == nil else { return }
+        let size = CGSize(
+            width: max(Self.minSide, (bounds.width / 2).rounded()),
+            height: max(Self.minSide, (bounds.height / 2).rounded()))
+        area = CGRect(
+            x: (bounds.midX - size.width / 2).rounded(.down), y: (bounds.midY - size.height / 2).rounded(.down),
+            width: size.width, height: size.height)
+    }
+
     /// Arrow keys move the area: 1 pt, or 10 pt with Shift.
     /// Ignored during a drag, which rebuilds the area from where the press began.
     mutating func nudge(_ key: ArrowKey, by step: CGFloat) {
@@ -159,16 +170,16 @@ struct AreaSelection {
         area = moved(start, by: dx, dy, snap: false, lines: &lines)
     }
 
-    /// Option-arrow keys grow or shrink the right or bottom edge by 1 pt.
-    mutating func resize(_ key: ArrowKey) {
+    /// Option-arrow keys grow or shrink the right or bottom edge: by 1 pt, or 10 pt with Shift.
+    mutating func resize(_ key: ArrowKey, by step: CGFloat) {
         guard press == nil, let start = area else { return }
         var lines: [SnapLine] = []
         let (grip, delta): (AreaGrip, CGPoint) =
             switch key {
-            case .left: (.right, CGPoint(x: -1, y: 0))
-            case .right: (.right, CGPoint(x: 1, y: 0))
-            case .up: (.bottom, CGPoint(x: 0, y: 1))
-            case .down: (.bottom, CGPoint(x: 0, y: -1))
+            case .left: (.right, CGPoint(x: -step, y: 0))
+            case .right: (.right, CGPoint(x: step, y: 0))
+            case .up: (.bottom, CGPoint(x: 0, y: step))
+            case .down: (.bottom, CGPoint(x: 0, y: -step))
             }
         area = resized(start, grip: grip, by: delta, snap: false, lines: &lines)
     }
@@ -326,9 +337,12 @@ struct AreaSelection {
         return "\(shown.width) × \(shown.height)  @\(scaleText)×"
     }
 
-    static func accessibilityValue(for size: CGSize, scale: CGFloat) -> String {
-        let shown = shownSize(size, scale: scale)
-        return "\(shown.width) by \(shown.height) points"
+    /// What VoiceOver reads: the size, and the place counted from the display's top left corner.
+    func accessibilityValue(scale: CGFloat) -> String {
+        guard let area else { return "No area chosen" }
+        let shown = Self.shownSize(area.size, scale: scale)
+        let (left, top) = (Int((area.minX - bounds.minX).rounded()), Int((bounds.maxY - area.maxY).rounded()))
+        return "\(shown.width) by \(shown.height) points, \(left) from the left, \(top) from the top"
     }
 
     /// The size tag's frame. It hangs under the bottom-left bracket; where that would leave

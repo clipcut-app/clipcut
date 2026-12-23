@@ -37,7 +37,7 @@ final class AreaPickerPanel: NSPanel {
 /// Coordinates are the display's points with the origin at the bottom left, the same as
 /// `AreaSelection`, since the view fills the display.
 final class AreaPickerView: NSView {
-    static let hint = "Drag to draw an area. Record or Return films it, Esc goes back."
+    static let hint = "Drag to draw an area, or press an arrow key. Record or Return films it, Esc goes back."
 
     private(set) var selection: AreaSelection {
         didSet {
@@ -60,6 +60,8 @@ final class AreaPickerView: NSView {
     private let tagFont = DesignFonts.appKitFont(for: Typography.tag)
     private let hint = [PickerPlate.line(AreaPickerView.hint, Typography.label)]
     private var dragging = false
+    /// The arrow press that made the first area is still held: its repeats don't move the area.
+    private var firstPressHeld = false
 
     init(selection: AreaSelection, scale: CGFloat) {
         self.selection = selection
@@ -142,10 +144,14 @@ final class AreaPickerView: NSView {
         let flags = event.modifierFlags
         if let arrow = Self.arrow(for: event.keyCode) {
             guard !dragging else { return }
-            if flags.contains(.option) {
-                selection.resize(arrow)
+            if !event.isARepeat { firstPressHeld = selection.area == nil }
+            let step: CGFloat = flags.contains(.shift) ? 10 : 1
+            if firstPressHeld {
+                selection.makeFirst()
+            } else if flags.contains(.option) {
+                selection.resize(arrow, by: step)
             } else {
-                selection.nudge(arrow, by: flags.contains(.shift) ? 10 : 1)
+                selection.nudge(arrow, by: step)
             }
             return
         }
@@ -273,9 +279,13 @@ final class AreaPickerView: NSView {
 
     // MARK: Accessibility
 
-    override func accessibilityValue() -> Any? {
-        guard let area = selection.area else { return "No area chosen" }
-        return AreaSelection.accessibilityValue(for: area.size, scale: scale)
+    override func accessibilityValue() -> Any? { selection.accessibilityValue(scale: scale) }
+
+    /// VoiceOver's press makes the first area, as an arrow key does.
+    override func accessibilityPerformPress() -> Bool {
+        guard selection.area == nil, !dragging else { return false }
+        selection.makeFirst()
+        return true
     }
 }
 
