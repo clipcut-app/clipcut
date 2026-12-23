@@ -75,6 +75,8 @@ public enum Palette {
     public static let border = bench700
     /// Hairline rules between groups. Decorative only.
     public static let divider = bench600
+    /// Borders and dividers with Increase Contrast on.
+    public static let edgeIncreased = acetate400
     /// Keyboard focus: the box shape, 2 px, outside the part.
     public static let focus = acetate800
     public static let selection = marker

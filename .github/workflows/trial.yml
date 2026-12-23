@@ -10,7 +10,7 @@ permissions: {}
 
 jobs:
   recorder:
-    name: Trial (recorder fixes and a full disk)
+    name: Trial (recorder fixes, contrast, a full disk)
     runs-on: macos-26-intel
     timeout-minutes: 35
     permissions:
@@ -74,7 +74,6 @@ jobs:
           ./contrast &
           sleep 6
           defaults write com.apple.universalaccess increaseContrast -bool true || echo "CONTRAST can't be set"
-          osascript -e 'tell application "System Events" to tell appearance preferences to get dark mode' || true
           sleep 6
           killall -HUP universalaccessd || true
           wait
