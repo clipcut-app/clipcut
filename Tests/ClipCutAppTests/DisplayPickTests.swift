@@ -254,6 +254,26 @@ struct DisplayPickerTests {
         toolbar.hide()
     }
 
+    /// Record waits for macOS's answer, which can come while the list is open.
+    @Test func aListLeftOpenCoversNothingOnceTheCountdownRuns() async throws {
+        toolbar.model.countdownOn = true
+        let menu = toolbar.displayMenu(byKeyboard: false)
+        toolbar.toggleRecording()
+        toolbar.toggleRecording()
+        for _ in 0..<100 where toolbar.model.phase == .idle { try await Task.sleep(for: .milliseconds(20)) }
+        try #require(toolbar.model.phase != .idle)
+        menu.performActionForItem(at: 1)
+        menu.performActionForItem(at: 3)
+        toolbar.model.onPickWindow()
+        #expect(!toolbar.isPicking)
+        #expect(toolbar.barDisplay == main.id)
+        // Unplugging the toolbar's display ends the countdown.
+        toolbar.barDisplay = "unplugged"
+        notifications.post(name: NSApplication.didChangeScreenParametersNotification, object: nil)
+        #expect(toolbar.model.phase == .idle)
+        toolbar.hide()
+    }
+
     /// The list is there while there is something to choose, and needs no Screen Recording access.
     @Test func theListComesAndGoesWithTheOtherDisplay() {
         toolbar.model.hasScreenAccess = false
