@@ -189,7 +189,7 @@ final class AreaPickerView: NSView {
             drawHint()
             return
         }
-        let hairline: CGFloat = increaseContrast ? 1.5 : Strokes.hair
+        let hairline: CGFloat = increaseContrast ? Strokes.hairIncreased : Strokes.hair
         for line in selection.snapLines {
             fill(band(for: line, width: hairline + 2), Palette.markerInk)
             fill(band(for: line, width: hairline), Palette.marker)
@@ -254,7 +254,7 @@ final class AreaPickerView: NSView {
         fill(plate, Palette.bench300)
         // Increase Contrast moves dividers to acetate-400.
         let contrast = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
-        NSColor(contrast ? Palette.acetate400 : Palette.divider).setStroke()
+        NSColor(contrast ? Palette.edgeIncreased : Palette.divider).setStroke()
         let edge = NSBezierPath(rect: plate.insetBy(dx: 0.5, dy: 0.5))
         edge.lineWidth = 1
         edge.stroke()
