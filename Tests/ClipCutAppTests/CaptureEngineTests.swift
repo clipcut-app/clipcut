@@ -386,8 +386,11 @@ import Testing
 
     /// An engine whose recording is written like any other and then ends as one whose last
     /// write failed: with its movie and pointer events, and no project.
-    func engineWhoseWritingFails(_ error: RecordingError, keepsMovie: Bool = true) -> CaptureEngine {
-        let engine = engine(.init(width: 320, height: 200, framesPerSecond: 30, frameCount: 30, pacing: .realTime))
+    func engineWhoseWritingFails(
+        _ error: RecordingError, keepsMovie: Bool = true, frameCount: Int = 30
+    ) -> CaptureEngine {
+        let engine = engine(
+            .init(width: 320, height: 200, framesPerSecond: 30, frameCount: frameCount, pacing: .realTime))
         engine.record = { source, package, recorded, report in
             _ = await CaptureEngine.record(source, to: package, recorded: recorded, report: report)
             try? FileManager.default.removeItem(at: package.appending(path: "project.json"))
@@ -419,6 +422,20 @@ import Testing
         #expect(length == .nanoseconds(project.timeline.sourceDuration.nanoseconds))
         #expect(length > .milliseconds(900))
         #expect(!engine.isRecording)
+    }
+
+    @Test func aStopPressedAsTheWritingFailsOpensWhatWasWrittenToo() async throws {
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let engine = engineWhoseWritingFails(.writeFailed("no space", movieKept: true), frameCount: 3_000)
+        let reported = Flag()
+        engine.onEnded = { _ in reported.raised = true }
+        #expect(await engine.start(.display(1)))
+        try await Task.sleep(for: .milliseconds(300))
+        let ending = try #require(await engine.stop())
+        #expect(ending.isSaved)
+        let package = try #require(engine.package)
+        _ = try ProjectFile.load(package: package)
+        #expect(!reported.raised)
     }
 
     @Test func aRecordingThatCannotBeRecoveredStaysUnsavedInItsPlace() async throws {

@@ -39,6 +39,8 @@ final class CaptureEngine: RecordingEngine {
     /// Set from the moment a stop or discard begins until the take has ended, so a start
     /// that reports after it does not count as a recording.
     private var ending = false
+    /// How much of a take whose writing failed has a project after all.
+    private var recovered: Duration?
     /// Discards that have begun and not finished. One can outlast its take: when a stop is
     /// already under way, that ends the take while the discard still removes the package.
     private var discards = 0
@@ -156,6 +158,7 @@ final class CaptureEngine: RecordingEngine {
         // Not known until the take has found its folder. A discard before then must not find
         // the last recording here.
         package = nil
+        recovered = nil
         self.target = target
         // A recording of one window holds nothing else, wherever other windows move.
         if case .window = target {} else { ownWindows.stop() }
@@ -167,6 +170,10 @@ final class CaptureEngine: RecordingEngine {
             // A recording that failed before its source started never reported.
             report.yield(false)
             report.finish()
+            // Part of the take, so a stop or discard pressed meanwhile waits for it.
+            if case .failure(let error) = result, !Task.isCancelled {
+                recovered = await Self.recover(package, after: error)
+            }
             return result
         }
         // Set before the first suspension, so a discard queued after this start always finds
@@ -245,13 +252,11 @@ final class CaptureEngine: RecordingEngine {
             return
         }
         var reason = StopNotice.Reason.other
-        var recovered: Duration?
-        switch result {
-        case .success(let outcome): reason = await self.reason(for: outcome.captureError)
-        case .failure(let error): recovered = await Self.recover(package, after: error)
+        if case .success(let outcome) = result {
+            reason = await self.reason(for: outcome.captureError)
+            // A Stop or Discard pressed while looking ends the take as usual.
+            guard take == ended, !ending else { return }
         }
-        // A Stop or Discard pressed meanwhile ends the take as usual.
-        guard take == ended, !ending else { return }
         end(ended)
         switch result {
         case .success(let outcome):
@@ -394,7 +399,8 @@ final class CaptureEngine: RecordingEngine {
             lastError = error
             let kept = package.map { FileManager.default.fileExists(atPath: $0.path) } ?? false
             if error == .packageMoved || !kept { package = nil }
-            return Self.ending(after: error, kept: kept, diskFull: Self.isNearlyFull(folder))
+            return Self.ending(
+                after: error, kept: kept, diskFull: Self.isNearlyFull(folder), recovered: recovered)
         }
     }
 

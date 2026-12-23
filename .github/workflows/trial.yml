@@ -10,7 +10,7 @@ permissions: {}
 
 jobs:
   recorder:
-    name: Trial (nine changes, a full disk, pictures)
+    name: Trial (nine changes, a full disk, contrast pictures)
     runs-on: macos-26-intel
     timeout-minutes: 40
     permissions:
