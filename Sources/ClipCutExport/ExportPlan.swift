@@ -8,6 +8,12 @@ public struct ExportSettings: Hashable, Sendable {
     public var maxHeight: Int
     /// A recording with a higher rate is exported at this one. Kept within ``frameRateRange``.
     public var maxFramesPerSecond: Int
+    /// Whether a video whose cursor can't be drawn, because the system's arrow can't be read,
+    /// is saved without one. If not, the export fails. Set this only where the person is told.
+    public var savesWithoutArrow = false
+    /// Whether a name that is taken gets a number. Without one the export fails with
+    /// `ExportError.namesTaken`, also when the name is taken while it runs.
+    public var numbersTakenNames = true
 
     public static let frameRateRange = 1...240
 
@@ -83,6 +89,15 @@ public struct ExportPlan: Hashable, Sendable {
     public func time(ofFrame index: Int) -> MediaTime {
         let index = Int64(min(max(index, 0), frameCount))
         return MediaTime(nanoseconds: Self.divide(index, times: 1_000_000_000, by: Int64(framesPerSecond)).quotient)
+    }
+
+    /// The frame that shows at `time` in the video, or the nearest one for a time outside it.
+    func frame(showingAt time: MediaTime) -> Int {
+        guard time > .zero else { return 0 }
+        guard time < duration else { return frameCount - 1 }
+        // Frame n starts at n / rate seconds, rounded down to a nanosecond.
+        let started = Self.divide(time.nanoseconds + 1, times: Int64(framesPerSecond), by: 1_000_000_000)
+        return Int(started.quotient) - (started.remainder == 0 ? 1 : 0)
     }
 
     /// The moment of the recording frame `index` shows, skipping trimmed and cut spans.

@@ -1,6 +1,6 @@
 # Project format
 
-Format version 1. This document is the reference for anyone reading or writing
+Format version 3. This document is the reference for anyone reading or writing
 ClipCut projects, including other tools and scripts. The Swift types in
 `Sources/ClipCutCore` are the implementation; when the two disagree, that is a bug.
 
@@ -43,14 +43,15 @@ resolves outside the package, including through a symbolic link, is refused.
 
 ```json
 {
-  "formatVersion": 2,
+  "formatVersion": 3,
   "id": "6F1C2D3E-4A5B-4C6D-8E7F-112233445566",
   "createdAt": "2026-12-18T12:00:00Z",
   "recording": {
     "video": "media/screen.mov",
     "events": "events.jsonl",
     "pixelWidth": 3024,
-    "pixelHeight": 1964
+    "pixelHeight": 1964,
+    "pixelsPerPoint": 2
   },
   "timeline": {
     "sourceDuration": 30000000000,
@@ -84,7 +85,7 @@ resolves outside the package, including through a symbolic link, is refused.
 
 | Key | Type | Notes |
 | --- | --- | --- |
-| `formatVersion` | integer | `2`. Older versions are migrated when opened. Files with a higher number are refused with a message to update ClipCut. |
+| `formatVersion` | integer | `3`. Older versions are migrated when opened. Files with a higher number are refused with a message to update ClipCut. |
 | `id` | UUID string | Stable identity of the project. |
 | `createdAt` | ISO 8601 string | When the project was created. |
 
@@ -92,9 +93,10 @@ resolves outside the package, including through a symbolic link, is refused.
 
 | Key | Type | Notes |
 | --- | --- | --- |
-| `video` | path | The recorded video. |
+| `video` | path | The recorded video. ClipCut stores sRGB values with the Rec. 709 matrix and names both in the movie. |
 | `events` | path, optional | The pointer event log. Without it the cursor cannot be redrawn or followed. |
 | `pixelWidth`, `pixelHeight` | integer | Size of the recording in pixels, 1 to 16384. |
+| `pixelsPerPoint` | number, optional | Recording pixels in one point of the recorded display, 1 to 4: 2 on a Retina display. It is there to give the cursor its recorded size; for now ClipCut sizes every cursor as if it were 2. Leave it out when it is not known, which also reads as 2. A value that is out of range or not a number counts as not known, and is dropped when ClipCut saves. |
 
 ### `timeline`
 
@@ -169,7 +171,8 @@ ignored.
 are in recording pixels from the top left of the recorded area, and may fall
 outside it when the pointer leaves the area. ClipCut records one move to one
 pixel past the edge when the pointer leaves, and nothing more until it comes
-back, so a move outside the area means the cursor is not shown. Positions and scroll deltas must be
+back, so a move outside the area means the cursor is not shown. A zoom that
+follows the cursor stays where it was last inside. Positions and scroll deltas must be
 numbers from -1,000,000 to 1,000,000. ClipCut refuses to read or write an event
 that breaks these rules, and code that produces events can check them with
 `InputEvent.isValid`. A cursor shape name is only a key: ClipCut draws the arrow
@@ -187,11 +190,14 @@ While recording, ClipCut writes at most one move and one scroll per video frame,
 and no move while the pointer is still, so a recording of any length makes a file
 within these limits. A recording that keeps the pointer moving for hours can still
 get near them. Once the file is nearly full, by size or by count, ClipCut stops
-recording moves and scrolls and keeps presses, releases and cursor changes. When
-it is full, it records no more pointer events. The video goes on either way, and
-the cursor stays where it was last recorded. The file is written as the recording
-runs, so a recording that is cut short keeps the pointer data up to its last whole
-line.
+recording moves and scrolls and keeps presses, releases and cursor changes. In
+place of the first move it leaves out it records one to -1, -1, so the cursor is
+not shown where the pointer no longer is. A press or release after that shows the
+cursor where it happened, until the pointer moves again and another move to -1, -1
+follows. When the file is full, one last move to -1, -1 stands for the next event
+with a position, and ClipCut records no more pointer events. The video goes on
+either way. The file is written as the recording runs, so a recording that is cut
+short keeps the pointer data up to its last whole line.
 
 ## Versions and migration
 
@@ -204,3 +210,4 @@ fixture in `Tests/ClipCutCoreTests/Fixtures` that must keep opening.
 | --- | --- |
 | 1 | First version. |
 | 2 | `style.cornerRadius` is a fraction of the frame's shorter side, at most 32/450; version 1 measured it against the recording's shorter side, up to 0.25. `style.padding` is at most 128/450; version 1 allowed 0.4. Migration multiplies the radius by `1 - 2 × padding`, then caps both. |
+| 3 | Adds `recording.pixelsPerPoint`. Migration leaves it out. |

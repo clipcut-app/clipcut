@@ -6,7 +6,7 @@ seriously and handled privately until a fix ships.
 ## Reporting a vulnerability
 
 Report it through GitHub's private vulnerability reporting:
-[open a private advisory](https://github.com/jackhendon/clipcut/security/advisories/new).
+[open a private advisory](https://github.com/clipcut-app/clipcut/security/advisories/new).
 Please do not open a public issue, pull request or discussion about it.
 
 Include what you found, how to reproduce it, the ClipCut and macOS versions, and
@@ -71,6 +71,11 @@ com.apple.security.app-sandbox
 com.apple.security.assets.movies.read-write
 com.apple.security.files.user-selected.read-write
 ```
+
+### The command-line tool
+
+`clipcut` is built from source and is not part of the app. It runs without the
+sandbox, with the same access as the terminal that starts it.
 
 ## Project files are untrusted
 

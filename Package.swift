@@ -12,16 +12,25 @@ var products: [Product] = [
     .executable(name: "clipcut", targets: ["clipcut"]),
 ]
 
+// The command-line tool saves videos where the modules for it exist. Its tests record a
+// synthetic source to have something to save.
+var commandLineDependencies: [Target.Dependency] = ["ClipCutCore"]
+var commandLineTestDependencies: [Target.Dependency] = ["ClipCutCommandLine"]
+#if os(macOS)
+    commandLineDependencies += ["ClipCutExport", "ClipCutRender"]
+    commandLineTestDependencies += ["clipcut", "ClipCutCapture", "ClipCutTestSupport"]
+#endif
+
 var targets: [Target] = [
     .target(name: "ClipCutCore"),
-    .target(name: "ClipCutCommandLine", dependencies: ["ClipCutCore"]),
+    .target(name: "ClipCutCommandLine", dependencies: commandLineDependencies),
     .executableTarget(name: "clipcut", dependencies: ["ClipCutCommandLine"]),
     .testTarget(
         name: "ClipCutCoreTests",
         dependencies: ["ClipCutCore"],
         resources: [.copy("Fixtures")]
     ),
-    .testTarget(name: "ClipCutCommandLineTests", dependencies: ["ClipCutCommandLine"]),
+    .testTarget(name: "ClipCutCommandLineTests", dependencies: commandLineTestDependencies),
 ]
 
 #if os(macOS)
@@ -47,7 +56,7 @@ var targets: [Target] = [
         // The tests record a synthetic source to get a real package to export.
         .testTarget(
             name: "ClipCutExportTests",
-            dependencies: ["ClipCutExport", "ClipCutCapture", "ClipCutCore", "ClipCutTestSupport"]),
+            dependencies: ["ClipCutExport", "ClipCutRender", "ClipCutCapture", "ClipCutCore", "ClipCutTestSupport"]),
         // Design tokens as plain values; the app turns them into SwiftUI colours and fonts.
         .target(name: "ClipCutDesign"),
         .testTarget(name: "ClipCutDesignTests", dependencies: ["ClipCutDesign"]),

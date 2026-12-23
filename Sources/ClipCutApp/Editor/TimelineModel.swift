@@ -54,13 +54,20 @@ final class TimelineModel {
     /// What the readout says for a few seconds after a cut or a removed zoom.
     private var notice: (readout: TimelineReadout, number: Int, change: Int, zoomChange: Int)?
     /// How far the film is zoomed in and where along it the strip is scrolled.
-    private(set) var viewport = TimelineViewport()
+    private(set) var viewport = TimelineViewport() {
+        didSet { if viewport != oldValue { viewMoved() } }
+    }
+    /// The same, as it was when the film last stood still. The buttons of the splices and the
+    /// zooms go by it: there can be many, and moving them at every step of a scroll would
+    /// slow it down.
+    private(set) var restingViewport = TimelineViewport()
     /// How wide the strip is on screen, in points. Zero until it is.
     private(set) var stripWidth = 0.0
     /// True while the pointer holds the playhead in the ruler. A playing playhead is not
     /// followed then: the pointer says where it is.
     @ObservationIgnored var isPlayheadHeld = false
     @ObservationIgnored private var notices = 0
+    @ObservationIgnored private var viewMoves = 0
     @ObservationIgnored private var cache: (change: Int, film: TimelineFilm)?
     @ObservationIgnored private var zoomCache: (change: Int, zoomChange: Int, zooms: [FilmZoom])?
     @ObservationIgnored private var zoomSettingsCache: (zoomChange: Int, settings: ZoomSettings)?
@@ -188,7 +195,7 @@ final class TimelineModel {
     /// The one message under the preview: edits that could not be kept, then why Cut is
     /// off, then what the last save said.
     var status: EditorStatus? {
-        editor.status ?? (cutLeavesTooLittle ? .tooLittleLeft : nil) ?? editor.saver.status
+        editor.status ?? (cutLeavesTooLittle ? .tooLittleLeft : nil) ?? editor.saver.status ?? editor.cutShort
     }
 
     /// What the Cut button says when the pointer rests on it.
@@ -240,9 +247,26 @@ final class TimelineModel {
         return viewport != before
     }
 
-    /// Brings a place on the film into view, as when the keyboard goes to a handle.
+    private func viewMoved() {
+        viewMoves += 1
+        let number = viewMoves
+        Task { [weak self] in
+            // Longer than the pause between two notches of a mouse wheel turned slowly.
+            try? await Task.sleep(for: .milliseconds(500))
+            self?.viewStoodStill(number)
+        }
+    }
+
+    /// The film has not been scrolled or zoomed for a moment, unless it was again since.
+    func viewStoodStill(_ number: Int) {
+        if viewMoves == number { restingViewport = viewport }
+    }
+
+    /// Brings a place on the film into view, as when the keyboard goes to a handle or
+    /// VoiceOver to a zoom. The buttons follow at once: that is where VoiceOver's outline is.
     func reveal(_ place: MediaTime) {
         viewport.reveal(place, film: film, in: stripWidth, isPlaying: false)
+        restingViewport = viewport
     }
 
     /// The playhead jumped by a key, a cut or a put back: if that took it out of view, it

@@ -22,6 +22,11 @@ struct TimelineViewport: Equatable, Sendable {
         return TimelineScale(pointsPerSecond: pointsPerSecond, origin: min(max(origin, least), 0))
     }
 
+    /// The scale at which the whole film shows, if the film is zoomed in from it.
+    func fit(for film: TimelineFilm, in width: Double) -> TimelineScale? {
+        isZoomed ? TimelineScale(fitting: film, in: width) : nil
+    }
+
     /// ⌘0: the whole film again.
     mutating func fit() {
         self = TimelineViewport()

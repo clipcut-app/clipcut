@@ -215,19 +215,25 @@ import Testing
     @Test func splicesTooCloseToTellApartShareOnePlaceToPress() {
         let places = [-40.0, 10, 12, 13.9, 14, 600, 601, 1405, 1500]
         // Each is 4 pt or more from the last one that got a place.
-        #expect(TimelineLayout.pressable(places, from: -12, to: 1412, apart: 4) == [0, 1, 4, 5, 7, 8])
+        #expect(TimelineLayout.pressable(places, apart: 4) == [0, 1, 4, 5, 7, 8])
         // The selected splice keeps its place, and takes no one else's.
-        #expect(TimelineLayout.pressable(places, from: -12, to: 1412, apart: 4, keeping: [2]) == [0, 1, 2, 4, 5, 7, 8])
-        // Past the most there may be, only those that show have one, and the selected one.
-        #expect(TimelineLayout.pressable(places, from: -12, to: 1412, apart: 4, most: 3) == [1, 4, 5, 7])
-        let kept = TimelineLayout.pressable(places, from: -12, to: 1412, apart: 4, most: 3, keeping: [8])
-        #expect(kept == [1, 4, 5, 7, 8])
-        // Ten thousand splices across the strip are a few hundred places, 4.06 pt apart,
-        // and as many when the film is zoomed in ten times.
+        #expect(TimelineLayout.pressable(places, apart: 4, keeping: [2]) == [0, 1, 2, 4, 5, 7, 8])
+        // Ten thousand splices across the strip are a few hundred places, 4.06 pt apart.
+        // Few of them get a button, also when the film is zoomed in and Tab goes to more.
         let many = (0..<10_000).map { Double($0) * 0.14 }
-        #expect(TimelineLayout.pressable(many, from: -12, to: 1412, apart: 4).count == 345)
-        let zoomed = TimelineLayout.pressable(many.map { $0 * 10 - 6000 }, from: -12, to: 1412, apart: 4)
-        #expect(zoomed.count == 339)
+        #expect(TimelineLayout.pressable(many, apart: 4).count == 345)
+        let film = TimelineFilm(Timeline(sourceDuration: .milliseconds(3_600_000)))
+        let cuts = (0..<10_000).map { MediaTime.milliseconds($0 * 360) }
+        var viewport = TimelineViewport()
+        for closer in [1.0, 10] {
+            viewport.zoom(by: closer, around: 700, film: film, in: 1400)
+            let (scale, fit) = (viewport.scale(for: film, in: 1400), viewport.fit(for: film, in: 1400))
+            #expect(TimelineLayout.pressable(cuts, scale: scale, fit: fit).count > 300)
+            let buttons = TimelineLayout.inReach(
+                partsAt: cuts, scale: scale, fit: fit, width: 1400, selected: [5], near: [5000])
+            #expect(buttons.count <= 60 + 45)
+            #expect(buttons.contains(5) && buttons.contains(5000))
+        }
     }
 
     @Test func onALongFilmOnlyTheZoomsNearTheViewAreInReach() {
@@ -248,8 +254,46 @@ import Testing
         #expect(inReach(from: 10, to: 40) == [0, 19, 20, 21, 22, 99])
         #expect(inReach(from: 9000, to: 9100) == [0, 98, 99])
         #expect(inReach(from: -9100, to: -9000) == [0, 1, 99])
+        // With more than 60 in view, only those 24 pt apart, so at most 58 across 1400 pt.
+        let close = (0..<300).map { Double($0) * 4.6 }
+        let spaced = TimelineLayout.inReach(Array(close.indices), at: close, from: 0, to: 1400)
+        #expect(spaced == Array(stride(from: 0, to: 300, by: 6)) + [299])
+        // Tab still goes to each one: the next few around the keyboard's are there.
+        let around = TimelineLayout.inReach(Array(close.indices), at: close, from: 0, to: 1400, near: [100])
+        #expect(around.filter { (85...115).contains($0) } == Array(90...110) + [114])
         // Few enough are all in reach.
         #expect(TimelineLayout.inReach(all, at: places, from: 0, to: 1000, most: 100) == all)
+    }
+
+    /// Tab goes from one splice or zoom to the next that has a button, and brings it into view.
+    @Test(arguments: [(400, 40.0), (400, 1), (300, 8), (61, 1)])
+    func tabStepsThroughEverySpliceAndZoomBothWays(count: Int, closer: Double) {
+        let film = TimelineFilm(Timeline(sourceDuration: .milliseconds(3_600_000)))
+        let starts = (0..<count).map { MediaTime.milliseconds(Int64($0) * 3_600_000 / Int64(count) + 500) }
+        var viewport = TimelineViewport()
+        viewport.zoom(by: closer, around: 700, film: film, in: 1400)
+        let fit = closer > 1 ? TimelineScale(fitting: film, in: 1400) : nil
+        func buttons(near zoom: Int?) -> [Int] {
+            TimelineLayout.inReach(
+                partsAt: starts, scale: viewport.scale(for: film, in: 1400), fit: fit, width: 1400, selected: [],
+                near: zoom.map { [$0] } ?? [])
+        }
+        let every = TimelineLayout.pressable(
+            starts, scale: viewport.scale(for: film, in: 1400), fit: fit)
+        for order in [every, every.reversed()] {
+            var reached: [Int] = []
+            var zoom = order.first == 0 ? buttons(near: nil).first : buttons(near: nil).last
+            while let now = zoom, reached.count <= count {
+                reached.append(now)
+                viewport.reveal(starts[now], film: film, in: 1400, isPlaying: false)
+                let shown = buttons(near: now)
+                #expect(shown.count <= 60 + 45)
+                zoom = order.first == 0 ? shown.first { $0 > now } : shown.last { $0 < now }
+            }
+            // At the fit some share a place, and one that has the keyboard gives its up.
+            #expect(Set(reached).isSuperset(of: every))
+            if closer > 1 { #expect(reached == Array(0..<count) || reached == (0..<count).reversed()) }
+        }
     }
 
     @Test func aPatternIsCountedOnlyWhereItShows() {

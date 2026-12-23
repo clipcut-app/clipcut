@@ -1,5 +1,6 @@
 import AVFoundation
 import ClipCutCore
+import ClipCutTestSupport
 import CoreVideo
 import Foundation
 import Synchronization
@@ -51,21 +52,9 @@ import Testing
     }
 
     static func readFrames(of track: AVAssetTrack, in asset: AVURLAsset) throws -> [DecodedFrame] {
-        let reader = try AVAssetReader(asset: asset)
-        let output = AVAssetReaderTrackOutput(
-            track: track, outputSettings: [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA])
-        reader.add(output)
-        guard reader.startReading() else { throw reader.error ?? CocoaError(.fileReadUnknown) }
-        var frames: [DecodedFrame] = []
-        while let sample = output.copyNextSampleBuffer() {
-            guard let picture = CMSampleBufferGetImageBuffer(sample) else { continue }
-            frames.append(
-                DecodedFrame(
-                    seconds: CMSampleBufferGetPresentationTimeStamp(sample).seconds,
-                    number: SyntheticPattern.frameNumber(in: picture)))
+        try MovieFrames.read(track, of: asset) { picture, seconds in
+            DecodedFrame(seconds: seconds, number: SyntheticPattern.frameNumber(in: picture))
         }
-        guard reader.status == .completed else { throw reader.error ?? CocoaError(.fileReadUnknown) }
-        return frames
     }
 
     @Test func writesAMovieAndAProjectIntoANewPackage() async throws {
@@ -109,6 +98,61 @@ import Testing
             for (index, frame) in frames.enumerated() {
                 #expect(abs(frame.seconds - frameTime(index).seconds) < 0.0001, "frame \(index)")
             }
+        }
+    }
+
+    /// A movie this small that doesn't name its colours is read with the wrong matrix.
+    @Test func aSmallMovieNamesItsColorsAndShowsThemAsDrawn() async throws {
+        try await withFolder { folder in
+            let package = folder.appendingPathComponent("demo.clipcut")
+            _ = try await Recorder.record(try source(frames: 5), to: package, settings: patient)
+            let asset = AVURLAsset(url: package.appendingPathComponent(videoPath))
+            let track = try #require(try await asset.loadTracks(withMediaType: .video).first)
+            let format = try #require(try await track.load(.formatDescriptions).first)
+            #expect(Self.colorNames(of: format) == RecordedColors.movieSettings)
+
+            // As the timeline reads it, with the curve and the primaries the movie names.
+            let image = try await AVAssetImageGenerator(asset: asset).image(at: .zero).image
+            let space = try #require(CGColorSpace(name: CGColorSpace.sRGB))
+            var pixels = [UInt8](repeating: 0, count: 320 * 180 * 4)
+            try pixels.withUnsafeMutableBytes { bytes in
+                let context = try #require(
+                    CGContext(
+                        data: bytes.baseAddress, width: 320, height: 180, bitsPerComponent: 8, bytesPerRow: 320 * 4,
+                        space: space, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue))
+                context.draw(image, in: CGRect(x: 0, y: 0, width: 320, height: 180))
+            }
+            var (worst, sum, count) = (0, 0, 0)
+            // Below the band with the frame's number, and away from the edges.
+            for y in stride(from: 30, to: 176, by: 5) {
+                for x in stride(from: 4, to: 316, by: 5) {
+                    let drawn = SyntheticPattern.backgroundColor(x: x, y: y, width: 320, height: 180)
+                    for channel in 0..<3 {
+                        let off = abs(Int(pixels[(y * 320 + x) * 4 + channel]) - Int(drawn[2 - channel]))
+                        worst = max(worst, off)
+                        sum += off
+                        count += 1
+                    }
+                }
+            }
+            print("QA colors: \(Double(sum) / Double(count)) levels off on average, \(worst) at worst")
+            // Without the names it is 13.5 off on average and 66 at worst. With them it is at
+            // most 1, and at worst 3 on an Intel Mac and 11 on Apple silicon, whose encoder
+            // keeps less of a picture this small.
+            #expect(worst <= 20)
+            #expect(sum <= 3 * count)
+        }
+    }
+
+    /// The primaries, the curve and the matrix a movie names, by the writer's keys.
+    static func colorNames(of format: CMFormatDescription) -> [String: String] {
+        let names = [
+            AVVideoColorPrimariesKey: kCMFormatDescriptionExtension_ColorPrimaries,
+            AVVideoTransferFunctionKey: kCMFormatDescriptionExtension_TransferFunction,
+            AVVideoYCbCrMatrixKey: kCMFormatDescriptionExtension_YCbCrMatrix,
+        ]
+        return names.compactMapValues {
+            CMFormatDescriptionGetExtension(format, extensionKey: $0) as? String
         }
     }
 
@@ -425,6 +469,7 @@ import Testing
             let package = folder.appendingPathComponent("first.clipcut")
             let asked = Atomic(0)
             var live = Recorder.Settings()
+            live.lastFrameLimit = .seconds(30)
             live.holdsEncoderBusy = { asked.add(1, ordering: .relaxed).newValue <= 5 }
             let settings = live
             let source = ScriptedSource(frames: try await numberedFrames(30))
@@ -446,6 +491,7 @@ import Testing
             let asked = Atomic(0)
             let hasTakenFirst = Atomic(false)
             var live = Recorder.Settings()
+            live.lastFrameLimit = .seconds(30)
             live.holdsEncoderBusy = {
                 guard asked.add(1, ordering: .relaxed).newValue > 3 else { return true }
                 hasTakenFirst.store(true, ordering: .relaxed)
@@ -543,6 +589,7 @@ import Testing
             scripted.hook = { timesBusy.store(20, ordering: .relaxed) }
             let source = scripted
             var live = Recorder.Settings()
+            live.lastFrameLimit = .seconds(30)
             live.holdsEncoderBusy = {
                 encoder.isHeld()
                     || timesBusy.load(ordering: .relaxed) > 0

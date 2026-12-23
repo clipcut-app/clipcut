@@ -197,6 +197,13 @@ private struct PreviewStage: View {
                 AccessibilityNotification.Announcement(EditorStatus.tooLittleLeft.text).post()
             }
         }
+        .onAppear {
+            guard let status = model.cutShort else { return }
+            // Not lost to what is read of the new window itself.
+            var text = AttributedString(status.spoken)
+            text.accessibilitySpeechAnnouncementPriority = .high
+            AccessibilityNotification.Announcement(text).post()
+        }
         // Status messages are read when they appear.
         .onChange(of: model.statusNews) {
             if let status = model.status { AccessibilityNotification.Announcement(status.text).post() }
@@ -224,6 +231,7 @@ private struct StatusLine: View {
                 .foregroundStyle(Color(Palette.text))
                 .multilineTextAlignment(.trailing)
                 .fixedSize(horizontal: false, vertical: true)
+                .accessibilityLabel(status.spoken)
             if case .editsNotKept = status {
                 Button(action: retry) {
                     Text("Try again").textStyle(Typography.label).padding(.horizontal, Spacing.s3)

@@ -111,6 +111,20 @@ func makeProject(width: Int = 1920, height: Int = 1080, duration: MediaTime = se
         #expect(plan.sourceTime(ofFrame: 60) == nil)
     }
 
+    @Test(arguments: [1, 7, 24, 30, 60, 240])
+    func everyFrameShowsUntilTheNextOneStarts(rate: Int) throws {
+        let plan = try plan(
+            duration: seconds(2.01), rate: Double(rate), settings: ExportSettings(maxFramesPerSecond: 240))
+        for index in 0..<plan.frameCount {
+            let start = plan.time(ofFrame: index)
+            #expect(plan.frame(showingAt: start) == index)
+            if index > 0 { #expect(plan.frame(showingAt: start - MediaTime(nanoseconds: 1)) == index - 1) }
+        }
+        #expect(plan.frame(showingAt: plan.duration) == plan.frameCount - 1)
+        #expect(plan.frame(showingAt: MediaTime(nanoseconds: .max)) == plan.frameCount - 1)
+        #expect(plan.frame(showingAt: MediaTime(nanoseconds: -1)) == 0)
+    }
+
     @Test func framesSkipTrimmedAndCutSpans() throws {
         var project = makeProject(duration: seconds(3))
         project.timeline.trim = TimeRange(start: seconds(0.5), end: seconds(2.5))

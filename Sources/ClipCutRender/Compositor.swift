@@ -7,7 +7,8 @@ import Metal
 ///
 /// Preview and export both draw through this type, so what you see is what you export.
 /// Create one per thread that renders; it reuses its pass descriptor between frames.
-/// After the pipeline is built in `init`, encoding a frame allocates no textures or buffers.
+/// The first one for a GPU and format compiles the shader, which later ones share; see
+/// ``prepare(for:pixelFormat:)``. After `init`, encoding a frame allocates no textures or buffers.
 public final class Compositor {
     public let renderDevice: RenderDevice
     /// The pixel format of every target this compositor draws into.
@@ -19,6 +20,8 @@ public final class Compositor {
     private let cursorSampler: any MTLSamplerState
     /// Bound in place of a cursor picture when a frame has no cursor.
     private let noCursor: any MTLTexture
+    /// Written to for frames that nobody checks for empty pixels.
+    private let unread: EmptyPixelCheck
     private let pass = MTLRenderPassDescriptor()
 
     /// Formats a compositor can draw into. Plain 8-bit formats get sRGB-encoded values
@@ -27,22 +30,24 @@ public final class Compositor {
         .bgra8Unorm, .bgra8Unorm_srgb, .rgba8Unorm, .rgba8Unorm_srgb, .rgba16Float,
     ]
 
-    public init(device renderDevice: RenderDevice, pixelFormat: MTLPixelFormat = .bgra8Unorm) throws {
-        guard Self.supportedPixelFormats.contains(pixelFormat) else {
+    /// Compiles the shader, unless that was done before. It can take a few hundred
+    /// milliseconds, so before making a compositor on the main thread, call this on another.
+    public static func prepare(for renderDevice: RenderDevice, pixelFormat: MTLPixelFormat = .bgra8Unorm) throws {
+        _ = try sharedPipeline(for: pixelFormat, on: renderDevice.device)
+    }
+
+    private static func sharedPipeline(
+        for pixelFormat: MTLPixelFormat, on device: any MTLDevice
+    ) throws -> any MTLRenderPipelineState {
+        guard supportedPixelFormats.contains(pixelFormat) else {
             throw RenderError.unsupportedPixelFormat(pixelFormat.rawValue)
         }
+        return try CompositorPipelines.shared.pipeline(for: pixelFormat, on: device)
+    }
+
+    public init(device renderDevice: RenderDevice, pixelFormat: MTLPixelFormat = .bgra8Unorm) throws {
         let device = renderDevice.device
-        do {
-            let library = try device.makeLibrary(source: Self.shaderSource, options: nil)
-            let descriptor = MTLRenderPipelineDescriptor()
-            descriptor.label = "ClipCut compositor"
-            descriptor.vertexFunction = library.makeFunction(name: "compositor_vertex")
-            descriptor.fragmentFunction = library.makeFunction(name: "compositor_fragment")
-            descriptor.colorAttachments[0].pixelFormat = pixelFormat
-            pipeline = try device.makeRenderPipelineState(descriptor: descriptor)
-        } catch {
-            throw RenderError.shaderCompilation(String(describing: error))
-        }
+        pipeline = try Self.sharedPipeline(for: pixelFormat, on: device)
 
         let samplerDescriptor = MTLSamplerDescriptor()
         samplerDescriptor.minFilter = .linear
@@ -72,6 +77,7 @@ public final class Compositor {
         self.sampler = sampler
         self.cursorSampler = cursorSampler
         self.noCursor = noCursor
+        unread = try EmptyPixelCheck(device: renderDevice)
     }
 
     /// A texture this compositor can draw into, for callers that do not bring their own.
@@ -99,9 +105,10 @@ public final class Compositor {
     ///   - cursor: The picture to draw where the plan has the pointer at that time. With
     ///     none, or a plan made without pointer events, no cursor is drawn.
     ///   - time: Output time, from 0 up to the timeline's output duration.
+    ///   - check: Told if the frame has an empty pixel where the recording is drawn.
     public func encode(
         _ plan: CompositionPlan, frame: any MTLTexture, cursor: CursorPicture? = nil, at time: MediaTime,
-        into target: any MTLTexture, on commandBuffer: any MTLCommandBuffer
+        into target: any MTLTexture, on commandBuffer: any MTLCommandBuffer, check: EmptyPixelCheck? = nil
     ) throws {
         guard let sourceTime = plan.map.sourceTime(atOutput: time) else {
             throw RenderError.timeOutsideTimeline(time)
@@ -144,6 +151,7 @@ public final class Compositor {
         encoder.label = "Composite frame"
         encoder.setRenderPipelineState(pipeline)
         encoder.setFragmentBytes(&uniforms, length: MemoryLayout<CompositorUniforms>.stride, index: 0)
+        encoder.setFragmentBuffer((check ?? unread).result, offset: 0, index: 1)
         encoder.setFragmentTexture(frame, index: 0)
         encoder.setFragmentSamplerState(sampler, index: 0)
         encoder.setFragmentTexture(cursorFrame == nil ? noCursor : cursor?.texture, index: 1)
