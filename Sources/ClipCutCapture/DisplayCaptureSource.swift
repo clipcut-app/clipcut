@@ -516,8 +516,9 @@ public final class DisplayCaptureSource: CaptureSource {
         }
 
         /// Takes a picture that was asked for at `nanoseconds`, unless the stream has sent one
-        /// since or it is no longer wanted. It shows that moment or a later one, so whatever the stream sends for a
-        /// later change comes after it. On the stream's queue, so the two never cross.
+        /// since or it is no longer wanted. It shows that moment or a later one, so whatever the
+        /// stream sends for a later change comes after it. On the stream's queue, so the two
+        /// never cross.
         func receiveFirst(
             _ picture: CVPixelBuffer, askedAt nanoseconds: Int64, isCurrent: @escaping @Sendable () -> Bool
         ) {

@@ -76,7 +76,8 @@ final class FirstPictureWatch: Sendable {
         }
     }
 
-    private func askNow() async {
+    /// Asks once, in the newest way.
+    func askNow() async {
         let (ask, version) = state.withLock { ($0.ask, $0.version) }
         await ask? { self.state.withLock { !$0.hasEnded && $0.version == version } }
     }
