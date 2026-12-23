@@ -192,10 +192,16 @@ final class TimelineModel {
         return TimelineRules.leavesTooLittle(mark, on: film)
     }
 
-    /// The one message under the preview: edits that could not be kept, then why Cut is
-    /// off, then what the last save said.
+    /// The message under the preview: edits that could not be kept, then why Cut is off,
+    /// then what the last save said.
     var status: EditorStatus? {
         editor.status ?? (cutLeavesTooLittle ? .tooLittleLeft : nil) ?? editor.saver.status ?? editor.cutShort
+    }
+
+    /// What the last save said, on a line over the one about edits that can't be kept.
+    /// What stops the edits, such as a full disk, often stops the save too.
+    var statusOfSave: EditorStatus? {
+        editor.status == nil ? nil : editor.saver.status
     }
 
     /// What the Cut button says when the pointer rests on it.
