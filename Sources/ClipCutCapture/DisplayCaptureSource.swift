@@ -220,6 +220,7 @@ public final class DisplayCaptureSource: CaptureSource {
         let icons = configuration.hidesDesktopIcons ? iconWindows() : []
         let (filter, leftOut) = try displayFilter(wanted, leavingOut: icons, in: content)
         let scale = Double(filter.pointPixelScale)
+        output.pixelsPerPoint.withLock { $0 = scale }
         let region = try CaptureRegion(display: filter.contentRect.size, scale: scale, area: configuration.area)
         let settings = streamSettings(width: region.width, height: region.height, configuration)
         if let area = region.sourceRect { settings.sourceRect = area }
@@ -309,6 +310,7 @@ public final class DisplayCaptureSource: CaptureSource {
         }
         let filter = SCContentFilter(desktopIndependentWindow: window)
         let scale = Double(filter.pointPixelScale)
+        output.pixelsPerPoint.withLock { $0 = scale }
         let region = try CaptureRegion(display: filter.contentRect.size, scale: scale, area: nil)
         let settings = streamSettings(width: region.width, height: region.height, configuration)
         settings.scalesToFit = true
@@ -444,6 +446,9 @@ public final class DisplayCaptureSource: CaptureSource {
         let icons: DesktopIconWatch
         let first: FirstPictureWatch
         let clock = RecordingClock()
+        /// Set once, before the stream starts. It stays as it was if a display's resolution
+        /// changes or a window moves to another display.
+        let pixelsPerPoint = Mutex<Double?>(nil)
         let queue = DispatchQueue(label: "io.github.clipcut-app.display-capture", qos: .userInteractive)
 
         init(
@@ -507,7 +512,10 @@ public final class DisplayCaptureSource: CaptureSource {
             case .complete:
                 guard let picture else { return }
                 RecordedColors.name(on: picture)
-                channel.offer(CaptureFrame(time: clock.frameTime(at: nanoseconds), pixelBuffer: picture))
+                channel.offer(
+                    CaptureFrame(
+                        time: clock.frameTime(at: nanoseconds), pixelBuffer: picture,
+                        pixelsPerPoint: pixelsPerPoint.withLock { $0 }))
             case .idle:
                 if let time = clock.time(at: nanoseconds) { channel.repeatNewestFrame(at: time) }
             default:

@@ -159,7 +159,7 @@ public enum Recorder {
             var project = Project(
                 recording: Recording(
                     video: videoPath, events: hasEvents ? eventsPath : nil, pixelWidth: movie.width,
-                    pixelHeight: movie.height),
+                    pixelHeight: movie.height, pixelsPerPoint: take.pixelsPerPoint),
                 duration: end)
             // Planned once, here, so a zoom removed in the editor stays removed. Zoom stays
             // off until it is turned on.
@@ -211,6 +211,8 @@ public enum Recorder {
         let settings: Settings
         let recorded: RecordedPackage?
         var movie: MovieWriter?
+        /// From the frame the movie takes its size from.
+        var pixelsPerPoint: Double?
         /// Made at the first pointer event.
         var events: EventsFile?
         var hasTriedEvents = false
@@ -357,6 +359,7 @@ public enum Recorder {
             let height = CVPixelBufferGetHeight(frame.pixelBuffer)
             if movie == nil {
                 movie = try MovieWriter(folder: folder, width: width, height: height, settings: settings)
+                pixelsPerPoint = frame.pixelsPerPoint
             }
             guard let movie, movie.width == width, movie.height == height, frame.time >= .zero,
                 (lastTime ?? firstFrame?.time).map({ $0 <= frame.time && frame.time - $0 >= Recorder.shortestFrameGap })

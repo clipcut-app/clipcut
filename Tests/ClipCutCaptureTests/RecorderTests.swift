@@ -620,6 +620,43 @@ import Testing
         }
     }
 
+    @Test(arguments: [1, 1.5, 2]) func theProjectHasThePixelsInAPointOfTheSource(_ value: Double) async throws {
+        try await withFolder { folder in
+            let package = folder.appendingPathComponent("scale.clipcut")
+            let source = try SyntheticCaptureSource(
+                .init(width: 320, height: 180, framesPerSecond: 30, frameCount: 3, pixelsPerPoint: value))
+            _ = try await Recorder.record(source, to: package, settings: patient)
+            #expect(try ProjectFile.load(package: package).recording.pixelsPerPoint == value)
+        }
+    }
+
+    /// A display's resolution can change while it is recorded. The frames keep the size, and
+    /// so the scale, they started with.
+    @Test func aScaleThatChangesWhileRecordingIsTheOneItStartedWith() async throws {
+        try await withFolder { folder in
+            var frames = try await numberedFrames(3)
+            for (index, value) in [2.0, 1, 3].enumerated() { frames[index].pixelsPerPoint = value }
+            let outcome = try await Recorder.record(
+                ScriptedSource(frames: frames), to: folder.appendingPathComponent("changed.clipcut"),
+                settings: patient)
+            #expect(outcome.project.recording.pixelsPerPoint == 2)
+        }
+    }
+
+    /// Something odd from the system must not cost the recording.
+    @Test(arguments: [0, 9, Double.nan]) func aScaleNoDisplayHasIsLeftOutAndTheRecordingIsSaved(
+        _ value: Double
+    ) async throws {
+        try await withFolder { folder in
+            let package = folder.appendingPathComponent("odd.clipcut")
+            var frames = try await numberedFrames(3)
+            for index in frames.indices { frames[index].pixelsPerPoint = value }
+            let outcome = try await Recorder.record(ScriptedSource(frames: frames), to: package, settings: patient)
+            #expect(outcome.writtenFrames == 3)
+            #expect(try ProjectFile.load(package: package).recording.pixelsPerPoint == nil)
+        }
+    }
+
     @Test func aFirstFrameThatComesLateIsThePictureFromTheStart() async throws {
         try await withFolder { folder in
             let package = folder.appendingPathComponent("late.clipcut")
