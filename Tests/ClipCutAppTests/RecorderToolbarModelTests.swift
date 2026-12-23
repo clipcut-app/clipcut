@@ -146,6 +146,23 @@ import Testing
         model.mode = .window
         model.window = WindowChoice(id: 7, processID: 100, app: "Safari", title: "Release notes")
         #expect(model.dimsBarWhilePicking)
+        // A display is always chosen.
+        model.mode = .display
+        #expect(!model.dimsBarWhilePicking)
+    }
+
+    @Test func pressingDisplayOpensThePickerEvenWhenChosen() {
+        let model = RecorderToolbarModel(defaults: defaults)
+        var opened: [Bool] = []
+        model.onPickDisplay = { opened.append($0) }
+        model.choose(.display)
+        #expect(model.handleKey("1"))
+        #expect(opened == [false, true])
+        // The arrows only change the choice.
+        model.stepMode(by: 1)
+        model.stepMode(by: -1)
+        #expect(model.mode == .display)
+        #expect(opened.count == 2)
     }
 
     @Test func recordWaitsUntilThereIsSomethingToFilm() {
