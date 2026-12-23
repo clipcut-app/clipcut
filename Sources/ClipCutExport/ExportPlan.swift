@@ -91,6 +91,15 @@ public struct ExportPlan: Hashable, Sendable {
         return MediaTime(nanoseconds: Self.divide(index, times: 1_000_000_000, by: Int64(framesPerSecond)).quotient)
     }
 
+    /// The frame that shows at `time` in the video, or the nearest one for a time outside it.
+    func frame(showingAt time: MediaTime) -> Int {
+        guard time > .zero else { return 0 }
+        guard time < duration else { return frameCount - 1 }
+        // Frame n starts at n / rate seconds, rounded down to a nanosecond.
+        let started = Self.divide(time.nanoseconds + 1, times: Int64(framesPerSecond), by: 1_000_000_000)
+        return Int(started.quotient) - (started.remainder == 0 ? 1 : 0)
+    }
+
     /// The moment of the recording frame `index` shows, skipping trimmed and cut spans.
     /// `nil` for an index outside `0..<frameCount`.
     public func sourceTime(ofFrame index: Int) -> MediaTime? {

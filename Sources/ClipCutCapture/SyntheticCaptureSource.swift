@@ -307,6 +307,7 @@ public final class SyntheticCaptureSource: CaptureSource {
                 if let surface { IOSurfaceSetValue(surface, backgroundDrawnKey, kCFBooleanTrue) }
                 source.backgroundDraws.add(1, ordering: .relaxed)
             }
+            RecordedColors.name(on: buffer)
             return buffer
         }
 

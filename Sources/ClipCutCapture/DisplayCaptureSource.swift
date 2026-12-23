@@ -460,6 +460,7 @@ public final class DisplayCaptureSource: CaptureSource {
             switch status {
             case .complete:
                 guard let picture else { return }
+                RecordedColors.name(on: picture)
                 channel.offer(
                     CaptureFrame(
                         time: clock.frameTime(at: nanoseconds), pixelBuffer: picture,
