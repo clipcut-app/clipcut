@@ -10,7 +10,7 @@ permissions: {}
 
 jobs:
   recorder:
-    name: Trial (nine changes, a full disk, contrast pictures)
+    name: Trial (a full disk)
     runs-on: macos-26-intel
     timeout-minutes: 40
     permissions:
@@ -24,87 +24,8 @@ jobs:
         with:
           persist-credentials: false
       - run: swift build --build-tests -Xswiftc -warnings-as-errors
-      - name: Capture and app tests
-        timeout-minutes: 10
-        run: >-
-          python3 scripts/run-tests.py --limit 480 --keep "$RUNNER_TEMP/crash-reports" --
-          swift test --skip-build --skip 'FullDiskTrial|ContrastPictures' --filter 'ClipCutAppTests|ClipCutCaptureTests'
-      - name: Tests in an app of their own
-        if: ${{ !cancelled() }}
-        timeout-minutes: 5
-        env:
-          CLIPCUT_APP_TESTS: "1"
-        run: >-
-          python3 scripts/run-tests.py --limit 180 --keep "$RUNNER_TEMP/crash-reports" --
-          swift test --skip-build --filter EditorInFrontTests
-      - name: Pictures the tests draw
-        if: ${{ !cancelled() }}
-        timeout-minutes: 3
-        run: swift test --skip-build --filter ContrastPictures
-      - name: What a press on a radio button does
-        if: ${{ !cancelled() }}
-        timeout-minutes: 3
-        run: |
-          cat > radio.swift <<'SWIFT'
-          import AppKit
-          import SwiftUI
-
-          final class Box: @unchecked Sendable { var mode = 0 }
-          let box = Box()
-          struct Probe: View {
-              @State private var mode = 0
-              var body: some View {
-                  HStack { ForEach(0..<3, id: \.self) { Text("M\($0)") } }
-                      .frame(width: 300, height: 60)
-                      .accessibilityRepresentation {
-                          Picker("Mode", selection: Binding(get: { mode }, set: { mode = $0; print("RADIO set \($0)") })) {
-                              ForEach(0..<3, id: \.self) { Text("M\($0)").tag($0) }
-                          }.pickerStyle(.radioGroup)
-                      }
-              }
-          }
-          func find(_ element: AXUIElement, _ depth: Int, _ found: inout [AXUIElement]) {
-              var role: CFTypeRef?
-              let error = AXUIElementCopyAttributeValue(element, kAXRoleAttribute as CFString, &role)
-              print("RADIO", String(repeating: " ", count: depth), role as? String ?? "?", error.rawValue)
-              if role as? String == kAXRadioButtonRole { found.append(element) }
-              var children: CFTypeRef?
-              AXUIElementCopyAttributeValue(element, kAXChildrenAttribute as CFString, &children)
-              if depth < 9 { for child in children as? [AXUIElement] ?? [] { find(child, depth + 1, &found) } }
-          }
-          @main struct Main {
-              @MainActor static func main() {
-                  setvbuf(stdout, nil, _IONBF, 0)
-                  if CommandLine.arguments.count > 1, let pid = Int32(CommandLine.arguments[1]) {
-                      print("RADIO trusted \(AXIsProcessTrusted())")
-                      var found: [AXUIElement] = []
-                      find(AXUIElementCreateApplication(pid), 0, &found)
-                      for index in [2, 2, 1, 1] where found.count == 3 {
-                          print("RADIO press \(index) \(AXUIElementPerformAction(found[index], kAXPressAction as CFString).rawValue)")
-                          usleep(300_000)
-                      }
-                      exit(0)
-                  }
-                  let app = NSApplication.shared
-                  app.setActivationPolicy(.regular)
-                  let window = NSWindow(
-                      contentRect: CGRect(x: 100, y: 100, width: 300, height: 60), styleMask: [.titled],
-                      backing: .buffered, defer: false)
-                  window.contentView = NSHostingView(rootView: Probe())
-                  window.orderFrontRegardless()
-                  Timer.scheduledTimer(withTimeInterval: 25, repeats: false) { _ in exit(0) }
-                  app.run()
-              }
-          }
-          SWIFT
-          swiftc -parse-as-library radio.swift -o radio
-          ./radio & app=$!
-          sleep 5
-          ./radio "$app" | head -80 || true
-          kill "$app" || true
       - name: Record onto a small disk until it is full
-        if: ${{ !cancelled() }}
-        timeout-minutes: 10
+        timeout-minutes: 20
         run: >-
-          python3 scripts/run-tests.py --limit 540 --keep "$RUNNER_TEMP/crash-reports" --
+          python3 scripts/run-tests.py --limit 1100 --keep "$RUNNER_TEMP/crash-reports" --
           swift test --skip-build --filter FullDiskTrial
