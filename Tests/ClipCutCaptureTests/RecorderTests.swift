@@ -386,6 +386,8 @@ import Testing
             below.encoderLimit = .milliseconds(60_000)
             var above = below
             above.encoderLimit = .milliseconds(20_000)
+            let reserve = ReservedSpace()
+            above.makeReserve = { reserve }
             let settings = (below: below, above: above)
 
             // Less than the limit: the frames are left out and the recording goes on to its end,
@@ -401,9 +403,14 @@ import Testing
             // Longer than the limit: the recording ends, and does not look finished.
             encoder.reset()
             let package = folder.appendingPathComponent("stopped.clipcut")
+            let other = try PackageFolder(creatingAt: folder.appendingPathComponent("other.clipcut"))
+            other.endWriting()
+            reserve.fill(in: other)
+            #expect(reserve.held > 0)
             await #expect(throws: RecordingError.writeFailed("the encoder stopped taking frames", movieKept: true)) {
                 try await Recorder.record(source, to: package, settings: settings.above)
             }
+            #expect(reserve.held == 0)
             // Its movie was not ended, so the writer may still write to it.
             #expect(try #require(PackageFolder(opening: package)).isBeingWritten)
             #expect(!FileManager.default.fileExists(atPath: package.appendingPathComponent("project.json").path))

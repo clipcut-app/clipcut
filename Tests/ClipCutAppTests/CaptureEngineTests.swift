@@ -371,10 +371,80 @@ import Testing
         #expect(
             CaptureEngine.ending(after: .writeFailed("no space"), kept: true, diskFull: true) == .unsaved(.diskFull))
         #expect(CaptureEngine.ending(after: .writeFailed("io"), kept: true, diskFull: false) == .unsaved(.writeFailed))
+        let recovered = Duration.seconds(58)
+        #expect(
+            CaptureEngine.ending(after: .writeFailed("no space"), kept: true, diskFull: true, recovered: recovered)
+                == .saved(.diskFull, length: recovered))
+        #expect(
+            CaptureEngine.ending(after: .writeFailed("io"), kept: true, diskFull: false, recovered: recovered)
+                == .saved(.writeFailed, length: recovered))
         // The first frame could not be written, so Recorder kept nothing.
         #expect(CaptureEngine.ending(after: .writeFailed("hevc"), kept: false, diskFull: false) == .nothingFilmed)
         // A moved package is never called a full disk.
         #expect(CaptureEngine.ending(after: .packageMoved, kept: true, diskFull: true) == .unsaved(.writeFailed))
+    }
+
+    /// An engine whose recording is written like any other and then ends as one whose last
+    /// write failed: with its movie and pointer events, and no project.
+    func engineWhoseWritingFails(
+        _ error: RecordingError, keepsMovie: Bool = true, frameCount: Int = 30
+    ) -> CaptureEngine {
+        let engine = engine(
+            .init(width: 320, height: 200, framesPerSecond: 30, frameCount: frameCount, pacing: .realTime))
+        engine.record = { source, package, recorded, report in
+            _ = await CaptureEngine.record(source, to: package, recorded: recorded, report: report)
+            try? FileManager.default.removeItem(at: package.appending(path: "project.json"))
+            if !keepsMovie { try? Data("no movie".utf8).write(to: package.appending(path: "media/screen.mov")) }
+            return .failure(error)
+        }
+        return engine
+    }
+
+    func ending(of engine: CaptureEngine) async throws -> CaptureEnding {
+        let (endings, ended) = AsyncStream.makeStream(of: CaptureEnding.self)
+        engine.onEnded = { ended.yield($0) }
+        #expect(await engine.start(.display(1)))
+        for await ending in endings { return ending }
+        throw CancellationError()
+    }
+
+    @Test func aRecordingWhoseWritingFailsOpensWithWhatWasWritten() async throws {
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let engine = engineWhoseWritingFails(.writeFailed("no space", movieKept: true))
+        let ending = try await ending(of: engine)
+        guard case .saved(let reason, let length) = ending else {
+            Issue.record("ended as \(ending)")
+            return
+        }
+        #expect(reason == .writeFailed || reason == .diskFull)
+        let package = try #require(engine.package)
+        let project = try ProjectFile.load(package: package)
+        #expect(length == .nanoseconds(project.timeline.sourceDuration.nanoseconds))
+        #expect(length > .milliseconds(900))
+        #expect(!engine.isRecording)
+    }
+
+    @Test func aStopPressedAsTheWritingFailsOpensWhatWasWrittenToo() async throws {
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let engine = engineWhoseWritingFails(.writeFailed("no space", movieKept: true), frameCount: 3_000)
+        let reported = Flag()
+        engine.onEnded = { _ in reported.raised = true }
+        #expect(await engine.start(.display(1)))
+        try await Task.sleep(for: .milliseconds(300))
+        let ending = try #require(await engine.stop())
+        #expect(ending.isSaved)
+        let package = try #require(engine.package)
+        _ = try ProjectFile.load(package: package)
+        #expect(!reported.raised)
+    }
+
+    @Test func aRecordingThatCannotBeRecoveredStaysUnsavedInItsPlace() async throws {
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let engine = engineWhoseWritingFails(.writeFailed("no space", movieKept: true), keepsMovie: false)
+        let ending = try await ending(of: engine)
+        #expect(ending == .unsaved(.writeFailed) || ending == .unsaved(.diskFull))
+        let package = try #require(engine.package)
+        #expect(!FileManager.default.fileExists(atPath: package.appending(path: "project.json").path))
     }
 
     @Test func aStopIsNotReportedAsEndingByItself() async throws {
