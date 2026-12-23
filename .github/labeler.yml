@@ -12,6 +12,7 @@
               - "**/Package.swift"
               - "**/Package.resolved"
               - scripts/**
+              - Fuzz/**
               - Sources/ClipCutCore/Project.swift
               - Sources/ClipCutCore/ProjectFile.swift
               - Sources/ClipCutCore/ProjectMigration.swift
@@ -35,9 +36,11 @@
               - Sources/ClipCutApp/Recorder/**
               # Outside the editor: code that opens a package; the save folder setting,
               # which keeps a security-scoped bookmark and picks where recordings are written;
-              # the app delegate, which decides which files from Finder are opened. Globs are
-              # case-sensitive, so each word is given with a small first letter too.
+              # the app delegate, which decides which files from Finder are opened, and the
+              # code that hands them to the copy already running. Globs are case-sensitive, so
+              # each word is given with a small first letter too.
               - Sources/ClipCutApp/Shell/AppDelegate.swift
+              - Sources/ClipCutApp/Shell/OnlyCopy.swift
               - Sources/ClipCutApp/**/*[Pp]ackage*.swift
               - Sources/ClipCutApp/**/*[Ss]ave[Ff]older*.swift
               - Sources/ClipCutApp/**/*[Bb]ookmark*.swift
@@ -51,6 +54,8 @@
               - "**/Info.plist"
               - SECURITY.md
               - PRIVACY.md
+              # It says where to report a security problem.
+              - .github/ISSUE_TEMPLATE/config.yml
           - all-globs-to-any-file:
               - .github/**
               - "!.github/ISSUE_TEMPLATE/**"
