@@ -10,7 +10,7 @@ permissions: {}
 
 jobs:
   recorder:
-    name: Trial (a full disk)
+    name: Trial (toolbar and editor changes on main, a full disk)
     runs-on: macos-26-intel
     timeout-minutes: 40
     permissions:
@@ -24,7 +24,13 @@ jobs:
         with:
           persist-credentials: false
       - run: swift build --build-tests -Xswiftc -warnings-as-errors
+      - name: App tests
+        timeout-minutes: 8
+        run: >-
+          python3 scripts/run-tests.py --limit 400 --keep "$RUNNER_TEMP/crash-reports" --
+          swift test --skip-build --filter ClipCutAppTests
       - name: Record onto a small disk until it is full
+        if: ${{ !cancelled() }}
         timeout-minutes: 20
         run: >-
           python3 scripts/run-tests.py --limit 1100 --keep "$RUNNER_TEMP/crash-reports" --

@@ -326,6 +326,8 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
         if flow.isRecording {
             apply { $0.stop() }
         } else if flow.phase == .idle, isPicking {
+            // One that has closed leaves nothing to film, so the picker stays open.
+            dropClosedWindow()
             if model.canRecord { onRecord() }
         } else if flow.phase == .idle {
             if !wantsVisible { show(takingFocus: false) }

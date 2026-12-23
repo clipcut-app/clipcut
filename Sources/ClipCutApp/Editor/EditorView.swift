@@ -143,8 +143,8 @@ private struct PreviewStage: View {
     let timeline: TimelineModel
     let onShowInFinder: () -> Void
     let onShowFolder: () -> Void
-    /// The row under the frame, as tall as it is drawn: a wrapped status line grows it,
-    /// and the frame moves up to stay clear of it.
+    /// What is under the frame, as tall as it is drawn: a wrapped status line or a second
+    /// one grows it, and the frame moves up to stay clear of it.
     @State private var rowHeight = 30.0
 
     var body: some View {
@@ -172,21 +172,24 @@ private struct PreviewStage: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         // Under the frame: what saving writes at the left, the status line at the right.
         .overlay(alignment: .bottom) {
-            HStack(alignment: .center, spacing: Spacing.s4) {
-                if model.canEdit, let playback = model.playback {
-                    Text(playback.readout)
-                        .textStyle(Typography.mono)
-                        .foregroundStyle(Color(Palette.textMuted))
-                        .fixedSize()
+            VStack(alignment: .trailing, spacing: Spacing.s2) {
+                // Over the row, so Try again stays where it is as this comes and goes. As
+                // tall with a button as without one.
+                if let status = timeline.statusOfSave {
+                    line(status).frame(minHeight: 30)
                 }
-                Spacer(minLength: 0)
-                if let status = timeline.status {
-                    StatusLine(
-                        status: status, retry: { Task { await model.retrySaving() } },
-                        showFolder: onShowFolder)
+                HStack(alignment: .center, spacing: Spacing.s4) {
+                    if model.canEdit, let playback = model.playback {
+                        Text(playback.readout)
+                            .textStyle(Typography.mono)
+                            .foregroundStyle(Color(Palette.textMuted))
+                            .fixedSize()
+                    }
+                    Spacer(minLength: 0)
+                    if let status = timeline.status { line(status) }
                 }
+                .frame(minHeight: 30)
             }
-            .frame(minHeight: 30)
             .onGeometryChange(for: Double.self) {
                 $0.size.height
             } action: {
@@ -209,15 +212,25 @@ private struct PreviewStage: View {
         }
         // Status messages are read when they appear.
         .onChange(of: model.statusNews) {
-            if let status = model.status { AccessibilityNotification.Announcement(status.text).post() }
+            guard let status = model.status else { return }
+            var text = AttributedString(status.text)
+            // Save MP4 can apply an edit that can't be kept. What it says answers the press,
+            // so this waits until that has been read. After Try again this is the answer.
+            if timeline.statusOfSave != nil, !model.isNewsOfRetry {
+                text.accessibilitySpeechAnnouncementPriority = .low
+            }
+            AccessibilityNotification.Announcement(text).post()
         }
         .onChange(of: model.saver.status) {
-            // A line about edits that could not be kept stays on show, and is what is read.
-            guard model.status == nil, let status = model.saver.status else { return }
+            guard let status = model.saver.status else { return }
             // The row says it is saving; the line says where once the save has ended.
             let text = if case .saving = status { "Saving MP4" } else { status.text }
             AccessibilityNotification.Announcement(text).post()
         }
+    }
+
+    private func line(_ status: EditorStatus) -> StatusLine {
+        StatusLine(status: status, retry: { Task { await model.retrySaving() } }, showFolder: onShowFolder)
     }
 }
 

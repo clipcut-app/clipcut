@@ -108,8 +108,10 @@ import Testing
         try model.apply(.setPadding(0))
         await model.settle()
         #expect(model.statusNews == 1)
+        #expect(!model.isNewsOfRetry)
 
         await model.retrySaving()
+        #expect(model.isNewsOfRetry)
         #expect(model.status == .editsNotKept(folder: "~/Movies/ClipCut"))
         #expect(model.statusNews == 2)
 
@@ -255,6 +257,9 @@ import Testing
     /// The status line under the preview, as the window shows it.
     func line(_ model: EditorModel) -> EditorStatus? { TimelineModel(editor: model).status }
 
+    /// The line over it, while edits can't be kept.
+    func lineOfSave(_ model: EditorModel) -> EditorStatus? { TimelineModel(editor: model).statusOfSave }
+
     /// Lets a save's task and its hops to the main actor run.
     func settle() async {
         for _ in 0..<20 { await Task.yield() }
@@ -316,18 +321,61 @@ import Testing
         await settle()
     }
 
-    @Test func editsThatCouldNotBeKeptOutrankTheSaveLine() async throws {
+    /// What stops edits from being written often stops an MP4 too, so both are said.
+    @Test func aSaveHasItsOwnLineWhileEditsCannotBeKept() async throws {
         let fake = MP4SaverTests.FakeExport()
         let model = makeSavingModel(fake)
+        let notKept = EditorStatus.editsNotKept(folder: "~/Movies/ClipCut")
         await gate.open()
         disk.setFailing(true)
         try model.apply(.setPadding(0))
         await model.settle()
+        #expect(line(model) == notKept)
+        #expect(lineOfSave(model) == nil)
+
+        fake.free = 6_000_000
+        fake.estimate = 13_000_000
+        model.saveMP4()
+        #expect(lineOfSave(model) == .saving(file: "recording-2026-12-19-14-12.mp4", folder: "~/Movies/ClipCut"))
+        await settle()
+        #expect(lineOfSave(model) == .noSpace(needed: "14 MB", free: "6 MB"))
+        #expect(line(model) == notKept)
+
+        fake.free = nil
         model.saveMP4()
         await settle()
-        #expect(line(model) == .editsNotKept(folder: "~/Movies/ClipCut"))
+        fake.end(.failure(.writeFailed("no")))
+        await settle()
+        #expect(lineOfSave(model) == .cantWrite(folder: "~/Movies/ClipCut"))
+
+        model.saveMP4()
+        await settle()
         fake.end(.success(saved()))
         await settle()
+        let done = EditorStatus.saved(length: "0:31", width: 1920, height: 1080, size: "9.8 MB")
+        #expect(lineOfSave(model) == done)
+        #expect(line(model) == notKept)
+
+        // Once a write works, what the save said is the one line left.
+        disk.setFailing(false)
+        await model.retrySaving()
+        #expect(line(model) == done)
+        #expect(lineOfSave(model) == nil)
+    }
+
+    @Test func anEditThatCannotBeKeptTakesTheLastSavesLineAway() async throws {
+        let fake = MP4SaverTests.FakeExport()
+        let model = makeSavingModel(fake)
+        await gate.open()
+        model.saveMP4()
+        await settle()
+        fake.end(.success(saved()))
+        await settle()
+        disk.setFailing(true)
+        try model.apply(.setPadding(0))
+        await model.settle()
+        #expect(line(model) == .editsNotKept(folder: "~/Movies/ClipCut"))
+        #expect(lineOfSave(model) == nil)
     }
 
     @Test func savingStopsPlayback() async throws {
