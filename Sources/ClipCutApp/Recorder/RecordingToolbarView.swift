@@ -36,7 +36,7 @@ struct RecordingToolbarView: View {
         .background(alignment: .top) { Perforations().padding(.top, 5) }
         .background(alignment: .bottom) { Perforations().padding(.bottom, 5) }
         .background(Color(Palette.bench300))
-        .overlay(alignment: .top) { Color(Elevation.floatTopEdge).frame(height: Strokes.hair) }
+        .overlay(alignment: .top) { FloatTopEdge() }
         .clipShape(RoundedRectangle(cornerRadius: Corners.hairline))
         .focusEffectDisabled()  // ToolbarButtonStyle draws the design's focus box instead.
     }
@@ -118,7 +118,7 @@ struct RecordingToolbarView: View {
     }
 
     private func rule(margin: CGFloat) -> some View {
-        Color(Palette.divider).frame(width: Strokes.hair, height: 44).padding(.horizontal, margin)
+        GroupRule(height: 44).padding(.horizontal, margin)
     }
 
     // Size from the RecordingToolbar component; face and colour from the tokens.
@@ -142,7 +142,7 @@ private struct RecordLabel: View {
         .frame(height: 56)
         .background(isEnabled ? Color(Palette.splice) : .clear)
         .overlay {
-            if !isEnabled { Rectangle().strokeBorder(Color(Palette.divider), lineWidth: Strokes.hair) }
+            if !isEnabled { EdgeBox() }
         }
     }
 
