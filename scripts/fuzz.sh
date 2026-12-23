@@ -18,6 +18,9 @@ out=.build/fuzz
 # Swift's own crash report reads the stack in a way AddressSanitizer stops, and then hides
 # where the crash was.
 export SWIFT_BACKTRACE=enable=no
+# Swift otherwise hashes in another order in each run, which changes what an input reaches,
+# and then a seed doesn't lead to the same inputs again.
+export SWIFT_DETERMINISTIC_HASHING=1
 mkdir -p "$out/found"
 
 build() { # target, optimisation
@@ -35,7 +38,8 @@ fuzz() { # target seconds seed files
   mkdir -p "$out/corpus-$1" "$out/found/$1"
   echo "Fuzzing $1 with seed $3"
   local status=0
-  "$out/$1" "$limit" -seed="$3" -dict=Fuzz/json.dict -max_len=16384 -timeout=10 -rss_limit_mb=2048 \
+  # Without use_cmp: the values it takes from comparisons differ between runs too.
+  "$out/$1" "$limit" -seed="$3" -use_cmp=0 -dict=Fuzz/json.dict -max_len=16384 -timeout=10 -rss_limit_mb=2048 \
     -print_final_stats=1 -artifact_prefix="$out/found/$1/" "$out/corpus-$1" "$4" \
     > "$out/$1.log" 2>&1 || status=$?
   if [ "$status" = 0 ]; then
@@ -69,7 +73,7 @@ case "${1:-}" in
     fuzz project "$1" "$seed" Tests/ClipCutCoreTests/Fixtures || status=1
     fuzz events "$1" "$seed" Fuzz/Seeds/events || status=1
     if [ "$status" != 0 ]; then
-      echo "To find it again on Linux: scripts/fuzz.sh $1 $seed"
+      echo "To find it again on Linux: scripts/fuzz.sh $1 $seed (more seconds on a slower machine)"
       echo "Then see why it fails: scripts/fuzz.sh project|events <file in $out/found>"
     fi
     exit "$status"
