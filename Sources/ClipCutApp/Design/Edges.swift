@@ -11,6 +11,12 @@ extension ColorSchemeContrast {
         guard self == .increased else { return color }
         return isEnabled ? Palette.edgeIncreased : Palette.edgeIncreasedDisabled
     }
+
+    /// The stripes over film that was trimmed off.
+    var hatching: DesignColor { self == .increased ? Palette.bench700 : Palette.bench500 }
+
+    /// What the editor's timeline and inspector dim to while they take no input.
+    var heldOpacity: Double { self == .increased ? 0.25 : 0.4 }
 }
 
 /// The hairline box just inside a control's own edge. Without a colour of its own it is the
