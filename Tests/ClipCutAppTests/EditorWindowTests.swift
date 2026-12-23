@@ -2,6 +2,7 @@ import AppKit
 import ClipCutCapture
 import ClipCutCore
 import Foundation
+import Synchronization
 import Testing
 
 @testable import ClipCutApp
@@ -409,6 +410,38 @@ import Testing
 
         await windows.saveAll()
         #expect(try ProjectFile.load(package: package) == second.model.project)
+    }
+
+    /// Each write waits until the other one has begun, as neither could if they took turns.
+    @Test func quittingWritesTheEditsOfEveryWindowAtOnce() async throws {
+        let other = folder.appendingPathComponent("Other.clipcut")
+        try FileManager.default.copyItem(at: package, to: other)
+        let begun = Atomic(0)
+        let windows = EditorWindows(
+            showsWindows: false,
+            makeModel: { opened, _ in
+                let write: @Sendable (Project) throws -> Void = { [package = opened.package] in
+                    begun.add(1, ordering: .relaxed)
+                    let end = ContinuousClock.now + .seconds(60)
+                    while begun.load(ordering: .relaxed) < 2 {
+                        guard ContinuousClock.now < end else { throw CancellationError() }
+                        Thread.sleep(forTimeInterval: 0.005)
+                    }
+                    try package.write($0)
+                }
+                // Only quitting writes here, never the half second after an edit.
+                let autosave = ProjectAutosave(write: write, wait: { try? await Task.sleep(for: .seconds(600)) })
+                return EditorModel(opened, autosave: autosave)
+            })
+        for url in [package, other] {
+            await windows.open(url)
+            try #require(windows.controller(for: url)).model.apply(.setPadding(0))
+        }
+        await windows.saveAll()
+        for url in [package, other] {
+            #expect(try ProjectFile.load(package: url).style.padding == 0)
+            windows.controller(for: url)?.window.close()
+        }
     }
 
     @Test func aRenamedRecordingIsStillTheOpenOne() async throws {
