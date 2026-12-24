@@ -126,6 +126,54 @@ import Testing
         }
     }
 
+    /// A disk that answers once the test lets it.
+    final class SlowDisk: Sendable {
+        private let answers = DispatchSemaphore(value: 0)
+        private let asked = AsyncStream<Void>.makeStream()
+
+        func wait() {
+            asked.continuation.yield()
+            answers.wait()
+        }
+        /// Returns once something waits for the disk.
+        func isAsked() async { for await _ in asked.stream { break } }
+        func answer(times: Int = 1) { for _ in 0..<times { answers.signal() } }
+    }
+
+    @Test func aFolderWhoseDiskDoesNotAnswerIsUnavailable() async throws {
+        let disk = SlowDisk()
+        await #expect(throws: ExportError.destinationUnavailable("its disk does not answer")) {
+            try await OutputFile.opened(within: .milliseconds(100)) { () throws(ExportError) in
+                disk.wait()
+                throw .destinationUnavailable("too late")
+            }
+        }
+        disk.answer()
+    }
+
+    @Test func cancellingDoesNotWaitForAFolderToOpen() async throws {
+        let disk = SlowDisk()
+        let opening = Task {
+            try await OutputFile.opened(within: .seconds(3600)) { () throws(ExportError) in
+                disk.wait()
+                throw .destinationUnavailable("too late")
+            }
+        }
+        await disk.isAsked()
+        opening.cancel()
+        await #expect(throws: ExportError.cancelled) { try await opening.value }
+        disk.answer()
+    }
+
+    @Test func aFolderThatDoesNotOpenSaysWhyAtOnce() async throws {
+        let missing = FileManager.default.temporaryDirectory.appendingPathComponent("clipcut-\(UUID().uuidString)")
+        await #expect(throws: ExportError.destinationUnavailable("No such file or directory")) {
+            try await OutputFile.opened(within: .seconds(3600)) { () throws(ExportError) in
+                try OutputFile(in: missing, name: "demo")
+            }
+        }
+    }
+
     @Test func discardRemovesTheUnfinishedFile() throws {
         try withFolder { folder in
             let file = try OutputFile(in: folder, name: "recording")

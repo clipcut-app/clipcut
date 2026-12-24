@@ -67,7 +67,10 @@ public enum Exporter {
     /// do not reach it.
     ///
     /// An export that completes no frame for a minute, because this Mac's decoder or
-    /// encoder has stopped answering, throws `ExportError.stalled` and leaves no file.
+    /// encoder has stopped answering, throws `ExportError.stalled` and leaves no file. A
+    /// folder whose disk does not answer is as good as missing: that throws
+    /// `ExportError.destinationUnavailable`. If the disk stops later, the unfinished file is
+    /// removed once it answers, if ClipCut is still running.
     ///
     /// - Parameters:
     ///   - package: Where the project's package is now. Its movie is read from here.
@@ -86,11 +89,14 @@ public enum Exporter {
             progress: progress)
     }
 
-    /// The export, with its limits, the call that asks the writer to complete the file and
-    /// the pictures it draws from, which tests replace.
+    /// The export, with its limits, the call that opens the folder, the one that asks the
+    /// writer to complete the file and the pictures it draws from, which tests replace.
     static func export(
         _ project: Project, in package: URL, toFolder folder: URL, name: String,
         settings: ExportSettings = ExportSettings(), limits: ExportPulse.Limits,
+        open: @escaping OutputFile.Opening = { folder, name, numbers throws(ExportError) in
+            try OutputFile(in: folder, name: name, numbersTakenNames: numbers)
+        },
         finish: @escaping @Sendable (AVAssetWriter, @escaping @Sendable () -> Void) -> Void = {
             $0.finishWriting(completionHandler: $1)
         },
@@ -103,8 +109,11 @@ public enum Exporter {
         let movie = try await RecordingMovie.open(project, in: package)
         let plan = try ExportPlan(
             project: project, recordingFramesPerSecond: movie.framesPerSecond, settings: settings)
-        let file = try OutputFile(in: folder, name: name, numbersTakenNames: settings.numbersTakenNames)
-        file.removeLeftoversSoon()
+        let file = try await OutputFile.opened(within: limits.opening) { () throws(ExportError) in
+            let file = try open(folder, name, settings.numbersTakenNames)
+            file.removeLeftoversSoon()
+            return file
+        }
         let session = ExportSession()
         let ended = await ExportPulse.watch(limits) { pulse -> Result<ExportResult, ExportError> in
             do throws(ExportError) {
@@ -122,8 +131,9 @@ public enum Exporter {
             // its writer, which cannot be cancelled from here: that call waits as well.
             // The file loses its name now, but its space on the disk is only free when the
             // session goes on or the app quits. If the session goes on, the pulse and its
-            // cancelled task tell it to stop, and it saves nothing.
-            file.discard()
+            // cancelled task tell it to stop, and it saves nothing. It may be the disk that
+            // does not answer, so removing the file is not waited for without end either.
+            await file.discard(within: limits.removing)
             if Task.isCancelled { throw .cancelled }
             throw .stalled
         }

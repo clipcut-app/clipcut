@@ -30,6 +30,10 @@ final class OutputFile: Sendable {
 
     enum State { case missing, file, somethingElse }
 
+    /// Opens a folder to save a file of that name into.
+    typealias Opening =
+        @Sendable (_ folder: URL, _ name: String, _ numbersTakenNames: Bool) throws(ExportError) -> OutputFile
+
     struct Saved: Equatable, Sendable {
         /// Where the file is now, in the folder as it is named now.
         var url: URL
@@ -46,6 +50,7 @@ final class OutputFile: Sendable {
     let folder: Int32
     private let usesExclusiveRename: Bool
     private let highestNumber: Int
+    private let remove: @Sendable (Int32, String) -> Void
     /// The unfinished file, open to hold the lock on it. See `lockAndMark(_:in:)`.
     private let locked = Mutex<Int32?>(nil)
 
@@ -56,9 +61,11 @@ final class OutputFile: Sendable {
     ///   - numbersTakenNames: Whether a name that is taken gets a number. If not, the move fails.
     ///   - usesExclusiveRename: `false` in tests, to move the file the way it is moved on
     ///     a volume that cannot rename without replacing.
+    ///   - remove: Removes the unfinished file from the folder. Tests replace it with a disk
+    ///     that does not answer.
     init(
         in folder: URL, name: String, fileExtension: String = OutputFile.fileExtension, numbersTakenNames: Bool = true,
-        usesExclusiveRename: Bool = true
+        usesExclusiveRename: Bool = true, remove: @escaping @Sendable (Int32, String) -> Void = { unlinkat($0, $1, 0) }
     ) throws(ExportError) {
         guard Self.isValid(name) else { throw .invalidFileName }
         guard folder.isFileURL else { throw .destinationUnavailable("it is not a file location") }
@@ -83,6 +90,7 @@ final class OutputFile: Sendable {
         self.fileExtension = fileExtension
         self.temporaryName = temporaryName
         self.usesExclusiveRename = usesExclusiveRename
+        self.remove = remove
         highestNumber = numbersTakenNames ? 10_000 : 1
     }
 
@@ -187,8 +195,27 @@ final class OutputFile: Sendable {
 
     /// Removes the unfinished file. Does nothing once it has been moved into place.
     func discard() {
-        unlinkat(folder, temporaryName, 0)
+        remove(folder, temporaryName)
         unlock()
+    }
+
+    /// Opens a folder to save into, as `open` does it, and waits for its disk no longer than
+    /// `limit`. A file that is opened after that is let go of again, and leaves nothing.
+    static func opened(
+        within limit: Duration, _ open: @escaping @Sendable () throws(ExportError) -> OutputFile
+    ) async throws(ExportError) -> OutputFile {
+        let opened = await ExportPulse.askDisk(limit: limit) { Result(catching: open) }
+        guard let opened else {
+            throw Task.isCancelled ? .cancelled : .destinationUnavailable("its disk does not answer")
+        }
+        return try opened.get()
+    }
+
+    /// Removes the unfinished file, and waits for it no longer than `limit`, also when the
+    /// task is cancelled. A disk that answers later removes the file then, if ClipCut
+    /// is still running.
+    func discard(within limit: Duration) async {
+        _ = await ExportPulse.askDisk(limit: limit, onceCancelled: limit) { self.discard() }
     }
 
     /// One plain file name: not empty, not hidden, no path separator, control character or
