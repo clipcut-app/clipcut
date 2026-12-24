@@ -141,8 +141,9 @@ on any branch under Actions, CI, Run workflow.
 A CodeQL finding takes the pull request out of the merge queue. The log is public, so it
 says only how many there are, with a link for maintainers. If the page no longer shows the
 queue's branch, `gh api "repos/clipcut-app/clipcut/code-scanning/analyses?sarif_id=<scan>"`
-finds the scan. Fix the code and queue it again. For a false alarm, add its rule and file to
-`FALSE_ALARMS` in `scripts/check-scan-results.py`, with the reason.
+finds the scan. Fix the code and queue it again. If the finding is in code that is already on
+main, handle it in a private advisory, as [SECURITY.md](SECURITY.md) says. For a false alarm,
+add its rule and file to `FALSE_ALARMS` in `scripts/check-scan-results.py`, with the reason.
 
 Labels are added by path. `requires:review` is on every pull request, and `gates` fails
 without it or when labelling failed. Changes to file parsing, zooms, the cursor's path,

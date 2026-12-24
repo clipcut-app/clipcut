@@ -35,7 +35,8 @@ class ScanResultsTests(unittest.TestCase):
 
     def check(self, folder=None):
         result = subprocess.run(
-            [sys.executable, SCRIPT, folder or self.folder],
+            [sys.executable, SCRIPT, self.folder if folder is None else folder],
+            cwd=self.folder,
             env={**os.environ, "GITHUB_REPOSITORY": "a/b", "GITHUB_REF": "refs/heads/queue/1", "SARIF_ID": "id-1"},
             capture_output=True,
             text=True,
@@ -76,6 +77,10 @@ class ScanResultsTests(unittest.TestCase):
         status, output = self.check()
         self.assertEqual(status, 1)
         self.assertNotIn("secret", output.lower())
+
+    def test_an_empty_path_is_not_the_current_folder(self):
+        self.write({"runs": [{"results": []}]})
+        self.assertEqual(self.check("")[0], 1)
 
     def test_a_missing_or_unfinished_scan_fails(self):
         self.assertEqual(self.check()[0], 1)

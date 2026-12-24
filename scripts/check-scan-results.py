@@ -25,6 +25,8 @@ def is_false_alarm(finding):
 
 def count_findings(folder):
     """The number of findings, or a ValueError when the folder doesn't hold a finished scan."""
+    if not folder:
+        raise ValueError("no folder was given")  # An empty path would mean the current folder.
     files = sorted(pathlib.Path(folder).glob("*.sarif"))
     if not files:
         raise ValueError("there is no results file")
