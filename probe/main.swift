@@ -83,9 +83,6 @@ func client(_ alert: NSAlert) {
 class SpokenField: NSTextField {
     override func accessibilityValue() -> Any? { spoken }
 }
-class SpokenCell: NSTextFieldCell {
-    override func accessibilityValue() -> Any? { spoken }
-}
 
 let app = NSApplication.shared
 app.setActivationPolicy(.accessory)
@@ -134,22 +131,6 @@ do {
     let (alert, field) = make("F own field in its place, by a stack or constraints", icon: true)
     log("superview \(type(of: field.superview!)) constraints on field \(field.constraints.count), on superview about it \(field.superview!.constraints.filter { $0.firstItem === field || $0.secondItem === field }.count) isStack=\(field.superview is NSStackView) tamic=\(field.translatesAutoresizingMaskIntoConstraints)")
     _ = alert
-}
-do {
-    let (alert, field) = make("E own cell", icon: true)
-    if let old = field.cell as? NSTextFieldCell {
-        let cell = SpokenCell(textCell: old.stringValue)
-        cell.font = old.font
-        cell.alignment = old.alignment
-        cell.textColor = old.textColor
-        cell.wraps = old.wraps
-        cell.lineBreakMode = old.lineBreakMode
-        cell.isSelectable = old.isSelectable
-        field.cell = cell
-        alert.layout()
-    }
-    say(field)
-    client(alert)
 }
 do {
     let (alert, field) = make("D class of the field", icon: true)
