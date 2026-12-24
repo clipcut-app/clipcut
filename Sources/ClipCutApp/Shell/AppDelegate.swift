@@ -15,7 +15,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let onlyCopy: OnlyCopy?
 
     override convenience init() {
-        self.init(engine: CaptureEngine(saveFolder: SaveFolder()), onlyCopy: .ofThisApp())
+        let saveFolder = SaveFolder()
+        self.init(
+            engine: CaptureEngine(saveFolder: saveFolder),
+            editors: EditorWindows(makeModel: { opened, wasCutShort in
+                EditorModel(opened, savesTo: { MP4Saver.Destination(saveFolder) }, wasCutShort: wasCutShort)
+            }),
+            onlyCopy: .ofThisApp())
     }
 
     /// Tests pass an engine with a synthetic source and their own defaults, and run beside

@@ -26,6 +26,8 @@ import Testing
         var progress: (@Sendable (ExportProgress) -> Void)?
         private var ending: CheckedContinuation<Result<MP4Saver.Saved, ExportError>, Never>?
         var free: Int64? = 1_000_000_000
+        /// A folder whose disk has stopped answering.
+        var silent: URL?
         /// What is free once the leftovers are cleared, if they take up space.
         var freeOnceCleared: Int64?
         var cleared: [URL] = []
@@ -40,7 +42,10 @@ import Testing
                     if holdsEstimate { await withCheckedContinuation { estimating = $0 } }
                     return estimate
                 },
-                freeSpace: { [self] _ in free },
+                freeSpace: { [self] folder async throws(ExportError) -> Int64? in
+                    if folder == silent { throw .destinationUnavailable("no answer") }
+                    return free
+                },
                 clearLeftovers: { [self] in
                     cleared.append($0)
                     free = freeOnceCleared ?? free
@@ -374,7 +379,7 @@ import Testing
 
         // The real exporter reads the disk, which has room here, the same way.
         let temporary = FileManager.default.temporaryDirectory
-        let free = try #require(MP4Saver.Exporting.exporter(package: { temporary }).freeSpace(temporary))
+        let free = try #require(try await MP4Saver.Exporting.exporter(package: { temporary }).freeSpace(temporary))
         #expect(free > 0)
     }
 
@@ -421,5 +426,160 @@ import Testing
         fake.end(.success(saved()))
         await settle()
         #expect(saver.status?.text == "Saved. 0:31, 1920 × 1080, 9.8 MB.")
+    }
+
+    /// ~/Movies/ClipCut, and a folder on another disk that may or may not be there.
+    func chosen(found: Bool) -> (folder: URL, destination: MP4Saver.Destination) {
+        let clips = URL(fileURLWithPath: "/Volumes/Archive/Clips")
+        let standard = URL(fileURLWithPath: CaptureEngine.home + "/Movies/ClipCut")
+        return (
+            clips,
+            MP4Saver.Destination(
+                name: SaveFolderName(clips), standard: standard,
+                find: { found ? .init(url: clips, skipped: nil) : .init(url: standard, skipped: clips) })
+        )
+    }
+
+    @Test func savesToTheChosenFolder() async throws {
+        let fake = FakeExport()
+        let saver = MP4Saver(exporting: fake.make(), calendar: Self.utc)
+        let (folder, destination) = chosen(found: true)
+        saver.save(project, named: "Signup bug", to: destination)
+        #expect(saver.status?.text == "Saving signup-bug.mp4 to Archive/Clips")
+        await settle()
+        #expect(fake.asked.map(\.folder) == [folder])
+        fake.end(.success(saved("signup-bug.mp4")))
+        await settle()
+        #expect(saver.status?.text == "Saved. 0:31, 1920 × 1080, 9.8 MB.")
+    }
+
+    @Test func aRenamedFolderIsNamedAsItIsNow() async throws {
+        let fake = FakeExport()
+        let saver = MP4Saver(exporting: fake.make(), calendar: Self.utc)
+        var (_, destination) = chosen(found: true)
+        let renamed = URL(fileURLWithPath: "/Volumes/Archive/Films")
+        destination.find = { .init(url: renamed, skipped: nil) }
+        saver.save(project, named: "Signup bug", to: destination)
+        #expect(saver.status?.text == "Saving signup-bug.mp4 to Archive/Clips")
+        await settle()
+        #expect(saver.status?.text == "Saving signup-bug.mp4 to Archive/Films")
+        fake.end(.failure(.writeFailed("gone")))
+        await settle()
+        #expect(saver.status?.text == "Could not write to Archive/Films. Nothing was saved.")
+    }
+
+    @Test func aFolderThatIsNotThereIsSkippedAndNamed() async throws {
+        let fake = FakeExport()
+        let saver = MP4Saver(exporting: fake.make(), calendar: Self.utc)
+        let (_, destination) = chosen(found: false)
+        saver.save(project, named: "Signup bug", to: destination)
+        await settle()
+        #expect(fake.asked.map(\.folder) == [destination.standard])
+        #expect(saver.status?.text == "Saving signup-bug.mp4 to ~/Movies/ClipCut")
+        fake.end(.success(saved("signup-bug.mp4")))
+        await settle()
+        #expect(saver.status?.text == "Archive/Clips is not available. Saved to ~/Movies/ClipCut instead.")
+        #expect(saver.lastSaved != nil)
+        #expect(saver.state == .idle)
+    }
+
+    @Test func aFolderThatTakesNoFilesIsSkippedToo() async throws {
+        let fake = FakeExport()
+        let saver = MP4Saver(exporting: fake.make(), calendar: Self.utc)
+        let (folder, destination) = chosen(found: true)
+        saver.save(project, named: "Signup bug", to: destination)
+        await settle()
+        fake.end(.failure(.destinationUnavailable("read only")))
+        await settle()
+        #expect(fake.asked.map(\.folder) == [folder, destination.standard])
+        fake.end(.success(saved("signup-bug.mp4")))
+        await settle()
+        #expect(saver.status?.text == "Archive/Clips is not available. Saved to ~/Movies/ClipCut instead.")
+
+        // Neither takes it.
+        saver.save(project, named: "Signup bug", to: destination)
+        await settle()
+        fake.end(.failure(.destinationUnavailable("read only")))
+        await settle()
+        fake.end(.failure(.destinationUnavailable("read only")))
+        await settle()
+        #expect(saver.status?.text == "Could not write to ~/Movies/ClipCut. Nothing was saved.")
+        #expect(saver.folder == destination.standard)
+        #expect(saver.state == .idle)
+    }
+
+    @Test func aDiskThatStopsAnsweringIsSkippedToo() async throws {
+        let fake = FakeExport()
+        let saver = MP4Saver(exporting: fake.make(), calendar: Self.utc)
+        let (folder, destination) = chosen(found: true)
+        fake.silent = folder
+        saver.save(project, named: "Signup bug", to: destination)
+        await settle()
+        #expect(fake.asked.map(\.folder) == [destination.standard])
+        fake.end(.success(saved("signup-bug.mp4")))
+        await settle()
+        #expect(saver.status?.text == "Archive/Clips is not available. Saved to ~/Movies/ClipCut instead.")
+    }
+
+    /// The disk answers only once the test is over.
+    @Test func theSaveDoesNotWaitForADiskThatDoesNotAnswer() async throws {
+        let answer = DispatchSemaphore(value: 0)
+        defer { for _ in 0..<2 { answer.signal() } }
+        let folder = self.folder
+        await #expect(throws: ExportError.destinationUnavailable("its disk does not answer")) {
+            try await MP4Saver.Exporting.askFreeSpace(at: folder, limit: .milliseconds(50)) { _ in
+                answer.wait()
+                return 1
+            }
+        }
+        // Stop ends the wait at once, long before the limit.
+        let asking = Task {
+            await #expect(throws: ExportError.cancelled) {
+                try await MP4Saver.Exporting.askFreeSpace(at: folder, limit: .seconds(600)) { _ in
+                    answer.wait()
+                    return 1
+                }
+            }
+        }
+        asking.cancel()
+        _ = await asking.value
+        let free = try await MP4Saver.Exporting.askFreeSpace(at: folder) { _ in 7 }
+        #expect(free == 7)
+    }
+
+    /// A save that fails half way says so. It isn't begun again somewhere else.
+    @Test func aSaveThatFailsInTheChosenFolderEndsThere() async throws {
+        let fake = FakeExport()
+        let saver = MP4Saver(exporting: fake.make(), calendar: Self.utc)
+        let (folder, destination) = chosen(found: true)
+        saver.save(project, named: "Signup bug", to: destination)
+        await settle()
+        fake.end(.failure(.writeFailed("gone")))
+        await settle()
+        #expect(fake.asked.map(\.folder) == [folder])
+        #expect(saver.status?.text == "Could not write to Archive/Clips. Nothing was saved.")
+        #expect(saver.folder == folder)
+    }
+
+    @Test func stoppingWhileTheFolderIsLookedForSavesNothing() async throws {
+        let fake = FakeExport()
+        let saver = MP4Saver(exporting: fake.make(), calendar: Self.utc)
+        let (folder, name) = (self.folder, SaveFolderName(self.folder))
+        let (answers, answer) = AsyncStream.makeStream(of: Void.self)
+        saver.save(
+            project, named: "Signup bug",
+            to: MP4Saver.Destination(
+                name: name, standard: folder,
+                find: {
+                    for await _ in answers { break }
+                    return .init(url: folder, skipped: nil)
+                }))
+        await settle()
+        saver.stop()
+        answer.yield()
+        await settle()
+        #expect(fake.asked.isEmpty)
+        #expect(saver.status == .stopped)
+        #expect(saver.state == .idle)
     }
 }

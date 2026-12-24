@@ -229,8 +229,10 @@ private struct PreviewStage: View {
             }
             AccessibilityNotification.Announcement(text).post()
         }
-        .onChange(of: model.saver.status) {
-            guard let status = model.saver.status else { return }
+        .onChange(of: model.saver.status) { before, status in
+            guard let status else { return }
+            // The folder it saves to can change once, as the save begins.
+            if case .saving = status, case .saving = before { return }
             // The row says it is saving; the line says where once the save has ended.
             let text = if case .saving = status { "Saving MP4" } else { status.text }
             AccessibilityNotification.Announcement(text).post()
@@ -256,12 +258,14 @@ private struct StatusLine: View {
     let showFolder: () -> Void
 
     var body: some View {
+        let sentence = Self.sentence(of: status)
         HStack(spacing: Spacing.s3) {
-            Text(status.text)
+            Text(sentence.text)
                 .textStyle(Typography.label)
                 .foregroundStyle(Color(Palette.text))
                 .multilineTextAlignment(.trailing)
                 .fixedSize(horizontal: false, vertical: true)
+                .help(sentence.tooltip ?? "")
                 .accessibilityLabel(status.spoken)
             if case .editsNotKept = status {
                 Button(action: retry) {
@@ -277,6 +281,11 @@ private struct StatusLine: View {
             }
         }
         .accessibilityElement(children: .contain)
+    }
+
+    /// Room for two lines in the smallest window, where a long sentence wraps.
+    static func sentence(of status: EditorStatus) -> FittedSentence {
+        FittedSentence(status.sentence(naming:), in: 760, style: Typography.label)
     }
 }
 
