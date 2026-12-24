@@ -96,7 +96,7 @@ def problems(security: pathlib.Path, entitlements_path: pathlib.Path, info_path:
 
 # Ways for an SVG to refer to something else, a file on the build machine included, or
 # to spell one so that this can't see it. The layers are plain shapes and need none of them.
-SVG_REFERENCES = re.compile(r"href|url\s*\(|@import|<!|<\?|&|\\", re.IGNORECASE)
+SVG_REFERENCES = re.compile(r"href|url\s*\(|@import|<!|<\?|&|\\|\x00", re.IGNORECASE)
 
 
 def icon_object(pairs: list[tuple[str, object]]) -> dict:
