@@ -91,6 +91,11 @@ final class RecorderToolbarModel {
     }
     /// The name of the display the toolbar records in Display mode.
     var displayName = ""
+    /// Whether there is another display to choose. The controller keeps it in step as displays
+    /// come and go.
+    var hasOtherDisplays = false {
+        didSet { if keyFocus == .source, !sourceIsMenu { keyFocus = nil } }
+    }
     var window: WindowChoice?
     var area: AreaSize?
     /// The part with keyboard focus, which draws the focus box. Nil until Tab is pressed or
@@ -155,8 +160,9 @@ final class RecorderToolbarModel {
     @ObservationIgnored var onPickArea: () -> Void = {}
     /// Opens the window picker. Set by the toolbar's controller.
     @ObservationIgnored var onPickWindow: () -> Void = {}
-    /// Opens the window list under the SOURCE readout. Set by the toolbar's controller.
-    @ObservationIgnored var onListWindows: () -> Void = {}
+    /// Opens the list of windows or displays under the SOURCE readout. Set by the toolbar's
+    /// controller.
+    @ObservationIgnored var onListSource: () -> Void = {}
     /// Runs after the mode changes, by any route. Set by the toolbar's controller.
     @ObservationIgnored var onModeChanged: () -> Void = {}
     @ObservationIgnored private let defaults: UserDefaults
@@ -186,13 +192,20 @@ final class RecorderToolbarModel {
         if mode == .display { onPickDisplay(byKeyboard) }
         if mode == .area { onPickArea() }
         if mode == .window {
-            if byKeyboard && sourceIsMenu { onListWindows() } else { onPickWindow() }
+            if byKeyboard && sourceIsMenu { onListSource() } else { onPickWindow() }
         }
     }
 
-    /// In Window mode the SOURCE readout opens the window list. Not without Screen Recording
-    /// access: the slip says why, and the list would have no titles.
-    var sourceIsMenu: Bool { mode == .window && hasScreenAccess }
+    /// The SOURCE readout opens a list of what else to film: the windows, or the displays when
+    /// there are two or more. The windows need Screen Recording access: the slip says why, and
+    /// their list would have no titles.
+    var sourceIsMenu: Bool {
+        switch mode {
+        case .display: hasOtherDisplays
+        case .window: hasScreenAccess
+        case .area: false
+        }
+    }
 
     /// Moves the choice to the next or previous mode, wrapping at the ends, as arrow keys do
     /// in a radio group.

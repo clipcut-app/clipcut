@@ -11,8 +11,7 @@ struct RecordingToolbarView: View {
     let onMoved: () -> Void
     /// Stop, Discard and the confirm row's buttons, while the bar is the recording strip.
     var stripActions = StripActions()
-    /// Where the SOURCE readout sits in the bar, top-left origin, so the window list opens
-    /// under it.
+    /// Where the SOURCE readout sits in the bar, top-left origin, so its list opens under it.
     var onSourceFrame: (CGRect) -> Void = { _ in }
 
     var body: some View {
@@ -80,13 +79,13 @@ struct RecordingToolbarView: View {
         .accessibilityLabel("ClipCut recording toolbar")
     }
 
-    /// The SOURCE readout. In Window mode the whole readout is a button with a chevron that
-    /// opens the window list.
+    /// The SOURCE readout. With other windows or displays to choose, the whole readout is a
+    /// button with a chevron that opens their list.
     @ViewBuilder private var source: some View {
         if model.sourceIsMenu {
             Button {
                 model.keyFocus = nil
-                model.onListWindows()
+                model.onListSource()
             } label: {
                 readout(chevron: true).contentShape(Rectangle())
             }
@@ -94,7 +93,7 @@ struct RecordingToolbarView: View {
             .help(model.sourceReadout)
             .accessibilityLabel("Source")
             .accessibilityValue(model.sourceReadout)
-            .accessibilityHint("Opens the list of windows")
+            .accessibilityHint(model.mode == .display ? "Opens the list of displays" : "Opens the list of windows")
             .accessibilityAddTraits(.isButton)
         } else {
             readout(chevron: false)

@@ -147,7 +147,7 @@ import Testing
         let model = model()
         var listed = 0
         var picked = 0
-        model.onListWindows = { listed += 1 }
+        model.onListSource = { listed += 1 }
         model.onPickWindow = { picked += 1 }
         model.mode = .window
         model.window = WindowChoice(id: 7, processID: 100, app: "Safari", title: "Release notes")
@@ -165,7 +165,7 @@ import Testing
         let model = model()
         var listed = 0
         var picked = 0
-        model.onListWindows = { listed += 1 }
+        model.onListSource = { listed += 1 }
         model.onPickWindow = { picked += 1 }
         model.keyFocus = .modes
         model.stepMode(by: 1)
@@ -182,7 +182,7 @@ import Testing
         let model = model()
         var listed = 0
         var picked = 0
-        model.onListWindows = { listed += 1 }
+        model.onListSource = { listed += 1 }
         model.onPickWindow = { picked += 1 }
         model.mode = .window
         model.keyFocus = .source
