@@ -29,7 +29,9 @@ enum ClickShield {
     fileprivate static func waitForAnother() {
         end?.cancel()
         end = Task {
-            do { try await Task.sleep(for: .seconds(NSEvent.doubleClickInterval)) } catch { return }
+            try? await Task.sleep(for: .seconds(NSEvent.doubleClickInterval))
+            // Another click may have come just as the wait ended.
+            guard !Task.isCancelled else { return }
             panel?.orderOut(nil)
             panel = nil
         }
