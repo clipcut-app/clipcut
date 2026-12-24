@@ -160,6 +160,29 @@ always the one that was reviewed. The maintainer approves and merges. Pull reque
 or tests have no code owner and can merge once every check passes; README,
 SECURITY and PRIVACY are the exceptions and always need the maintainer.
 
+## Releases
+
+Maintainers only. The secrets are in the `release` environment, which only `main` can use.
+
+1. In a pull request, set `CFBundleShortVersionString` and `CFBundleVersion` in
+   `App/Info.plist`, both to the new version, such as `0.3.0`.
+2. Once it is on main, open Actions, Release, Run workflow.
+3. Approve the "Sign and notarize" job when it asks. Approve only a run you started
+   yourself, and look first that its commit is the one you mean to release. Apple takes a
+   few minutes, sometimes hours. If the job runs out of time, run the failed jobs again
+   later and approve again. An app that Apple has notarized by then is not sent again, but
+   the image is.
+4. The run ends in a draft under Releases. Try its `ClipCut.dmg` on a Mac and write what
+   changed.
+5. Right before you publish, check two things. Download the image again and run the
+   `gh attestation verify` command from the draft's text on it: anything that may write to
+   the repository can swap a draft's files. And see that the tag, such as `v0.3.0`, does
+   not exist yet: GitHub would publish from it, whatever commit it is on.
+6. Publish. That makes the tag.
+
+Apple's certificate lasts a year, and the workflow warns 30 days before it ends. An app
+signed before that keeps working.
+
 ## Testing on a real Mac
 
 CI cannot grant the Screen Recording permission, so it never records the real

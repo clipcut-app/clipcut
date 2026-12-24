@@ -35,7 +35,7 @@ Windows or Linux.
 
 ## Requirements
 
-macOS 15 or later.
+macOS 15 or later on a Mac with Apple silicon.
 
 ## Building from source
 
