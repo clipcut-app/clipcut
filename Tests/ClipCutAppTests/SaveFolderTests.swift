@@ -271,10 +271,11 @@ private final class Disk: Sendable {
         try folder.choose(clips)
         folder.prepare()
         while started.paths.isEmpty || folder.isLooking { try await Task.sleep(for: .milliseconds(10)) }
-        // The look has ended; the folder is kept open a moment later.
-        try await Task.sleep(for: .milliseconds(50))
         #expect(stopped.paths.isEmpty)
         try folder.choose(other)
+        // On a busy Mac what the look found may be handed over only now, and is let go then.
+        while stopped.paths.isEmpty { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(started.paths == [clips.path])
         #expect(stopped.paths == [clips.path])
     }
 
