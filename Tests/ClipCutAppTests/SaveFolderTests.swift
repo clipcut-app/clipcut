@@ -280,6 +280,19 @@ private final class Disk: Sendable {
         #expect(asked.paths.count == 2)
     }
 
+    @Test func anMP4LooksForTheFolderAgain() async throws {
+        try await saveFolder().choose(clips)
+        try FileManager.default.removeItem(at: clips)
+        let folder = saveFolder()
+        // As when the toolbar comes up while the disk is away.
+        folder.prepare()
+        #expect(await folder.place(lookingAgain: true) == .init(url: standard, skipped: clips))
+        try FileManager.default.createDirectory(at: clips, withIntermediateDirectories: true)
+        let place = await MP4Saver.Destination(folder).find()
+        #expect(place.url.path == clips.path)
+        #expect(place.skipped == nil)
+    }
+
     @Test func accessEndsForAFolderThatNothingWasSavedTo() async throws {
         let (started, stopped) = logAccess()
         let other = root.appending(path: "Other", directoryHint: .isDirectory)

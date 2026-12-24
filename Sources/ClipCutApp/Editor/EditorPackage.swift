@@ -204,13 +204,9 @@ final class EditorPackage: Sendable {
         return middle.count == 36 && UUID(uuidString: String(middle)) != nil
     }
 
-    /// The folder the package is in, as the status line names it: `~/Movies/ClipCut`.
-    static func folderName(of package: URL, home: URL = FileManager.default.homeDirectoryForCurrentUser) -> String {
-        let folder = package.deletingLastPathComponent().standardizedFileURL.path
-        let home = home.standardizedFileURL.path
-        if folder == home { return "~" }
-        if folder.hasPrefix(home + "/") { return "~" + folder.dropFirst(home.count) }
-        return folder
+    /// The folder the package is in, as the status line names it.
+    static func folderName(of package: URL, home: String = CaptureEngine.home) -> SaveFolderName {
+        SaveFolderName(package.deletingLastPathComponent().standardizedFileURL, home: home)
     }
 
     /// Reads `project.json` through the held folder, without following a link, and never

@@ -24,7 +24,8 @@ import Testing
         try await PreviewMovieTests.writeMovie(to: media.appendingPathComponent("screen.mov"))
         controller = EditorWindowController(
             model: EditorModel(
-                try EditorPackage.open(package), exporting: fake.make(), saveFolder: (folder, "~/Movies/ClipCut")))
+                try EditorPackage.open(package), exporting: fake.make(),
+                savesTo: { .folder(folder, "~/Movies/ClipCut") }))
     }
 
     func settle() async {

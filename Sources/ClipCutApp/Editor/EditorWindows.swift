@@ -11,18 +11,22 @@ final class EditorWindows {
     /// Asks what to do with a recording that was cut short, before anything in it changes.
     private let askAboutCutShort: @MainActor (CutShortRecording.State, URL) async -> CutShortAnswer
 
+    private let savesTo: @MainActor () -> MP4Saver.Destination
+
     enum CutShortAnswer { case recover, leave }
 
     /// Until there is a question to ask, a recording that was cut short gets the same alert
     /// as a project that can't be read, and is left as it is.
     init(
         showsWindows: Bool = true,
+        savesTo: @escaping @MainActor () -> MP4Saver.Destination = { .standard },
         askAboutCutShort: @escaping @MainActor (CutShortRecording.State, URL) async -> CutShortAnswer = {
             EditorWindows.alert(.unreadable, package: $1)
             return .leave
         }
     ) {
         self.showsWindows = showsWindows
+        self.savesTo = savesTo
         self.askAboutCutShort = askAboutCutShort
         focus.undoTyping = { [weak self] redo in
             guard let self, let controller = windows.values.first(where: { $0.model === focus.model }) else { return }
@@ -91,7 +95,7 @@ final class EditorWindows {
                 await open(url, wasCutShort: wasCutShort)
                 return
             }
-            let model = EditorModel(opened, wasCutShort: wasCutShort)
+            let model = EditorModel(opened, savesTo: savesTo, wasCutShort: wasCutShort)
             let controller = EditorWindowController(model: model)
             controller.onClose = { [weak self] in self?.closed(identity, model) }
             controller.onKeyChange = { [weak self, weak model, weak controller] isKey in

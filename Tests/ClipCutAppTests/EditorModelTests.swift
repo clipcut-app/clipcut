@@ -251,7 +251,7 @@ import Testing
         let autosave = ProjectAutosave(write: { [disk] in try disk.write($0) }, wait: { [gate] in await gate.wait() })
         return EditorModel(
             opened, autosave: autosave, folderName: "~/Movies/ClipCut", exporting: fake.make(),
-            saveFolder: (URL(fileURLWithPath: "/Users/someone/Movies/ClipCut"), "~/Movies/ClipCut"))
+            savesTo: { .folder(URL(fileURLWithPath: "/Users/someone/Movies/ClipCut"), "~/Movies/ClipCut") })
     }
 
     /// The status line under the preview, as the window shows it.

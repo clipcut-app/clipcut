@@ -236,11 +236,11 @@ import Testing
     }
 
     @Test func namesTheFolderThePackageIsIn() throws {
-        let home = URL(fileURLWithPath: "/Users/someone")
-        let package = home.appendingPathComponent("Movies/ClipCut/Recording.clipcut")
+        let home = "/Users/someone"
+        let package = URL(fileURLWithPath: home).appendingPathComponent("Movies/ClipCut/Recording.clipcut")
         #expect(EditorPackage.folderName(of: package, home: home) == "~/Movies/ClipCut")
         let other = URL(fileURLWithPath: "/Volumes/Work/Recording.clipcut")
-        #expect(EditorPackage.folderName(of: other, home: home) == "/Volumes/Work")
+        #expect(EditorPackage.folderName(of: other, home: home) == "Work")
         let lookalike = URL(fileURLWithPath: "/Users/someone-else/Recording.clipcut")
         #expect(EditorPackage.folderName(of: lookalike, home: home) == "/Users/someone-else")
     }

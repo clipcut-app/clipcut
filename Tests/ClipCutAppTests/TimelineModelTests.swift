@@ -27,7 +27,7 @@ import Testing
         let autosave = ProjectAutosave(write: { _ in }, wait: {})
         let editor = EditorModel(
             try EditorPackage.open(package), autosave: autosave, folderName: "~/Movies/ClipCut", exporting: exporting,
-            saveFolder: (URL(fileURLWithPath: "/Users/someone/Movies/ClipCut"), "~/Movies/ClipCut"))
+            savesTo: { .folder(URL(fileURLWithPath: "/Users/someone/Movies/ClipCut"), "~/Movies/ClipCut") })
         return TimelineModel(editor: editor)
     }
 
