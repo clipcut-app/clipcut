@@ -82,7 +82,8 @@ func makeProject(
         let style = Style(background: .linearGradient(from: black, to: white, angle: angle))
         let gradient = CompositionPlan(project: makeProject(style: style))
             .uniforms(
-                width: 200, height: 100, sourceWidth: 1, sourceHeight: 1, sourceIsEncoded: true, encodeOutput: true)
+                width: 200, height: 100, sourceWidth: 1, sourceHeight: 1, sourceIsEncoded: true, encodeOutput: true
+            )
             .gradient
         func position(_ point: (Double, Double)) -> Double {
             point.0 * Double(gradient.x) + point.1 * Double(gradient.y) + Double(gradient.z)
