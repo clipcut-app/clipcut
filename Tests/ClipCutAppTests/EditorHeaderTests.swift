@@ -32,6 +32,10 @@ import Testing
         for _ in 0..<20 { await Task.yield() }
     }
 
+    func turnRunLoop(_ seconds: Double) {
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: seconds))
+    }
+
     func saveMP4(as name: String = "recording-2026-12-19-14-12.mp4") async {
         controller.model.saveMP4()
         await settle()
@@ -44,7 +48,7 @@ import Testing
         controller.window.setContentSize(NSSize(width: width, height: 760))
         let view = try #require(controller.window.contentView)
         view.layoutSubtreeIfNeeded()
-        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.4))
+        turnRunLoop(0.4)
         let height = EditorView.headerHeight
         let header = NSRect(x: 0, y: view.isFlipped ? 0 : view.bounds.height - height, width: width, height: height)
         let bitmap = try #require(view.bitmapImageRepForCachingDisplay(in: header))
@@ -128,6 +132,18 @@ import Testing
         try controller.model.apply(.cut(TimeRange(start: .milliseconds(600), end: .milliseconds(900))))
         #expect(controller.model.fileChip?.isBeforeLastEdit == true)
         #expect(try undoEdges(width: width) == edges)
+    }
+
+    /// The save row is still coming in when Save MP4 is back.
+    @Test func aSaveThatFailsAtOnceLeavesNoGapInTheHeader() async throws {
+        let edges = try undoEdges(width: 1120)
+        controller.model.saveMP4()
+        await settle()
+        turnRunLoop(0.03)
+        fake.end(.failure(.encodeFailed("no")))
+        await settle()
+        #expect(controller.model.canSave)
+        #expect(try undoEdges(width: 1120) == edges)
     }
 
     /// The length follows the name, however short the name is.

@@ -242,8 +242,10 @@ final class MP4Saver {
         return true
     }
 
-    /// Keep saving, or Keep waiting: the save row comes back.
+    /// Keep saving, or Keep waiting: the save row comes back. Once the question has been
+    /// answered this changes nothing.
     func keepSaving() {
+        guard isAskingToClose else { return }
         takeBackClose()
         closeQuestion = nil
     }
