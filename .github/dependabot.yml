@@ -25,6 +25,8 @@ updates:
     commit-message:
       prefix: ci
   - package-ecosystem: swift
+    # A Swift package ships in the app, so its update needs a change note, pushed to
+    # Dependabot's branch by hand. Updates of what CI uses need none.
     directory: /
     schedule:
       interval: weekly

@@ -360,16 +360,16 @@ jobs:
       - name: Change note present
         if: github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'skip-change-note')
         env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-        run: |
-          if ! git diff --name-only --diff-filter=A "$BASE_SHA"...HEAD -- .changes/ | grep -v 'README.md$' | grep -q .; then
-            echo "::error::Add a short note under .changes/ (see .changes/README.md), or label the PR skip-change-note."
-            exit 1
-          fi
+          # The main this was merged into. The event's base can be older, and would count
+          # what others merged since.
+          BASE_SHA: ${{ github.sha }}^1
+          # Who opened it, which a branch name or a commit can't fake.
+          AUTHOR: ${{ github.event.pull_request.user.login }}
+        run: scripts/check-change-note.sh
       - name: Size
         if: github.event_name == 'pull_request'
         env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          BASE_SHA: ${{ github.sha }}^1
         run: |
           lines=$(git diff --numstat "$BASE_SHA"...HEAD | awk '{ s += $1 + $2 } END { print s + 0 }')
           echo "Changed lines: $lines"
