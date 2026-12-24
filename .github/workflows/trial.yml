@@ -8,50 +8,19 @@ on:
 permissions: {}
 
 jobs:
-  scan:
-    name: Trial (scan)
-    runs-on: macos-26-intel
-    timeout-minutes: 45
+  probe:
+    name: Trial (probe)
+    runs-on: macos-15
+    timeout-minutes: 10
     permissions:
       contents: read
     env:
-      DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
+      DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
-        with:
-          languages: swift
-          build-mode: manual
-          queries: security-extended
-          tools: linked
-      - name: Build
-        run: swift build
-      - uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
-        id: analyze
-        with:
-          category: /language:swift
-          upload: never
-      - name: With the planted findings
-        env:
-          RESULTS: ${{ steps.analyze.outputs.sarif-output }}
-          SARIF_ID: ${{ steps.analyze.outputs.sarif-id }}
-        run: |
-          ls -la "$RESULTS"
-          if python3 scripts/check-scan-results.py "$RESULTS"; then echo "PASSED, which is wrong"; exit 1; fi
-      - name: Without them
-        env:
-          RESULTS: ${{ steps.analyze.outputs.sarif-output }}
-        run: |
-          python3 - "$RESULTS" <<'P'
-          import json, pathlib, sys
-          for file in pathlib.Path(sys.argv[1]).glob("*.sarif"):
-              data = json.loads(file.read_text())
-              for run in data["runs"]:
-                  planted = [r for r in run["results"] if "Planted.swift" in json.dumps(r["locations"])]
-                  print("planted", sorted(r["ruleId"] for r in planted), "elsewhere", len(run["results"]) - len(planted))
-                  run["results"] = [r for r in run["results"] if r not in planted]
-              file.write_text(json.dumps(data))
-          P
-          python3 scripts/check-scan-results.py "$RESULTS"
+      - run: swift --version && sw_vers
+      - run: swiftc -O -swift-version 5 probe.swift -o probe
+      - run: ./probe 0 2
+      - run: ./probe 5
