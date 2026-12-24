@@ -20,5 +20,11 @@ if matches=$(git grep -nIE "$forbidden_text" -- ':!scripts/check-hygiene.sh'); t
     status=1
 fi
 
-if [ "$status" -eq 0 ]; then echo "No local assistant files or private links found."; fi
+# Scripts that build the app copy files with tools that follow links.
+if links=$(git ls-files --stage | grep '^120000 '); then
+    echo "$links" | while read -r _ _ _ path; do echo "::error file=$path::Links must not be committed."; done
+    status=1
+fi
+
+if [ "$status" -eq 0 ]; then echo "No local assistant files, private links or file links found."; fi
 exit "$status"
