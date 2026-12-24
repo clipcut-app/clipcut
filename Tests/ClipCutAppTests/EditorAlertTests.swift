@@ -53,7 +53,12 @@ import Testing
         #expect(alert.text == "Could not write to Archive/Clips. The MP4 was not saved.")
         #expect(alert.buttons == [.ok])
         #expect(alert.comesByItself)
-        #expect(!self.alert(.empty).comesByItself)
+        #expect(!alert.takesKeyboard(isActive: true, isAnotherKey: true))
+        #expect(!alert.takesKeyboard(isActive: false, isAnotherKey: false))
+        #expect(!alert.takesKeyboard(isActive: false, isAnotherKey: true))
+        #expect(alert.takesKeyboard(isActive: true, isAnotherKey: false))
+        // One that answers what was just asked for always does.
+        #expect(self.alert(.empty).takesKeyboard(isActive: false, isAnotherKey: true))
     }
 
     /// Until no other alert is up and nothing is recorded. Opening its recording leaves it up.

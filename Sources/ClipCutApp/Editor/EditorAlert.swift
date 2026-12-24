@@ -21,6 +21,11 @@ struct EditorAlert: Equatable, Sendable {
     /// Nobody has just asked for something that it answers, so it takes no keyboard: a Return
     /// meant for another window would press its button unread.
     private(set) var comesByItself = false
+    /// Whether it gets the keyboard, when ClipCut is the active app or not and another window
+    /// of it has the keyboard or not.
+    func takesKeyboard(isActive: Bool, isAnotherKey: Bool) -> Bool {
+        !comesByItself || (isActive && !isAnotherKey)
+    }
     /// Whether it asks for a choice, and doesn't only say something.
     var isQuestion: Bool { buttons.contains(.moveToTrash) }
 
@@ -238,13 +243,17 @@ struct EditorAlert: Equatable, Sendable {
                 alert.window.center()
                 shownAt = .now
             }
-            guard content.comesByItself, let key = NSApp.keyWindow, key != alert.window else {
+            let isAnotherKey = NSApp.keyWindow.map { $0 != alert.window } ?? false
+            if content.takesKeyboard(isActive: NSApp.isActive, isAnotherKey: isAnotherKey) {
                 return alert.window.makeKeyAndOrderFront(nil)
             }
-            alert.window.orderFront(nil)
+            // Over the windows of the app in front too, which stays active.
+            alert.window.orderFrontRegardless()
             guard isNew else { return }
-            // VoiceOver reads an alert by itself only when it has the keyboard.
-            AccessibilityNotification.Announcement("\(content.spoken) \(alert.informativeText)").post()
+            // VoiceOver reads an alert by itself only when it has the keyboard. As a string of its
+            // own, so that nothing in a name is read as Markdown.
+            let said = "\(content.spoken) \(alert.informativeText)"
+            AccessibilityNotification.Announcement(said).post()
         }
 
         func answer() async -> EditorAlert.Button? {
