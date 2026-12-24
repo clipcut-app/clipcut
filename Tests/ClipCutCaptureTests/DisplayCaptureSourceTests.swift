@@ -157,13 +157,17 @@ final class FakeStream: CaptureStream, Sendable {
     let calls = Mutex(Calls())
     let output = Mutex<DisplayCaptureSource.StreamOutput?>(nil)
     let startError: (any Error & Sendable)?
+    /// A start waits here, if there is one, whether or not its task is cancelled.
+    let startGate: Gate?
 
-    init(startError: (any Error & Sendable)? = nil) {
+    init(startError: (any Error & Sendable)? = nil, startGate: Gate? = nil) {
         self.startError = startError
+        self.startGate = startGate
     }
 
     func startCapture() async throws {
         calls.withLock { $0.starts += 1 }
+        await startGate?.wait()
         if let startError { throw startError }
     }
 
@@ -171,11 +175,63 @@ final class FakeStream: CaptureStream, Sendable {
         calls.withLock { $0.stops += 1 }
     }
 
+    /// Waits until the source has asked the stream to start.
+    func waitForStart() async {
+        while calls.withLock({ $0.starts }) == 0, !Task.isCancelled { try? await Task.sleep(for: .milliseconds(1)) }
+    }
+
     /// Waits until the source has asked the stream to stop `count` times: it does so from a task of its own.
     func waitForStops(_ count: Int) async -> Bool {
         for _ in 0..<30_000 where calls.withLock({ $0.stops }) < count { try? await Task.sleep(for: .milliseconds(1)) }
         return calls.withLock { $0.stops } == count
     }
+}
+
+/// Holds whoever waits until it is opened, as a system that doesn't answer does: a cancelled
+/// task waits on.
+final class Gate: Sendable {
+    private let state = Mutex<(isOpen: Bool, waiting: [CheckedContinuation<Void, Never>])>((false, []))
+
+    func wait() async {
+        await withCheckedContinuation { waiter in
+            let isOpen = state.withLock { state -> Bool in
+                if !state.isOpen { state.waiting.append(waiter) }
+                return state.isOpen
+            }
+            if isOpen { waiter.resume() }
+        }
+    }
+
+    func open() {
+        let waiting = state.withLock { state in
+            defer { state = (true, []) }
+            return state.waiting
+        }
+        for waiter in waiting { waiter.resume() }
+    }
+}
+
+/// Gives up on the first start once the test says so, and waits for every later one.
+final class ImpatientOnce: Sendable {
+    typealias Started = DisplayCaptureSource.Started
+    private let start = Mutex<Task<Started, Never>?>(nil)
+    private let isOver: @Sendable () async -> Void
+
+    init(until isOver: @escaping @Sendable () async -> Void) { self.isOver = isOver }
+
+    func wait(for start: @escaping @Sendable () async -> Started) async -> Started? {
+        let isFirst = self.start.withLock { first -> Bool in
+            guard first == nil else { return false }
+            first = Task { await start() }
+            return true
+        }
+        guard isFirst else { return await start() }
+        await isOver()
+        return nil
+    }
+
+    /// Returns when the start that was given up has ended.
+    func firstStartEnded() async { _ = await start.withLock { $0 }?.value }
 }
 
 /// Starting and stopping, with a stream that needs no screen.
@@ -186,7 +242,8 @@ final class FakeStream: CaptureStream, Sendable {
         entered: AsyncStream<Void>.Continuation? = nil, endsWhileMaking: Bool = false,
         asking ask: (@Sendable (DisplayCaptureSource.StreamOutput) -> Void)? = nil
     ) throws -> DisplayCaptureSource {
-        try DisplayCaptureSource(.init()) { _, output async throws(CaptureError) in
+        // However busy the Mac is, these starts are waited for.
+        try DisplayCaptureSource(.init(), waitForStart: { await $0() }) { _, output async throws(CaptureError) in
             entered?.yield()
             if let gate { for await _ in gate { break } }
             if let makeError { throw makeError }
@@ -353,6 +410,52 @@ final class FakeStream: CaptureStream, Sendable {
         await #expect(throws: CaptureError.interrupted("ExampleDomain error 3")) { _ = try await failing.start() }
         await #expect(throws: CaptureError.interrupted("ExampleDomain error 3")) { _ = try await failing.start() }
         #expect(stream.calls.withLock { $0.starts } == 2)
+    }
+
+    @Test func aStreamThatNeverStartsFailsAndLeavesTheSourceFree() async throws {
+        let gate = Gate()
+        let hung = FakeStream(startGate: gate)
+        let next = FakeStream()
+        let streams = Mutex([hung, next])
+        let limit = ImpatientOnce { await hung.waitForStart() }
+        let source = try DisplayCaptureSource(.init(), waitForStart: limit.wait) { _, _ in
+            streams.withLock { $0.removeFirst() }
+        }
+        await #expect(throws: CaptureError.interrupted("the system did not start the capture in time")) {
+            _ = try await source.start()
+        }
+        // It may be filming, with only the answer lost.
+        #expect(await hung.waitForStops(1))
+        let samples = try await source.start()
+        #expect(next.calls.withLock { $0 } == .init(starts: 1, stops: 0))
+        // The first one starts after all, and is stopped again. The recording since goes on.
+        gate.open()
+        await limit.firstStartEnded()
+        #expect(hung.calls.withLock { $0 } == .init(starts: 1, stops: 2))
+        #expect(next.calls.withLock { $0 } == .init(starts: 1, stops: 0))
+        await #expect(throws: CaptureError.alreadyRunning) { _ = try await source.start() }
+        await source.stop()
+        for try await _ in samples {}
+        #expect(await next.waitForStops(1))
+    }
+
+    @Test func aStreamThatIsMadeTooLateIsNeverStarted() async throws {
+        let gate = Gate()
+        let stream = FakeStream()
+        let (entered, enter) = AsyncStream.makeStream(of: Void.self)
+        let limit = ImpatientOnce { for await _ in entered { break } }
+        let source = try DisplayCaptureSource(.init(), waitForStart: limit.wait) { _, _ in
+            enter.yield()
+            await gate.wait()
+            return stream
+        }
+        await #expect(throws: CaptureError.interrupted("the system did not start the capture in time")) {
+            _ = try await source.start()
+        }
+        await source.stop()
+        gate.open()
+        await limit.firstStartEnded()
+        #expect(stream.calls.withLock { $0 } == .init(starts: 0, stops: 0))
     }
 
     @Test func aStreamThatFailsWhileRecordingFreesTheSource() async throws {
