@@ -91,9 +91,10 @@ jobs:
       - name: Mark the start of the tests
         run: touch "$RUNNER_TEMP/tests-started"
       - name: Test, including the Metal render probe
-        # A run takes one to two minutes. run-tests.py prints each line as it is written, and at
-        # its limit lists the tests that never finished and samples the test process.
-        timeout-minutes: 10
+        # A run takes three to six minutes on the Intel runners. run-tests.py prints each line as
+        # it is written, and at its limit lists the tests that never finished and samples the
+        # test process for up to two minutes. This step's limit leaves room for both.
+        timeout-minutes: 12
         env:
           # How many tests run at once. Without it all of them start together, and on a slow
           # machine they wait for the main thread until their time limits pass. The
@@ -103,7 +104,7 @@ jobs:
           # A rendered frame that differs from its golden picture is written here.
           CLIPCUT_GOLDEN_FAILURES: ${{ runner.temp }}/golden-failures
         run: >-
-          python3 scripts/run-tests.py --limit 360 --keep "$RUNNER_TEMP/crash-reports" --
+          python3 scripts/run-tests.py --limit 480 --keep "$RUNNER_TEMP/crash-reports" --
           swift test --skip-build
       - name: Test that the editor comes to the front
         # In a step of its own: the app it starts opens windows that the capture tests above
