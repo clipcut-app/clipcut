@@ -63,6 +63,36 @@ extension GPUTests.CompositorTests {
         #expect(try !findsEmptyPixels(in: round, side: 64, emptyAt: (0, 0), target: (64, 64)))
     }
 
+    /// Draws a square recording of one colour, with one white pixel or none, and returns
+    /// whether it was found to be nothing but black.
+    private func findsOnlyBlack(whiteAt white: (x: Int, y: Int)?, side: Int, padding: Double = 0) throws -> Bool {
+        var pixels = [UInt8](repeating: 0, count: side * side * 4)
+        for pixel in 0..<side * side { pixels[pixel * 4 + 3] = 255 }
+        if let white {
+            for channel in 0..<3 { pixels[(white.y * side + white.x) * 4 + channel] = 255 }
+        }
+        let frame = try makeFrame(width: side, height: side, pixels: pixels, format: .bgra8Unorm_srgb)
+        let check = try EmptyPixelCheck(device: renderDevice)
+        let commands = try #require(renderDevice.queue.makeCommandBuffer())
+        let project = makeZoomProject([], size: side, style: Style(padding: padding, cornerRadius: 0, shadow: 0))
+        try compositor.encode(
+            CompositionPlan(project: project), frame: frame, at: .zero,
+            into: compositor.makeTarget(width: side, height: side), on: commands, check: check)
+        commands.commit()
+        commands.waitUntilCompleted()
+        #expect(commands.error == nil)
+        #expect(!check.foundEmptyPixels)
+        return check.foundOnlyBlack
+    }
+
+    @Test func aBlackRecordingIsFoundBlackAndAPictureIsNot() throws {
+        #expect(try findsOnlyBlack(whiteAt: nil, side: 64))
+        // The background around it is not black, and does not count.
+        #expect(try findsOnlyBlack(whiteAt: nil, side: 64, padding: 0.1))
+        // One of the pixels that are looked at.
+        #expect(try !findsOnlyBlack(whiteAt: (8, 16), side: 64))
+    }
+
     @Test func aCheckIsUsedAgainOnceCleared() throws {
         let check = try EmptyPixelCheck(device: renderDevice)
         #expect(!check.foundEmptyPixels)

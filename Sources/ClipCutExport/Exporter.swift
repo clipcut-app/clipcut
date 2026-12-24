@@ -166,6 +166,8 @@ struct ExportPictures: Sendable {
     }
     /// Called with each frame of the recording that is about to be drawn.
     var recorded: @Sendable (FrameReader.Frame) -> FrameReader.Frame = { $0 }
+    /// Called with each buffer the GPU has drawn a frame into, and the frame's number.
+    var drawn: @Sendable (Int, CVPixelBuffer) -> Void = { _, _ in }
     var cursor: @Sendable (CursorBitmap, RenderDevice) throws -> CursorPicture = { try CursorPicture($0, device: $1) }
 }
 
@@ -188,7 +190,7 @@ actor ExportSession {
     ) async throws(ExportError) -> ExportResult {
         var encoder: Encoder?
         do throws(ExportError) {
-            let stage = try await makeStage(
+            var stage = try await makeStage(
                 project: project, package: package, movie: movie, plan: plan, pictures: pictures,
                 savesWithoutArrow: savesWithoutArrow)
             let started = try Encoder(plan: plan, file: file)
@@ -298,7 +300,7 @@ actor ExportSession {
 
 /// The renderer and the recording's frames for one export.
 struct Stage {
-    /// How often a frame of the recording that is empty is decoded and drawn, in all.
+    /// How often a frame that came out without its picture is drawn, in all.
     static let attempts = 3
 
     let plan: ExportPlan
@@ -312,6 +314,8 @@ struct Stage {
     let check: EmptyPixelCheck
     /// Makes render targets over the encoder's buffers.
     let targets: CVMetalTextureCache
+    /// When the video last showed the recording as black, and it was.
+    private var lastBlack: MediaTime?
 
     init(
         project: Project, events: [InputEvent], arrow: CursorBitmap?, movie: RecordingMovie, plan: ExportPlan,
@@ -353,7 +357,13 @@ struct Stage {
     /// (1 in 11,475 on a virtual Intel Mac), and only the background is drawn. Such a frame
     /// is decoded and drawn again, and a frame that stays empty ends the export: the video
     /// is never saved with a picture missing.
-    func draw(frame index: Int, into buffer: CVPixelBuffer) throws(ExportError) {
+    ///
+    /// The same goes for a frame that is not in the buffer once the GPU is done, which an
+    /// encoder saves as black. And where the recording turns black, that frame is decoded a
+    /// second time, and is taken as black if it still is. Less than a second after a black
+    /// frame it is not: decoding again starts at the key frame before, which would be slow for
+    /// a dark screen with a blinking caret.
+    mutating func draw(frame index: Int, into buffer: CVPixelBuffer) throws(ExportError) {
         guard let sourceTime = plan.sourceTime(ofFrame: index) else {
             throw .renderFailed("frame \(index) is outside the video")
         }
@@ -366,14 +376,41 @@ struct Stage {
         guard status == kCVReturnSuccess, let backing, let target = CVMetalTextureGetTexture(backing) else {
             throw .renderFailed("could not make a render target for a frame")
         }
+        let time = plan.time(ofFrame: index)
+        let wasJustBlack = lastBlack.map { time < $0 + .milliseconds(1000) } ?? false
         var frame = pictures.recorded(try reader.frame(at: sourceTime))
-        for attempt in 1...Self.attempts {
-            try draw(frame, at: plan.time(ofFrame: index), into: target)
-            guard check.foundEmptyPixels else { return }
-            exportLog.error("The recording's picture for frame \(index) was empty, attempt \(attempt)")
-            if attempt < Self.attempts { frame = pictures.recorded(try reader.frameDecodedAgain(at: sourceTime)) }
+        var fault = ""
+        var wasReadAsBlack = false
+        var attempt = 1
+        while attempt <= Self.attempts {
+            try DrawnFrameCheck.mark(buffer)
+            try draw(frame, at: time, into: target)
+            pictures.drawn(index, buffer)
+            // Over a see-through background an empty picture leaves an empty buffer as well,
+            // so the picture is asked about first.
+            if check.foundEmptyPixels {
+                fault = "the recording's picture for frame \(index) was empty"
+                exportLog.error("\(fault, privacy: .public), attempt \(attempt)")
+                attempt += 1
+            } else if try !DrawnFrameCheck.isDrawn(buffer) {
+                fault = "frame \(index) was not in its buffer once it was drawn"
+                exportLog.error("\(fault, privacy: .public), attempt \(attempt)")
+                attempt += 1
+                // The picture is fine, so the same one is drawn again.
+                continue
+            } else if check.foundOnlyBlack, !wasJustBlack, !wasReadAsBlack {
+                // Most likely it is black, so this is no failed attempt. It happens only once.
+                wasReadAsBlack = true
+            } else {
+                if wasReadAsBlack, !check.foundOnlyBlack {
+                    exportLog.error("The recording's picture for frame \(index) was black only once")
+                }
+                if check.foundOnlyBlack { lastBlack = time }
+                return
+            }
+            if attempt <= Self.attempts { frame = pictures.recorded(try reader.frameDecodedAgain(at: sourceTime)) }
         }
-        throw .renderFailed("the recording's picture for frame \(index) was empty each time it was read")
+        throw .renderFailed("\(fault), and drawing it again did not help")
     }
 
     private func draw(
