@@ -59,7 +59,9 @@ extension MP4Saver.Exporting {
         limit: Duration = .seconds(3), _ ask: @escaping @Sendable () -> Value
     ) async throws(ExportError) -> Value {
         let (answers, answer) = AsyncStream.makeStream(of: Answer<Value>.self)
-        DispatchQueue.global(qos: .userInitiated).async { answer.yield(.value(ask())) }
+        let thread = Thread { answer.yield(.value(ask())) }
+        thread.qualityOfService = .userInitiated
+        thread.start()
         let waiting = Task {
             try? await Task.sleep(for: limit)
             answer.yield(.timeUp)

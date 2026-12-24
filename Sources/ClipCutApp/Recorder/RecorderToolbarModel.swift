@@ -106,6 +106,19 @@ final class RecorderToolbarModel {
     var phase = RecordingFlow.Phase.idle {
         didSet { if !tabParts.contains(where: { $0 == keyFocus }) { keyFocus = defaultFocus } }
     }
+    /// Returns once there is no countdown and no recording.
+    func becomesIdle() async {
+        while phase != .idle {
+            await withCheckedContinuation { changed in
+                withObservationTracking {
+                    _ = phase
+                } onChange: {
+                    changed.resume()
+                }
+            }
+        }
+    }
+
     /// When capture started, for the strip's time.
     var recordingStartedAt: Date?
     /// When Stop was pressed: the strip's time stops there while the last fragment is written.

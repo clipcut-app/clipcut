@@ -18,6 +18,9 @@ struct EditorAlert: Equatable, Sendable {
     var spoken: String
     /// The first is the one Return presses.
     var buttons: [Button]
+    /// Nobody has just asked for something that it answers, so it takes no keyboard: a Return
+    /// meant for another window would press its button unread.
+    private(set) var comesByItself = false
     /// Whether it asks for a choice, and doesn't only say something.
     var isQuestion: Bool { buttons.contains(.moveToTrash) }
 
@@ -50,6 +53,12 @@ struct EditorAlert: Equatable, Sendable {
         case .unreadable:
             self.init("ClipCut can’t read this project. The recording inside it is untouched.", .ok, .showInFinder)
         }
+    }
+
+    /// A finished MP4 could not be put into `folder`, and the window that saved it has closed.
+    init(couldNotMoveMP4To folder: SaveFolderName) {
+        self.init("Could not write to \(folder.full). The MP4 was not saved.", .ok)
+        comesByItself = true
     }
 
     /// `folder` is where the recording is, as a sentence names it. `isRecording` when ClipCut
@@ -94,6 +103,10 @@ struct EditorAlert: Equatable, Sendable {
     /// The recording whose alert is on screen, or is next.
     private var turn: String?
     private var waiting: [(path: String, start: CheckedContinuation<Bool, Never>)] = []
+    /// Alerts that come by themselves, waiting for a time when none is on screen.
+    private var waitingForNone: [CheckedContinuation<Void, Never>] = []
+    /// Returns once there is no countdown and no recording.
+    var recordingIsOver: @MainActor () async -> Void = {}
     private var shown: Panel?
 
     init(showsWindows: Bool = true) {
@@ -113,11 +126,15 @@ struct EditorAlert: Equatable, Sendable {
     /// returns the button pressed. After Open it stays, with its buttons off, until `end`.
     /// Returns `nil` if the recording was opened again and is to be looked at again.
     func ask(_ alert: EditorAlert, about path: String) async -> EditorAlert.Button? {
+        await ask(alert, about: path, turn: path)
+    }
+
+    private func ask(_ alert: EditorAlert, about path: String, turn next: String) async -> EditorAlert.Button? {
         if turn == nil {
-            turn = path
-        } else if turn != path {
+            turn = next
+        } else if turn != next {
             showAgain()
-            guard await withCheckedContinuation({ waiting.append((path, $0)) }) else { return nil }
+            guard await withCheckedContinuation({ waiting.append((next, $0)) }) else { return nil }
         }
         shown?.close()
         let panel = Panel(alert, name: EditorAlert.name(ofPackageAt: path))
@@ -128,13 +145,33 @@ struct EditorAlert: Equatable, Sendable {
         return answer
     }
 
+    /// Shows an alert that comes by itself, naming the recording at `path`, once no other alert is
+    /// up and nothing is being recorded. Returns once it is dismissed, or without showing it if
+    /// `isOver` by then. Opening the recording again leaves it up: it is not about that.
+    func say(_ alert: EditorAlert, about path: String, unless isOver: @MainActor () -> Bool = { false }) async {
+        while true {
+            await recordingIsOver()
+            if isOver() { return }
+            if turn == nil { break }
+            await withCheckedContinuation { waitingForNone.append($0) }
+        }
+        // No path is like it, so `openedAgain` and `end` for the recording don't find it.
+        let own = "said \(UUID().uuidString)"
+        _ = await ask(alert, about: path, turn: own)
+        end(own)
+    }
+
     /// Nothing more is asked about the recording at `path`: its alert goes, and the next comes.
     func end(_ path: String) {
         guard turn == path else { return }
         shown?.close()
         shown = nil
         turn = nil
-        guard !waiting.isEmpty else { return }
+        guard !waiting.isEmpty else {
+            for wait in waitingForNone { wait.resume() }
+            waitingForNone = []
+            return
+        }
         let next = waiting.removeFirst()
         turn = next.path
         next.start.resume(returning: true)
@@ -151,6 +188,11 @@ struct EditorAlert: Equatable, Sendable {
         } else {
             showAgain()
         }
+    }
+
+    /// An editor window has opened, and is over an alert that nobody was waiting for.
+    func editorOpened() {
+        if shown?.content.comesByItself == true { showAgain() }
     }
 
     /// The alert on screen can be behind other windows, and the next one waits for it.
@@ -190,12 +232,19 @@ struct EditorAlert: Equatable, Sendable {
 
         func show() {
             guard !isClosed else { return }
-            if !alert.window.isVisible {
+            let isNew = !alert.window.isVisible
+            if isNew {
                 NotificationCenter.default.post(name: OwnWindowSharing.windowWasMade, object: alert.window)
                 alert.window.center()
                 shownAt = .now
             }
-            alert.window.makeKeyAndOrderFront(nil)
+            guard content.comesByItself, let key = NSApp.keyWindow, key != alert.window else {
+                return alert.window.makeKeyAndOrderFront(nil)
+            }
+            alert.window.orderFront(nil)
+            guard isNew else { return }
+            // VoiceOver reads an alert by itself only when it has the keyboard.
+            AccessibilityNotification.Announcement("\(content.spoken) \(alert.informativeText)").post()
         }
 
         func answer() async -> EditorAlert.Button? {
