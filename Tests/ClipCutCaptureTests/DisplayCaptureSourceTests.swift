@@ -175,6 +175,11 @@ final class FakeStream: CaptureStream, Sendable {
         calls.withLock { $0.stops += 1 }
     }
 
+    /// Waits until the source has asked the stream to start.
+    func waitForStart() async {
+        while calls.withLock({ $0.starts }) == 0, !Task.isCancelled { try? await Task.sleep(for: .milliseconds(1)) }
+    }
+
     /// Waits until the source has asked the stream to stop `count` times: it does so from a task of its own.
     func waitForStops(_ count: Int) async -> Bool {
         for _ in 0..<30_000 where calls.withLock({ $0.stops }) < count { try? await Task.sleep(for: .milliseconds(1)) }
@@ -206,6 +211,29 @@ final class Gate: Sendable {
     }
 }
 
+/// Gives up on the first start once the test says so, and waits for every later one.
+final class ImpatientOnce: Sendable {
+    typealias Started = DisplayCaptureSource.Started
+    private let start = Mutex<Task<Started, Never>?>(nil)
+    private let isOver: @Sendable () async -> Void
+
+    init(until isOver: @escaping @Sendable () async -> Void) { self.isOver = isOver }
+
+    func wait(for start: @escaping @Sendable () async -> Started) async -> Started? {
+        let isFirst = self.start.withLock { first -> Bool in
+            guard first == nil else { return false }
+            first = Task { await start() }
+            return true
+        }
+        guard isFirst else { return await start() }
+        await isOver()
+        return nil
+    }
+
+    /// Returns when the start that was given up has ended.
+    func firstStartEnded() async { _ = await start.withLock { $0 }?.value }
+}
+
 /// Starting and stopping, with a stream that needs no screen.
 @Suite(.timeLimit(.minutes(1))) struct DisplayCaptureSourceLifecycleTests {
     /// `make` yields to `entered`, if there is one, then waits at `gate`, if there is one.
@@ -214,7 +242,8 @@ final class Gate: Sendable {
         entered: AsyncStream<Void>.Continuation? = nil, endsWhileMaking: Bool = false,
         asking ask: (@Sendable (DisplayCaptureSource.StreamOutput) -> Void)? = nil
     ) throws -> DisplayCaptureSource {
-        try DisplayCaptureSource(.init()) { _, output async throws(CaptureError) in
+        // However busy the Mac is, these starts are waited for.
+        try DisplayCaptureSource(.init(), waitForStart: { await $0() }) { _, output async throws(CaptureError) in
             entered?.yield()
             if let gate { for await _ in gate { break } }
             if let makeError { throw makeError }
@@ -388,17 +417,21 @@ final class Gate: Sendable {
         let hung = FakeStream(startGate: gate)
         let next = FakeStream()
         let streams = Mutex([hung, next])
-        let source = try DisplayCaptureSource(.init(), startLimit: .seconds(1)) { _, _ in
+        let limit = ImpatientOnce { await hung.waitForStart() }
+        let source = try DisplayCaptureSource(.init(), waitForStart: limit.wait) { _, _ in
             streams.withLock { $0.removeFirst() }
         }
         await #expect(throws: CaptureError.interrupted("the system did not start the capture in time")) {
             _ = try await source.start()
         }
+        // It may be filming, with only the answer lost.
+        #expect(await hung.waitForStops(1))
         let samples = try await source.start()
         #expect(next.calls.withLock { $0 } == .init(starts: 1, stops: 0))
-        // The first one starts after all, and is stopped. The recording since goes on.
+        // The first one starts after all, and is stopped again. The recording since goes on.
         gate.open()
-        #expect(await hung.waitForStops(1))
+        await limit.firstStartEnded()
+        #expect(hung.calls.withLock { $0 } == .init(starts: 1, stops: 2))
         #expect(next.calls.withLock { $0 } == .init(starts: 1, stops: 0))
         await #expect(throws: CaptureError.alreadyRunning) { _ = try await source.start() }
         await source.stop()
@@ -409,10 +442,11 @@ final class Gate: Sendable {
     @Test func aStreamThatIsMadeTooLateIsNeverStarted() async throws {
         let gate = Gate()
         let stream = FakeStream()
-        let (made, done) = AsyncStream.makeStream(of: Void.self)
-        let source = try DisplayCaptureSource(.init(), startLimit: .seconds(1)) { _, _ in
+        let (entered, enter) = AsyncStream.makeStream(of: Void.self)
+        let limit = ImpatientOnce { for await _ in entered { break } }
+        let source = try DisplayCaptureSource(.init(), waitForStart: limit.wait) { _, _ in
+            enter.yield()
             await gate.wait()
-            defer { done.yield() }
             return stream
         }
         await #expect(throws: CaptureError.interrupted("the system did not start the capture in time")) {
@@ -420,8 +454,7 @@ final class Gate: Sendable {
         }
         await source.stop()
         gate.open()
-        for await _ in made { break }
-        try await Task.sleep(for: .milliseconds(100))
+        await limit.firstStartEnded()
         #expect(stream.calls.withLock { $0 } == .init(starts: 0, stops: 0))
     }
 

@@ -70,6 +70,15 @@ public final class DisplayCaptureSource: CaptureSource {
         }
     }
 
+    /// Starts a stream, and waits for that as long as the system may take. Nil when it took
+    /// longer; the start then goes on by itself. Tests decide themselves when that is.
+    typealias StartWait = @Sendable (_ start: @escaping @Sendable () async -> Started) async -> Started?
+    typealias Started = Result<Void, CaptureError>
+
+    /// How long the system has to start a stream. It takes well under a second. By now the
+    /// screen has been read once, so none of its questions is still open.
+    static let startLimit = Duration.seconds(10)
+
     public static let framesPerSecondRange = 1...240
     /// Frames the system may have out at once: the first until it is read, one waiting to
     /// be read, the newest one kept to repeat, the last one the encoder was too busy for, and
@@ -81,9 +90,7 @@ public final class DisplayCaptureSource: CaptureSource {
 
     public let configuration: Configuration
     private let makeStream: StreamMaker
-    /// How long the system has to start a stream. It takes well under a second. By now the
-    /// screen has been read once, so none of its questions is still open.
-    private let startLimit: Duration
+    private let waitForStart: StartWait
     private let state = Mutex(State())
 
     private struct State {
@@ -111,14 +118,16 @@ public final class DisplayCaptureSource: CaptureSource {
     }
 
     init(
-        _ configuration: Configuration, startLimit: Duration = .seconds(10), makeStream: @escaping StreamMaker
+        _ configuration: Configuration,
+        waitForStart: @escaping StartWait = { await Limited.run(for: DisplayCaptureSource.startLimit, $0) },
+        makeStream: @escaping StreamMaker
     ) throws(CaptureError) {
         guard Self.framesPerSecondRange.contains(configuration.framesPerSecond) else {
             throw .invalidConfiguration("frame rate must be 1 to 240 frames per second")
         }
         self.configuration = configuration
         self.makeStream = makeStream
-        self.startLimit = startLimit
+        self.waitForStart = waitForStart
     }
 
     public func start() async throws(CaptureError) -> LiveSamples {
@@ -144,7 +153,7 @@ public final class DisplayCaptureSource: CaptureSource {
             end(recording)
         }
         let output = StreamOutput(channel: channel, pointer: pointer, watch: watch, icons: icons, first: first)
-        let started = await Limited.run(for: startLimit) { () async -> Result<Void, CaptureError> in
+        let started = await waitForStart { () async -> Started in
             do throws(CaptureError) { return .success(try await self.start(recording, output)) } catch {
                 return .failure(error)
             }
@@ -207,18 +216,19 @@ public final class DisplayCaptureSource: CaptureSource {
         }
     }
 
-    /// The system did not answer in time. The source is free again, and a stream that starts
-    /// later is stopped by the start that waits for it. One that started just now is stopped here.
+    /// The system did not answer in time, and the source is free again. The stream is asked to
+    /// stop now, since it may be running with only the answer lost, and again by the start
+    /// that waits for it, should that answer come after all.
     private func giveUp(_ recording: Int) {
-        let running = state.withLock { state -> Session? in
+        let session = state.withLock { state -> Session? in
             guard state.recording == recording else { return nil }
             defer {
                 state.isStarting = false
                 state.session = nil
             }
-            return state.isStarting ? nil : state.session
+            return state.session
         }
-        if let running { Task.detached { try? await running.stream.stopCapture() } }
+        if let session { Task.detached { try? await session.stream.stopCapture() } }
     }
 
     public func stop() async {
