@@ -93,7 +93,7 @@ jobs:
       - name: Test, including the Metal render probe
         # A run takes one to two minutes. run-tests.py prints each line as it is written, and at
         # its limit lists the tests that never finished and samples the test process.
-        timeout-minutes: 10
+        timeout-minutes: 12
         env:
           # How many tests run at once. Without it all of them start together, and on a slow
           # machine they wait for the main thread until their time limits pass. The
