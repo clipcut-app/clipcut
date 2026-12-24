@@ -11,12 +11,27 @@ struct RecordingEndTests {
     /// Films nothing, and ends as the test says.
     final class Engine: RecordingEngine {
         var stopsAs: CaptureEnding?
-        func start(_ target: RecordingTarget) async -> Bool { true }
+        func prepare() {}
+        /// Set while a start is not to end before the recording is thrown away.
+        var isStarting: CheckedContinuation<Bool, Never>?
+        var holdsStart = false
+        func start(_ target: RecordingTarget) async -> Bool {
+            holdsStart ? await withCheckedContinuation { isStarting = $0 } : true
+        }
         func stop() async -> CaptureEnding? { stopsAs }
-        func discard() async -> URL? { nil }
+        /// Where a discard finds the recording's folder, and leaves the recording.
+        var foundLate: URL?
+        func discard() async -> URL? {
+            isStarting?.resume(returning: false)
+            isStarting = nil
+            guard let foundLate else { return nil }
+            folder = foundLate
+            return foundLate.appending(path: "Demo.clipcut")
+        }
         var onEnded: (@MainActor (CaptureEnding) -> Void)?
         var package: URL? = URL(filePath: "/Movies/ClipCut/Demo.clipcut")
-        var folder: URL { FileManager.default.temporaryDirectory }
+        var folder = FileManager.default.temporaryDirectory
+        var skippedFolder: URL?
         func diskSpace() async -> (free: Int64, written: Int64)? { nil }
     }
 
@@ -72,6 +87,19 @@ struct RecordingEndTests {
         try await wait { !opened.editors.isEmpty }
         #expect(opened.editors == [[true, isMissing]])
         #expect(toolbar.model.status.shown == nil)
+        toolbar.hide()
+    }
+
+    @Test func oneThatCannotBeDeletedWhileStartingIsNotCalledMoved() async throws {
+        engine.holdsStart = true
+        engine.foundLate = URL(filePath: "/Movies/Clips", directoryHint: .isDirectory)
+        toolbar.toggleRecording()
+        toolbar.toggleRecording()
+        try await wait { engine.isStarting != nil }
+        toolbar.escapeCountdown()
+        try await wait { toolbar.model.phase == .idle }
+        let left = try #require(engine.foundLate?.appending(path: "Demo.clipcut"))
+        #expect(toolbar.model.status.shown == .discardFailed(left, moved: false))
         toolbar.hide()
     }
 

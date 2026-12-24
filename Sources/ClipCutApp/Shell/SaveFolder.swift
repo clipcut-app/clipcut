@@ -42,13 +42,17 @@ final class SaveFolder {
     let standard: URL
     private let defaults: UserDefaults
     private let bookmarks: SaveFolderBookmarks
-    /// Folders macOS has let ClipCut into, by path. Kept until it quits: an editor window
-    /// goes on saving to its recording after another folder is chosen.
+    /// Folders macOS has let ClipCut into, by path.
     private var open: [String: URL] = [:]
+    /// Those that something was saved to. They stay open until ClipCut quits: an editor
+    /// window goes on saving to its recording after another folder is chosen.
+    private var used: Set<String> = []
     /// Returns when a recording has waited long enough to hear where the folder is.
     private let limit: @Sendable () async -> Void
     /// The look for the folder that is still going, which can outlast `limit`.
     private var lookup: Lookup?
+    /// The look begun for the next recording.
+    private var prepared: Task<URL?, Never>?
 
     init(
         standard: URL = CaptureEngine.moviesFolder, defaults: UserDefaults = .standard,
@@ -75,19 +79,44 @@ final class SaveFolder {
         let folder = isLink ? picked.resolvingSymlinksInPath() : picked
         guard folder.standardizedFileURL.path != standard.standardizedFileURL.path else { return reset() }
         choice = Choice(bookmark: try bookmarks.make(folder), path: folder.path)
+        endUnusedAccess()
     }
 
     /// Back to ~/Movies/ClipCut.
     func reset() {
         choice = nil
+        endUnusedAccess()
+    }
+
+    /// Starts looking for the folder, for the next `place()`. The limit counts from here, so
+    /// during a countdown the wait is over before there is anything to film.
+    func prepare() {
+        prepared?.cancel()
+        prepared = Task { [weak self] in
+            guard let self, let choice else { return nil }
+            return await find(choice)
+        }
     }
 
     /// The folder for a recording that starts now. One that is gone, can't be written to or
     /// takes too long to answer stays in the setting, so the next recording tries it again.
     func place() async -> Place {
+        let prepared = prepared
+        self.prepared = nil
         guard let choice else { return Place(url: standard, skipped: nil) }
-        guard let folder = await find(choice) else { return Place(url: standard, skipped: choice.folder) }
-        return Place(url: folder, skipped: nil)
+        let found =
+            if let prepared {
+                await withTaskCancellationHandler {
+                    await prepared.value
+                } onCancel: {
+                    prepared.cancel()
+                }
+            } else {
+                await find(choice)
+            }
+        guard let found else { return Place(url: standard, skipped: choice.folder) }
+        used.insert(found.path)
+        return Place(url: found, skipped: nil)
     }
 
     /// Whether a look for the folder is going and has no answer yet.
@@ -129,26 +158,39 @@ final class SaveFolder {
                 }
             }
             if self.lookup?.bookmark == choice.bookmark { self.lookup = nil }
-            return found.map { keep($0, for: choice) }
+            return found.flatMap { keep($0, for: choice) }
         }
         let lookup = Lookup(bookmark: choice.bookmark, isAnswered: isAnswered, task: task)
         self.lookup = lookup
         return lookup
     }
 
-    private func keep(_ found: SaveFolderBookmarks.Found, for choice: Choice) -> URL {
+    /// Nil when another folder was chosen meanwhile.
+    private func keep(_ found: SaveFolderBookmarks.Found, for choice: Choice) -> URL? {
+        guard self.choice?.bookmark == choice.bookmark else {
+            if found.hasAccess { bookmarks.stopAccess(found.folder) }
+            return nil
+        }
         if found.hasAccess {
             // The new access started before the old one for the same folder ends.
             let old = open.updateValue(found.folder, forKey: found.folder.path)
             if let old { bookmarks.stopAccess(old) }
         }
-        // Another folder may have been chosen meanwhile.
-        if self.choice?.bookmark == choice.bookmark,
-            found.bookmark != choice.bookmark || found.folder.path != choice.path
-        {
+        if found.bookmark != choice.bookmark || found.folder.path != choice.path {
             self.choice = Choice(bookmark: found.bookmark, path: found.folder.path)
         }
         return found.folder
+    }
+
+    /// After another folder was chosen: ends access to the earlier one, unless something was
+    /// saved to it.
+    private func endUnusedAccess() {
+        prepared?.cancel()
+        prepared = nil
+        for (path, folder) in open where !used.contains(path) && path != choice?.path {
+            open[path] = nil
+            bookmarks.stopAccess(folder)
+        }
     }
 
     private var choice: Choice? {

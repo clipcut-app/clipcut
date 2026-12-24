@@ -51,7 +51,9 @@ final class PackageFolder: Sendable {
     /// `mkdir` fails if anything is at the path, a symbolic link included, so a recording
     /// never follows a link or writes into a folder that was already there. A recording can
     /// show anything that was on screen, so only the user who made it can open the package.
-    init(creatingAt url: URL) throws(RecordingError) {
+    ///
+    /// `whenMade` runs straight after `mkdir`, so a test can change what is at the path.
+    init(creatingAt url: URL, whenMade: () -> Void = {}) throws(RecordingError) {
         guard url.isFileURL, url.pathExtension == ProjectFile.packageExtension else {
             throw .cannotCreatePackage("the destination must be a folder ending in .\(ProjectFile.packageExtension)")
         }
@@ -59,8 +61,11 @@ final class PackageFolder: Sendable {
             let code = errno
             throw code == EEXIST ? .destinationExists : .cannotCreatePackage(String(cString: strerror(code)))
         }
-        // Not removed on failure: a folder that does not pass may not be the one made above.
+        whenMade()
         guard let root = Self.openOwnFolder(in: AT_FDCWD, url.path) else {
+            // Some network shares give a new folder another owner or mode. It may also not be
+            // the one made above: this takes only an empty folder, and never follows a link.
+            rmdir(url.path)
             throw .cannotCreatePackage("the new folder is not this user's own, or is open to other users")
         }
         guard let identity = Identity(of: root), mkdirat(root, Self.mediaName, 0o700) == 0,
