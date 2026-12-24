@@ -57,8 +57,25 @@ struct MoveHandle: NSViewRepresentable {
             if let start, let window, window.frame.origin != start.origin { onMoved() }
         }
 
+        /// The strip's lines come and go. One that goes during a drag keeps the place it got to.
+        override func viewWillMove(toWindow newWindow: NSWindow?) {
+            super.viewWillMove(toWindow: newWindow)
+            guard newWindow !== window else { return }
+            if let start, let window, window.frame.origin != start.origin { onMoved() }
+            start = nil
+        }
+
         override func resetCursorRects() {
             if isGrip { addCursorRect(bounds, cursor: .openHand) }
         }
+    }
+}
+
+extension View {
+    /// Words on the bar that let presses through to the handle behind it. Where they are cut
+    /// they are a handle themselves, and show the `whole` when the pointer rests on them.
+    func movesBar(showing whole: String?, onMoved: @escaping () -> Void) -> some View {
+        overlay { if let whole { MoveHandle(toolTip: whole, onMoved: onMoved) } }
+            .allowsHitTesting(whole != nil)
     }
 }

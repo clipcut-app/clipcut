@@ -2,6 +2,7 @@ import AppKit
 import Carbon
 import ClipCutCapture
 import ClipCutCore
+import ClipCutExport
 import Foundation
 import SwiftUI
 import Testing
@@ -65,6 +66,17 @@ import Testing
         #expect(seen.askedByClose == 1)
         #expect(seen.askedByCloseAll == 1)
         #expect(seen.staysOpenWhenItSaysNo)
+    }
+
+    /// Stop and close quits again from the task in which the save ends, not from a menu.
+    @Test(.enabled(if: isAskedFor), .timeLimit(.minutes(1)))
+    func quittingDuringASaveEndsTheApp() async throws {
+        if let path = ProcessInfo.processInfo.environment[RecordingApp.fileKey] {
+            try await RecordingApp.runQuittingDuringASave(savingTo: URL(fileURLWithPath: path))
+        }
+        let seen: RecordingApp.SeenQuitting = try await RecordingApp.runInItsOwnProcess()
+        print("QA quit during a save: \(seen)")
+        #expect(seen.hasQuit)
     }
 }
 
@@ -166,6 +178,12 @@ private enum RecordingApp {
     struct SeenAtLogin: Codable, Sendable {
         var toolbarAtLaunch = true
         var toolbarOnceAskedFor = false
+    }
+
+    struct SeenQuitting: Codable, Sendable {
+        var hasQuit: Bool
+
+        func write(to file: URL) { try? JSONEncoder().encode(self).write(to: file, options: .atomic) }
     }
 
     /// Names the file, in the process that is the app.
@@ -309,6 +327,58 @@ private enum RecordingApp {
         defaults.removePersistentDomain(forName: suite)
         try JSONEncoder().encode(seen).write(to: file, options: .atomic)
         exit(0)
+    }
+
+    /// ClipCut quits while an MP4 saves, and its question is answered with Stop and close.
+    @MainActor static func runQuittingDuringASave(savingTo file: URL) async throws -> Never {
+        let folder = file.deletingPathExtension()
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let package = folder.appending(path: "Saving.clipcut", directoryHint: .isDirectory)
+        let movie = try SyntheticCaptureSource(.init(width: 320, height: 200, framesPerSecond: 30, frameCount: 30))
+        _ = try await Recorder.record(movie, to: package, settings: .init(dropsFramesWhenBusy: false))
+        // Saves until it is stopped.
+        var exporting = MP4SaverTests.FakeExport().make()
+        exporting.export = { _, _, _, _ async throws(ExportError) -> MP4Saver.Saved in
+            while !Task.isCancelled { try? await Task.sleep(for: .milliseconds(20)) }
+            throw .cancelled
+        }
+        let suite = "EditorInFrontTests-\(UUID().uuidString)"
+        guard let defaults = UserDefaults(suiteName: suite) else { exit(2) }
+        let editors = EditorWindows(makeModel: { [exporting] opened, _ in
+            EditorModel(opened, exporting: exporting, savesTo: { .folder(folder, "~/Movies/ClipCut") })
+        })
+        let app = AppDelegate(
+            engine: CaptureEngine(folder: folder), editors: editors, defaults: defaults)
+        launch(app)
+        await wait { app.toolbar != nil }
+        await editors.open(package)
+        guard let saver = editors.controller(for: package)?.model.saver else { exit(4) }
+        editors.controller(for: package)?.model.saveMP4()
+        await wait { saver.isSaving }
+        note("saving: \(saver.isSaving)")
+
+        NotificationCenter.default.addObserver(
+            forName: NSApplication.willTerminateNotification, object: nil, queue: nil
+        ) { _ in
+            UserDefaults.standard.removePersistentDomain(forName: suite)
+            try? FileManager.default.removeItem(at: folder)
+            SeenQuitting(hasQuit: true).write(to: file)
+        }
+        // As the menu does: from the run loop, not from a task.
+        RunLoop.main.perform { MainActor.assumeIsolated { NSApp.terminate(nil) } }
+        await wait { saver.closeQuestion != nil }
+        guard saver.closeQuestion == .stopSaving else { exit(5) }
+        note("asked")
+        // On a thread of its own, because an app that hangs as it quits runs nothing on the main one.
+        // ClipCut gives what it still has to write five seconds.
+        Thread.detachNewThread {
+            Thread.sleep(forTimeInterval: 15)
+            SeenQuitting(hasQuit: false).write(to: file)
+            exit(0)
+        }
+        saver.confirmClose()
+        try await Task.sleep(for: .seconds(40))
+        exit(3)
     }
 
     @MainActor private static func launch(_ app: AppDelegate) {

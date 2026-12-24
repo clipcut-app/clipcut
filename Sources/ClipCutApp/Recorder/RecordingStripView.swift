@@ -100,7 +100,7 @@ struct RecordingStripView: View {
                         .oneLine()
                         // Read with the time, and announced once when it appears.
                         .accessibilityHidden(true)
-                        .overlay { MoveHandle(toolTip: model.folderNotice?.skipped, onMoved: onMoved) }
+                        .movesBar(showing: model.folderNotice?.skipped, onMoved: onMoved)
                 }
             }
             // The strip only grows while the line shows: spare width goes after the time,
@@ -124,8 +124,7 @@ struct RecordingStripView: View {
                 .foregroundStyle(Color(Palette.text))
                 .oneLine()
                 .accessibilityLabel(notice.sentence)
-                // The strip moves by it, and the pointer resting on it shows it whole.
-                .overlay { MoveHandle(toolTip: sentence.tooltip, onMoved: onMoved) }
+                .movesBar(showing: sentence.tooltip, onMoved: onMoved)
             if let title = notice.buttonTitle {
                 Button(action: actions.showInFinder) {
                     Text(title).textStyle(QuietLabel.style).quietButton(height: 40, isDefault: true)
