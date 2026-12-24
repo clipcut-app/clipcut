@@ -25,6 +25,7 @@ jobs:
           languages: swift
           build-mode: manual
           queries: security-extended
+          tools: linked
       - name: Build
         run: swift build
       - uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
@@ -35,6 +36,7 @@ jobs:
       - name: With the planted findings
         env:
           RESULTS: ${{ steps.analyze.outputs.sarif-output }}
+          SARIF_ID: ${{ steps.analyze.outputs.sarif-id }}
         run: |
           ls -la "$RESULTS"
           if python3 scripts/check-scan-results.py "$RESULTS"; then echo "PASSED, which is wrong"; exit 1; fi

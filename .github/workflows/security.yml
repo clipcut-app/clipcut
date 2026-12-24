@@ -128,6 +128,9 @@ jobs:
           languages: swift
           build-mode: manual
           queries: security-extended
+          # The version pinned with the action. By default GitHub picks one, and its new rules
+          # could start failing changes that have nothing to do with them.
+          tools: linked
       - name: Build
         run: swift build
       - uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
@@ -138,4 +141,5 @@ jobs:
       - name: No findings
         env:
           RESULTS: ${{ steps.analyze.outputs.sarif-output }}
+          SARIF_ID: ${{ steps.analyze.outputs.sarif-id }}
         run: python3 scripts/check-scan-results.py "$RESULTS"
