@@ -456,6 +456,41 @@ import Testing
         #expect(windows.controller(for: renamed) === first)
     }
 
+    /// The window can close while its finished MP4 is on the way to a slow disk.
+    @Test func quittingWaitsForAnMP4ThatIsStillBeingMoved() async throws {
+        let fake = MP4SaverTests.FakeExport()
+        let windows = EditorWindows(
+            showsWindows: false,
+            makeModel: { opened, _ in
+                EditorModel(
+                    opened, exporting: fake.make(),
+                    savesTo: { .folder(URL(fileURLWithPath: "/Users/someone/Movies/ClipCut"), "~/Movies/ClipCut") })
+            })
+        await windows.open(package)
+        let controller = try #require(windows.controller(for: package))
+        let saver = controller.model.saver
+        saver.moveLimit = .zero
+        controller.model.saveMP4()
+        await settle()
+        let progress = try #require(fake.progress)
+        progress(.moving)
+        await settle()
+        #expect(windows.askToQuit(then: {}))
+        saver.confirmClose()
+        while windows.hasOpenWindow { try await Task.sleep(for: .milliseconds(5)) }
+
+        var isOver = false
+        let quitting = Task {
+            await windows.finishMoves()
+            isOver = true
+        }
+        await settle()
+        #expect(!isOver)
+        fake.end(.success(MP4SaverTests().saved()))
+        await quitting.value
+        #expect(saver.lastSaved != nil)
+    }
+
     @Test func quittingWaitsForTheSaveOfAWindowThatJustClosed() async throws {
         let windows = EditorWindows(showsWindows: false)
         await windows.open(package)

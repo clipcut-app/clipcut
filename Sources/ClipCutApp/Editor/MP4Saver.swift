@@ -250,6 +250,12 @@ final class MP4Saver {
         }
     }
 
+    /// Waits until a file that is being moved into place is there, or could not be put there.
+    func finishMove() async {
+        guard case .finishing = state else { return }
+        await task?.value
+    }
+
     private func close() {
         guard closesWhenEnded else { return }
         closesWhenEnded = false

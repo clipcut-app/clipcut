@@ -50,6 +50,8 @@ final class EditorWindows {
     /// a second close waits for the first and quitting waits for both.
     private var closing: [EditorPackage.Identity: (number: Int, task: Task<Void, Never>)] = [:]
     private var closes = 0
+    /// Finished MP4s still being moved into place for windows that have closed.
+    private var moves: [ObjectIdentifier: Task<Void, Never>] = [:]
     private var opening: Set<String> = []
     /// Recordings that were opened again while they were being opened, and whether that was
     /// as one that was cut short.
@@ -274,6 +276,12 @@ final class EditorWindows {
         }
     }
 
+    /// Waits for the finished MP4s that closed windows left on their way into place, for
+    /// when ClipCut quits: one that isn't there yet would be lost.
+    func finishMoves() async {
+        for move in moves.values { await move.value }
+    }
+
     private func savesFinished(for url: URL) async {
         guard let identity = EditorPackage.Identity(of: url) else { return }
         while let entry = closing[identity] {
@@ -288,6 +296,11 @@ final class EditorWindows {
             focus.model = nil
             focus.timeline = nil
             focus.inspector = nil
+        }
+        let saver = ObjectIdentifier(model.saver)
+        moves[saver] = Task {
+            await model.saver.finishMove()
+            moves[saver] = nil
         }
         closes += 1
         let number = closes

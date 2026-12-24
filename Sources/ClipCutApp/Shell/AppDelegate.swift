@@ -193,7 +193,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     static let quitWaitLimit = Duration.seconds(5)
 
     /// Writes the edits still waiting and ends a recording, side by side: a recorder that
-    /// takes longer than `limit` doesn't cost the edits, which take a moment.
+    /// takes longer than `limit` doesn't cost the edits, which take a moment. An MP4 that a
+    /// closed window left on its way into place gets what is left of the time.
     func finishWork(within limit: Duration) async {
         let (ended, end) = AsyncStream.makeStream(of: Void.self)
         let edits = Task { await editors.saveAll() }
@@ -204,6 +205,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             await edits.value
             // Any made since. With none it returns at once.
             await editors.saveAll()
+            await editors.finishMoves()
             end.finish()
         }
         Task {
