@@ -2,12 +2,20 @@ import ClipCutCore
 import ClipCutExport
 import Foundation
 
-extension MP4Saver.Exporting {
-    /// ~/Movies/ClipCut, where recordings go too. Choosing another folder is a setting to come.
-    @MainActor static var saveFolder: (url: URL, name: String) {
-        (CaptureEngine.moviesFolder, SaveFolderName(CaptureEngine.moviesFolder).full)
+extension MP4Saver.Destination {
+    /// ~/Movies/ClipCut, with no setting.
+    @MainActor static var standard: Self {
+        let folder = CaptureEngine.moviesFolder
+        return Self(name: SaveFolderName(folder), standard: folder, find: { .init(url: folder, skipped: nil) })
     }
 
+    /// Where recordings go too.
+    @MainActor init(_ setting: SaveFolder) {
+        self.init(name: setting.name, standard: setting.standard, find: { await setting.place(lookingAgain: true) })
+    }
+}
+
+extension MP4Saver.Exporting {
     /// Saving through the real exporter, reading the movie from the package at `package()`,
     /// asked each time since the package can be moved while its window is open.
     static func exporter(package: @escaping @MainActor () -> URL) -> Self {
@@ -15,7 +23,8 @@ extension MP4Saver.Exporting {
             estimate: { @MainActor (project: Project) async throws(ExportError) -> Int in
                 try await Exporter.plan(project, in: package()).estimatedFileSize
             },
-            freeSpace: { FreeSpace.bytes(at: $0) },
+            // Off the main thread: a disk that is asleep or gone can take its time.
+            freeSpace: { folder in await Task.detached { FreeSpace.bytes(at: folder) }.value },
             clearLeftovers: { await Exporter.removeLeftovers(in: $0) },
             export: {
                 @MainActor
@@ -26,8 +35,11 @@ extension MP4Saver.Exporting {
                 let activity = ProcessInfo.processInfo.beginActivity(
                     options: .userInitiated, reason: "Saving an MP4")
                 defer { ProcessInfo.processInfo.endActivity(activity) }
-                // Made with the first recording, but it may have been deleted since.
-                try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+                // Made with the first recording, but it may have been deleted since. A chosen
+                // folder that has gone is not made again.
+                if folder == CaptureEngine.moviesFolder {
+                    try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+                }
                 let result = try await Exporter.export(
                     project, in: package(), toFolder: folder, name: name, progress: progress)
                 return MP4Saver.Saved(

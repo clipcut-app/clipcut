@@ -26,7 +26,7 @@ import Testing
         return InspectorModel(
             editor: EditorModel(
                 try EditorPackage.open(package), autosave: autosave, folderName: "~/Movies/ClipCut",
-                saveFolder: (URL(fileURLWithPath: "/Users/someone/Movies/ClipCut"), "~/Movies/ClipCut")))
+                savesTo: { .folder(URL(fileURLWithPath: "/Users/someone/Movies/ClipCut"), "~/Movies/ClipCut") }))
     }
 
     func x(_ slider: InspectorSlider, _ value: Double) -> Double { slider.fraction(of: value) * width }
