@@ -68,6 +68,8 @@ public enum Corners {
 /// Stroke widths, in points.
 public enum Strokes {
     public static let hair = 1.0
+    /// A hairline with Increase Contrast on.
+    public static let hairIncreased = 1.5
     public static let icon = 1.75
     /// The marker box. Area brackets on the desktop use `markOverlay`.
     public static let mark = 2.5
