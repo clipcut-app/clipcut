@@ -22,7 +22,35 @@ struct RecordingMovie: @unchecked Sendable {
     /// `ProjectFile.resolve`, which refuses a path that leaves the package, also through a
     /// link. The movie may not point at frames in another file either. Call this with the
     /// package's location as it is now, not one kept from earlier.
-    static func open(_ project: Project, in package: URL) async throws(ExportError) -> RecordingMovie {
+    ///
+    /// - Parameters:
+    ///   - limit: How long the package's disk may take. Once the task is cancelled it is
+    ///     hardly waited for.
+    ///   - locate: Finds the movie in the package. Tests replace it with a disk that does not
+    ///     answer.
+    static func open(
+        _ project: Project, in package: URL, limit: Duration = ExportPulse.Limits().quiet,
+        locate: @escaping @Sendable (Project, URL) throws(ExportError) -> URL = RecordingMovie.locate
+    ) async throws(ExportError) -> RecordingMovie {
+        let limits = ExportPulse.Limits(quiet: limit, quietOnceCancelled: .milliseconds(200))
+        let opened = await ExportPulse.watch(limits) { _ -> Result<RecordingMovie, ExportError> in
+            let located = await ExportPulse.onItsOwnThread {
+                Result { () throws(ExportError) in try locate(project, package) }
+            }
+            do throws(ExportError) {
+                return .success(try await load(located.get()))
+            } catch {
+                return .failure(error)
+            }
+        }
+        guard let opened else {
+            throw Task.isCancelled ? .cancelled : .unreadableRecording("its disk does not answer")
+        }
+        return try opened.get()
+    }
+
+    /// The movie a project names, if it is a file in the package. Waits for the disk.
+    private static func locate(_ project: Project, in package: URL) throws(ExportError) -> URL {
         let url: URL
         do {
             url = try ProjectFile.resolve(project.recording.video, in: package)
@@ -33,7 +61,11 @@ struct RecordingMovie: @unchecked Sendable {
         guard stat(url.path, &info) == 0, info.st_mode & mode_t(S_IFMT) == mode_t(S_IFREG) else {
             throw .unreadableRecording("its movie is missing")
         }
+        return url
+    }
 
+    /// Opens the movie at `url` and reads what it says about itself.
+    private static func load(_ url: URL) async throws(ExportError) -> RecordingMovie {
         // A QuickTime movie can say that its frames are stored in other files, anywhere on
         // the disk. Only frames inside the movie's own file may be read. This option alone
         // does not stop a reader following such a movie to another local file, so the

@@ -233,9 +233,10 @@ struct ModeSwitch: View {
         }
     }
 
-    /// A mode chosen with VoiceOver opens what the same choice by key opens.
+    /// A mode chosen with VoiceOver opens what the same choice by key opens. Once Record has
+    /// begun, what it films is settled; VoiceOver can press what the pointer can't.
     static func spokenChoice(for model: RecorderToolbarModel) -> Binding<RecordingMode> {
-        Binding(get: { model.mode }, set: { model.choose($0, byKeyboard: true) })
+        Binding(get: { model.mode }, set: { if model.phase == .idle { model.choose($0, byKeyboard: true) } })
     }
 
     /// The chosen mode's label is bold, so the choice never rests on colour alone.
