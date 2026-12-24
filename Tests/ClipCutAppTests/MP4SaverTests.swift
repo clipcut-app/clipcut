@@ -453,6 +453,21 @@ import Testing
         #expect(saver.status?.text == "Saved. 0:31, 1920 × 1080, 9.8 MB.")
     }
 
+    @Test func aRenamedFolderIsNamedAsItIsNow() async throws {
+        let fake = FakeExport()
+        let saver = MP4Saver(exporting: fake.make(), calendar: Self.utc)
+        var (_, destination) = chosen(found: true)
+        let renamed = URL(fileURLWithPath: "/Volumes/Archive/Films")
+        destination.find = { .init(url: renamed, skipped: nil) }
+        saver.save(project, named: "Signup bug", to: destination)
+        #expect(saver.status?.text == "Saving signup-bug.mp4 to Archive/Clips")
+        await settle()
+        #expect(saver.status?.text == "Saving signup-bug.mp4 to Archive/Films")
+        fake.end(.failure(.writeFailed("gone")))
+        await settle()
+        #expect(saver.status?.text == "Could not write to Archive/Films. Nothing was saved.")
+    }
+
     @Test func aFolderThatIsNotThereIsSkippedAndNamed() async throws {
         let fake = FakeExport()
         let saver = MP4Saver(exporting: fake.make(), calendar: Self.utc)
@@ -527,7 +542,7 @@ import Testing
             }
         }
         asking.cancel()
-        await asking.value
+        _ = await asking.value
         let free = try await MP4Saver.Exporting.askFreeSpace(at: folder) { _ in 7 }
         #expect(free == 7)
     }

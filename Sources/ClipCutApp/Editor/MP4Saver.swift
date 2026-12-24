@@ -117,11 +117,14 @@ final class MP4Saver {
         task = Task {
             let found = await destination.find()
             var skipped = found.skipped.map { SaveFolderName($0) }
+            // A folder that was renamed or moved is found under its new name.
+            let folder = found.url == destination.standard ? destination.name : SaveFolderName(found.url)
             var ended: EditorStatus?
             if skipped == nil {
-                ended = await write(project, as: name, to: found.url, called: destination.name)
+                status = .saving(file: file, folder: folder)
+                ended = await write(project, as: name, to: found.url, called: folder)
                 // It looked fine a moment ago.
-                if ended == nil, found.url != destination.standard { skipped = destination.name }
+                if ended == nil, found.url != destination.standard { skipped = folder }
             }
             let standard = SaveFolderName(destination.standard)
             if let skipped {
@@ -130,7 +133,7 @@ final class MP4Saver {
                 if case .saved = ended { ended = .savedElsewhere(skipped: skipped, folder: standard) }
             }
             // Without a skipped folder it was the standard one all along.
-            self.ended(number, status: ended ?? .cantWrite(folder: skipped == nil ? destination.name : standard))
+            self.ended(number, status: ended ?? .cantWrite(folder: skipped == nil ? folder : standard))
         }
     }
 
