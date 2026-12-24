@@ -5,6 +5,8 @@ struct SaveFolderName: Equatable, Sendable {
     /// With every folder in it, as VoiceOver reads it.
     let full: String
 
+    init(full: String) { self.full = full }
+
     init(_ folder: URL, home: String = CaptureEngine.home) {
         let path = folder.path(percentEncoded: false)
         let trimmed = path.count > 1 && path.hasSuffix("/") ? String(path.dropLast()) : path
