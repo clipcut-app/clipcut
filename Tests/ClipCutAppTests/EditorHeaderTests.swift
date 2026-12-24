@@ -32,6 +32,10 @@ import Testing
         for _ in 0..<20 { await Task.yield() }
     }
 
+    func turnRunLoop(_ seconds: Double) {
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: seconds))
+    }
+
     func saveMP4(as name: String = "recording-2026-12-19-14-12.mp4") async {
         controller.model.saveMP4()
         await settle()
@@ -44,7 +48,7 @@ import Testing
         controller.window.setContentSize(NSSize(width: width, height: 760))
         let view = try #require(controller.window.contentView)
         view.layoutSubtreeIfNeeded()
-        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.4))
+        turnRunLoop(0.4)
         let height = EditorView.headerHeight
         let header = NSRect(x: 0, y: view.isFlipped ? 0 : view.bounds.height - height, width: width, height: height)
         let bitmap = try #require(view.bitmapImageRepForCachingDisplay(in: header))
@@ -135,7 +139,7 @@ import Testing
         let edges = try undoEdges(width: 1120)
         controller.model.saveMP4()
         await settle()
-        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.03))
+        turnRunLoop(0.03)
         fake.end(.failure(.encodeFailed("no")))
         await settle()
         #expect(controller.model.canSave)
@@ -150,7 +154,7 @@ import Testing
         _ = try picture(width: 1120)
         let view = try #require(controller.window.contentView)
         controller.window.orderFrontRegardless()
-        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.4))
+        turnRunLoop(0.4)
         func shoot(_ name: String) throws {
             let start = Date()
             for step in 0..<14 {
