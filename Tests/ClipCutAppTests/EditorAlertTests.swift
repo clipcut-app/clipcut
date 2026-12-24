@@ -66,6 +66,25 @@ import Testing
         #expect(alerts.alert == nil)
     }
 
+    /// The text on screen has a length as `0:58`, and VoiceOver reads it as words.
+    @Test func theAlertShowsOneLengthAndReadsTheOther() async throws {
+        let alerts = EditorAlerts(showsWindows: false)
+        let question = alert(.recoverable(length: .milliseconds(58_000)))
+        async let answer = alerts.ask(question, about: "a")
+        while alerts.alert == nil { try await Task.sleep(for: .milliseconds(5)) }
+        let shown = try #require(alerts.alert)
+        func fields(_ view: NSView) -> [NSTextField] {
+            [view as? NSTextField].compactMap { $0 } + view.subviews.flatMap(fields)
+        }
+        let content = try #require(shown.window.contentView)
+        let texts = fields(content).filter { $0.stringValue == question.text }
+        #expect(texts.count == 1)
+        #expect(texts.first?.accessibilityValue() == question.spoken)
+        shown.buttons[2].performClick(nil)
+        #expect(await answer == .cancel)
+        alerts.end("a")
+    }
+
     @Test func returnOpensAndEscapeCancels() async throws {
         let alerts = EditorAlerts(showsWindows: false)
         async let answer = alerts.ask(alert(.recoverable(length: .milliseconds(58_000))), about: "a")

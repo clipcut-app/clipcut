@@ -1,3 +1,4 @@
+import Accessibility
 import AppKit
 import ClipCutCapture
 
@@ -187,6 +188,8 @@ struct EditorAlert: Equatable, Sendable {
                 guard let self, !isClosed else { return }
                 alert.informativeText = "Opening…"
                 alert.layout()
+                // VoiceOver does not read a line that appears.
+                if alert.window.isVisible { AccessibilityNotification.Announcement("Opening…").post() }
             }
         }
 
