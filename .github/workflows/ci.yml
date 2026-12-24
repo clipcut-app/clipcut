@@ -361,11 +361,9 @@ jobs:
         if: github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'skip-change-note')
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
-        run: |
-          if ! git diff --name-only --diff-filter=A "$BASE_SHA"...HEAD -- .changes/ | grep -v 'README.md$' | grep -q .; then
-            echo "::error::Add a short note under .changes/ (see .changes/README.md), or label the PR skip-change-note."
-            exit 1
-          fi
+          # Who opened it, which a branch name or a commit can't fake.
+          AUTHOR: ${{ github.event.pull_request.user.login }}
+        run: scripts/check-change-note.sh
       - name: Size
         if: github.event_name == 'pull_request'
         env:
