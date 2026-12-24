@@ -71,7 +71,7 @@ private final class Disk: Sendable {
     @Test func isTheStandardFolderUntilOneIsChosen() async {
         let folder = saveFolder()
         #expect(!folder.isChosen)
-        #expect(folder.name == standard.path)
+        #expect(folder.name.full == standard.path)
         #expect(await folder.place() == .init(url: standard, skipped: nil))
     }
 
@@ -79,7 +79,7 @@ private final class Disk: Sendable {
         try saveFolder().choose(clips)
         let relaunched = saveFolder()
         #expect(relaunched.isChosen)
-        #expect(relaunched.name == clips.path)
+        #expect(relaunched.name.full == clips.path)
         #expect(await relaunched.place().url.path == clips.path)
         #expect(await relaunched.place().skipped == nil)
 
@@ -121,7 +121,7 @@ private final class Disk: Sendable {
         try FileManager.default.moveItem(at: clips, to: renamed)
         let folder = saveFolder()
         #expect(await folder.place().url.path == renamed.path)
-        #expect(folder.name == renamed.path)
+        #expect(folder.name.full == renamed.path)
     }
 
     @Test func aFolderInTheTrashIsMissing() async throws {
@@ -180,7 +180,7 @@ private final class Disk: Sendable {
         bookmarks.make = { _ in throw CocoaError(.fileReadNoPermission) }
         let folder = saveFolder()
         #expect(throws: CocoaError.self) { try folder.choose(root) }
-        #expect(folder.name == clips.path)
+        #expect(folder.name.full == clips.path)
     }
 
     @Test func aDamagedSettingCountsAsNone() async {
@@ -261,6 +261,29 @@ private final class Disk: Sendable {
         patient.prepare()
         #expect(await patient.place().url.path == clips.path)
         #expect(asked.paths.count == 2)
+    }
+
+    /// As when macOS asks about the screen first, and the person takes a while.
+    @Test func aFolderThatAnswersAfterTheLimitIsUsedByARecordingThatStartsLater() async throws {
+        try saveFolder().choose(clips)
+        let (disk, limits, answers) = (Disk(), Log(), DispatchSemaphore(value: 0))
+        let resolve = bookmarks.resolve
+        bookmarks.resolve = {
+            answers.wait()
+            return try resolve($0)
+        }
+        // While the disk is asleep the limit passes at once.
+        let folder = saveFolder(limit: {
+            let isAsleep = disk.isAsleep
+            limits.add("")
+            if !isAsleep { await SaveFolderTests.noLimit() }
+        })
+        folder.prepare()
+        while limits.paths.isEmpty { try await Task.sleep(for: .milliseconds(10)) }
+        disk.wake()
+        for _ in 0..<10 { answers.signal() }
+        while folder.isLooking { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(await folder.place().url.path == clips.path)
     }
 
     @Test func accessEndsForAFolderThatNothingWasSavedTo() async throws {
