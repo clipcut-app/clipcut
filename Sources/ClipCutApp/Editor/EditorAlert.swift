@@ -96,7 +96,14 @@ struct EditorAlert: Equatable, Sendable {
     private var waiting: [(path: String, start: CheckedContinuation<Bool, Never>)] = []
     private var shown: Panel?
 
-    init(showsWindows: Bool = true) { self.showsWindows = showsWindows }
+    init(showsWindows: Bool = true) {
+        self.showsWindows = showsWindows
+        // An alert asks the system for the app's icon as it is made, on the main thread. On a CI Mac
+        // that has just started, the first answer took 81 seconds, and other tests waited for it.
+        if !showsWindows { _ = Self.plainIcon.setName(NSImage.applicationIconName) }
+    }
+
+    private static let plainIcon = NSImage(size: NSSize(width: 64, height: 64))
 
     /// The alert on screen, and whether one waits for its turn, for tests.
     var alert: NSAlert? { shown?.alert }
@@ -176,7 +183,8 @@ struct EditorAlert: Equatable, Sendable {
             alert.window.isReleasedWhenClosed = false
             for case let field as NSTextField in Self.views(in: alert.window.contentView)
             where field.stringValue == content.text {
-                field.setAccessibilityValue(content.spoken)
+                // Its cell is what VoiceOver reads. A value set on the field itself is ignored.
+                field.cell?.setAccessibilityValue(content.spoken)
             }
         }
 
