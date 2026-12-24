@@ -30,7 +30,7 @@ import Testing
 
     @MainActor @Test func showInFinderIsTheStripsOnlyTabStopWhileTheNoticeShows() {
         let model = RecorderToolbarModel(defaults: UserDefaults(suiteName: "StopNoticeTests-\(UUID())")!)
-        model.phase = .stopNotice(saved: true)
+        model.phase = .stopNotice
         model.stopNotice = notice(.writeFailed)
         #expect(model.tabParts == [.noticeButton])
         model.stopNotice = notice(.diskFull)

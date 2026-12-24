@@ -12,6 +12,14 @@ enum CaptureEnding: Equatable, Sendable {
     var isSaved: Bool {
         if case .saved = self { true } else { false }
     }
+
+    /// Whether writing failed before the end, so that what was saved is not all that was filmed.
+    var isCutShort: Bool {
+        switch self {
+        case .saved(.diskFull, _), .saved(.writeFailed, _): true
+        case .saved, .unsaved, .nothingFilmed: false
+        }
+    }
 }
 
 /// The sentence the strip shows when capture stops by itself, in place of the time, Stop

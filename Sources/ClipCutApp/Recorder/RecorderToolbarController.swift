@@ -92,13 +92,16 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
             // A capture that stops by itself: the strip says why, and the editor opens.
             engine?.onEnded = { [weak self] ending in
                 guard let self, let id = self.flow.capture else { return }
+                self.nameUnsaved(ending, of: id)
                 self.apply { $0.captureStopped(id, ending) }
+                self.updateSlip()
             }
         }
     }
     /// Opens the editor on the recording just saved. False when the recording stopped by
-    /// itself: nobody pressed anything, so the app in use keeps the keyboard.
-    var onOpenEditor: (_ wasPressed: Bool) -> Void = { _ in }
+    /// itself: nobody pressed anything, so the app in use keeps the keyboard. `wasCutShort`
+    /// when its last seconds are missing and nothing has said so yet.
+    var onOpenEditor: (_ wasPressed: Bool, _ wasCutShort: Bool) -> Void = { _, _ in }
     /// Called as the countdown starts and ends, to hold Esc as a hot key while it runs.
     var onCountdown: (Bool) -> Void = { _ in }
     private let positions: ToolbarPositions
@@ -378,11 +381,7 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
             Task { [weak self] in
                 let ending = await engine.stop()
                 guard let self else { return }
-                // Filmed but not finished: shown under the toolbar once it is back, with the
-                // package to find, or the folder when the package moved.
-                if case .unsaved(let reason)? = ending, self.flow.capture == id {
-                    self.model.status.set(.saveFailed(engine.package ?? engine.folder, diskFull: reason == .diskFull))
-                }
+                if let ending { self.nameUnsaved(ending, of: id) }
                 self.apply { flow in
                     if let ending { flow.stopFinished(id, ending) } else { flow.captureEnded(id, saved: false) }
                 }
@@ -408,20 +407,28 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
             // Access turned off since the last check fails the start too: the access sentence
             // then shows first.
             checkScreenAccess()
-        case .openEditor:
+        case .openEditor(let wasCutShort):
             wantsVisible = false
             fadeOutStrip()
-            onOpenEditor(true)
+            onOpenEditor(true, wasCutShort)
         case .showStopNotice(let reason, let length):
             showStopNotice(reason, length: length)
         case .openEditorBehindStrip:
-            onOpenEditor(false)
+            // The strip says it.
+            onOpenEditor(false, false)
         case .hideStrip:
             wantsVisible = false
             fadeOutStrip()
         case .announce(let text):
             announce(text)
         }
+    }
+
+    /// Filmed but not finished: said under the toolbar once it is back, with the package to
+    /// find, or the folder when the package moved.
+    private func nameUnsaved(_ ending: CaptureEnding, of id: Int) {
+        guard case .unsaved(let reason) = ending, let engine, flow.capture == id else { return }
+        model.status.set(.saveFailed(engine.package ?? engine.folder, diskFull: reason == .diskFull))
     }
 
     private func announce(_ text: String, priority: NSAccessibilityPriorityLevel = .high) {
@@ -557,11 +564,9 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
 
     /// Capture stopped by itself: the strip says why in place of its time and buttons, the
     /// lamp out, and resizes to fit the sentence.
-    private func showStopNotice(_ reason: StopNotice.Reason, length: Duration?) {
-        let start = model.recordingStartedAt ?? .now
-        let end = model.recordingStoppedAt ?? .now
+    private func showStopNotice(_ reason: StopNotice.Reason, length: Duration) {
         let notice = StopNotice(
-            reason: reason, savedUpTo: length ?? .milliseconds(Int64(max(0, end.timeIntervalSince(start)) * 1000)),
+            reason: reason, savedUpTo: length,
             folder: CaptureEngine.displayPath(engine?.folder ?? CaptureEngine.moviesFolder))
         model.lampLit = false
         model.stopNotice = notice
