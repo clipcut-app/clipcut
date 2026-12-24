@@ -49,7 +49,8 @@ import Testing
             #expect(throws: RecordingError.self) {
                 try PackageFolder(creatingAt: package, whenMade: { chmod(package.path, 0o755) })
             }
-            #expect(try files.contentsOfDirectory(atPath: folder.path).isEmpty)
+            let left = try files.contentsOfDirectory(atPath: folder.path)
+            #expect(left.isEmpty)
         }
     }
 

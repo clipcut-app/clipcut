@@ -505,7 +505,7 @@ import Testing
     @Test func stoppingWhileTheFolderIsLookedForSavesNothing() async throws {
         let fake = FakeExport()
         let saver = MP4Saver(exporting: fake.make(), calendar: Self.utc)
-        let (folder, name) = (folder, SaveFolderName(folder))
+        let (folder, name) = (self.folder, SaveFolderName(self.folder))
         let (answers, answer) = AsyncStream.makeStream(of: Void.self)
         saver.save(
             project, named: "Signup bug",

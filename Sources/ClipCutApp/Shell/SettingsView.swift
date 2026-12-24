@@ -7,8 +7,8 @@ struct SettingsView: View {
     static let width = 560.0
 
     let model: SettingsModel
-    let showInFinder: () -> Void
-    let choose: () -> Void
+    let showInFinder: @MainActor () -> Void
+    let choose: @MainActor () -> Void
     let onHeight: (Double) -> Void
 
     var body: some View {
