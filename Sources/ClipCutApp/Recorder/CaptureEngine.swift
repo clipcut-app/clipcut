@@ -25,6 +25,9 @@ final class CaptureEngine: RecordingEngine {
 
     /// Where the last recording went, or the first will go.
     private(set) var folder: URL
+    /// The chosen folder, when the last recording could not go there and went to
+    /// ~/Movies/ClipCut instead.
+    private(set) var skippedFolder: URL?
     /// Looked at again as each recording starts. Without one, every recording goes to `folder`.
     private let saveFolder: SaveFolder?
     private let makeSource: SourceMaker
@@ -39,8 +42,8 @@ final class CaptureEngine: RecordingEngine {
     /// Set from the moment a stop or discard begins until the take has ended, so a start
     /// that reports after it does not count as a recording.
     private var ending = false
-    /// How much of a take whose writing failed has a project after all.
-    private var recovered: Duration?
+    /// What a take whose writing failed left on the disk. Nil for one that was called off.
+    private var remains: Remains?
     /// Discards that have begun and not finished. One can outlast its take: when a stop is
     /// already under way, that ends the take while the discard still removes the package.
     private var discards = 0
@@ -83,6 +86,14 @@ final class CaptureEngine: RecordingEngine {
     var removeRecording: @Sendable (RecordedPackage) -> URL? = { $0.remove() }
     /// Films a source into a package. Tests replace it with one whose writing fails.
     var record: Film = { await CaptureEngine.record($0, to: $1, recorded: $2, report: $3) }
+    /// Whether a package is still in its place, and whether its folder's disk is full. Runs
+    /// on a thread of its own, since the disk may be the one that failed. Tests replace it.
+    var readDisk: @Sendable (_ package: URL, _ folder: URL) -> (isKept: Bool, isFull: Bool) = {
+        (FileManager.default.fileExists(atPath: $0.path), CaptureEngine.isNearlyFull($1))
+    }
+    /// How long a disk has to answer after writing to it has failed: as long as the recorder
+    /// gives it to finish the movie.
+    var diskLimit: Duration = .seconds(30)
     /// How long to wait after an interruption before looking: the stream can stop before
     /// macOS has finished taking an unplugged display away.
     var interruptionSettle: Duration = .milliseconds(500)
@@ -148,6 +159,8 @@ final class CaptureEngine: RecordingEngine {
 
     var isRecording: Bool { take != nil }
 
+    func prepare() { saveFolder?.prepare() }
+
     func start(_ target: RecordingTarget) async -> Bool {
         guard take == nil else { return false }
         lastError = nil
@@ -158,7 +171,8 @@ final class CaptureEngine: RecordingEngine {
         // Not known until the take has found its folder. A discard before then must not find
         // the last recording here.
         package = nil
-        recovered = nil
+        remains = nil
+        skippedFolder = nil
         self.target = target
         // A recording of one window holds nothing else, wherever other windows move.
         if case .window = target {} else { ownWindows.stop() }
@@ -172,7 +186,8 @@ final class CaptureEngine: RecordingEngine {
             report.finish()
             // Part of the take, so a stop or discard pressed meanwhile waits for it.
             if case .failure(let error) = result, !Task.isCancelled {
-                recovered = await Self.recover(package, after: error)
+                // In a task of its own, so a discard waits for it rather than cutting it short.
+                remains = await Task { await self.readRemains(after: error) }.value
             }
             return result
         }
@@ -207,10 +222,13 @@ final class CaptureEngine: RecordingEngine {
         report: @escaping @Sendable (Bool) -> Void
     ) async -> Result<Recorder.Outcome, RecordingError> {
         let standard = saveFolder?.standard ?? folder
-        folder = await saveFolder?.place().url ?? standard
+        let place = await saveFolder?.place()
+        folder = place?.url ?? standard
+        skippedFolder = place?.skipped
         let result = await film(
             source, in: folder, isStandard: folder == standard, at: date, recorded: recorded, report: report)
         guard case .failure(.cannotCreatePackage) = result, folder != standard, !Task.isCancelled else { return result }
+        skippedFolder = folder
         folder = standard
         package = nil
         return await film(source, in: standard, isStandard: true, at: date, recorded: recorded, report: report)
@@ -262,22 +280,55 @@ final class CaptureEngine: RecordingEngine {
         case .success(let outcome):
             let length = Duration.nanoseconds(outcome.project.timeline.sourceDuration.nanoseconds)
             onEnded?(.saved(reason, length: length))
-        case .failure(let error):
-            lastError = error
-            // Recorder removes a package with no frame written, and a moved package's path
-            // leads somewhere else: Show in Finder then opens the folder.
-            let kept = package.map { FileManager.default.fileExists(atPath: $0.path) } ?? false
-            if error == .packageMoved || !kept { package = nil }
-            onEnded?(
-                Self.ending(after: error, kept: kept, diskFull: Self.isNearlyFull(folder), recovered: recovered))
+        case .failure(let error): onEnded?(failed(error))
         }
+    }
+
+    private func failed(_ error: RecordingError) -> CaptureEnding {
+        lastError = error
+        let isKept = remains?.isKept ?? false
+        // Recorder removes a package with no frame written, and a moved package's path
+        // leads somewhere else: Show in Finder then opens the folder.
+        if error == .packageMoved || !isKept { package = nil }
+        return Self.ending(
+            after: error, kept: isKept, diskFull: remains?.isDiskFull ?? false, recovered: remains?.recovered)
+    }
+
+    private struct Remains: Sendable {
+        var isKept: Bool
+        var isDiskFull = false
+        /// How much of it has a project after all.
+        var recovered: Duration?
+    }
+
+    /// A disk that doesn't answer counts as one that kept the package, since the movie may
+    /// well be there once the disk is back.
+    private func readRemains(after error: RecordingError) async -> Remains {
+        guard let package else { return Remains(isKept: false) }
+        let (answers, answer) = AsyncStream.makeStream(of: Remains.self)
+        Task.detached { [readDisk, folder] in
+            let disk: (isKept: Bool, isFull: Bool) = await withCheckedContinuation { continuation in
+                DispatchQueue.global(qos: .userInitiated).async {
+                    continuation.resume(returning: readDisk(package, folder))
+                }
+            }
+            let recovered = await Self.recover(package, after: error)
+            answer.yield(Remains(isKept: disk.isKept, isDiskFull: disk.isFull, recovered: recovered))
+        }
+        let waiting = Task { [diskLimit] in
+            try? await Task.sleep(for: diskLimit)
+            answer.yield(Remains(isKept: true))
+        }
+        defer { waiting.cancel() }
+        for await first in answers { return first }
+        return Remains(isKept: true)
     }
 
     /// Makes the project of a recording whose writing failed part of the way, so the editor
     /// can open what was filmed. Returns how long that is, or nil if there is no project: the
     /// disk can be too full for that as well.
-    private static func recover(_ package: URL?, after error: RecordingError) async -> Duration? {
-        guard case .writeFailed(_, movieKept: true) = error, let package,
+    nonisolated private static func recover(_ package: URL, after error: RecordingError) async -> Duration? {
+        guard case .writeFailed(_, movieKept: true) = error,
             let project = try? await RecordingRecovery.recover(package)
         else { return nil }
         return .nanoseconds(project.timeline.sourceDuration.nanoseconds)
@@ -337,7 +388,6 @@ final class CaptureEngine: RecordingEngine {
         }
     }
 
-    /// Whether the folder's volume has too little room left to write to.
     /// Bytes free where recordings go, and bytes the recording has written so far. Nil when
     /// nothing is recording or the volume does not say. Reads the disk, so it runs off the
     /// main actor.
@@ -361,7 +411,8 @@ final class CaptureEngine: RecordingEngine {
         return (free, written)
     }
 
-    static func isNearlyFull(_ folder: URL) -> Bool {
+    /// Whether the folder's volume has too little room left to write to.
+    nonisolated static func isNearlyFull(_ folder: URL) -> Bool {
         let free = try? folder.resourceValues(forKeys: [.volumeAvailableCapacityKey]).volumeAvailableCapacity
         return free.map { $0 < 100_000_000 } ?? false
     }
@@ -395,12 +446,7 @@ final class CaptureEngine: RecordingEngine {
         switch result {
         case .success(let outcome):
             return .saved(.other, length: .nanoseconds(outcome.project.timeline.sourceDuration.nanoseconds))
-        case .failure(let error):
-            lastError = error
-            let kept = package.map { FileManager.default.fileExists(atPath: $0.path) } ?? false
-            if error == .packageMoved || !kept { package = nil }
-            return Self.ending(
-                after: error, kept: kept, diskFull: Self.isNearlyFull(folder), recovered: recovered)
+        case .failure(let error): return failed(error)
         }
     }
 

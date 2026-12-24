@@ -70,6 +70,15 @@ public final class DisplayCaptureSource: CaptureSource {
         }
     }
 
+    /// Starts a stream, and waits for that as long as the system may take. Nil when it took
+    /// longer; the start then goes on by itself. Tests decide themselves when that is.
+    typealias StartWait = @Sendable (_ start: @escaping @Sendable () async -> Started) async -> Started?
+    typealias Started = Result<Void, CaptureError>
+
+    /// How long the system has to start a stream. It takes well under a second. By now the
+    /// screen has been read once, so none of its questions is still open.
+    static let startLimit = Duration.seconds(10)
+
     public static let framesPerSecondRange = 1...240
     /// Frames the system may have out at once: the first until it is read, one waiting to
     /// be read, the newest one kept to repeat, the last one the encoder was too busy for, and
@@ -81,6 +90,7 @@ public final class DisplayCaptureSource: CaptureSource {
 
     public let configuration: Configuration
     private let makeStream: StreamMaker
+    private let waitForStart: StartWait
     private let state = Mutex(State())
 
     private struct State {
@@ -107,12 +117,17 @@ public final class DisplayCaptureSource: CaptureSource {
         }
     }
 
-    init(_ configuration: Configuration, makeStream: @escaping StreamMaker) throws(CaptureError) {
+    init(
+        _ configuration: Configuration,
+        waitForStart: @escaping StartWait = { await Limited.run(for: DisplayCaptureSource.startLimit, $0) },
+        makeStream: @escaping StreamMaker
+    ) throws(CaptureError) {
         guard Self.framesPerSecondRange.contains(configuration.framesPerSecond) else {
             throw .invalidConfiguration("frame rate must be 1 to 240 frames per second")
         }
         self.configuration = configuration
         self.makeStream = makeStream
+        self.waitForStart = waitForStart
     }
 
     public func start() async throws(CaptureError) -> LiveSamples {
@@ -138,38 +153,14 @@ public final class DisplayCaptureSource: CaptureSource {
             end(recording)
         }
         let output = StreamOutput(channel: channel, pointer: pointer, watch: watch, icons: icons, first: first)
-        do throws(CaptureError) {
-            let stream = try await makeStream(configuration, output)
-            let session = Session(recording: recording, stream: stream, output: output)
-            let stopWasAsked = state.withLock { state -> Bool in
-                if state.stopWasAsked {
-                    state.isStarting = false
-                } else {
-                    state.session = session
-                }
-                return state.stopWasAsked
+        let started = await waitForStart { () async -> Started in
+            do throws(CaptureError) { return .success(try await self.start(recording, output)) } catch {
+                return .failure(error)
             }
-            // Stopped before there was a stream: it is never started, and the samples are empty.
-            guard !stopWasAsked else {
-                channel.stop()
-                return LiveSamples(channel)
-            }
-            do {
-                try await stream.startCapture()
-            } catch {
-                throw Self.captureError(for: error)
-            }
-            // The samples can end while the stream is still starting. It is stopped here
-            // then, because the stop sent at that moment came before it was running.
-            let ended = state.withLock { state -> Bool in
-                state.isStarting = false
-                return state.session?.recording != recording
-            }
-            if ended { try? await stream.stopCapture() }
-            first.start(hasPicture: { [channel] in channel.hasPicture }) { [channel] in
-                channel.failWithNoPicture(.interrupted("the system sent no picture"))
-            }
-        } catch {
+        }
+        switch started {
+        case .success: return LiveSamples(channel)
+        case .failure(let error):
             pointer.end()
             watch.end()
             icons.end()
@@ -179,8 +170,65 @@ public final class DisplayCaptureSource: CaptureSource {
                 if state.session?.recording == recording { state.session = nil }
             }
             throw error
+        case nil:
+            giveUp(recording)
+            // Ends the pointer and the watches too.
+            channel.stop()
+            throw .interrupted("the system did not start the capture in time")
         }
-        return LiveSamples(channel)
+    }
+
+    /// Makes the stream of the start numbered `recording` and starts it. It may go on after
+    /// `giveUp`, and then leaves nothing running.
+    private func start(_ recording: Int, _ output: StreamOutput) async throws(CaptureError) {
+        let stream = try await makeStream(configuration, output)
+        let session = Session(recording: recording, stream: stream, output: output)
+        let goesOn = state.withLock { state -> Bool in
+            guard state.isStarting, state.recording == recording else { return false }
+            if state.stopWasAsked {
+                state.isStarting = false
+            } else {
+                state.session = session
+            }
+            return !state.stopWasAsked
+        }
+        // Stopped before there was a stream: it is never started, and the samples are empty.
+        guard goesOn else { return output.channel.stop() }
+        do {
+            try await stream.startCapture()
+        } catch {
+            throw Self.captureError(for: error)
+        }
+        // The samples can end while the stream is still starting. It is stopped here
+        // then, because the stop sent at that moment came before it was running.
+        let ended = state.withLock { state -> Bool in
+            guard state.isStarting, state.recording == recording else { return true }
+            state.isStarting = false
+            return state.session?.recording != recording
+        }
+        guard !ended else {
+            try? await stream.stopCapture()
+            return
+        }
+        output.first.start(hasPicture: { [channel = output.channel] in channel.hasPicture }) {
+            [channel = output.channel] in
+            channel.failWithNoPicture(.interrupted("the system sent no picture"))
+        }
+    }
+
+    /// The system did not answer in time, and the source is free again. The stream is asked to
+    /// stop now, since it may be running with only the answer lost, and again by the start
+    /// that waits for it, should that answer come after all.
+    private func giveUp(_ recording: Int) {
+        let session = state.withLock { state -> Session? in
+            guard state.recording == recording else { return nil }
+            defer {
+                state.isStarting = false
+                state.session = nil
+            }
+            return state.session
+        }
+        if let session { Task.detached { try? await session.stream.stopCapture() } }
     }
 
     public func stop() async {

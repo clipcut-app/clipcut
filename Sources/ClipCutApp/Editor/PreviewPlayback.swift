@@ -71,6 +71,15 @@ final class PreviewPlayback {
         }
     }
 
+    /// The time in the finished video to draw the cursor and the zoom at. While playing that
+    /// is where the movie is, given as `time`: between two frames of the recording they go
+    /// on moving. Otherwise, and with nil for a movie that hasn't started, it is the
+    /// playhead or the held edge, as in the saved video's frame there.
+    func drawingTime(movieAt time: MediaTime?) -> MediaTime {
+        guard isPlaying, let time else { return pictureTime }
+        return min(max(time, playhead), lastFrameTime)
+    }
+
     /// Shows the frame under a held handle or mark edge, or the playhead again with nil.
     func hold(_ end: HeldEnd?) {
         held = end
