@@ -271,6 +271,30 @@ import Testing
         #expect(FileManager.default.fileExists(atPath: movie.path))
     }
 
+    /// Links are only followed while the package is there. The next alert still comes, and so do
+    /// those of other recordings.
+    @Test func aRecordingRenamedDuringTheQuestionDoesNotHoldUpTheAlerts() async throws {
+        let link = folder.appendingPathComponent("link")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: folder)
+        let windows = EditorWindows(showsWindows: false)
+        async let opening: Void = windows.open(link.appendingPathComponent(package.lastPathComponent))
+        for _ in 0..<1_000 where windows.alerts.alert == nil { try await Task.sleep(for: .milliseconds(10)) }
+        let renamed = folder.appendingPathComponent("renamed.clipcut")
+        try FileManager.default.moveItem(at: package, to: renamed)
+        try await press("Open", on: windows, when: Self.question)
+        try await press(
+            "OK", on: windows,
+            when:
+                "This recording changed less than a minute ago, so it may still be in progress. Open it again in a minute."
+        )
+        await opening
+        #expect(windows.alerts.alert == nil)
+
+        async let again: Void = windows.open(renamed)
+        try await press("Cancel", on: windows, when: Self.question)
+        await again
+    }
+
     /// As the alert says to: once the minute is over, there is a question.
     @Test func openingItAgainLooksAtItAgain() async throws {
         let windows = EditorWindows(showsWindows: false)
@@ -315,6 +339,7 @@ import Testing
         async let opening: Void = windows.open(link.appendingPathComponent("live.clipcut"))
         for _ in 0..<1_000 where windows.alerts.alert == nil { try await Task.sleep(for: .milliseconds(10)) }
         #expect(windows.alerts.alert?.messageText == "ClipCut is still recording this. Press Stop to open it.")
+        #expect(windows.alerts.alert?.informativeText == "live")
         await source.stop()
         _ = try await recording.value
         await windows.open(live)

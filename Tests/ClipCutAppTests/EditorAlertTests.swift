@@ -66,6 +66,40 @@ import Testing
         #expect(alerts.alert == nil)
     }
 
+    @Test func aNameIsOneShortLine() {
+        let names = [
+            "/Users/a/Movies/ClipCut/ClipCut 2026-12-24 at 11.20.03.clipcut": "ClipCut 2026-12-24 at 11.20.03",
+            "/a/Demo v1.2.CLIPCUT": "Demo v1.2",
+            "/a/Notes.txt": "Notes.txt",
+            "/a/One\nTwo\r\u{2028}Three\u{202e}.clipcut": "One Two  Three ",
+            "/a/" + String(repeating: "x", count: 60) + ".clipcut": String(repeating: "x", count: 60),
+            "/a/" + String(repeating: "a", count: 40) + String(repeating: "b", count: 40) + ".clipcut":
+                String(repeating: "a", count: 30) + "…" + String(repeating: "b", count: 29),
+        ]
+        for (path, name) in names { #expect(EditorAlert.name(ofPackageAt: path) == name) }
+    }
+
+    @Test func eachAlertNamesItsRecordingAlsoWhileItOpens() async throws {
+        let alerts = EditorAlerts(showsWindows: false)
+        let question = alert(.recoverable(length: .milliseconds(58_000)))
+        async let first = alerts.ask(question, about: "/a/First.clipcut")
+        while alerts.alert == nil { try await Task.sleep(for: .milliseconds(5)) }
+        async let second = alerts.ask(question, about: "/a/Second.clipcut")
+        while !alerts.isWaiting("/a/Second.clipcut") { try await Task.sleep(for: .milliseconds(5)) }
+        let shown = try #require(alerts.alert)
+        #expect(shown.informativeText == "First")
+        shown.buttons[0].performClick(nil)
+        #expect(await first == .open)
+        for _ in 0..<1_000 where shown.informativeText == "First" { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(shown.informativeText == "First\nOpening…")
+        alerts.end("/a/First.clipcut")
+        for _ in 0..<1_000 where alerts.alert == nil { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(alerts.alert?.informativeText == "Second")
+        alerts.alert?.buttons[2].performClick(nil)
+        #expect(await second == .cancel)
+        alerts.end("/a/Second.clipcut")
+    }
+
     /// The text on screen has a length as `0:58`, and VoiceOver reads it as words.
     @Test func theAlertShowsOneLengthAndReadsTheOther() async throws {
         let alerts = EditorAlerts(showsWindows: false)

@@ -1,6 +1,7 @@
 import Accessibility
 import AppKit
 import ClipCutCapture
+import ClipCutCore
 
 /// What the editor says or asks about a recording when there is no window to say it in.
 struct EditorAlert: Equatable, Sendable {
@@ -19,6 +20,22 @@ struct EditorAlert: Equatable, Sendable {
     var buttons: [Button]
     /// Whether it asks for a choice, and doesn't only say something.
     var isQuestion: Bool { buttons.contains(.moveToTrash) }
+
+    /// What the line under the text calls the package at `path`: its name as the editor window's
+    /// title has it, on one line and at most 60 characters long.
+    static func name(ofPackageAt path: String) -> String {
+        var url = URL(filePath: path)
+        if url.pathExtension.lowercased() == ProjectFile.packageExtension { url.deletePathExtension() }
+        let name = String(
+            String.UnicodeScalarView(
+                url.lastPathComponent.unicodeScalars.map { scalar in
+                    switch scalar.properties.generalCategory {
+                    case .control, .lineSeparator, .paragraphSeparator: " "
+                    default: scalar.properties.isBidiControl ? " " : scalar
+                    }
+                }))
+        return name.count > 60 ? "\(name.prefix(30))…\(name.suffix(29))" : name
+    }
 
     private init(_ text: String, spoken: String? = nil, _ buttons: Button...) {
         self.text = text
@@ -85,7 +102,7 @@ struct EditorAlert: Equatable, Sendable {
     var alert: NSAlert? { shown?.alert }
     func isWaiting(_ path: String) -> Bool { waiting.contains { $0.path == path } }
 
-    /// Shows `alert` about the recording at `path` once those of other recordings are gone, and
+    /// Shows `alert` about the recording at `path`, which it names, once those of other recordings are gone, and
     /// returns the button pressed. After Open it stays, with its buttons off, until `end`.
     /// Returns `nil` if the recording was opened again and is to be looked at again.
     func ask(_ alert: EditorAlert, about path: String) async -> EditorAlert.Button? {
@@ -96,7 +113,7 @@ struct EditorAlert: Equatable, Sendable {
             guard await withCheckedContinuation({ waiting.append((path, $0)) }) else { return nil }
         }
         shown?.close()
-        let panel = Panel(alert)
+        let panel = Panel(alert, name: EditorAlert.name(ofPackageAt: path))
         shown = panel
         if showsWindows { panel.show() }
         let answer = await panel.answer()
@@ -140,12 +157,14 @@ struct EditorAlert: Equatable, Sendable {
         let content: EditorAlert
         private var waiting: CheckedContinuation<EditorAlert.Button?, Never>?
         private var isClosed = false
+        private var shownAt: ContinuousClock.Instant?
 
-        init(_ content: EditorAlert) {
+        init(_ content: EditorAlert, name: String) {
             self.content = content
             super.init()
             alert.alertStyle = .informational
             alert.messageText = content.text
+            alert.informativeText = name
             for button in content.buttons {
                 let view = alert.addButton(withTitle: button.rawValue)
                 view.target = self
@@ -166,6 +185,7 @@ struct EditorAlert: Equatable, Sendable {
             if !alert.window.isVisible {
                 NotificationCenter.default.post(name: OwnWindowSharing.windowWasMade, object: alert.window)
                 alert.window.center()
+                shownAt = .now
             }
             alert.window.makeKeyAndOrderFront(nil)
         }
@@ -180,13 +200,13 @@ struct EditorAlert: Equatable, Sendable {
         }
 
         /// The buttons turn off at once. Opening a long recording can take over a second, and
-        /// then a line says so.
+        /// then a second line says so.
         func showOpening() {
             for button in alert.buttons { button.isEnabled = false }
             Task { [weak self] in
                 try? await Task.sleep(for: .seconds(1))
                 guard let self, !isClosed else { return }
-                alert.informativeText = "Opening…"
+                alert.informativeText += "\nOpening…"
                 alert.layout()
                 // VoiceOver does not read a line that appears.
                 if alert.window.isVisible { AccessibilityNotification.Announcement("Opening…").post() }
@@ -200,6 +220,8 @@ struct EditorAlert: Equatable, Sendable {
 
         @objc private func press(_ sender: NSButton) {
             guard let index = alert.buttons.firstIndex(of: sender) else { return }
+            // The second click of a double click on the alert before, which was in the same place.
+            if let shownAt, shownAt.duration(to: .now) < .milliseconds(500) { return }
             let button = content.buttons[index]
             if button == .open { showOpening() }
             answered(button)

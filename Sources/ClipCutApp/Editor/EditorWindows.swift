@@ -59,11 +59,17 @@ final class EditorWindows {
     /// and no window. `wasCutShort` when its project was made of what a recording had written
     /// before it failed: the window then says that the end is missing.
     func open(_ url: URL, wasCutShort: Bool = false) async {
+        // One recording is asked about once, also when it is opened through a link.
+        await open(url, path: url.resolvingSymlinksInPath().path, wasCutShort: wasCutShort)
+    }
+
+    /// `path` stands for the recording until this returns. It isn't worked out again: links are
+    /// only followed while the package is there, and it can be renamed during a question.
+    private func open(_ url: URL, path: String, wasCutShort: Bool) async {
         if let controller = controller(for: url) {
             bringForward(controller)
             return
         }
-        let path = Self.key(url)
         guard opening.insert(path).inserted else {
             openedAgain[path] = wasCutShort || openedAgain[path] == true
             // Stop, for one, has made the project that the alert is about.
@@ -106,7 +112,7 @@ final class EditorWindows {
             // A window reached by another path closed while this one was reading.
             if closing[identity] != nil {
                 opening.remove(path)
-                await open(url, wasCutShort: wasCutShort)
+                await open(url, path: path, wasCutShort: wasCutShort)
                 return
             }
             let model = makeModel(opened, wasCutShort)
@@ -127,31 +133,26 @@ final class EditorWindows {
             windows[identity] = controller
             bringForward(controller)
         case .failure(let failure):
-            await openWithoutProject(url, failure)
+            await openWithoutProject(url, path: path, failure)
         }
     }
 
-    /// One recording is asked about once, also when it is opened through a link.
-    private static func key(_ url: URL) -> String { url.resolvingSymlinksInPath().path }
-
     /// Opens the package at `url` again, which was opened again while it was being opened.
-    private func startOver(_ url: URL, wasCutShort: Bool = false) async {
-        let path = Self.key(url)
+    private func startOver(_ url: URL, path: String, wasCutShort: Bool = false) async {
         let asCutShort = openedAgain.removeValue(forKey: path)
         opening.remove(path)
-        await open(url, wasCutShort: wasCutShort || asCutShort == true)
+        await open(url, path: path, wasCutShort: wasCutShort || asCutShort == true)
     }
 
     /// The project of the package at `url` can't be opened. Says why, or asks about a recording
     /// that was cut short.
-    private func openWithoutProject(_ url: URL, _ failure: EditorOpenFailure) async {
-        let path = Self.key(url)
+    private func openWithoutProject(_ url: URL, path: String, _ failure: EditorOpenFailure) async {
         let stamp = CutShortRecording.stamp(of: url)
         guard failure == .unreadable, let state = await CutShortRecording.state(of: url) else {
-            return await say(EditorAlert(failure), about: url)
+            return await say(EditorAlert(failure), about: url, path: path)
         }
-        let answer = await ask(state, about: url)
-        if answer == .openAgain { return await startOver(url) }
+        let answer = await ask(state, about: url, path: path)
+        if answer == .openAgain { return await startOver(url, path: path) }
         // It may have been a recording under way, which ended and was opened meanwhile.
         let asCutShort = openedAgain.removeValue(forKey: path)
         // Whatever was answered, only a movie that was left alone is recovered, if it plays, or
@@ -160,7 +161,7 @@ final class EditorWindows {
         switch (answer, state) {
         case (.recover, .recoverable), (.moveToTrash, .recoverable), (.moveToTrash, .empty):
             guard CutShortRecording.stamp(of: url) == stamp else {
-                return await say(.mayBeRecording, about: url)
+                return await say(.mayBeRecording, about: url, path: path)
             }
             if answer == .moveToTrash {
                 failed = await trash(url)
@@ -170,33 +171,33 @@ final class EditorWindows {
             }
         default:
             guard let asCutShort, await CutShortRecording.state(of: url) == nil else { return }
-            return await startOver(url, wasCutShort: asCutShort)
+            return await startOver(url, path: path, wasCutShort: asCutShort)
         }
         switch failed {
         case nil, .hasProject:
-            await startOver(url, wasCutShort: failed == nil || asCutShort == true)
-        case .beingWritten: await say(.beingWritten, about: url)
-        case .writeFailed: await say(.notWritten, about: url)
-        case .trashFailed: await say(.notTrashed, about: url)
-        case .notARecording, .noMovie, .unreadableMovie: await say(EditorAlert(.unreadable), about: url)
+            await startOver(url, path: path, wasCutShort: failed == nil || asCutShort == true)
+        case .beingWritten: await say(.beingWritten, about: url, path: path)
+        case .writeFailed: await say(.notWritten, about: url, path: path)
+        case .trashFailed: await say(.notTrashed, about: url, path: path)
+        case .notARecording, .noMovie, .unreadableMovie: await say(EditorAlert(.unreadable), about: url, path: path)
         }
     }
 
-    private func say(_ state: CutShortRecording.State, about url: URL) async {
-        if await ask(state, about: url) == .openAgain { await startOver(url) }
+    private func say(_ state: CutShortRecording.State, about url: URL, path: String) async {
+        if await ask(state, about: url, path: path) == .openAgain { await startOver(url, path: path) }
     }
 
-    private func say(_ alert: EditorAlert, about url: URL) async {
-        if await show(alert, about: url) == nil { await startOver(url) }
+    private func say(_ alert: EditorAlert, about url: URL, path: String) async {
+        if await show(alert, about: url, path: path) == nil { await startOver(url, path: path) }
     }
 
-    private func ask(_ state: CutShortRecording.State, about url: URL) async -> CutShortAnswer {
+    private func ask(_ state: CutShortRecording.State, about url: URL, path: String) async -> CutShortAnswer {
         let isRecording = state == .beingWritten ? await isRecording(url) : false
         // Stop, for one, has made its project meanwhile. The last thing to wait for before asking.
-        if openedAgain[Self.key(url)] != nil, await CutShortRecording.hasProject(url) { return .openAgain }
+        if openedAgain[path] != nil, await CutShortRecording.hasProject(url) { return .openAgain }
         if let askAboutCutShort { return await askAboutCutShort(state, url) }
         let folder = CaptureEngine.displayPath(url.deletingLastPathComponent())
-        return switch await show(EditorAlert(state, folder: folder, isRecording: isRecording), about: url) {
+        return switch await show(EditorAlert(state, folder: folder, isRecording: isRecording), about: url, path: path) {
         case .open: .recover
         case .moveToTrash: .moveToTrash
         case .ok, .cancel, .showInFinder: .leave
@@ -205,8 +206,8 @@ final class EditorWindows {
     }
 
     /// Returns the button pressed, or `nil` if the recording was opened again instead.
-    private func show(_ alert: EditorAlert, about url: URL) async -> EditorAlert.Button? {
-        let answer = await alerts.ask(alert, about: Self.key(url))
+    private func show(_ alert: EditorAlert, about url: URL, path: String) async -> EditorAlert.Button? {
+        let answer = await alerts.ask(alert, about: path)
         if answer == .showInFinder { NSWorkspace.shared.activateFileViewerSelecting([url]) }
         return answer
     }
