@@ -19,11 +19,11 @@ final class EditorWindows {
     /// as a project that can't be read, and is left as it is.
     init(
         showsWindows: Bool = true,
-        savesTo: @escaping @MainActor () -> MP4Saver.Destination = { .standard },
         askAboutCutShort: @escaping @MainActor (CutShortRecording.State, URL) async -> CutShortAnswer = {
             EditorWindows.alert(.unreadable, package: $1)
             return .leave
-        }
+        },
+        savesTo: @escaping @MainActor () -> MP4Saver.Destination = { .standard }
     ) {
         self.showsWindows = showsWindows
         self.savesTo = savesTo
