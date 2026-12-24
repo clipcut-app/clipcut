@@ -1,0 +1,31 @@
+# Temporary: on a branch that is never merged.
+name: Black frame probe
+
+on:
+  push:
+    branches: [export/probe-black-frames]
+
+permissions: {}
+
+jobs:
+  probe:
+    name: Probe
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-26-intel, macos-26]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    permissions:
+      contents: read
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: swift build --build-tests
+      - name: Cost of the shader
+        run: swift test --skip-build --filter "shaderCost|textureCount" | grep --line-buffered -E "PROBE|failed|error"
+      - name: Cost of the look at the buffer
+        run: swift test --skip-build --filter CheckCostProbe | grep --line-buffered -E "PROBE|failed|error"

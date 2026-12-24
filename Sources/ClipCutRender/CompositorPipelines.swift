@@ -1,3 +1,4 @@
+import Foundation
 import Metal
 import Synchronization
 
@@ -11,7 +12,11 @@ final class CompositorPipelines: Sendable {
         /// A pipeline keeps its device alive, so another device never gets the same identifier.
         let device: ObjectIdentifier
         let pixelFormat: MTLPixelFormat
+        let variant: Int
     }
+    /// 0: this branch, 1: without the look first, 2: as on main.
+    nonisolated(unsafe) static var variant = 0
+
 
     /// Metal lets any thread use a pipeline.
     private struct Built: @unchecked Sendable {
@@ -22,7 +27,7 @@ final class CompositorPipelines: Sendable {
     private let built = Mutex<[Key: Built]>([:])
 
     func pipeline(for pixelFormat: MTLPixelFormat, on device: any MTLDevice) throws -> any MTLRenderPipelineState {
-        let key = Key(device: ObjectIdentifier(device), pixelFormat: pixelFormat)
+        let key = Key(device: ObjectIdentifier(device), pixelFormat: pixelFormat, variant: Self.variant)
         let found = try built.withLock { (built) -> Built in
             if let done = built[key] { return done }
             let made = Built(pipeline: try Self.compile(for: pixelFormat, on: device))
@@ -36,7 +41,12 @@ final class CompositorPipelines: Sendable {
         for pixelFormat: MTLPixelFormat, on device: any MTLDevice
     ) throws -> any MTLRenderPipelineState {
         do {
-            let library = try device.makeLibrary(source: Compositor.shaderSource, options: nil)
+            let look = "atomic_load_explicit(&found[1], memory_order_relaxed) == 0"
+            var source = Compositor.shaderSource
+            precondition(source.contains(look) && source.contains("if (spot.x == 0 && "))
+            if variant == 1 { source = source.replacingOccurrences(of: look, with: "true") }
+            if variant == 2 { source = source.replacingOccurrences(of: "if (spot.x == 0 && ", with: "if (false && ") }
+            let library = try device.makeLibrary(source: source, options: nil)
             let descriptor = MTLRenderPipelineDescriptor()
             descriptor.label = "ClipCut compositor"
             descriptor.vertexFunction = library.makeFunction(name: "compositor_vertex")

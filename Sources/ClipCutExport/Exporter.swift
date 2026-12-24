@@ -159,6 +159,11 @@ public enum Exporter {
     }
 }
 
+enum ProbeTimes {
+    nonisolated(unsafe) static var checks = true
+    nonisolated(unsafe) static var all: [[Double]] = []
+}
+
 /// The pictures an export draws from, on their way to the GPU.
 struct ExportPictures: Sendable {
     var arrow: @Sendable () async throws -> CursorBitmap = {
@@ -382,15 +387,21 @@ struct Stage {
         var fault = ""
         var wasReadAsBlack = false
         for attempt in 1...Self.attempts {
-            try DrawnFrameCheck.mark(buffer)
+            let t0 = ContinuousClock.now
+            if ProbeTimes.checks { try DrawnFrameCheck.mark(buffer) }
+            let t1 = ContinuousClock.now
             try draw(frame, at: time, into: target)
             pictures.drawn(index, buffer)
+            let t2 = ContinuousClock.now
+            let isDrawn = ProbeTimes.checks ? try DrawnFrameCheck.isDrawn(buffer) : true
+            let t3 = ContinuousClock.now
+            ProbeTimes.all.append([t1 - t0, t2 - t1, t3 - t2].map { Double($0.components.attoseconds) / 1e15 })
             // Over a see-through background an empty picture leaves an empty buffer as well,
             // so the picture is asked about first.
             if check.foundEmptyPixels {
                 fault = "the recording's picture for frame \(index) was empty"
                 exportLog.error("\(fault, privacy: .public), attempt \(attempt)")
-            } else if try !DrawnFrameCheck.isDrawn(buffer) {
+            } else if !isDrawn {
                 fault = "frame \(index) was not in its buffer once it was drawn"
                 exportLog.error("\(fault, privacy: .public), attempt \(attempt)")
                 // The picture is fine, so the same one is drawn again.
