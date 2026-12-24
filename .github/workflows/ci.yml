@@ -108,8 +108,8 @@ jobs:
           swift test --skip-build
       - name: Test that the editor comes to the front
         # In a step of its own: the app it starts opens windows that the capture tests above
-        # would film, and it has to become the active app. A run that finds no such test
-        # passes, so the log must name it.
+        # would film, and it has to become the active app. A test that is skipped passes too,
+        # so the log must name it.
         timeout-minutes: 5
         shell: bash
         env:
@@ -205,11 +205,11 @@ jobs:
             echo "Only docs and change notes changed, so the macOS build and tests are skipped."
             echo "code=false" >> "$GITHUB_OUTPUT"
           fi
-          capture='^"?(Sources/(ClipCutCapture|ClipCutCore)/|Tests/ClipCutCaptureTests/|Package\.(swift|resolved)"?$|\.github/workflows/ci\.yml"?$)'
+          capture='^"?(Sources/(ClipCutCapture|ClipCutCore)/|Tests/ClipCutCaptureTests/|Package\.(swift|resolved)"?$|scripts/run-tests\.py"?$|\.github/workflows/ci\.yml"?$)'
           if grep -Eq "$capture" <<< "$files"; then
             echo "capture=true" >> "$GITHUB_OUTPUT"
           else
-            echo "No capture code changed, so the ThreadSanitizer job is skipped."
+            echo "Nothing that job tests or runs changed, so the ThreadSanitizer job is skipped."
             echo "capture=false" >> "$GITHUB_OUTPUT"
           fi
 
@@ -287,7 +287,7 @@ jobs:
           swift test --skip-build --sanitize=thread --filter ClipCutCaptureTests
       - name: Clicks on the desktop while recording
         # In a step of its own: each click sweeps every window aside, and the tests above look
-        # for theirs on screen. A run that finds no such test passes, so the log must name it.
+        # for theirs on screen. A test that is skipped passes too, so the log must name it.
         timeout-minutes: 5
         shell: bash
         env:

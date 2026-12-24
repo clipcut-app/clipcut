@@ -82,6 +82,14 @@ class PathFilterTests(unittest.TestCase):
         self.merge({"Sources/ClipCutCapture/A.swift": "two\n"}, meanwhile={"docs/a.md": "two\n"})
         self.assertEqual(self.run_filter(), {"code": "true", "capture": "true"})
 
+    def test_what_the_thread_sanitizer_job_runs_starts_it(self):
+        for path in ("scripts/run-tests.py", ".github/workflows/ci.yml"):
+            with self.subTest(path):
+                self.merge({path: "two\n"}, meanwhile={"docs/a.md": "two\n"})
+                self.assertEqual(self.run_filter(), {"code": "true", "capture": "true"})
+        self.merge({"scripts/other.py": "two\n"}, meanwhile={"docs/a.md": "two\n"})
+        self.assertEqual(self.run_filter(), {"code": "true", "capture": "false"})
+
     def test_code_that_undoes_what_others_merged_does(self):
         # Seen from the commit it was opened from, nothing but docs changed.
         self.commit({"Sources/ClipCutCapture/A.swift": "two\n"})

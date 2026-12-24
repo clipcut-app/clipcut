@@ -9,9 +9,9 @@ The Info.plist must not carry any *UsageDescription key: ClipCut never asks for 
 microphone, camera or anything else that needs one. Screen Recording has no
 usage-description key on macOS.
 
-No code under Sources may name an API that needs Input Monitoring or Accessibility.
-macOS asks for the first with a prompt about receiving keystrokes, even for an event
-tap that only hears the mouse.
+No code under Sources may name an API that needs Input Monitoring or Accessibility, or
+one that tells which keys are pressed or how often. macOS asks for Input Monitoring with
+a prompt about receiving keystrokes, even for an event tap that only hears the mouse.
 
 The app icon is App/AppIcon.icon, an Icon Composer file that build-app.sh compiles
 with actool. Every layer it names must be in its Assets folder, and nothing else may be.
@@ -35,11 +35,14 @@ REQUIRED_INFO = {
     "LSMinimumSystemVersion": "15.0",
 }
 
-# Event taps, HID access, posting events to other apps, and other apps' accessibility
-# elements. Matched anywhere in a line, comments included.
+# Event taps, HID access, posting events to other apps, other apps' accessibility elements,
+# and the state and time of key presses, modifier keys included. Matched anywhere in a line,
+# comments too.
 PERMISSION_APIS = re.compile(
     r"tapCreate|CGEventTap|(?:CG)?(?:Request|Preflight)(?:Listen|Post)EventAccess"
     r"|IOHID\w*|AXIsProcessTrusted|AXUIElement|AXObserver|CGEventPost|\bpostToPid\b|\.post\(\s*tap:"
+    r"|\b(?:CGEventSourceK|k)eyState\b|(?:CGEventSourceS|\bs)econdsSinceLastEventType\b"
+    r"|\b(?:CGEventSourceF|f)lagsState\b|\bGetKeys\b|\bGetCurrentKeyModifiers\b|\bGetEventMonitorTarget\b"
 )
 # A global monitor hears other apps, and macOS counts their events, keys included. So each
 # stays in the one file whose tests check that it asks for no key events, as this one call.
@@ -94,7 +97,7 @@ def problems(security: pathlib.Path, entitlements_path: pathlib.Path, info_path:
 
 # Ways for an SVG to refer to something else, a file on the build machine included, or
 # to spell one so that this can't see it. The layers are plain shapes and need none of them.
-SVG_REFERENCES = re.compile(r"href|url\s*\(|@import|<!|<\?|&|\\", re.IGNORECASE)
+SVG_REFERENCES = re.compile(r"href|url\s*\(|@import|<!|<\?|&|\\|\x00", re.IGNORECASE)
 
 
 def icon_object(pairs: list[tuple[str, object]]) -> dict:
@@ -169,7 +172,7 @@ def permission_problems(sources: pathlib.Path) -> list[str]:
         # A call split over lines, as in .post(\n tap:, is found too.
         lines = {text.count("\n", 0, match.start()) + 1: match.group() for match in PERMISSION_APIS.finditer(text)}
         for line, api in lines.items():
-            found.append(f"{name}:{line}: {' '.join(api.split())} needs Input Monitoring or Accessibility")
+            found.append(f"{name}:{line}: {' '.join(api.split())} needs Input Monitoring or Accessibility, or reads keys")
         for api, call in ONE_CALLS.items():
             uses = len(api.findall(text))
             if uses and name != ONE_CALL_FILE:
