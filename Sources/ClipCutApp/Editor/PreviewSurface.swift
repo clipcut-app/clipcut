@@ -121,6 +121,8 @@ final class PreviewLayerView: NSView {
     /// The movie was asked to play, and has started.
     private var asked = false
     private var started = false
+    /// The time in the finished video the cursor and the zoom are drawn at.
+    private var place: MediaTime = .zero
     private(set) var redraw = PreviewRedraw()
     /// What the next frame is drawn into: the layer's next drawable. Tests give a texture of
     /// their own.
@@ -266,6 +268,7 @@ final class PreviewLayerView: NSView {
             }
             if joined {
                 shown = playback.pictureTime
+                place = playback.pictureTime
                 waiting = true
                 asked = false
                 started = false
@@ -355,14 +358,16 @@ final class PreviewLayerView: NSView {
         var isNew = false
         if let movie, let frame = movie.frame(forHostTime: refresh.time) {
             isNew = frame.time != drawnAt || frame.buffer !== drawn
-            // Until a seek ends, this is still the frame from before it: the cursor and the zoom
-            // don't go ahead of it.
-            if isNew || redraw.needsDraw || !waiting {
-                // Not the frame's own time: a still screen has one frame for as long as it
-                // stays still, while the cursor and the zoom move on.
-                let time = playback.drawingTime(movieAt: started ? movie.time(forHostTime: refresh.time) : nil)
-                draw(frame, isNew: isNew, at: time, for: refresh)
+            // Not the frame's own time: a still screen has one frame for as long as it stays
+            // still, while the cursor and the zoom move on.
+            if playback.isPlaying || !waiting {
+                place = playback.drawingTime(movieAt: started ? movie.time(forHostTime: refresh.time) : nil)
+            } else {
+                // The frame for the playhead isn't here yet. The cursor and the zoom stay with
+                // the one on show.
+                place = min(max(movie.shownFor ?? place, frame.time), playback.lastFrameTime)
             }
+            draw(frame, isNew: isNew, at: place, for: refresh)
         }
         // A paused preview with its frame on screen, or with no movie, has nothing more to
         // do until something changes.
@@ -406,8 +411,8 @@ final class PreviewLayerView: NSView {
             }
             if shown != playback.pictureTime {
                 shown = playback.pictureTime
-                waiting = true
-                movie.seek(to: playback.pictureTime) { [weak self] in
+                // A frame kept from before is there at once.
+                waiting = !movie.seek(to: playback.pictureTime) { [weak self] in
                     self?.waiting = false
                     self?.changed()
                 }

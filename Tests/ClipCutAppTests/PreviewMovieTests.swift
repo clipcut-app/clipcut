@@ -505,9 +505,10 @@ import Testing
         view.stop()
     }
 
-    /// The screen stays still, so the recording has no frame after its first moment, while
-    /// the pointer moves for 12 of its 20 seconds and then rests.
-    @Test func theCursorMovesOnWhileTheScreenIsStill() async throws {
+    /// The preview of a screen that stays still: the recording has no frame after its first
+    /// moment, while the pointer moves for 12 of its 20 seconds and then rests. It is ready
+    /// to draw, at a size of 160 x 90 points.
+    private func makeStillPreview() async throws -> StillPreview {
         let url = movieURL.deletingLastPathComponent().appendingPathComponent("still.mov")
         // A 60th of a second apart, so the saved video has 60 frames a second.
         let times = [0, 1, 2].map { CMTime(value: $0, timescale: 60) }
@@ -520,60 +521,185 @@ import Testing
         view.layout()
         let size = try #require(view.layer as? CAMetalLayer).drawableSize
         try await wait { view.movie != nil && view.renderer != nil && model.hasClicks != nil }
-        let movie = try #require(view.movie)
-        let playback = try #require(model.playback)
         let target = try #require(view.renderer).compositor.makeTarget(
             width: Int(size.width), height: Int(size.height))
-        var cursors: [Double] = []
-        var draws = 0
+        let still = StillPreview(
+            view: view, movie: try #require(view.movie), playback: try #require(model.playback),
+            plan: CompositionPlan(project: model.project, events: events), size: size,
+            metrics: try await CursorBitmap.systemArrow().metrics)
         view.nextTarget = { _ in
-            draws += 1
+            still.draws += 1
             return (target, nil)
         }
+        try await wait {
+            still.refresh()
+            return still.draws > 0
+        }
+        return still
+    }
 
-        /// Draws a second of refreshes from `start` at once, as a 60 Hz display would ask for
-        /// them. Returns how many were drawn, and how many brought a new frame of the movie.
-        func second(from start: CFTimeInterval) -> (drawn: Int, new: Int) {
-            var count = (drawn: 0, new: 0)
-            for index in 0..<60 {
-                let before = (draws: draws, frame: movie.frame?.buffer)
-                _ = view.draw(at: PreviewRefresh(time: start + Double(index) / 60, duration: 1.0 / 60))
-                if movie.frame?.buffer !== before.frame { count.new += 1 }
-                if draws > before.draws {
-                    count.drawn += 1
-                    cursors.append(view.redraw.drawn?.cursor?.x ?? -1)
-                }
-            }
-            return count
+    @MainActor private final class StillPreview {
+        let view: PreviewLayerView
+        let movie: PreviewMovie
+        let playback: PreviewPlayback
+        private let plan: CompositionPlan
+        private let size: CGSize
+        private let metrics: CursorMetrics
+        /// How many frames were drawn.
+        var draws = 0
+
+        init(
+            view: PreviewLayerView, movie: PreviewMovie, playback: PreviewPlayback, plan: CompositionPlan,
+            size: CGSize, metrics: CursorMetrics
+        ) {
+            (self.view, self.movie, self.playback) = (view, movie, playback)
+            (self.plan, self.size, self.metrics) = (plan, size, metrics)
         }
 
+        /// A refresh of a 60 Hz display.
+        func refresh(at time: CFTimeInterval = CACurrentMediaTime()) {
+            _ = view.draw(at: PreviewRefresh(time: time, duration: 1.0 / 60))
+        }
+
+        /// The cursor in the frame last drawn.
+        var cursor: CursorFrame? { view.redraw.drawn?.cursor }
+
+        /// The cursor the saved video has at `time`.
+        func savedCursor(at time: MediaTime) -> CursorFrame? {
+            plan.cursorFrame(atOutput: time, width: Int(size.width), height: Int(size.height), metrics: metrics)
+        }
+
+        /// Draws a second of refreshes from `start` at once. Returns the cursor's place in each
+        /// one that was drawn, and how many refreshes brought a new frame of the movie.
+        func second(from start: CFTimeInterval) -> (cursors: [Double], new: Int) {
+            var result = (cursors: [Double](), new: 0)
+            for index in 0..<60 {
+                let before = (draws: draws, frame: movie.frame?.buffer)
+                refresh(at: start + Double(index) / 60)
+                if movie.frame?.buffer !== before.frame { result.new += 1 }
+                if draws > before.draws { result.cursors.append(cursor?.x ?? -1) }
+            }
+            return result
+        }
+    }
+
+    @Test func theCursorMovesOnWhileTheScreenIsStill() async throws {
+        let still = try await makeStillPreview()
+        let playback = still.playback
         playback.togglePlay(clock: 0)
         try await wait {
-            _ = view.draw(at: PreviewRefresh(time: CACurrentMediaTime(), duration: 1.0 / 60))
+            still.refresh()
             return playback.playhead > .zero
         }
         let started = CACurrentMediaTime()
-        let moving = second(from: started + 0.1)
-        #expect(moving.drawn == 60, "\(moving) while the pointer moves")
-        #expect(moving.new <= times.count)
-        #expect(zip(cursors, cursors.dropFirst()).allSatisfy { $0 < $1 }, "\(cursors)")
+        let moving = still.second(from: started + 0.1)
+        #expect(moving.cursors.count == 60)
+        #expect(moving.new <= 3)
+        #expect(zip(moving.cursors, moving.cursors.dropFirst()).allSatisfy { $0 < $1 }, "\(moving.cursors)")
 
         // It rests from 12 s on.
-        _ = second(from: started + 13)
-        let resting = second(from: started + 14)
-        #expect(resting.drawn <= resting.new, "\(resting) while the pointer rests")
+        _ = still.second(from: started + 13)
+        let resting = still.second(from: started + 14)
+        #expect(resting.cursors.count <= resting.new)
 
         // Paused, the cursor is where the saved video has it, not where the last frame came.
         playback.seek(to: .milliseconds(5_000))
-        let metrics = try await CursorBitmap.systemArrow().metrics
-        let saved = CompositionPlan(project: model.project, events: events).cursorFrame(
-            atOutput: playback.playhead, width: Int(size.width), height: Int(size.height), metrics: metrics)
-        #expect(saved != nil)
+        let saved = try #require(still.savedCursor(at: playback.playhead))
         try await wait {
-            _ = view.draw(at: PreviewRefresh(time: CACurrentMediaTime(), duration: 1.0 / 60))
-            return view.redraw.drawn?.cursor == saved
+            still.refresh()
+            return still.cursor == saved
         }
-        view.stop()
+        still.view.stop()
+    }
+
+    /// The place changes at every refresh, as in a steady drag of the playhead.
+    @Test func theCursorFollowsADragOverAStillScreen() async throws {
+        let still = try await makeStillPreview()
+        let (movie, playback) = (still.movie, still.playback)
+        func rest(at time: MediaTime) async throws {
+            playback.seek(to: time)
+            let saved = try #require(still.savedCursor(at: playback.playhead))
+            try await wait {
+                still.refresh()
+                return movie.shownFor == playback.playhead && still.cursor == saved
+            }
+        }
+        try await rest(at: .milliseconds(10_000))
+        // The frame shown there started long before, and is kept. Going back over it, the
+        // cursor is at the playhead in the same refresh.
+        try await wait {
+            still.refresh()
+            return movie.keptFrames > 0
+        }
+        for step in 1...30 {
+            playback.seek(to: .milliseconds(10_000 - Int64(step) * 50))
+            let draws = still.draws
+            still.refresh()
+            #expect(still.draws == draws + 1)
+            #expect(still.cursor == still.savedCursor(at: playback.playhead), "step \(step) back")
+        }
+
+        // On into film that was not shown yet, each place needs a seek. The cursor is at the
+        // place of the last one that ended: one refresh behind, when each ends in time.
+        try await rest(at: .milliseconds(10_000))
+        for step in 1...30 {
+            let before = playback.playhead
+            playback.seek(to: .milliseconds(10_000 + Int64(step) * 50))
+            let draws = still.draws
+            still.refresh()
+            if step > 1 { #expect(still.draws == draws + 1) }
+            #expect(still.cursor == still.savedCursor(at: before), "step \(step) forward")
+            try await wait { movie.shownFor == playback.playhead }
+        }
+        still.view.stop()
+    }
+
+    /// In a fast drag a picture can come after the next seek was sent, and its own seek never
+    /// ends.
+    @Test func theCursorIsNeverAheadOfALatePicture() async throws {
+        let still = try await makeStillPreview()
+        let (movie, playback) = (still.movie, still.playback)
+        movie.sendSeek = { player, time, _ in
+            player.seek(to: time, toleranceBefore: .zero, toleranceAfter: .zero, completionHandler: { _ in })
+        }
+        playback.seek(to: .milliseconds(1_000))
+        let place = playback.playhead
+        still.refresh()
+        movie.sendSeek = { _, _, _ in }
+        playback.seek(to: .milliseconds(2_000))
+        try await wait {
+            still.refresh()
+            return (movie.frame?.time ?? .zero) > .milliseconds(20)
+        }
+        #expect(still.cursor == still.savedCursor(at: place))
+        still.view.stop()
+    }
+
+    /// A slow decoder ends a seek only after the next one was sent.
+    @Test func aSeekThatEndsLateStillMovesTheCursorOn() async throws {
+        let still = try await makeStillPreview()
+        let (movie, playback) = (still.movie, still.playback)
+        var ends: [@Sendable (Bool) -> Void] = []
+        movie.sendSeek = { _, _, ended in ends.append(ended) }
+        var places: [MediaTime] = []
+        for step in 1...4 {
+            playback.seek(to: .milliseconds(Int64(step) * 1_000))
+            places.append(playback.playhead)
+            still.refresh()
+        }
+        try #require(ends.count == 4)
+        for index in [1, 0] { ends[index](true) }
+        try await wait { movie.shownFor == places[1] }
+        still.refresh()
+        #expect(still.cursor == still.savedCursor(at: places[1]))
+        // The one that ended last was for an earlier place.
+        for _ in 0..<20 { await Task.yield() }
+        #expect(movie.shownFor == places[1])
+        ends[3](true)
+        try await wait { movie.shownFor == places[3] }
+        still.refresh()
+        #expect(still.cursor == still.savedCursor(at: places[3]))
+        still.view.stop()
     }
 
     @Test func aMovieThatStopsAtOnePlaceEachTimeIsOpenedAgain() async throws {
