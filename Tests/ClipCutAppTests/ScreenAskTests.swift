@@ -12,9 +12,11 @@ struct ScreenAskTests {
     /// Never films: each start is counted and turned down.
     final class Engine: RecordingEngine {
         var starts = 0
+        var target: RecordingTarget?
         func prepare() {}
         func start(_ target: RecordingTarget) async -> Bool {
             starts += 1
+            self.target = target
             return false
         }
         func stop() async -> CaptureEnding? { nil }
@@ -221,6 +223,19 @@ struct ScreenAskTests {
         #expect(reads.count == 0)
         toolbar.hide()
         #expect(!toolbar.isPicking)
+    }
+
+    @Test func theShortcutLeavesThePickerOpenWhenTheChosenWindowHasClosed() async throws {
+        try seeTheSentence()
+        toolbar.model.choose(.window)
+        toolbar.model.window = WindowChoice(
+            id: .max, processID: ProcessInfo.processInfo.processIdentifier, app: "Tests", title: "Closed")
+        toolbar.toggleRecording()
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(toolbar.isPicking)
+        #expect(toolbar.model.window == nil)
+        #expect(engine.starts == 0)
+        toolbar.hide()
     }
 
     /// A Mac where macOS never answers.

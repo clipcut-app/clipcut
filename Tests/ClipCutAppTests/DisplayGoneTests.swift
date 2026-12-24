@@ -114,6 +114,40 @@ struct DisplayGoneTests {
         toolbar.hide()
     }
 
+    /// Displays that share a name are numbered from the left.
+    @Test func theReadoutKeepsUpWithTheNumbers() throws {
+        let here = try #require(BarDisplay(main))
+        var twin = here
+        twin.id = "twin"
+        twin.frame.origin.x -= twin.frame.width
+        let left = twin
+        toolbar.displays = { [here, left] }
+        displaysChange()
+        #expect(toolbar.model.displayName == "\(here.name) (2)")
+        toolbar.displays = { [here] }
+        displaysChange()
+        #expect(toolbar.model.displayName == here.name)
+        toolbar.hide()
+    }
+
+    /// It could name another display than the one chosen next.
+    @Test func openingTheDisplayPickerEndsTheSentence() throws {
+        let here = try #require(BarDisplay(main))
+        var other = here
+        other.id = "other"
+        other.frame.origin.x += other.frame.width
+        let right = other
+        toolbar.displays = { [here, right] }
+        toolbar.model.mode = .display
+        toolbar.barDisplay = "unplugged"
+        displaysChange()
+        #expect(toolbar.model.status.all.contains { if case .displayGone = $0 { true } else { false } })
+        toolbar.model.choose(.display, byKeyboard: true)
+        #expect(toolbar.displayPicker.isOpen)
+        #expect(!toolbar.model.status.all.contains { if case .displayGone = $0 { true } else { false } })
+        toolbar.hide()
+    }
+
     @Test func aHiddenToolbarSaysNothing() {
         toolbar.model.mode = .area
         toolbar.hide()
