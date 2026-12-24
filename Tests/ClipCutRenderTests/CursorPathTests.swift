@@ -152,7 +152,7 @@ import Testing
             move(4000, 1440, 270),
         ]
         #expect(frame(project, events, at: 500) == [472, 804, 34, 46])
-        #expect(frame(project, events, at: 3000) == [960.0 - 16, 540.0 - 12, 68, 92])
+        #expect(frame(project, events, at: 3000) == [944, 528, 68, 92])
         #expect(frame(project, events, at: 3500) == [-16, -12, 68, 92])
         // The pointer is in the part of the recording the zoom does not show: to its
         // right, above it, then both.
