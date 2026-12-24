@@ -171,7 +171,9 @@ jobs:
         shell: bash
         env:
           EVENT: ${{ github.event_name }}
-          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          # The main this was merged into. The event's base can be older, and would count what
+          # others merged since.
+          PR_BASE: ${{ github.sha }}^1
           QUEUE_BASE: ${{ github.event.merge_group.base_sha }}
         run: |
           run_all() { printf 'code=true\ncapture=true\n' >> "$GITHUB_OUTPUT"; exit 0; }
