@@ -105,8 +105,8 @@ private struct EditorHeader: View {
             .disabled(!model.canUndo)
             .help("Undo (⌘Z)")
 
-            if model.saver.isAskingToClose {
-                CloseWhileSavingRow(saver: model.saver).fixedSize()
+            if let question = model.saver.closeQuestion {
+                CloseWhileSavingRow(saver: model.saver, question: question).fixedSize()
             } else if model.saver.isSaving {
                 SaveRow(saver: model.saver, stop: model.stopSaving).fixedSize()
             } else {
@@ -290,8 +290,7 @@ private struct StatusLine: View {
 }
 
 /// Save MP4 while it saves: a ruler that fills as frames are written, the share done, and
-/// Stop. Once every frame is written the file is moved into place, which can't be
-/// stopped, so Stop goes.
+/// Stop. Once the file starts to move into place it can't be stopped, so Stop goes.
 private struct SaveRow: View {
     let saver: MP4Saver
     let stop: () -> Void
@@ -349,37 +348,38 @@ private struct SaveRow: View {
 }
 
 /// Closing the window or quitting while an MP4 saves asks here, in place of the save row.
-/// Keep saving is the default.
+/// Keep saving, or Keep waiting, is the default.
 private struct CloseWhileSavingRow: View {
     let saver: MP4Saver
+    let question: MP4Saver.CloseQuestion
 
     var body: some View {
         HStack(spacing: Spacing.s3) {
-            Text("Stop saving and close?")
+            Text(question.text)
                 .textStyle(Typography.label)
                 .foregroundStyle(Color(Palette.text))
                 .allowsHitTesting(false)
-            Button(action: saver.stopAndClose) {
-                Text("Stop and close").textStyle(Typography.label).padding(.horizontal, 14)
+            Button(action: saver.confirmClose) {
+                Text(question.close).textStyle(Typography.label).padding(.horizontal, 14)
             }
             .buttonStyle(EditorButtonStyle(kind: .quiet))
             Button(action: saver.keepSaving) {
-                Text("Keep saving").textStyle(Typography.bodyStrong).padding(.horizontal, Spacing.s4)
+                Text(question.keep).textStyle(Typography.bodyStrong).padding(.horizontal, Spacing.s4)
             }
             .buttonStyle(EditorButtonStyle(kind: .primary))
             .keyboardShortcut(.defaultAction)
         }
-        // Esc answers Keep saving too. A button can take only one key, so this one has no look,
+        // Esc is the default answer too. A button can take only one key, so this one has no look,
         // takes no clicks and is not a Tab stop.
         .background {
-            Button("Keep saving", action: saver.keepSaving)
+            Button(question.keep, action: saver.keepSaving)
                 .keyboardShortcut(.cancelAction)
                 .opacity(0)
                 .allowsHitTesting(false)
                 .focusable(false)
                 .accessibilityHidden(true)
         }
-        .onAppear { AccessibilityNotification.Announcement("Stop saving and close?").post() }
+        .onAppear { AccessibilityNotification.Announcement(question.text).post() }
     }
 }
 

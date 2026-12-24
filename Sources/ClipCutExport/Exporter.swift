@@ -9,13 +9,17 @@ import os
 public struct ExportProgress: Hashable, Sendable {
     public var framesDone: Int
     public var frameCount: Int
+    /// The video is complete and is being moved into place. That is not stopped, and takes
+    /// as long as the disk needs.
+    public var isMovingIntoPlace: Bool
 
     /// From 0 to 1.
     public var fraction: Double { frameCount > 0 ? Double(framesDone) / Double(frameCount) : 1 }
 
-    public init(framesDone: Int, frameCount: Int) {
+    public init(framesDone: Int, frameCount: Int, isMovingIntoPlace: Bool = false) {
         self.framesDone = framesDone
         self.frameCount = frameCount
+        self.isMovingIntoPlace = isMovingIntoPlace
     }
 }
 
@@ -69,7 +73,8 @@ public enum Exporter {
     ///   - package: Where the project's package is now. Its movie is read from here.
     ///   - folder: An existing folder to save into.
     ///   - name: The file's name without `.mp4`.
-    ///   - progress: Called from the export's own thread about once for each percent done.
+    ///   - progress: Called from the export's own thread about once for each percent done,
+    ///     and once more when the complete file starts to move into place.
     ///     It must return at once: the export does not go on until it has, and time spent
     ///     in it counts as time without a frame.
     public static func export(
@@ -221,6 +226,8 @@ actor ExportSession {
             // The writer may have taken until after the export was stopped or given up.
             guard !Task.isCancelled else { throw .cancelled }
             guard pulse.keep() else { throw .stalled }
+            progress?(
+                ExportProgress(framesDone: plan.frameCount, frameCount: plan.frameCount, isMovingIntoPlace: true))
             // Flushing the file to disk can take a second or more after a long export,
             // and as long as the disk needs, so the pulse no longer counts.
             // It blocks this session's own queue, like the rest of the export.

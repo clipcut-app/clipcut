@@ -318,7 +318,7 @@ import Testing
         await settle()
         let asked = controller.askToClose(then: { quit += 1 })
         #expect(asked)
-        controller.model.saver.stopAndClose()
+        controller.model.saver.confirmClose()
         #expect(closed == 0)
         fake.end(.failure(.cancelled))
         await settle()

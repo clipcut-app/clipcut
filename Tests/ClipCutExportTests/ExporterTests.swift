@@ -311,11 +311,15 @@ import Testing
 
             let seen = reports.withLock { $0 }
             #expect(seen.first?.framesDone ?? 0 > 0)
-            #expect(seen.last == ExportProgress(framesDone: 300, frameCount: 300))
-            #expect(seen.last?.fraction == 1)
-            #expect(zip(seen, seen.dropFirst()).allSatisfy { $0.framesDone < $1.framesDone })
+            // The last says that the file is complete and moves into place.
+            #expect(seen.last == ExportProgress(framesDone: 300, frameCount: 300, isMovingIntoPlace: true))
+            let frames = seen.dropLast()
+            #expect(frames.last == ExportProgress(framesDone: 300, frameCount: 300))
+            #expect(frames.last?.fraction == 1)
+            #expect(frames.allSatisfy { !$0.isMovingIntoPlace })
+            #expect(zip(frames, frames.dropFirst()).allSatisfy { $0.framesDone < $1.framesDone })
             // One report for each whole percent, not one for each frame.
-            #expect(seen.count == 100)
+            #expect(frames.count == 100)
         }
     }
 
