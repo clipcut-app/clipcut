@@ -4,11 +4,11 @@ import Metal
 /// Reads decoded video frames as textures, without copying them. Preview and export both
 /// use it, so both read a frame the same way.
 ///
-/// The textures are `bgra8Unorm_srgb`: the GPU turns the stored sRGB values into light as it
-/// reads them. In plain `bgra8Unorm` the compositor does that in its shader, for every texel
-/// it blends, which costs far more when a recording is drawn smaller. Formats with 10 or 16
-/// bits a channel have no `_srgb` variant. The compositor takes them through its shader, but
-/// ClipCut decodes video to 8-bit BGRA, so this doesn't make them.
+/// The textures are `bgra8Unorm`, which gives the stored sRGB values. The compositor averages
+/// those, and the GPU does it as it reads them. From `bgra8Unorm_srgb` the compositor would get
+/// light and turn it back in its shader, for every texel it blends, which costs far more when a
+/// recording is drawn smaller. The compositor takes formats with 10 or 16 bits a channel too,
+/// but ClipCut decodes video to 8-bit BGRA, so this doesn't make them.
 ///
 /// Make one and keep it: it reuses textures for buffers the decoder gives again. Use it from
 /// one thread at a time.
@@ -39,7 +39,7 @@ public final class FrameTextures {
         CVMetalTextureCacheFlush(cache, 0)
         var backing: CVMetalTexture?
         let status = CVMetalTextureCacheCreateTextureFromImage(
-            kCFAllocatorDefault, cache, buffer, nil, .bgra8Unorm_srgb, CVPixelBufferGetWidth(buffer),
+            kCFAllocatorDefault, cache, buffer, nil, .bgra8Unorm, CVPixelBufferGetWidth(buffer),
             CVPixelBufferGetHeight(buffer), 0, &backing)
         guard status == kCVReturnSuccess, let backing, let texture = CVMetalTextureGetTexture(backing) else {
             throw RenderError.resourceAllocation("a texture for a decoded frame")

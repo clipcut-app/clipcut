@@ -218,9 +218,10 @@ extension GPUTests {
         }
 
         /// A black and white checkerboard of single texels, shrunk 2:1 or 4:1, averages to
-        /// half the light: linear 0.5, stored as 188. The same in every frame format.
+        /// half the stored value: 128, not half the light, which is stored as 188. The same in
+        /// every frame format.
         @Test(arguments: [MTLPixelFormat.rgba8Unorm, .rgba8Unorm_srgb, .bgr10a2Unorm], [2, 4])
-        func shrinkingAveragesInLinearLight(format: MTLPixelFormat, ratio: Int) throws {
+        func shrinkingAveragesTheStoredValues(format: MTLPixelFormat, ratio: Int) throws {
             let size = 64
             var pixels: [UInt8] = []
             for y in 0..<size {
@@ -239,7 +240,7 @@ extension GPUTests {
             let image = try render(project, frame: frame, width: size / ratio, height: size / ratio)
             for (x, y) in [(3, 3), (8, 8), (11, 5)] {
                 #expect(
-                    isClose(image[x, y], [188, 188, 188, 255]),
+                    isClose(image[x, y], [128, 128, 128, 255]),
                     "\(format.rawValue) at \(ratio):1, \(x), \(y): \(image[x, y])")
             }
         }
@@ -278,9 +279,9 @@ extension GPUTests {
         }
 
         /// White lines one texel wide, shrunk 9:7, fall differently on the pixels. Each
-        /// gives off nearly the same light all the same, or thin lines would flicker as a zoom
-        /// moves them. One tap a pixel lets some give off a quarter more.
-        @Test func thinLinesKeepTheirLightWhenShrunkALittle() throws {
+        /// adds up to nearly the same stored value all the same, or thin lines would flicker as a
+        /// zoom moves them. One tap a pixel lets some have a quarter more.
+        @Test func thinLinesKeepTheirWeightWhenShrunkALittle() throws {
             let (width, height, gap) = (360, 90, 17)
             var pixels: [UInt8] = []
             for _ in 0..<height {
@@ -295,7 +296,7 @@ extension GPUTests {
             let image = try render(project, frame: frame, width: 280, height: 70)
             for line in 0..<(width / gap) {
                 let middle = Int((Double(line * gap) + 8.5) * 7 / 9)
-                let total = (middle - 3...middle + 3).map { light(image[$0, 35][0]) }.reduce(0, +) * 9 / 7
+                let total = (middle - 3...middle + 3).map { Double(image[$0, 35][0]) / 255 }.reduce(0, +) * 9 / 7
                 #expect(abs(total - 1) < 0.12, "line \(line): \(total)")
             }
         }

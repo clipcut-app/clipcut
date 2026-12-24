@@ -145,14 +145,14 @@ func zoomRegion(
         let plan = CompositionPlan(project: makeZoomProject([]))
         func uniforms(_ view: CameraView) -> CompositorUniforms {
             plan.uniforms(
-                width: 200, height: 200, sourceWidth: 64, sourceHeight: 32, decodeSource: true, encodeOutput: true,
+                width: 200, height: 200, sourceWidth: 64, sourceHeight: 32, sourceIsEncoded: true, encodeOutput: true,
                 view: view)
         }
         let whole = uniforms(.whole)
         #expect(whole.crop == SIMD4(0, 0, 1, 1))
         // The default view is the whole picture, with the values from before there were zooms.
         let unzoomed = plan.uniforms(
-            width: 200, height: 200, sourceWidth: 64, sourceHeight: 32, decodeSource: true, encodeOutput: true)
+            width: 200, height: 200, sourceWidth: 64, sourceHeight: 32, sourceIsEncoded: true, encodeOutput: true)
         #expect(unzoomed.crop == whole.crop && unzoomed.sampling == whole.sampling)
         #expect(whole.sampling.x == 64 / (whole.rect.z - whole.rect.x))
 

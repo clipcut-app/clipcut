@@ -14,7 +14,7 @@ extension Compositor {
             float4 gradient;        // xy: direction / length, z: offset
             float4 rect;            // min x, min y, max x, max y in pixels, y down
             float4 shape;           // corner radius, shadow blur, shadow opacity, shadow offset
-            float4 sampling;        // xy: source texels per pixel, z: decode source, w: encode output
+            float4 sampling;        // xy: source texels per pixel, z: source holds sRGB values, w: encode output
             float4 crop;            // part of the source shown, xy: top left, zw: size, in 0 to 1
             float4 cursor;          // cursor picture: min x, min y, max x, max y in pixels; all zero for none
             float4 cursorSampling;  // x: level of the cursor picture's mipmaps
@@ -96,16 +96,16 @@ extension Compositor {
             return total * step / (sigma * 2.5066282746);
         }
 
-        static float4 read_decoded(texture2d<float> source, int2 texel) {
+        static float4 read_encoded(texture2d<float> source, int2 texel) {
             float4 s = source.read(uint2(texel));
-            return float4(srgb_decode(s.rgb), s.a);
+            return float4(srgb_encode(s.rgb), s.a);
         }
 
-        // One bilinear tap, in linear light with straight alpha. `_srgb` and float frames
-        // are decoded by the hardware before it filters. Plain unorm frames store encoded
-        // values, so the four texels are read, decoded and blended here instead.
-        static float4 tap(texture2d<float> source, sampler source_sampler, float2 uv, bool decode) {
-            if (!decode) {
+        // One bilinear tap of the stored sRGB values, with straight alpha. Plain unorm frames
+        // give them as they are, so the hardware filters. `_srgb` and float frames are read as
+        // light, so the four texels are read, encoded and blended here instead.
+        static float4 tap(texture2d<float> source, sampler source_sampler, float2 uv, bool is_encoded) {
+            if (is_encoded) {
                 return source.sample(source_sampler, uv);
             }
             int2 last = int2(source.get_width(), source.get_height()) - 1;
@@ -114,27 +114,29 @@ extension Compositor {
             float2 f = position - base;
             int2 low = clamp(int2(base), int2(0), last);
             int2 high = clamp(int2(base) + 1, int2(0), last);
-            float4 top = mix(read_decoded(source, low), read_decoded(source, int2(high.x, low.y)), f.x);
-            float4 bottom = mix(read_decoded(source, int2(low.x, high.y)), read_decoded(source, high), f.x);
+            float4 top = mix(read_encoded(source, low), read_encoded(source, int2(high.x, low.y)), f.x);
+            float4 bottom = mix(read_encoded(source, int2(low.x, high.y)), read_encoded(source, high), f.x);
             return mix(top, bottom, f.y);
         }
 
-        // Every texel is blended in linear light, so plain and `_srgb` frames of the
-        // same picture scale to the same pixels at any ratio.
+        // The recording at one pixel, as stored sRGB values. Texels are averaged as they are
+        // stored, not as light: in light, small dark text on white loses about a quarter of its
+        // weight when a recording is drawn smaller, and white text on black gains as much.
+        // Every frame format gives the same pixels at any ratio.
         static float4 read_source(texture2d<float> source, sampler source_sampler, float2 uv, float2 pixel_uv,
-                                  float2 texels_per_pixel, bool decode) {
+                                  float2 texels_per_pixel, bool is_encoded) {
             if (max(texels_per_pixel.x, texels_per_pixel.y) <= 1.0) {
-                return tap(source, source_sampler, uv, decode);
+                return tap(source, source_sampler, uv, is_encoded);
             }
             // Shrinking: average four taps across the pixel instead of one. They start from the
             // one point a tap has up to 1:1, so a zoom crosses that without a jump in
             // sharpness, and are fully spread from 1.5:1. A slower spread would let thin lines
             // flicker as they move.
             float2 d = 0.25 * pixel_uv * saturate(2.0 * (texels_per_pixel - 1.0));
-            return 0.25 * (tap(source, source_sampler, uv + float2(-d.x, -d.y), decode) +
-                           tap(source, source_sampler, uv + float2( d.x, -d.y), decode) +
-                           tap(source, source_sampler, uv + float2(-d.x,  d.y), decode) +
-                           tap(source, source_sampler, uv + float2( d.x,  d.y), decode));
+            return 0.25 * (tap(source, source_sampler, uv + float2(-d.x, -d.y), is_encoded) +
+                           tap(source, source_sampler, uv + float2( d.x, -d.y), is_encoded) +
+                           tap(source, source_sampler, uv + float2(-d.x,  d.y), is_encoded) +
+                           tap(source, source_sampler, uv + float2( d.x,  d.y), is_encoded));
         }
 
         fragment float4 compositor_fragment(VertexOut in [[stage_in]],
@@ -192,7 +194,8 @@ extension Compositor {
                     atomic_load_explicit(&found[1], memory_order_relaxed) == 0) {
                     atomic_store_explicit(&found[1], 1, memory_order_relaxed);
                 }
-                s.rgb *= s.a;
+                // From here on everything is blended as light.
+                s.rgb = srgb_decode(s.rgb) * s.a;
                 // The cursor lies on the recording and is clipped with it. A pixel the
                 // picture's rectangle covers in part gets that part of the picture.
                 float2 in_cursor = min(p - u.cursor.xy, u.cursor.zw - p);
