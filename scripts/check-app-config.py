@@ -36,12 +36,13 @@ REQUIRED_INFO = {
 }
 
 # Event taps, HID access, posting events to other apps, other apps' accessibility elements,
-# and the state and time of key presses. Matched anywhere in a line, comments included.
+# and the state and time of key presses, modifier keys included. Matched anywhere in a line,
+# comments too.
 PERMISSION_APIS = re.compile(
     r"tapCreate|CGEventTap|(?:CG)?(?:Request|Preflight)(?:Listen|Post)EventAccess"
     r"|IOHID\w*|AXIsProcessTrusted|AXUIElement|AXObserver|CGEventPost|\bpostToPid\b|\.post\(\s*tap:"
     r"|\b(?:CGEventSourceK|k)eyState\b|(?:CGEventSourceS|\bs)econdsSinceLastEventType\b"
-    r"|\bGetKeys\b|\bGetEventMonitorTarget\b"
+    r"|\b(?:CGEventSourceF|f)lagsState\b|\bGetKeys\b|\bGetCurrentKeyModifiers\b|\bGetEventMonitorTarget\b"
 )
 # A global monitor hears other apps, and macOS counts their events, keys included. So each
 # stays in the one file whose tests check that it asks for no key events, as this one call.

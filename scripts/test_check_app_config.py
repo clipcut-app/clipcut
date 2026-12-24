@@ -229,6 +229,9 @@ class CheckPermissionApisTests(unittest.TestCase):
             "CGEventSourceSecondsSinceLastEventType(kCGEventSourceStateHIDSystemState, kCGEventKeyDown)",
             "GetKeys(&map)",
             "GetEventMonitorTarget()",
+            "CGEventSource.flagsState(.hidSystemState)",
+            "CGEventSourceFlagsState(kCGEventSourceStateHIDSystemState)",
+            "GetCurrentKeyModifiers()",
         ):
             with self.subTest(call):
                 found = self.run_check({"ClipCutApp/A.swift": f"import AppKit\nlet a = {call}\n"})
