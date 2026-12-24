@@ -11,11 +11,10 @@ private func fill(_ buffer: CVPixelBuffer, with color: SIMD4<UInt8>, rows: Int? 
     CVPixelBufferLockBaseAddress(buffer, [])
     defer { CVPixelBufferUnlockBaseAddress(buffer, []) }
     guard let base = CVPixelBufferGetBaseAddress(buffer) else { return }
+    var color = color
     for y in 0..<(rows ?? CVPixelBufferGetHeight(buffer)) {
-        for x in 0..<CVPixelBufferGetWidth(buffer) {
-            base.storeBytes(
-                of: color, toByteOffset: y * CVPixelBufferGetBytesPerRow(buffer) + x * 4, as: SIMD4<UInt8>.self)
-        }
+        // A loop over the pixels takes seconds for a 4K frame in a debug build.
+        memset_pattern4(base + y * CVPixelBufferGetBytesPerRow(buffer), &color, CVPixelBufferGetWidth(buffer) * 4)
     }
 }
 
