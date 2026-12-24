@@ -1,6 +1,7 @@
 import AVFoundation
 import ClipCutCore
 import Foundation
+import Synchronization
 import Testing
 
 @testable import ClipCutApp
@@ -195,6 +196,132 @@ import Testing
         let controller = try #require(windows.controller(for: package))
         defer { controller.window.close() }
         #expect(controller.timeline.status == .cutShort(length: "0:03", spoken: "3 seconds"))
+    }
+
+    /// Waits up to 10 s until an alert says `text`, and presses its button named `button`.
+    func press(_ button: String, on windows: EditorWindows, when text: String) async throws {
+        for _ in 0..<1_000 where windows.alerts.alert?.messageText != text {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        let alert = try #require(windows.alerts.alert)
+        #expect(alert.messageText == text)
+        try #require(alert.buttons.first { $0.title == button }).performClick(nil)
+    }
+
+    static let question = "This recording was never finished. Open the 0:03 that was saved?"
+
+    @Test func theQuestionOpensLeavesOrMovesTheRecording() async throws {
+        let moved = Mutex<[URL]>([])
+        let windows = EditorWindows(
+            showsWindows: false,
+            moveToTrash: { url throws(RecoveryError) in moved.withLock { $0.append(url) } })
+        let before = try files()
+        for button in ["Cancel", "Move to Trash"] {
+            #expect(moved.withLock { $0.isEmpty })
+            async let opening: Void = windows.open(package)
+            try await press(button, on: windows, when: Self.question)
+            await opening
+            #expect(windows.alerts.alert == nil)
+            #expect(windows.controller(for: package) == nil)
+            #expect(try files() == before)
+        }
+        #expect(moved.withLock { $0 } == [package])
+
+        async let opening: Void = windows.open(package)
+        try await press("Open", on: windows, when: Self.question)
+        // It stays while the project is made, and can't be pressed twice.
+        #expect(windows.alerts.alert?.buttons.allSatisfy { !$0.isEnabled } ?? true)
+        await opening
+        #expect(windows.alerts.alert == nil)
+        let controller = try #require(windows.controller(for: package))
+        defer { controller.window.close() }
+        #expect(controller.timeline.status == .cutShort(length: "0:03", spoken: "3 seconds"))
+    }
+
+    @Test func aRecordingThatCannotGoToTheTrashIsSaid() async throws {
+        let failures: [(RecoveryError, String)] = [
+            (.trashFailed("no Trash"), "Could not move the recording to the Trash."),
+            (
+                .beingWritten,
+                "ClipCut may still be writing this recording. Quit ClipCut, then open the recording again."
+            ),
+        ]
+        for (failure, text) in failures {
+            let windows = EditorWindows(
+                showsWindows: false, moveToTrash: { _ throws(RecoveryError) in throw failure })
+            async let opening: Void = windows.open(package)
+            try await press("Move to Trash", on: windows, when: Self.question)
+            try await press("OK", on: windows, when: text)
+            await opening
+            #expect(windows.alerts.alert == nil)
+        }
+    }
+
+    /// Something grew while the question was open: it is not moved either.
+    @Test func aMovieThatGrewDuringTheQuestionIsNotMoved() async throws {
+        let windows = EditorWindows(
+            showsWindows: false,
+            askAboutCutShort: { [movie] state, _ in
+                if state == .mayBeRecording { return .leave }
+                try? FileHandle(forWritingTo: movie).truncate(atOffset: 4_000_000)
+                return .moveToTrash
+            },
+            moveToTrash: { _ throws(RecoveryError) in Issue.record("moved a recording that grew") })
+        await windows.open(package)
+        #expect(FileManager.default.fileExists(atPath: movie.path))
+    }
+
+    /// As the alert says to: once the minute is over, there is a question.
+    @Test func openingItAgainLooksAtItAgain() async throws {
+        let windows = EditorWindows(showsWindows: false)
+        try age(by: 0)
+        async let opening: Void = windows.open(package)
+        for _ in 0..<1_000 where windows.alerts.alert == nil { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(windows.alerts.alert?.messageText.hasSuffix("Open it again in a minute.") == true)
+        try age(by: 120)
+        await windows.open(package)
+        try await press("Cancel", on: windows, when: Self.question)
+        await opening
+        #expect(windows.alerts.alert == nil)
+
+        // One that can't be read says so again.
+        try Data("{".utf8).write(to: project)
+        async let reading: Void = windows.open(package)
+        let text = "ClipCut can’t read this project. The recording inside it is untouched."
+        for _ in 0..<1_000 where windows.alerts.alert == nil { try await Task.sleep(for: .milliseconds(10)) }
+        let first = windows.alerts.alert
+        await windows.open(package)
+        for _ in 0..<1_000 where windows.alerts.alert === first { try await Task.sleep(for: .milliseconds(10)) }
+        try await press("OK", on: windows, when: text)
+        await reading
+        #expect(windows.alerts.alert == nil)
+    }
+
+    /// Opened from Finder while it records. Stop then opens it, and the alert goes by itself.
+    @Test func aRecordingOpenedWhileItRunsOpensAtStop() async throws {
+        let live = folder.appendingPathComponent("live.clipcut")
+        let source = try SyntheticCaptureSource(
+            .init(width: 320, height: 180, framesPerSecond: 30, frameCount: 900, pacing: .realTime))
+        let recording = Task {
+            try await Recorder.record(source, to: live, settings: .init(dropsFramesWhenBusy: false))
+        }
+        let liveMovie = live.appendingPathComponent(Recorder.videoPath).path
+        while !FileManager.default.fileExists(atPath: liveMovie) { try await Task.sleep(for: .milliseconds(5)) }
+        let windows = EditorWindows(showsWindows: false)
+        windows.isRecording = { _ in true }
+        // Stop opens it at its own path.
+        let link = folder.appendingPathComponent("link")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: folder)
+        async let opening: Void = windows.open(link.appendingPathComponent("live.clipcut"))
+        for _ in 0..<1_000 where windows.alerts.alert == nil { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(windows.alerts.alert?.messageText == "ClipCut is still recording this. Press Stop to open it.")
+        await source.stop()
+        _ = try await recording.value
+        await windows.open(live)
+        await opening
+        #expect(windows.alerts.alert == nil)
+        let controller = try #require(windows.controller(for: live))
+        controller.window.close()
     }
 
     @Test func leavingItChangesNothing() async throws {

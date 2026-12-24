@@ -1,0 +1,81 @@
+import AppKit
+import ClipCutCore
+import Testing
+
+@testable import ClipCutApp
+
+@MainActor @Suite struct EditorAlertTests {
+    func alert(_ state: CutShortRecording.State, isRecording: Bool = false) -> EditorAlert {
+        EditorAlert(state, folder: "~/Movies/ClipCut", isRecording: isRecording)
+    }
+
+    @Test func eachStateHasItsWordsAndButtons() {
+        let question = alert(.recoverable(length: .milliseconds(58_000)))
+        #expect(question.text == "This recording was never finished. Open the 0:58 that was saved?")
+        #expect(question.spoken == "This recording was never finished. Open the 58 seconds that were saved?")
+        #expect(question.buttons == [.open, .moveToTrash, .cancel])
+        #expect(
+            alert(.recoverable(length: .milliseconds(400))).text
+                == "This recording was never finished. Open the 0.4 s that was saved?")
+        #expect(alert(.empty).buttons == [.ok, .moveToTrash])
+        #expect(alert(.beingWritten, isRecording: true).text.hasSuffix("Press Stop to open it."))
+        #expect(alert(.beingWritten).text.hasPrefix("ClipCut may still be writing this recording."))
+        #expect(alert(.notWritten).text.hasPrefix("ClipCut could not write to ~/Movies/ClipCut."))
+        #expect(alert(.notWritten).buttons == [.ok, .showInFinder])
+        for state in [CutShortRecording.State.mayBeRecording, .beingWritten] {
+            #expect(alert(state).buttons == [.ok])
+        }
+    }
+
+    @Test func alertsComeOneAfterAnother() async throws {
+        let alerts = EditorAlerts(showsWindows: false)
+        let texts = [alert(.empty), alert(.notTrashed), alert(.mayBeRecording)]
+        var shown: [String] = []
+        let asking = texts.enumerated().map { number, alert in
+            Task {
+                _ = await alerts.ask(alert, about: "\(number)")
+                alerts.end("\(number)")
+            }
+        }
+        for _ in 0..<1_000 where shown.count < texts.count {
+            try await Task.sleep(for: .milliseconds(5))
+            guard let alert = alerts.alert, shown.last != alert.messageText else { continue }
+            shown.append(alert.messageText)
+            alert.buttons[0].performClick(nil)
+        }
+        for task in asking { await task.value }
+        #expect(shown.sorted() == texts.map(\.text).sorted())
+        #expect(alerts.alert == nil)
+    }
+
+    /// Its recording ended while another recording's alert was up.
+    @Test func anAlertThatIsOverStopsWaiting() async throws {
+        let alerts = EditorAlerts(showsWindows: false)
+        async let first = alerts.ask(alert(.empty), about: "first")
+        while alerts.alert == nil { try await Task.sleep(for: .milliseconds(5)) }
+        async let second = alerts.ask(alert(.beingWritten, isRecording: true), about: "second")
+        while !alerts.isWaiting("second") { try await Task.sleep(for: .milliseconds(5)) }
+        alerts.openedAgain("second", isOver: true)
+        #expect(await second == nil)
+        alerts.end("second")
+        let shown = try #require(alerts.alert)
+        #expect(shown.messageText == alert(.empty).text)
+        shown.buttons[0].performClick(nil)
+        #expect(await first == .ok)
+        alerts.end("first")
+        #expect(alerts.alert == nil)
+    }
+
+    @Test func returnOpensAndEscapeCancels() async throws {
+        let alerts = EditorAlerts(showsWindows: false)
+        async let answer = alerts.ask(alert(.recoverable(length: .milliseconds(58_000))), about: "a")
+        while alerts.alert == nil { try await Task.sleep(for: .milliseconds(5)) }
+        let shown = try #require(alerts.alert)
+        #expect(shown.buttons.map(\.title) == ["Open", "Move to Trash", "Cancel"])
+        #expect(shown.buttons.map(\.keyEquivalent) == ["\r", "", "\u{1b}"])
+        #expect(!shown.window.isVisible)
+        shown.buttons[2].performClick(nil)
+        #expect(await answer == .cancel)
+        alerts.end("a")
+    }
+}

@@ -1,0 +1,210 @@
+import AppKit
+import ClipCutCapture
+
+/// What the editor says or asks about a recording when there is no window to say it in.
+struct EditorAlert: Equatable, Sendable {
+    enum Button: String, Sendable {
+        case ok = "OK"
+        case open = "Open"
+        case moveToTrash = "Move to Trash"
+        case cancel = "Cancel"
+        case showInFinder = "Show in Finder"
+    }
+
+    var text: String
+    /// What VoiceOver reads for `text`: a length as "58 seconds" where that shows `0:58`.
+    var spoken: String
+    /// The first is the one Return presses.
+    var buttons: [Button]
+    /// Whether it asks for a choice, and doesn't only say something.
+    var isQuestion: Bool { buttons.contains(.moveToTrash) }
+
+    private init(_ text: String, spoken: String? = nil, _ buttons: Button...) {
+        self.text = text
+        self.spoken = spoken ?? text
+        self.buttons = buttons
+    }
+
+    init(_ failure: EditorOpenFailure) {
+        switch failure {
+        case .newerVersion:
+            self.init("This recording was made with a newer ClipCut. Update ClipCut to open it.", .ok)
+        case .unreadable:
+            self.init("ClipCut can’t read this project. The recording inside it is untouched.", .ok, .showInFinder)
+        }
+    }
+
+    /// `folder` is where the recording is, as a sentence names it. `isRecording` when ClipCut
+    /// records into it now.
+    @MainActor init(_ state: CutShortRecording.State, folder: String, isRecording: Bool) {
+        switch state {
+        case .recoverable(let length):
+            func question(_ length: String, _ verb: String) -> String {
+                "This recording was never finished. Open the \(length) that \(verb) saved?"
+            }
+            let spoken = PreviewPlayback.spoken(length)
+            self.init(
+                question(EditorModel.savedLength(length), "was"),
+                spoken: question(spoken, spoken.hasSuffix("s") ? "were" : "was"), .open, .moveToTrash, .cancel)
+        case .mayBeRecording:
+            self.init(
+                "This recording changed less than a minute ago, so it may still be in progress. Open it again in a minute.",
+                .ok)
+        case .beingWritten where isRecording:
+            self.init("ClipCut is still recording this. Press Stop to open it.", .ok)
+        case .beingWritten:
+            self.init(
+                "ClipCut may still be writing this recording. Quit ClipCut, then open the recording again.", .ok)
+        case .empty:
+            self.init(
+                "This recording ended before any of it was saved, so there is nothing to open.", .ok, .moveToTrash)
+        case .notWritten:
+            self.init(
+                "ClipCut could not write to \(folder). Check its free space and permissions, then open the recording again.",
+                .ok, .showInFinder)
+        case .notTrashed:
+            self.init("Could not move the recording to the Trash.", .ok, .showInFinder)
+        }
+    }
+}
+
+/// Shows the editor's alerts, one after another. They are not modal: a recording under way goes
+/// on, and its Stop can be pressed, while a question is open.
+@MainActor final class EditorAlerts {
+    /// Tests keep windows off screen.
+    private let showsWindows: Bool
+    /// The recording whose alert is on screen, or is next.
+    private var turn: String?
+    private var waiting: [(path: String, start: CheckedContinuation<Bool, Never>)] = []
+    private var shown: Panel?
+
+    init(showsWindows: Bool = true) { self.showsWindows = showsWindows }
+
+    /// The alert on screen, and whether one waits for its turn, for tests.
+    var alert: NSAlert? { shown?.alert }
+    func isWaiting(_ path: String) -> Bool { waiting.contains { $0.path == path } }
+
+    /// Shows `alert` about the recording at `path` once those of other recordings are gone, and
+    /// returns the button pressed. After Open it stays, with its buttons off, until `end`.
+    /// Returns `nil` if the recording was opened again and is to be looked at again.
+    func ask(_ alert: EditorAlert, about path: String) async -> EditorAlert.Button? {
+        if turn == nil {
+            turn = path
+        } else if turn != path {
+            showAgain()
+            guard await withCheckedContinuation({ waiting.append((path, $0)) }) else { return nil }
+        }
+        shown?.close()
+        let panel = Panel(alert)
+        shown = panel
+        if showsWindows { panel.show() }
+        let answer = await panel.answer()
+        if answer != .open { panel.close() }
+        return answer
+    }
+
+    /// Nothing more is asked about the recording at `path`: its alert goes, and the next comes.
+    func end(_ path: String) {
+        guard turn == path else { return }
+        shown?.close()
+        shown = nil
+        turn = nil
+        guard !waiting.isEmpty else { return }
+        let next = waiting.removeFirst()
+        turn = next.path
+        next.start.resume(returning: true)
+    }
+
+    /// The recording at `path` was opened again. A question about it comes to the front, unless
+    /// it `isOver` because the recording has a project now. An alert that only says something
+    /// may be out of date, and many say to open the recording again: it goes.
+    func openedAgain(_ path: String, isOver: Bool) {
+        if isOver, let index = waiting.firstIndex(where: { $0.path == path }) {
+            waiting.remove(at: index).start.resume(returning: false)
+        } else if turn == path, let shown, isOver || !shown.content.isQuestion {
+            shown.answered(nil)
+        } else {
+            showAgain()
+        }
+    }
+
+    /// The alert on screen can be behind other windows, and the next one waits for it.
+    private func showAgain() {
+        if showsWindows { shown?.show() }
+    }
+
+    /// One alert, as a window that isn't modal.
+    @MainActor private final class Panel: NSObject {
+        let alert = NSAlert()
+        let content: EditorAlert
+        private var waiting: CheckedContinuation<EditorAlert.Button?, Never>?
+        private var isClosed = false
+
+        init(_ content: EditorAlert) {
+            self.content = content
+            super.init()
+            alert.alertStyle = .informational
+            alert.messageText = content.text
+            for button in content.buttons {
+                let view = alert.addButton(withTitle: button.rawValue)
+                view.target = self
+                view.action = #selector(press)
+            }
+            // A modal alert is laid out as it starts. This one is only shown.
+            alert.layout()
+            alert.window.hidesOnDeactivate = false
+            alert.window.isReleasedWhenClosed = false
+            for case let field as NSTextField in Self.views(in: alert.window.contentView)
+            where field.stringValue == content.text {
+                field.setAccessibilityValue(content.spoken)
+            }
+        }
+
+        func show() {
+            guard !isClosed else { return }
+            if !alert.window.isVisible {
+                NotificationCenter.default.post(name: OwnWindowSharing.windowWasMade, object: alert.window)
+                alert.window.center()
+            }
+            alert.window.makeKeyAndOrderFront(nil)
+        }
+
+        func answer() async -> EditorAlert.Button? {
+            await withCheckedContinuation { waiting = $0 }
+        }
+
+        func answered(_ button: EditorAlert.Button?) {
+            waiting?.resume(returning: button)
+            waiting = nil
+        }
+
+        /// The buttons turn off at once. Opening a long recording can take over a second, and
+        /// then a line says so.
+        func showOpening() {
+            for button in alert.buttons { button.isEnabled = false }
+            Task { [weak self] in
+                try? await Task.sleep(for: .seconds(1))
+                guard let self, !isClosed else { return }
+                alert.informativeText = "Opening…"
+                alert.layout()
+            }
+        }
+
+        func close() {
+            isClosed = true
+            alert.window.orderOut(nil)
+        }
+
+        @objc private func press(_ sender: NSButton) {
+            guard let index = alert.buttons.firstIndex(of: sender) else { return }
+            let button = content.buttons[index]
+            if button == .open { showOpening() }
+            answered(button)
+        }
+
+        private static func views(in view: NSView?) -> [NSView] {
+            guard let view else { return [] }
+            return [view] + view.subviews.flatMap { views(in: $0) }
+        }
+    }
+}

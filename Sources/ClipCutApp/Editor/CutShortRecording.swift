@@ -15,12 +15,14 @@ enum CutShortRecording {
         /// drive another Mac may still be recording into the package.
         case mayBeRecording
         /// This run of ClipCut is recording into the package, or gave up on its movie and may
-        /// still write to it. Only a recovery finds this out.
+        /// still write to it.
         case beingWritten
         /// It was cut short before any of its movie could be played.
         case empty
         /// A recovery could not write the project. The disk may still be full.
         case notWritten
+        /// It could not be moved to the Trash. Not every volume has one.
+        case notTrashed
     }
 
     /// How long a recording's files must have been left alone. A recording under way
@@ -34,11 +36,10 @@ enum CutShortRecording {
         let package = url.resolvingSymlinksInPath()
         let movie = package.appendingPathComponent(Recorder.videoPath)
         let media = movie.deletingLastPathComponent()
-        // Anything in the project's place counts, also a link that leads nowhere.
-        guard package.pathExtension == ProjectFile.packageExtension,
-            info(of: package.appendingPathComponent(ProjectFile.fileName)).isMissing,
+        guard package.pathExtension == ProjectFile.packageExtension, hasNoProject(package),
             info(of: media).kind == S_IFDIR
         else { return nil }
+        if RecordingRecovery.isBeingWritten(package) { return .beingWritten }
 
         // A recording makes the folders first, and the movie with its first frame.
         let hasNoMovie = info(of: movie).isMissing
@@ -56,6 +57,15 @@ enum CutShortRecording {
         guard let length = try? await Self.length(of: movie) else { return hasNoIndex(movie) ? .empty : nil }
         return length > .zero ? .recoverable(length: length) : .empty
     }
+
+    /// Whether nothing is in the project's place. A link there counts as something, also one that
+    /// leads nowhere.
+    private static func hasNoProject(_ package: URL) -> Bool {
+        info(of: package.appendingPathComponent(ProjectFile.fileName)).isMissing
+    }
+
+    /// Whether the package at `url` has a project by now. Reads the disk, off the main actor.
+    @concurrent static func hasProject(_ url: URL) async -> Bool { !hasNoProject(url.resolvingSymlinksInPath()) }
 
     /// How much of the movie plays, read as the preview reads it. Zero if there is nothing.
     @MainActor private static func length(of movie: URL) async throws -> MediaTime {
