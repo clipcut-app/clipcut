@@ -181,13 +181,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // An MP4 being saved asks in its window first, and this quit (or logout or restart)
         // is cancelled, as document apps do. Its window closes and quits again once the save
         // has ended, or after the save's own limits if it doesn't end; Keep saving stays open.
-        if editors.askToQuit(then: { NSApp.terminate(nil) }) { return .terminateCancel }
+        if editors.askToQuit(then: { Self.quitFromTheRunLoop() }) { return .terminateCancel }
         onlyCopy?.willQuit()
         Task {
             await finishWork(within: Self.quitWaitLimit)
             sender.reply(toApplicationShouldTerminate: true)
         }
         return .terminateLater
+    }
+
+    /// Quits as a menu does. After a save the call comes from a task on the main actor, and
+    /// `.terminateLater` waits inside the call: no other task could start there, so the one that
+    /// finishes the work and answers never would.
+    private static func quitFromTheRunLoop() {
+        RunLoop.main.perform { MainActor.assumeIsolated { NSApp.terminate(nil) } }
     }
 
     static let quitWaitLimit = Duration.seconds(5)
