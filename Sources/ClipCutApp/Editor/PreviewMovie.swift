@@ -57,6 +57,11 @@ final class PreviewMovie {
     private var watch: PlayerWatch?
     /// What the player plays.
     var item: AVPlayerItem? { player.currentItem }
+    /// The last seek, until the player says that it has ended.
+    private var unanswered: UnansweredSeek?
+    /// How long the player can be at the place of a seek without saying that it has ended. Tests
+    /// that hold an answer back give it longer.
+    var answerLimit = Duration.milliseconds(500)
     /// Counts seeks, so a finished seek can tell whether a later one replaced it.
     private var seeks = 0
     /// The place the paused movie's picture on show was asked for. In a drag, which sends a
@@ -66,6 +71,14 @@ final class PreviewMovie {
     private var shownSeek: SentSeek?
     /// The last seek sent to the player, and the one before it.
     private var sent: (last: SentSeek?, before: SentSeek?)
+
+    private struct UnansweredSeek {
+        let time: CMTime
+        /// When the player was first seen at `time`.
+        var arrived: ContinuousClock.Instant?
+        /// Ends it. Takes whether the player said so.
+        let end: @MainActor (Bool) -> Void
+    }
 
     private struct SentSeek {
         let number: Int
@@ -220,6 +233,7 @@ final class PreviewMovie {
         takeWaitingFrame()
         if keeping, let kept = recent.frame(at: time) {
             player.currentItem?.cancelPendingSeeks()
+            unanswered = nil
             frame = (kept.picture, kept.time)
             isKeptFrame = true
             shownSeek = SentSeek(number: number, time: time)
@@ -243,24 +257,51 @@ final class PreviewMovie {
             (shownSeek, sent) = (nil, (nil, nil))
         }
         let item = item
+        let end: @MainActor (Bool) -> Void = { [weak self] isAnswer in
+            guard let self, self.item === item else { return }
+            // It may have ended after a later one was sent.
+            if keeping { shows(seek) }
+            guard seeks == number else { return }
+            let hadEnded = unanswered == nil
+            unanswered = nil
+            if keeping {
+                if isAnswer { asked.finished() }
+                sought = time
+                // Take the sought frame now if it is waiting, rather than at the next refresh.
+                takeFrame(for: Self.cmTime(time))
+                decodePassedOver(for: time)
+            } else if hadEnded {
+                // It plays already, or was paused since.
+                return
+            }
+            done()
+        }
+        unanswered = UnansweredSeek(time: Self.cmTime(time), end: end)
         sendSeek(player, Self.cmTime(time)) { finished in
             guard finished else { return }
-            Task { @MainActor [weak self] in
-                guard let self, self.item === item else { return }
-                // It may have ended after a later one was sent.
-                if keeping { self.shows(seek) }
-                guard self.seeks == number else { return }
-                if keeping {
-                    self.asked.finished()
-                    self.sought = time
-                    // Take the sought frame now if it is waiting, rather than at the next refresh.
-                    self.takeFrame(for: Self.cmTime(time))
-                    self.decodePassedOver(for: time)
-                }
-                done()
-            }
+            Task { @MainActor in end(true) }
         }
         return false
+    }
+
+    /// Ends a seek that the player has made but says nothing about. That happens once in a few
+    /// thousand seeks, when one is sent just as the one before it ends. Without this the preview
+    /// would wait until the next seek, and play would not start.
+    private func endUnansweredSeek() {
+        guard let seek = unanswered else { return }
+        // Nothing is on show while the movie opens, which can take a while.
+        guard frame != nil || passedOver != nil, item?.status == .readyToPlay,
+            abs((player.currentTime() - seek.time).seconds) < 0.001
+        else {
+            unanswered?.arrived = nil
+            return
+        }
+        let now = ContinuousClock.now
+        guard let arrived = seek.arrived else {
+            unanswered?.arrived = now
+            return
+        }
+        if now - arrived >= answerLimit { seek.end(false) }
     }
 
     /// A frame still waiting in the output is shown before a new seek, so a steady drag shows
@@ -478,6 +519,7 @@ final class PreviewMovie {
         // Nothing says which seek a picture is from. Until the last one ends, it is taken to be
         // from the one before, so what is drawn over it is never ahead of it.
         if taken > before, !isPlaying { shows(sent.before) }
+        endUnansweredSeek()
         if let sought, !isPlaying { decodePassedOver(for: sought) }
         return frame
     }
