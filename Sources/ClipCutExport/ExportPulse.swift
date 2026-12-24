@@ -1,4 +1,5 @@
 import Dispatch
+import Foundation
 import Synchronization
 
 /// Tells an export that has stopped from one that is slow.
@@ -137,11 +138,14 @@ final class ExportPulse: Sendable {
         await watch(Limits(quiet: limit, quietOnceCancelled: onceCancelled)) { _ in await onItsOwnThread(work) }
     }
 
-    /// Runs `work` on a thread that a disk can hold for as long as it likes. The few threads
-    /// that run tasks are not for that: every other task waits for them.
+    /// Runs `work` on a new thread, which a disk can hold for as long as it likes. The few
+    /// threads that run tasks are not for that, since every other task waits for them, and
+    /// neither are the ones the limits' timers run on.
     static func onItsOwnThread<Value: Sendable>(_ work: @escaping @Sendable () -> Value) async -> Value {
         await withCheckedContinuation { done in
-            DispatchQueue.global(qos: .userInitiated).async { done.resume(returning: work()) }
+            let thread = Thread { done.resume(returning: work()) }
+            thread.qualityOfService = .userInitiated
+            thread.start()
         }
     }
 

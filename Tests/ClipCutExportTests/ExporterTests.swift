@@ -481,18 +481,30 @@ import Testing
             let movies = try destination(in: folder)
             let disk = OutputFileTests.SlowDisk()
             let stuck = DispatchSemaphore(value: 0)
+            let (reports, report) = AsyncStream<Void>.makeStream()
 
-            await #expect(throws: ExportError.stalled) {
-                try await Exporter.export(
+            let export = Task {
+                // An export that ends before its first report must not leave the test waiting.
+                defer { report.finish() }
+                return try await Exporter.export(
                     recording.project, in: recording.package, toFolder: movies, name: "stuck",
-                    limits: ExportPulse.Limits(quiet: .milliseconds(500), removing: .milliseconds(100)),
+                    limits: ExportPulse.Limits(
+                        quietOnceCancelled: .milliseconds(200), removing: .milliseconds(100)),
                     open: { folder, name, _ throws(ExportError) in
                         try OutputFile(in: folder, name: name) { folder, name in
                             disk.wait()
                             unlinkat(folder, name, 0)
                         }
-                    }, progress: { _ in stuck.wait() })
+                    },
+                    progress: { _ in
+                        report.yield()
+                        stuck.wait()
+                    })
             }
+            // Stopped once a frame is written, so the file is there.
+            for await _ in reports { break }
+            export.cancel()
+            await #expect(throws: ExportError.cancelled) { try await export.value }
             #expect(try names(in: movies).count == 1)
 
             // Once the disk answers the file goes, though nobody waits for that.
