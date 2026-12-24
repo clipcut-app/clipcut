@@ -205,11 +205,14 @@ actor ExportSession {
     ) async throws(ExportError) -> ExportResult {
         var encoder: Encoder?
         do throws(ExportError) {
+            let times = ExportTimes()
+            var start = ContinuousClock.now
             var stage = try await makeStage(
                 project: project, package: package, movie: movie, plan: plan, pictures: pictures,
-                savesWithoutArrow: savesWithoutArrow)
+                savesWithoutArrow: savesWithoutArrow, times: times)
             let started = try Encoder(plan: plan, file: file)
             encoder = started
+            times.add(.preparing, since: start)
             var reported = 0
             for index in 0..<plan.frameCount {
                 guard !Task.isCancelled else { throw .cancelled }
@@ -217,14 +220,16 @@ actor ExportSession {
                 // Nothing else empties them on this queue while the loop runs.
                 let drawn: Result<CVPixelBuffer, ExportError> = autoreleasepool {
                     do throws(ExportError) {
+                        let start = ContinuousClock.now
                         let buffer = try started.makeBuffer()
+                        times.add(.encoding, since: start)
                         try stage.draw(frame: index, into: buffer)
                         return .success(buffer)
                     } catch {
                         return .failure(error)
                     }
                 }
-                try await append(drawn.get(), frame: index, to: started)
+                try await append(drawn.get(), frame: index, to: started, times: times)
                 guard pulse.beat() else { throw .stalled }
                 // One report for each whole percent, so a long export does not flood its listener.
                 let percent = (index + 1) * 100 / plan.frameCount
@@ -234,7 +239,9 @@ actor ExportSession {
                 }
             }
             guard !Task.isCancelled else { throw .cancelled }
+            start = .now
             try await self.finish(started, by: finish)
+            times.add(.finishing, since: start)
             // The writer may have taken until after the export was stopped or given up.
             guard !Task.isCancelled else { throw .cancelled }
             guard pulse.keep() else { throw .stalled }
@@ -243,11 +250,17 @@ actor ExportSession {
             // Flushing the file to disk can take a second or more after a long export,
             // and as long as the disk needs, so the pulse no longer counts.
             // It blocks this session's own queue, like the rest of the export.
+            start = .now
             let saved = try file.moveIntoPlace()
-            return ExportResult(
+            times.add(.moving, since: start)
+            let result = ExportResult(
                 url: saved.url, fileName: saved.name, width: plan.width, height: plan.height,
                 framesPerSecond: plan.framesPerSecond, frameCount: plan.frameCount, duration: plan.duration,
                 bytes: saved.bytes)
+            let recording = (project.recording.pixelWidth, project.recording.pixelHeight)
+            let summary = times.summary(of: result, recording: recording, framesRead: stage.reader.decodedFrames)
+            exportLog.notice("\(summary, privacy: .public)")
+            return result
         } catch {
             encoder?.cancel()
             file.discard()
@@ -256,15 +269,25 @@ actor ExportSession {
     }
 
     /// Hands frame `index` to the encoder, waiting until it can take it.
-    private func append(_ buffer: CVPixelBuffer, frame index: Int, to encoder: Encoder) async throws(ExportError) {
+    private func append(
+        _ buffer: CVPixelBuffer, frame index: Int, to encoder: Encoder, times: ExportTimes
+    ) async throws(ExportError) {
+        var start = ContinuousClock.now
+        var hasWaited = false
         // The writer raises an exception for a frame it is not ready for, so this check
         // comes before every append.
         while !encoder.input.isReadyForMoreMediaData {
             guard encoder.writer.status == .writing else { throw .encoding(encoder.writer.error) }
             guard !Task.isCancelled else { throw .cancelled }
+            hasWaited = true
             try? await Task.sleep(for: .milliseconds(1))
         }
+        if hasWaited {
+            times.addWait(since: start)
+            start = .now
+        }
         try encoder.append(buffer, frame: index)
+        times.add(.encoding, since: start)
     }
 
     /// Reads the pointer events and the arrow and makes the stage from them. The events
@@ -272,7 +295,7 @@ actor ExportSession {
     /// events are gone before the first frame is drawn.
     func makeStage(
         project: Project, package: URL, movie: RecordingMovie, plan: ExportPlan,
-        pictures: ExportPictures, savesWithoutArrow: Bool
+        pictures: ExportPictures, savesWithoutArrow: Bool, times: ExportTimes = ExportTimes()
     ) async throws(ExportError) -> Stage {
         // The cursor is drawn from the events in every project, so they are always read.
         // Reading them blocks, which is fine here: this runs on the export's own queue.
@@ -299,7 +322,8 @@ actor ExportSession {
             }
         }
         return try Stage(
-            project: project, events: events, arrow: arrow, movie: movie, plan: plan, pictures: pictures)
+            project: project, events: events, arrow: arrow, movie: movie, plan: plan, pictures: pictures,
+            times: times)
     }
 
     /// Ends the video after its last frame and waits until the file is complete.
@@ -331,14 +355,16 @@ struct Stage {
     let check: EmptyPixelCheck
     /// Makes render targets over the encoder's buffers.
     let targets: CVMetalTextureCache
+    let times: ExportTimes
     /// When the video last showed the recording as black, and it was.
     private var lastBlack: MediaTime?
 
     init(
         project: Project, events: [InputEvent], arrow: CursorBitmap?, movie: RecordingMovie, plan: ExportPlan,
-        pictures: ExportPictures
+        pictures: ExportPictures, times: ExportTimes
     ) throws(ExportError) {
         self.plan = plan
+        self.times = times
         self.pictures = pictures
         composition = CompositionPlan(project: project, events: events)
         do {
@@ -395,21 +421,30 @@ struct Stage {
         }
         let time = plan.time(ofFrame: index)
         let wasJustBlack = lastBlack.map { time < $0 + .milliseconds(1000) } ?? false
+        var start = ContinuousClock.now
         var frame = pictures.recorded(try reader.frame(at: sourceTime))
+        times.add(.reading, since: start)
         var fault = ""
         var wasReadAsBlack = false
         var attempt = 1
         while attempt <= Self.attempts {
+            start = .now
             try DrawnFrameCheck.mark(buffer)
+            times.add(.checking, since: start)
+            start = .now
             try draw(frame, at: time, into: target)
+            times.add(.drawing, since: start)
             pictures.drawn(index, buffer)
+            start = .now
+            let isDrawn = try DrawnFrameCheck.isDrawn(buffer)
+            times.add(.checking, since: start)
             // Over a see-through background an empty picture leaves an empty buffer as well,
             // so the picture is asked about first.
             if check.foundEmptyPixels {
                 fault = "the recording's picture for frame \(index) was empty"
                 exportLog.error("\(fault, privacy: .public), attempt \(attempt)")
                 attempt += 1
-            } else if try !DrawnFrameCheck.isDrawn(buffer) {
+            } else if !isDrawn {
                 fault = "frame \(index) was not in its buffer once it was drawn"
                 exportLog.error("\(fault, privacy: .public), attempt \(attempt)")
                 attempt += 1
@@ -425,7 +460,11 @@ struct Stage {
                 if check.foundOnlyBlack { lastBlack = time }
                 return
             }
-            if attempt <= Self.attempts { frame = pictures.recorded(try reader.frameDecodedAgain(at: sourceTime)) }
+            if attempt <= Self.attempts {
+                start = .now
+                frame = pictures.recorded(try reader.frameDecodedAgain(at: sourceTime))
+                times.add(.reading, since: start)
+            }
         }
         throw .renderFailed("\(fault), and drawing it again did not help")
     }
@@ -448,6 +487,7 @@ struct Stage {
         guard commands.status == .completed else {
             throw .renderFailed(commands.error.map(ExportError.brief) ?? "the GPU did not finish a frame")
         }
+        times.addGPU(seconds: commands.gpuEndTime - commands.gpuStartTime)
     }
 }
 
