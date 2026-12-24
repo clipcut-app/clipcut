@@ -366,8 +366,8 @@ public final class DisplayCaptureSource: CaptureSource {
         output.pixelsPerPoint.withLock { $0 = scale }
         let region = try CaptureRegion(display: filter.contentRect.size, scale: scale, area: nil)
         let settings = streamSettings(width: region.width, height: region.height, configuration)
+        // Up as well as down. Down is what a stream does by itself, and it keeps the shape.
         settings.scalesToFit = true
-        settings.preservesAspectRatio = true
         let stream = SCStream(filter: filter, configuration: settings, delegate: output)
         do {
             try stream.addStreamOutput(output, type: .screen, sampleHandlerQueue: output.queue)
