@@ -9,6 +9,8 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
     let model: SettingsModel
     private(set) var window: NSWindow?
     private var picker: NSOpenPanel?
+    /// A folder macOS would not keep, until the window has said so.
+    private(set) var refused: URL?
     private var disks: [any NSObjectProtocol] = []
 
     init(model: SettingsModel) {
@@ -25,11 +27,13 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
             if let screen { window.setFrameOrigin(Self.origin(of: window.frame.size, in: screen.visibleFrame)) }
         }
         window.makeKeyAndOrderFront(nil)
+        showRefusal()
     }
 
     func close() {
         // The folder picker is a sheet on it, and would hold it open.
         picker?.cancel(nil)
+        picker = nil
         if let window, let sheet = window.attachedSheet { window.endSheet(sheet) }
         window?.close()
     }
@@ -81,12 +85,16 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
 
     private func showInFinder() {
         let folder = model.folderInUse
-        // There is none before the first recording.
-        if folder == model.standard {
-            try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let isStandard = folder == model.standard
+        // Away from the main thread: ~/Movies/ClipCut can be a link to a server that is gone.
+        DispatchQueue.global(qos: .userInitiated).async {
+            // There is none before the first recording.
+            if isStandard {
+                try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            }
+            // Reveals the folder; `open` would launch an app put in its place.
+            DispatchQueue.main.async { NSWorkspace.shared.activateFileViewerSelecting([folder]) }
         }
-        // Reveals the folder; `open` would launch an app put in its place.
-        NSWorkspace.shared.activateFileViewerSelecting([folder])
     }
 
     private func choose() {
@@ -102,21 +110,29 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
             // Called on the main thread.
             MainActor.assumeIsolated {
                 let folder = response == .OK ? picker?.url : nil
-                self?.picker = nil
+                if let picker, picker === self?.picker { self?.picker = nil }
                 if let folder { self?.keep(folder) }
             }
         }
     }
 
-    private func keep(_ folder: URL) {
+    func keep(_ folder: URL) {
+        refused = nil
         Task { [weak self] in
             do {
                 try await self?.model.choose(folder)
             } catch {
-                guard let self, let window, window.isVisible else { return }
-                _ = await refusal(of: folder).beginSheetModal(for: window)
+                self?.refused = folder
+                self?.showRefusal()
             }
         }
+    }
+
+    /// Waits for the window to open again when it was closed meanwhile.
+    private func showRefusal() {
+        guard let folder = refused, let window, window.isVisible else { return }
+        refused = nil
+        refusal(of: folder).beginSheetModal(for: window)
     }
 
     func refusal(of folder: URL) -> NSAlert {

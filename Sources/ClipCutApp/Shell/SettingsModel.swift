@@ -24,7 +24,16 @@ final class SettingsModel {
         looks += 1
         let look = looks
         read()
-        let isAvailable = await saveFolder.isAvailable()
+        let isAvailable = await saveFolder.isAvailable { [weak self] isAvailable in
+            guard let self, look == looks else { return }
+            show(isAvailable: isAvailable, for: look)
+            // It can come before the "no" it replaces.
+            looks += 1
+        }
+        show(isAvailable: isAvailable, for: look)
+    }
+
+    private func show(isAvailable: Bool, for look: Int) {
         guard look == looks else { return }
         // It may have been renamed, and followed.
         read()

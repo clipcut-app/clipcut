@@ -233,7 +233,7 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
         if model.mode != .display { displayPicker.cancel() }
     }
 
-    private func cancelPickers() {
+    func cancelPickers() {
         picker.cancel()
         windowPicker.cancel()
         displayPicker.cancel()

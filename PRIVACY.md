@@ -1,7 +1,8 @@
 # Privacy
 
-ClipCut keeps your recordings on your Mac. This page lists everything the app
-touches. If the code ever does something not listed here, that is a bug.
+ClipCut keeps your recordings on your Mac, unless you choose a folder that is on a
+server or is synced. This page lists everything the app touches. If the code ever does
+something not listed here, that is a bug.
 
 The app is not released yet. This page describes how version 1 is being built,
 and is kept up to date as the code lands.
@@ -20,17 +21,29 @@ and is kept up to date as the code lands.
 - Short notes in the Mac's own log, such as how many frames a recording has and how many
   were left out. Never what was recorded or typed.
 
-A folder on a shared disk, a network share or an exFAT disk can be open to other people:
-anyone who can read that folder can watch what you save there.
-
 Nothing else. No analytics, no usage statistics, no crash reports sent anywhere.
 Crash logs, if any, go to macOS's own reports, which you control.
 
+Before you choose another folder:
+
+- On a network share, the whole recording goes over the network while you record, with
+  its pointer data. MP4s go the same way when you save them.
+- In a folder that is synced, the sync service uploads what you save. That can be iCloud
+  Drive, Dropbox, or your Desktop and Documents when iCloud keeps them.
+- A shared disk, a network share, an exFAT disk or a folder such as Public can be open to
+  other people. Anyone who can read the folder can watch what you save there.
+- An MP4 whose save is cut off, because the server went away or ClipCut quit, can stay
+  in the folder under a hidden name, in part or whole. On a disk of this Mac a later save
+  to that folder removes it. On a network share ClipCut never does.
+
 ## What ClipCut sends over the network
 
-Only an update check, and only if you allow it on first launch. It downloads a
-signed list of releases from GitHub and sends nothing about you or your
-recordings. You can turn it off in Settings.
+ClipCut itself makes one connection: an update check, and only if you allow it on first
+launch. It downloads a signed list of releases from GitHub and sends nothing about you
+or your recordings. You can turn it off in Settings.
+
+If you choose a folder on a network share, macOS sends what ClipCut saves there to that
+server.
 
 When you copy a saved MP4, it goes on the clipboard like any file you copy in Finder.
 Other apps can read it there, and with Handoff on, macOS lets you paste it on your
@@ -70,7 +83,7 @@ ClipCut's own windows, toolbar and notifications are left out of recordings.
 While recording, ClipCut also records pointer position, clicks and scrolls inside
 what you chose, so the cursor can be drawn again at any size, hidden, or followed
 by zooms. When the pointer leaves, ClipCut notes the edge it left by and nothing
-more until it comes back. Pointer data is saved in the project on your Mac, in
+more until it comes back. Pointer data is saved with the recording, in
 `events.jsonl`, and goes nowhere else. It needs no permission beyond Screen
 Recording. ClipCut never records keystrokes, and never asks macOS for them. To catch
 very short clicks it asks how often each mouse button was pressed, and never asks

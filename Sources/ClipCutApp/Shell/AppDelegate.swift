@@ -242,6 +242,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func showSettings() {
         guard canShowSettings, otherCopy == nil else { return }
+        // A picker would cover the window.
+        toolbar?.cancelPickers()
         // From the menu bar ClipCut may not be the app in front.
         NSApp.activate(ignoringOtherApps: true)
         settings.show()

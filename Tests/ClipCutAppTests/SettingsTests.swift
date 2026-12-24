@@ -83,6 +83,39 @@ import Testing
         #expect(model.note.missing == nil)
     }
 
+    @Test func aFolderThatAnswersLateIsNoLongerMissing() async throws {
+        try await model.choose(clips)
+        let answer = DispatchSemaphore(value: 0)
+        var bookmarks = SaveFolderBookmarks.files(creating: [], resolving: [])
+        let resolve = bookmarks.resolve
+        bookmarks.resolve = {
+            answer.wait()
+            return try resolve($0)
+        }
+        // The limit passes at once, so only the late answer can put it right.
+        let model = SettingsModel(
+            folder: SaveFolder(standard: standard, defaults: defaults, bookmarks: bookmarks, limit: {}))
+        await model.refresh()
+        #expect(model.isMissing)
+        answer.signal()
+        for _ in 0..<1_000 where model.isMissing { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(!model.isMissing)
+        #expect(model.folderInUse.path == clips.path)
+    }
+
+    @Test func aRefusalWaitsForTheWindow() async throws {
+        struct Refused: Error {}
+        var bookmarks = SaveFolderBookmarks.files(creating: [], resolving: [])
+        bookmarks.make = { _ in throw Refused() }
+        let folder = SaveFolder(
+            standard: standard, defaults: defaults, bookmarks: bookmarks, limit: SaveFolderTests.noLimit)
+        let settings = SettingsWindowController(model: SettingsModel(folder: folder))
+        settings.keep(clips)
+        for _ in 0..<1_000 where settings.refused == nil { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(settings.refused == clips)
+        #expect(!settings.model.isChosen)
+    }
+
     private static let plainIcon = NSImage(size: NSSize(width: 64, height: 64))
 
     @Test func aFolderThatMacOSWillNotKeepIsNamed() async throws {
