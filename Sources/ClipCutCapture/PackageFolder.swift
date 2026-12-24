@@ -285,6 +285,38 @@ final class PackageFolder: Sendable {
         return currentURL
     }
 
+    /// Moves the whole package to the Trash, and returns where it is then, if macOS says.
+    ///
+    /// The Trash only takes a path, so what went there is looked at afterwards. Something else
+    /// that had come to the package's path is put back.
+    func moveToTrash() throws(RecoveryError) -> URL? {
+        guard isAtItsPath else { throw .trashFailed("it was moved") }
+        var inTrash: NSURL?
+        do {
+            try FileManager.default.trashItem(at: url, resultingItemURL: &inTrash)
+        } catch {
+            throw .trashFailed(Recorder.brief(error))
+        }
+        guard let place = inTrash as URL? else { return nil }
+        var info = stat()
+        // The sandbox can keep ClipCut from looking there. That says nothing against it.
+        if let moved = Identity(lstat(place.path, &info), info), moved != identity {
+            let isBack = Self.putBack(place.path, to: url.path)
+            throw .trashFailed("something else was at its path\(isBack ? "" : ", and is in the Trash now")")
+        }
+        return place
+    }
+
+    /// Renames what is at `path`, unless something is at `original` by now.
+    private static func putBack(_ path: String, to original: String) -> Bool {
+        if renamex_np(path, original, UInt32(RENAME_EXCL)) == 0 { return true }
+        // As in `putInPlace`.
+        guard errno == ENOTSUP || errno == EINVAL else { return false }
+        var info = stat()
+        guard lstat(original, &info) != 0, errno == ENOENT else { return false }
+        return rename(path, original) == 0
+    }
+
     /// Removes the files a recording writes and leaves the folders. `false` if the movie
     /// could not be removed, which leaves the other files as well.
     @discardableResult func removeFiles() -> Bool {

@@ -14,6 +14,7 @@ public enum RecoveryError: Error, Equatable, Sendable, CustomStringConvertible {
     case noMovie
     case unreadableMovie(String)
     case writeFailed(String)
+    case trashFailed(String)
 
     public var description: String {
         switch self {
@@ -23,6 +24,7 @@ public enum RecoveryError: Error, Equatable, Sendable, CustomStringConvertible {
         case .noMovie: "the recording has no movie"
         case .unreadableMovie(let detail): "the recording's movie could not be read: \(detail)"
         case .writeFailed(let detail): "could not write the project: \(detail)"
+        case .trashFailed(let detail): "could not move the recording to the Trash: \(detail)"
         }
     }
 }
@@ -61,11 +63,24 @@ public enum RecordingRecovery {
         return project
     }
 
-    private static func open(_ package: URL) throws(RecoveryError) -> PackageFolder {
+    /// Moves a recording that was cut short to the Trash instead, also one without a movie.
+    /// Returns where it is then, if macOS says. The recording has not moved when this throws.
+    @discardableResult
+    public static func moveToTrash(_ package: URL) throws(RecoveryError) -> URL? {
+        try openUnfinished(package).moveToTrash()
+    }
+
+    /// Opens a package that has no project and that nothing in this run of ClipCut writes to.
+    private static func openUnfinished(_ package: URL) throws(RecoveryError) -> PackageFolder {
         guard let folder = PackageFolder(opening: package) else { throw .notARecording }
         // Asked first, because a recording's project is written before the recording ends.
         if folder.isBeingWritten { throw .beingWritten }
         if folder.hasProject { throw .hasProject }
+        return folder
+    }
+
+    private static func open(_ package: URL) throws(RecoveryError) -> PackageFolder {
+        let folder = try openUnfinished(package)
         switch folder.movie {
         case .missing: throw .noMovie
         case .somethingElse: throw .unreadableMovie("it is not a file")

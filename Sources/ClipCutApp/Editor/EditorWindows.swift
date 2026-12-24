@@ -140,7 +140,7 @@ final class EditorWindows {
                 await open(url, wasCutShort: result == nil || asCutShort == true)
             case .beingWritten: _ = await askAboutCutShort(.beingWritten, url)
             case .writeFailed: _ = await askAboutCutShort(.notWritten, url)
-            case .notARecording, .noMovie, .unreadableMovie: Self.alert(.unreadable, package: url)
+            case .notARecording, .noMovie, .unreadableMovie, .trashFailed: Self.alert(.unreadable, package: url)
             }
         }
     }

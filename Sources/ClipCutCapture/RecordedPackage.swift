@@ -21,6 +21,10 @@ public final class RecordedPackage: Sendable {
         state.withLock { $0.folder = folder }
     }
 
+    /// Where the package is now, also after it was renamed. `nil` before it is made, and once
+    /// it is gone.
+    public var currentURL: URL? { state.withLock { $0.folder }?.currentURL }
+
     /// Says that the recording will be removed once it has ended, so ending it should not
     /// wait for an encoder that is too busy for its first or last frame.
     public func willBeRemoved() {
