@@ -75,21 +75,43 @@ import Testing
         return Int(base[(height / 2) * row + (width / 2) * 4 + 1])
     }
 
-    /// Seeks the paused movie to `time` and waits up to 10 s for it to hand over that frame.
+    /// Seeks the paused movie to `time` and waits 10 s or more for it to hand over that frame.
     /// The one from before can still be there for a moment after the seek has finished. A
     /// frame of the recording lasts 100 ms.
+    ///
+    /// Without one it fails, and looks on for twice as long, so the failure says whether the frame
+    /// was slow to come or never came.
     func frame(of movie: PreviewMovie, at time: MediaTime) async throws -> (buffer: CVPixelBuffer, time: MediaTime) {
         let sought = Flag()
         movie.seek(to: time) { sought.isSet = true }
-        for _ in 0..<10_000 {
-            if sought.isSet, let frame = movie.frame(forHostTime: CACurrentMediaTime()), frame.time <= time,
-                time - frame.time < .milliseconds(100)
-            {
-                return frame
+        let began = ContinuousClock.now
+        var seekEnded: Duration?
+        func look(times: Int) async throws -> (buffer: CVPixelBuffer, time: MediaTime)? {
+            for _ in 0..<times {
+                if sought.isSet {
+                    seekEnded = seekEnded ?? ContinuousClock.now - began
+                    if let frame = movie.frame(forHostTime: CACurrentMediaTime()), frame.time <= time,
+                        time - frame.time < .milliseconds(100)
+                    {
+                        return frame
+                    }
+                }
+                try await Task.sleep(for: .milliseconds(1))
             }
-            try await Task.sleep(for: .milliseconds(1))
+            return nil
         }
-        Issue.record("no frame after 10 s")
+        if let frame = try await look(times: 10_000) { return frame }
+        let waited = ContinuousClock.now - began
+        let state = """
+            the seek \(seekEnded.map { "ended after \($0)" } ?? "had not ended"); \
+            on show: \(movie.frame.map { "the frame at \($0.time)" } ?? "nothing"); \
+            the player is at \(movie.item?.currentTime().seconds ?? -1) s, status \(movie.item?.status.rawValue ?? -1), \
+            error \(movie.item?.error.map { "\($0)" } ?? "none")
+            """
+        let late = try await look(times: 20_000) != nil
+        let end = ContinuousClock.now - began
+        let outcome = late ? "it came after \(end)" : "it had not come after \(end)"
+        Issue.record("no frame for \(time) after \(waited): \(state); \(outcome)")
         throw CancellationError()
     }
 
