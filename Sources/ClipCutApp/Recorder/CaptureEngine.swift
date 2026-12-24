@@ -158,6 +158,15 @@ final class CaptureEngine: RecordingEngine {
     }
 
     var isRecording: Bool { take != nil }
+    /// Whether the package being recorded is the one at `url`, also after it was renamed.
+    func isRecording(into url: URL) async -> Bool {
+        guard isRecording, let recorded else { return false }
+        // Both wait for the disk.
+        return await Task.detached {
+            guard let package = recorded.currentURL.flatMap(EditorPackage.Identity.init(of:)) else { return false }
+            return package == EditorPackage.Identity(of: url)
+        }.value
+    }
 
     func prepare() { saveFolder?.prepare() }
 
