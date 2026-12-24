@@ -116,6 +116,8 @@ final class MP4Saver {
     /// Called once a save that is closed on has ended, saved or not, or takes too long to.
     @ObservationIgnored var onClose: (() -> Void)?
     @ObservationIgnored private var closesWhenEnded = false
+    /// Closes a window whose save doesn't end.
+    @ObservationIgnored private var closing: Task<Void, Never>?
     /// How long Stop and close waits for the save to end before closing anyway, so a disk
     /// that stops answering can't hold up closing, quitting or logging out. The same as
     /// the wait for edits to be written when ClipCut quits.
@@ -227,6 +229,7 @@ final class MP4Saver {
     /// saved, so the window knows to stay open.
     func askToClose(quitting: Bool = false) -> Bool {
         guard isSaving else { return false }
+        takeBackClose()
         if canStop {
             closeQuestion = .stopSaving
         } else if closeQuestion != .stopSaving {
@@ -237,7 +240,15 @@ final class MP4Saver {
 
     /// Keep saving, or Keep waiting: the save row comes back.
     func keepSaving() {
+        takeBackClose()
         closeQuestion = nil
+    }
+
+    /// The answer to a question before this one no longer counts: that one may have been about
+    /// closing, and this one is about quitting.
+    private func takeBackClose() {
+        closing?.cancel()
+        closesWhenEnded = false
     }
 
     /// Stop and close, Close or Quit: stops the save, or lets the file finish moving into
@@ -252,9 +263,9 @@ final class MP4Saver {
         let now = ContinuousClock.now
         let deadline = question == .stopSaving ? now + closeLimit : (moveStart ?? now) + moveLimit
         let number = saveNumber
-        Task { [weak self] in
+        closing = Task { [weak self] in
             try? await Task.sleep(until: deadline, clock: .continuous)
-            guard let self, number == saveNumber else { return }
+            guard let self, !Task.isCancelled, number == saveNumber else { return }
             close()
         }
     }

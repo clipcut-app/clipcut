@@ -454,6 +454,25 @@ extension ExportProgress {
         #expect(closed == 1)
     }
 
+    /// Close is waiting for the move when quitting asks. Keep waiting then keeps the window too.
+    @Test func aNewQuestionTakesBackTheAnswerToTheOneBefore() async throws {
+        let fake = FakeExport()
+        let saver = try await moving(fake, within: .milliseconds(300))
+        var closed = 0
+        saver.onClose = { closed += 1 }
+        #expect(saver.askToClose())
+        saver.confirmClose()
+        #expect(saver.askToClose(quitting: true))
+        try await waitUntil { saver.status == .waiting(folder: "~/Movies/ClipCut") }
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(closed == 0)
+        #expect(saver.closeQuestion == .quitBeforeSaved)
+        saver.keepSaving()
+        fake.end(.success(saved("signup-bug.mp4")))
+        await settle()
+        #expect(closed == 0)
+    }
+
     /// Stop and close has a wait of its own, which a slow move doesn't cut short.
     @Test func stopAndCloseKeepsItsOwnLimitWhenTheFileStartsToMove() async throws {
         let fake = FakeExport()
