@@ -132,8 +132,8 @@ private struct HeaderSavePart: View {
     }
 
     /// How wide each part was when it was last laid out, and the room there is.
-    @State private var widths: [Part: Double] = [:]
-    @State private var room: (part: Part, width: Double)?
+    @State private var widths: [Part: CGFloat] = [:]
+    @State private var room: (part: Part, width: CGFloat)?
 
     private var part: Part {
         model.saver.closeQuestion.map { .question($0) } ?? (model.saver.isSaving ? .row : .button)
@@ -165,7 +165,7 @@ private struct HeaderSavePart: View {
     private func placed(_ view: some View, as part: Part) -> some View {
         view
             .fixedSize()
-            .onGeometryChange(for: Double.self) {
+            .onGeometryChange(for: CGFloat.self) {
                 $0.size.width
             } action: { width in
                 widths[part] = width
@@ -176,7 +176,7 @@ private struct HeaderSavePart: View {
             .transition(FadeInPlace())
     }
 
-    private func makeRoom(_ width: Double, for part: Part) {
+    private func makeRoom(_ width: CGFloat, for part: Part) {
         // The row gets narrower as Stop goes. Nothing fades then, so nothing slides.
         let isNew = room != nil && room?.part != part
         withAnimation(isNew && !reduceMotion ? .clamp() : nil) { room = (part, width) }
