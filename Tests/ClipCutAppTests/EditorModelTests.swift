@@ -152,12 +152,33 @@ import Testing
         let model = makeModel()
         try model.apply(.setPadding(0))
         #expect(model.canUndo)
+        model.playback?.togglePlay(clock: 0)
         model.movieCouldNotBeRead()
+        #expect(model.playback?.isPlaying == false)
         #expect(model.isMovieUnreadable)
         #expect(!model.canEdit && !model.canUndo && !model.canPlay)
         let before = model.project
         try model.apply(.setPadding(0.1))
         #expect(model.project == before)
+    }
+
+    @Test func aPreviewThatFailsLeavesEditingAndSaving() throws {
+        let model = makeModel()
+        model.setRecordingFramesPerSecond(30)
+        model.playback?.togglePlay(clock: 0)
+        // Also when the movie, which was open before, can't be opened again.
+        model.movieCouldNotBeRead()
+        #expect(model.hasPreviewFailed && !model.isMovieUnreadable)
+        #expect(model.playback?.isPlaying == false)
+        #expect(model.canEdit && model.canSave && model.canPlay)
+        try model.apply(.setPadding(0.1))
+        #expect(model.hasPreviewFailed)
+        try model.apply(.cut(range(10_000, 21_000)))
+        #expect(!model.hasPreviewFailed)
+        model.previewFailed()
+        #expect(model.hasPreviewFailed)
+        model.openPreviewAgain()
+        #expect(!model.hasPreviewFailed)
     }
 
     @Test func undoTakesBackTheLastEditAndSavesTheProjectBeforeIt() async throws {

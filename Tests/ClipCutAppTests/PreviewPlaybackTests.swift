@@ -306,6 +306,30 @@ import Testing
         #expect(redraw.shouldDraw(isNew: false))
     }
 
+    @Test func drawingHasFailedForTooLongAfterTwoSecondsWithoutAFrame() {
+        var failures = DrawFailures()
+        let start = ContinuousClock.now
+        #expect(!failures.isRecent(at: start))
+        /// Whether a failure so many milliseconds after the start is one too many.
+        func fail(_ milliseconds: Int) -> Bool { failures.failed(at: start + .milliseconds(milliseconds)) }
+        #expect([0, 700, 1_400, 1_999, 2_000].map(fail) == [false, false, false, false, true])
+        #expect(failures.isRecent(at: start + .milliseconds(3_000)))
+        #expect(!failures.isRecent(at: start + .milliseconds(3_001)))
+        // The Mac slept in between.
+        #expect(!fail(60_000))
+        #expect(!fail(61_000))
+        failures.drew()
+        #expect(!failures.isRecent(at: start + .milliseconds(61_000)))
+        #expect([61_900, 62_100].map(fail) == [false, false])
+    }
+
+    @Test func aMovieThatStopsAtOnePlaceFourTimesIsStuck() {
+        var stops = PlayStops()
+        #expect((1...3).map { _ in stops.stopped(at: .milliseconds(500)) } == [false, false, false])
+        // It got on for a bit.
+        #expect((1...4).map { _ in stops.stopped(at: .milliseconds(600)) } == [false, false, false, true])
+    }
+
     @Test func theLinkPausesAfterItsIdleRefreshes() {
         var redraw = PreviewRedraw()
         redraw.drew()

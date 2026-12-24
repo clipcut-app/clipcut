@@ -37,9 +37,11 @@ final class PreviewRenderer {
     /// Composes `buffer` as the finished frame at `time` into `target`, and commits.
     /// `cursor` is drawn where the plan has the pointer; there is no default, so no caller
     /// leaves the cursor out by oversight. `present` shows a drawable once the frame is drawn.
+    /// `ended` runs then too, on any thread, with the error if the GPU failed.
     func draw(
         _ buffer: CVPixelBuffer, plan: CompositionPlan, cursor: CursorPicture?, at time: MediaTime,
-        into target: any MTLTexture, present drawable: (any MTLDrawable)? = nil
+        into target: any MTLTexture, present drawable: (any MTLDrawable)? = nil,
+        ended: @escaping @Sendable ((any Error)?) -> Void = { _ in }
     ) throws -> any MTLCommandBuffer {
         let frame = try textures.texture(for: buffer)
         guard let commands = compositor.renderDevice.queue.makeCommandBuffer() else {
@@ -50,7 +52,10 @@ final class PreviewRenderer {
         // The frame's texture lives on its decoded buffer: keep both until the GPU is done.
         // Only kept alive here, never used, so it can cross to the GPU's thread.
         nonisolated(unsafe) let backing = frame.backing
-        commands.addCompletedHandler { _ in withExtendedLifetime(backing) {} }
+        commands.addCompletedHandler { commands in
+            withExtendedLifetime(backing) {}
+            ended(commands.error)
+        }
         commands.commit()
         return commands
     }
@@ -90,11 +95,18 @@ final class PreviewLayerView: NSView {
     private let model: EditorModel
     private let playback: PreviewPlayback
     private let metalLayer = CAMetalLayer()
-    /// Nil until its shader is compiled, and for good on a Mac where that fails.
+    /// Nil until its shader is compiled. Nothing is drawn or played before.
     private(set) var renderer: PreviewRenderer?
-    /// Whether `renderer` is as it will stay. Nothing is drawn or played before.
-    private var isPrepared = false
+    /// Nil until it is open, and while it is opened again.
     private(set) var movie: PreviewMovie?
+    private var openedAgain: ContinuousClock.Instant?
+    /// Counts the times it was opened again. What the GPU says about a frame from before the
+    /// last one is of no interest.
+    private var reopenings = 0
+    private var drawFailures = DrawFailures()
+    private var playStops = PlayStops()
+    /// This view has given up. If the window tries again, it makes another one.
+    private var hasGivenUp = false
     private var link: CADisplayLink?
     private var plan: CompositionPlan
     private var planned: Project
@@ -111,7 +123,11 @@ final class PreviewLayerView: NSView {
     private var started = false
     private var redraw = PreviewRedraw()
 
-    init(model: EditorModel, playback: PreviewPlayback) {
+    /// Tests pass their own `makeRenderer`.
+    init(
+        model: EditorModel, playback: PreviewPlayback,
+        makeRenderer: @escaping @MainActor () async throws -> PreviewRenderer = { try await PreviewRenderer.make() }
+    ) {
         self.model = model
         self.playback = playback
         planned = model.project
@@ -124,22 +140,24 @@ final class PreviewLayerView: NSView {
         layer = metalLayer
         setAccessibilityElement(false)
         loadPointer()
-        Task { await prepareRenderer() }
+        Task { await prepareRenderer(makeRenderer) }
         Task { await openMovie() }
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("not used") }
 
-    private func prepareRenderer() async {
+    private func prepareRenderer(_ make: @MainActor () async throws -> PreviewRenderer) async {
         do {
-            let made = try await PreviewRenderer.make()
+            let made = try await make()
             metalLayer.device = made.compositor.renderDevice.device
             renderer = made
         } catch {
             Self.log.error("Could not make the preview's renderer: \(String(describing: error), privacy: .public)")
+            giveUp()
+            model.previewFailed()
+            return
         }
-        isPrepared = true
         redraw.invalidate()
         changed()
     }
@@ -151,13 +169,48 @@ final class PreviewLayerView: NSView {
             movie = try await PreviewMovie(url: url)
         } catch {
             Self.log.error("Could not open the recording for the preview: \(Self.brief(error), privacy: .public)")
+            giveUp()
             model.movieCouldNotBeRead()
             return
         }
+        model.setRecordingFramesPerSecond(movie.framesPerSecond)
+        guard !hasGivenUp else { return }
         self.movie = movie
         movie.frameCameLate = { [weak self] in self?.changed() }
-        model.setRecordingFramesPerSecond(movie.framesPerSecond)
+        movie.gaveUp = { [weak self, weak movie] error in
+            guard let self, let movie, self.movie === movie else { return }
+            let reason = error.map { Self.brief($0) } ?? "no error given"
+            Self.log.error("The preview's player gave up: \(reason, privacy: .public)")
+            openAgain()
+        }
         join()
+    }
+
+    /// The movie can't go on as it is: its player gave up, or its frames can't be joined or
+    /// drawn. macOS's video service can stop and start again, so the movie is opened once
+    /// more, and plays on if it was playing. If that is no better, the preview says so.
+    private func openAgain() {
+        movie?.pause()
+        movie = nil
+        shown = nil
+        (waiting, asked, started) = (false, false, false)
+        reopenings += 1
+        (drawFailures, playStops) = (DrawFailures(), PlayStops())
+        let now = ContinuousClock.now
+        guard PreviewMovieRules.opensAgain(after: openedAgain, at: now) else {
+            giveUp()
+            model.previewFailed()
+            return
+        }
+        openedAgain = now
+        Task { await openMovie() }
+    }
+
+    /// Nothing more is played or drawn. The model is told why after this.
+    private func giveUp() {
+        hasGivenUp = true
+        stop()
+        movie = nil
     }
 
     /// The plan for `planned`, from the pointer read when the recording opened. Until it
@@ -213,12 +266,15 @@ final class PreviewLayerView: NSView {
             }
         } catch {
             Self.log.error("Could not join the kept spans for the preview: \(Self.brief(error), privacy: .public)")
+            openAgain()
+            return
         }
         changed()
     }
 
     /// Something the picture depends on changed: start drawing again.
     func changed() {
+        guard !hasGivenUp else { return }
         if model.project != planned {
             planned = model.project
             plan = makePlan()
@@ -227,7 +283,7 @@ final class PreviewLayerView: NSView {
             return
         }
         redraw.wake()
-        guard isPrepared else { return }
+        guard renderer != nil else { return }
         if link == nil, window != nil {
             let link = displayLink(target: self, selector: #selector(refresh(_:)))
             link.add(to: .main, forMode: .common)
@@ -235,6 +291,9 @@ final class PreviewLayerView: NSView {
         }
         link?.isPaused = false
     }
+
+    /// Whether each refresh of the display is followed.
+    var isRefreshing: Bool { link.map { !$0.isPaused } ?? false }
 
     func stop() {
         link?.invalidate()
@@ -289,11 +348,12 @@ final class PreviewLayerView: NSView {
         }
         // A paused preview with its frame on screen, or with no movie, has nothing more to
         // do until something changes.
-        if redraw.refreshed(isNew: isNew, isBusy: playback.isPlaying || waiting) { link.isPaused = true }
+        let isBusy = playback.isPlaying || waiting || drawFailures.isRecent(at: .now)
+        if redraw.refreshed(isNew: isNew, isBusy: isBusy) { link.isPaused = true }
     }
 
     /// Plays, pauses or seeks the movie to match the playhead.
-    private func keepInStep(_ movie: PreviewMovie, at hostTime: CFTimeInterval) {
+    func keepInStep(_ movie: PreviewMovie, at hostTime: CFTimeInterval) {
         if playback.isPlaying {
             if !asked {
                 asked = true
@@ -304,8 +364,20 @@ final class PreviewLayerView: NSView {
                     self?.waiting = false
                 }
             } else if started {
-                // The movie stops at its end, which can be a little before the last frame.
-                playback.follow(movie.isPlaying ? movie.time(forHostTime: hostTime) : playback.lastFrameTime)
+                if movie.isPlaying {
+                    playback.follow(movie.time(forHostTime: hostTime))
+                } else if movie.hasEnded {
+                    // Its end can be a little before the last frame.
+                    playback.follow(playback.lastFrameTime)
+                } else if playStops.stopped(at: playback.playhead) {
+                    Self.log.error("The preview's player stops at the same place each time")
+                    openAgain()
+                    return
+                } else {
+                    // It ran out of frames, and is asked to play on from the playhead. If its
+                    // player gave up, `gaveUp` runs in a moment.
+                    asked = false
+                }
             }
             shown = nil
         } else {
@@ -334,15 +406,41 @@ final class PreviewLayerView: NSView {
         else { return }
         // Composed at the frame's own time, so a zoom always matches the picture under it.
         let time = min(frame.time, playback.lastFrameTime)
+        let (wasFailing, opening) = (hasFailedToDraw, reopenings)
         do {
             _ = try renderer.draw(
                 frame.buffer, plan: plan, cursor: pointer?.picture, at: time, into: drawable.texture,
-                present: drawable)
+                present: drawable
+            ) { [weak self] error in
+                // Nothing to say about most frames, so the main actor isn't asked for them.
+                guard error != nil || wasFailing else { return }
+                Task { @MainActor [weak self] in self?.drawingEnded(error, opening) }
+            }
             drawn = frame.buffer
             drawnAt = frame.time
             redraw.drew()
         } catch {
+            drawingEnded(error, opening)
+        }
+    }
+
+    /// The last frame could not be drawn.
+    private var hasFailedToDraw = false
+
+    /// A frame is drawn, or could not be: then it is drawn again at the next refresh. Its
+    /// `opening` is what `reopenings` was.
+    private func drawingEnded(_ error: (any Error)?, _ opening: Int) {
+        guard opening == reopenings else { return }
+        let hadFailed = hasFailedToDraw
+        hasFailedToDraw = error != nil
+        guard let error else {
+            drawFailures.drew()
+            return
+        }
+        if !hadFailed {
             Self.log.error("Could not draw the preview: \(Self.brief(error), privacy: .public)")
         }
+        redraw.invalidate()
+        if drawFailures.failed(at: .now) { openAgain() } else { changed() }
     }
 }
