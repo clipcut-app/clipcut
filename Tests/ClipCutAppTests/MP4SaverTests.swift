@@ -1,3 +1,4 @@
+import AppKit
 import ClipCutCore
 import ClipCutDesign
 import ClipCutExport
@@ -536,9 +537,15 @@ import Testing
             full.text
                 == "Archive/Clips is not available. Saving to ~/Movies/ClipCut stopped: the disk is full. Free about 9.9 MB and try again."
         )
-        // Even the longest leaves a folder its name.
+        // Even the longest leaves a folder its name. Measured in the app's own font: a test
+        // has no app bundle, so FittedSentence would use the wider system font here.
         let line = full.sentence { _ in "Archive/…/Work clips" }
-        #expect(FittedSentence.width(of: line, style: Typography.label) <= 760)
+        let style = Typography.label
+        let font = try #require(
+            DesignFonts.font(DesignFonts.sans, in: DesignFontsTests.fonts, size: style.size, weight: style.weight))
+        let width = NSAttributedString(string: line, attributes: [.font: font as NSFont, .kern: style.tracking])
+            .size().width
+        #expect(width <= 760, "\(width)")
 
         // What has nothing to do with the folder stays as it is.
         saver.save(project, named: "Signup bug", to: destination)
