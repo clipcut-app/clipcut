@@ -12,6 +12,8 @@ enum EditorStatus: Equatable {
     case saved(length: String, width: Int, height: Int, size: String)
     /// The folder in Settings was not there, so the file went to `folder`.
     case savedElsewhere(skipped: SaveFolderName, folder: SaveFolderName)
+    /// It was not there, and `folder` could not take the file either.
+    case notSavedElsewhere(skipped: SaveFolderName, folder: SaveFolderName, Fallback)
     case stopped
     case noSpace(needed: String, free: String)
     case diskFull(needed: String)
@@ -23,6 +25,13 @@ enum EditorStatus: Equatable {
     case tooLittleLeft
     /// The recording was cut short, and its missing project has just been made.
     case cutShort(length: String, spoken: String)
+
+    /// Why the other folder could not take the file.
+    enum Fallback: Equatable {
+        case noSpace(needed: String, free: String)
+        case diskFull(needed: String)
+        case cantWrite
+    }
 
     /// With every folder in full, as VoiceOver reads it.
     var text: String { sentence(naming: \.full) }
@@ -37,6 +46,12 @@ enum EditorStatus: Equatable {
         // Only the skipped folder gives way when the line is too long.
         case .savedElsewhere(let skipped, let folder):
             "\(name(skipped)) is not available. Saved to \(folder.full) instead."
+        case .notSavedElsewhere(let skipped, let folder, .noSpace(let needed, let free)):
+            "\(name(skipped)) is not available. Not enough space in \(folder.full): needs about \(needed), \(free) free."
+        case .notSavedElsewhere(let skipped, let folder, .diskFull(let needed)):
+            "\(name(skipped)) is not available. Saving to \(folder.full) stopped: the disk is full. Free about \(needed) and try again."
+        case .notSavedElsewhere(let skipped, let folder, .cantWrite):
+            "\(name(skipped)) is not available. Could not write to \(folder.full). Nothing was saved."
         case .stopped: "Stopped. No file was saved."
         case .noSpace(let needed, let free): "Not enough space to save. Needs about \(needed), \(free) free."
         case .diskFull(let needed): "Save stopped: the disk is full. Free about \(needed) and try again."
@@ -61,7 +76,23 @@ enum EditorStatus: Equatable {
 
     /// The line comes with Show in Finder.
     var showsInFinder: Bool {
-        if case .cantWrite = self { true } else { false }
+        switch self {
+        case .cantWrite, .notSavedElsewhere(_, _, .cantWrite): true
+        default: false
+        }
+    }
+
+    /// How a save into `folder` ended, when it went there because `skipped` was not available.
+    /// The line names both folders where the ending has to do with them.
+    func instead(of skipped: SaveFolderName, in folder: SaveFolderName) -> EditorStatus {
+        switch self {
+        case .saved: .savedElsewhere(skipped: skipped, folder: folder)
+        case .noSpace(let needed, let free):
+            .notSavedElsewhere(skipped: skipped, folder: folder, .noSpace(needed: needed, free: free))
+        case .diskFull(let needed): .notSavedElsewhere(skipped: skipped, folder: folder, .diskFull(needed: needed))
+        case .cantWrite: .notSavedElsewhere(skipped: skipped, folder: folder, .cantWrite)
+        default: self
+        }
     }
 }
 

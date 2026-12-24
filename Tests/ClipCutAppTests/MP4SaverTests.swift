@@ -1,4 +1,5 @@
 import ClipCutCore
+import ClipCutDesign
 import ClipCutExport
 import Foundation
 import Testing
@@ -503,9 +504,48 @@ import Testing
         await settle()
         fake.end(.failure(.destinationUnavailable("read only")))
         await settle()
-        #expect(saver.status?.text == "Could not write to ~/Movies/ClipCut. Nothing was saved.")
+        #expect(
+            saver.status?.text
+                == "Archive/Clips is not available. Could not write to ~/Movies/ClipCut. Nothing was saved.")
+        #expect(saver.status?.showsInFinder == true)
         #expect(saver.folder == destination.standard)
         #expect(saver.state == .idle)
+    }
+
+    /// The folder in the setting may be on a disk with room, so the line says which one is full.
+    @Test func aFullDiskAfterASkippedFolderNamesBoth() async throws {
+        let fake = FakeExport()
+        let saver = MP4Saver(exporting: fake.make(), calendar: Self.utc)
+        let (_, destination) = chosen(found: false)
+        fake.free = 1_200_000
+        saver.save(project, named: "Signup bug", to: destination)
+        await settle()
+        #expect(
+            saver.status?.text
+                == "Archive/Clips is not available. Not enough space in ~/Movies/ClipCut: needs about 9.9 MB, 1.2 MB free."
+        )
+        #expect(saver.status?.showsInFinder == false)
+
+        fake.free = 1_000_000_000
+        saver.save(project, named: "Signup bug", to: destination)
+        await settle()
+        fake.end(.failure(.diskFull))
+        await settle()
+        let full = try #require(saver.status)
+        #expect(
+            full.text
+                == "Archive/Clips is not available. Saving to ~/Movies/ClipCut stopped: the disk is full. Free about 9.9 MB and try again."
+        )
+        // Even the longest leaves a folder its name.
+        let line = full.sentence { _ in "Archive/…/Work clips" }
+        #expect(FittedSentence.width(of: line, style: Typography.label) <= 760)
+
+        // What has nothing to do with the folder stays as it is.
+        saver.save(project, named: "Signup bug", to: destination)
+        await settle()
+        fake.end(.failure(.encodeFailed("x")))
+        await settle()
+        #expect(saver.status == .encoderFailed)
     }
 
     @Test func aDiskThatStopsAnsweringIsSkippedToo() async throws {

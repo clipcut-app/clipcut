@@ -126,14 +126,14 @@ final class MP4Saver {
                 // It looked fine a moment ago.
                 if ended == nil, found.url != destination.standard { skipped = folder }
             }
-            let standard = SaveFolderName(destination.standard)
             if let skipped {
+                let standard = SaveFolderName(destination.standard)
                 status = .saving(file: file, folder: standard)
                 ended = await write(project, as: name, to: destination.standard, called: standard)
-                if case .saved = ended { ended = .savedElsewhere(skipped: skipped, folder: standard) }
+                ended = (ended ?? .cantWrite(folder: standard)).instead(of: skipped, in: standard)
             }
             // Without a skipped folder it was the standard one all along.
-            self.ended(number, status: ended ?? .cantWrite(folder: skipped == nil ? folder : standard))
+            self.ended(number, status: ended ?? .cantWrite(folder: folder))
         }
     }
 
