@@ -120,9 +120,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let toolbar = RecorderToolbarController(model: toolbarModel, defaults: defaults)
         toolbar.engine = engine
         // Stop opens the recording just saved.
-        toolbar.onOpenEditor = { [weak self] wasPressed in
+        toolbar.onOpenEditor = { [weak self] wasPressed, wasCutShort in
             guard let self, let package = engine.package else { return }
-            openInFront(package, takingKeyboard: wasPressed)
+            openInFront(package, takingKeyboard: wasPressed, wasCutShort: wasCutShort)
         }
         if !openedAtLogin { toolbar.show(takingFocus: false) }
         self.toolbar = toolbar
@@ -153,13 +153,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Opens a recording and brings its window in front of every other app. The toolbar
     /// never activates ClipCut, so when a recording ends the app that was being filmed is
     /// still in front. Without `takingKeyboard` that app stays active under the editor.
-    private func openInFront(_ package: URL, takingKeyboard: Bool) {
+    private func openInFront(_ package: URL, takingKeyboard: Bool, wasCutShort: Bool = false) {
         // At once, while the press that asked for it is fresh, and so an alert about a
         // project that can't be read is in front too. Plain `activate()` is only a request
         // the app in front may leave unanswered.
         if takingKeyboard { NSApp.activate(ignoringOtherApps: true) }
         Task {
-            await editors.open(package)
+            await editors.open(package, wasCutShort: wasCutShort)
             // On top also while another app is active.
             editors.controller(for: package)?.window.orderFrontRegardless()
         }
