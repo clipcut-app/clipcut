@@ -238,7 +238,8 @@ import Testing
         #expect(movie.isPlaying)
         // An answer that comes late after all does not play on.
         movie.pause()
-        try #require(answer)(true)
+        let late = try #require(answer)
+        late(true)
         try await Task.sleep(for: .milliseconds(50))
         #expect(starts == 1)
         #expect(!movie.isPlaying)
