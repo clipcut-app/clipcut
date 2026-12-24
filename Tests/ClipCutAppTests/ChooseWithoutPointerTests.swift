@@ -72,5 +72,12 @@ import Testing
         // Also the one already chosen.
         choice.wrappedValue = .window
         #expect(opened == ["area picker", "window list", "window list"])
+        // Nothing changes from the countdown on.
+        for phase in [RecordingFlow.Phase.countdown(3), .starting, .recording] {
+            model.phase = phase
+            choice.wrappedValue = .area
+        }
+        #expect(model.mode == .window)
+        #expect(opened.count == 3)
     }
 }

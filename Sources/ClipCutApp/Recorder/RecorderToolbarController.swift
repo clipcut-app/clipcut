@@ -734,7 +734,7 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
     /// Area mode hands the display the bar is on to the picker. The bar stays where it is,
     /// above the picker, so Record can confirm: dimmed to 40% until there is an area.
     private func openPicker() {
-        guard let screen = panel.screen ?? NSScreen.main else { return }
+        guard flow.phase == .idle, let screen = panel.screen ?? NSScreen.main else { return }
         picker.open(on: screen, displayID: screen.displayIdentifier)
         raiseBarOverPicker()
     }

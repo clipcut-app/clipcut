@@ -127,5 +127,14 @@ import Testing
         #expect(bar.moves == 0)
         handle.mouseUp(with: event)
         #expect(bar.moves == 1)
+
+        // A line that goes from the strip during a drag.
+        handle.mouseDown(with: event)
+        handle.pointer = { NSPoint(x: 240, y: 190) }
+        handle.mouseDragged(with: event)
+        handle.removeFromSuperview()
+        #expect(bar.moves == 2)
+        handle.mouseUp(with: event)
+        #expect(bar.moves == 2)
     }
 }
