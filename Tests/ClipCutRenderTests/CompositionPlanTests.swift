@@ -102,7 +102,7 @@ func makeProject(
             let style = Style(background: .linearGradient(from: black, to: white, angle: angle))
             return CompositionPlan(project: makeProject(style: style))
                 .uniforms(
-                    width: 200, height: 100, sourceWidth: 1, sourceHeight: 1, decodeSource: true, encodeOutput: true
+                    width: 200, height: 100, sourceWidth: 1, sourceHeight: 1, sourceIsEncoded: true, encodeOutput: true
                 )
                 .gradient
         }
