@@ -369,7 +369,7 @@ struct Stage {
         composition = CompositionPlan(project: project, events: events)
         do {
             device = try RenderDevice()
-            compositor = try Compositor(device: device, pixelFormat: .bgra8Unorm)
+            compositor = try Compositor(device: device, pixelFormat: Compositor.videoPixelFormat)
             check = try EmptyPixelCheck(device: device)
         } catch {
             throw .renderFailed(String(describing: error))
@@ -414,8 +414,8 @@ struct Stage {
         let usage = [kCVMetalTextureUsage as String: NSNumber(value: MTLTextureUsage.renderTarget.rawValue)]
         var backing: CVMetalTexture?
         let status = CVMetalTextureCacheCreateTextureFromImage(
-            kCFAllocatorDefault, targets, buffer, usage as CFDictionary, .bgra8Unorm, plan.width, plan.height, 0,
-            &backing)
+            kCFAllocatorDefault, targets, buffer, usage as CFDictionary, Compositor.videoPixelFormat, plan.width,
+            plan.height, 0, &backing)
         guard status == kCVReturnSuccess, let backing, let target = CVMetalTextureGetTexture(backing) else {
             throw .renderFailed("could not make a render target for a frame")
         }

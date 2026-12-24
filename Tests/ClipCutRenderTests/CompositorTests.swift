@@ -441,6 +441,29 @@ extension GPUTests {
             #expect(isClose(image[32, 18], bytes(amber)), "recording \(image[32, 18])")
         }
 
+        /// The preview and Save MP4 leave the encoding to the GPU. The reference pictures are drawn
+        /// with the shader's.
+        @Test func theGPUStoresTheSameColoursAsTheShader() throws {
+            let hardware = try Compositor(device: renderDevice, pixelFormat: .rgba8Unorm_srgb)
+            // Dark to light, so every part of the curve is used, with a shadow and round corners.
+            let black = RGBAColor(red: 0, green: 0, blue: 0)
+            let style = Style(
+                background: .linearGradient(from: black, to: amber, angle: 30), padding: 0.2, cornerRadius: 12,
+                shadow: 1)
+            let plan = CompositionPlan(project: makeProject(style: style))
+            let frame = try makeFrame(filledWith: teal)
+            let (width, height) = (160, 90)
+            let encoded = try render(plan, frame: frame, into: compositor.makeTarget(width: width, height: height))
+            let stored = try render(
+                plan, frame: frame, into: hardware.makeTarget(width: width, height: height), with: hardware)
+            for y in 0..<height {
+                for x in 0..<width where !isClose(encoded[x, y], stored[x, y], tolerance: 1) {
+                    Issue.record("at \(x), \(y): \(encoded[x, y]) and \(stored[x, y])")
+                    return
+                }
+            }
+        }
+
         @Test func translucentBackgroundStoresTheSameBytesInEveryFormat() throws {
             let linear = try Compositor(device: renderDevice, pixelFormat: .rgba8Unorm_srgb)
             let halfRed = RGBAColor(red: 0xFF, green: 0x20, blue: 0x20, alpha: 0x80)

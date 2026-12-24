@@ -26,13 +26,19 @@ public final class Compositor {
 
     /// Formats a compositor can draw into. Plain 8-bit formats get sRGB-encoded values
     /// from the shader; the `_srgb` formats and `rgba16Float` take linear values.
+    ///
+    /// Either way the same colours are stored, to within one step of 255.
     public static let supportedPixelFormats: [MTLPixelFormat] = [
         .bgra8Unorm, .bgra8Unorm_srgb, .rgba8Unorm, .rgba8Unorm_srgb, .rgba16Float,
     ]
 
+    /// What the preview and Save MP4 both draw into. The GPU encodes each pixel as it stores it,
+    /// which takes less time than the shader does.
+    public static let videoPixelFormat = MTLPixelFormat.bgra8Unorm_srgb
+
     /// Compiles the shader, unless that was done before. It can take a few hundred
     /// milliseconds, so before making a compositor on the main thread, call this on another.
-    public static func prepare(for renderDevice: RenderDevice, pixelFormat: MTLPixelFormat = .bgra8Unorm) throws {
+    public static func prepare(for renderDevice: RenderDevice, pixelFormat: MTLPixelFormat = videoPixelFormat) throws {
         _ = try sharedPipeline(for: pixelFormat, on: renderDevice.device)
     }
 
@@ -45,7 +51,7 @@ public final class Compositor {
         return try CompositorPipelines.shared.pipeline(for: pixelFormat, on: device)
     }
 
-    public init(device renderDevice: RenderDevice, pixelFormat: MTLPixelFormat = .bgra8Unorm) throws {
+    public init(device renderDevice: RenderDevice, pixelFormat: MTLPixelFormat = videoPixelFormat) throws {
         let device = renderDevice.device
         pipeline = try Self.sharedPipeline(for: pixelFormat, on: device)
 
