@@ -39,8 +39,8 @@ macOS 15 or later.
 
 ## Building from source
 
-You need Xcode 26.6 or later (Swift 6.3), which runs on macOS 26.2 or later. The app
-itself also builds with Swift 6.2.4, but the tests don't.
+You need Xcode 26.6 (Swift 6.3), which runs on macOS 26.2 or a later macOS 26. The app
+itself also builds with Swift 6.2.4, but the tests don't. Xcode 27 hasn't been tried yet.
 
 ```sh
 git clone https://github.com/clipcut-app/clipcut.git
