@@ -59,6 +59,18 @@ final class PreviewMovie {
     var item: AVPlayerItem? { player.currentItem }
     /// Counts seeks, so a finished seek can tell whether a later one replaced it.
     private var seeks = 0
+    /// The place the paused movie's picture on show was asked for. In a drag, which sends a
+    /// seek at each refresh, that is behind the place it was last sent to. Nil from the start
+    /// of play until the next picture is there.
+    var shownFor: MediaTime? { shownSeek?.time }
+    private var shownSeek: SentSeek?
+    /// The last seek sent to the player, and the one before it.
+    private var sent: (last: SentSeek?, before: SentSeek?)
+
+    private struct SentSeek {
+        let number: Int
+        let time: MediaTime
+    }
     /// Frames the paused movie showed lately, so scrubbing back over them needs no seek.
     /// A frame of a 5K recording is 59 MB, so a few of those fill it; most are far smaller.
     private var recent = RecentFrames<CVPixelBuffer>(budget: 128 << 20, most: 32)
@@ -159,6 +171,7 @@ final class PreviewMovie {
         recent.removeAll()
         isKeptFrame = false
         asked = AskedPlaces()
+        (shownSeek, sent) = (nil, (nil, nil))
         seek(to: time, then: done)
         return true
     }
@@ -209,6 +222,7 @@ final class PreviewMovie {
             player.currentItem?.cancelPendingSeeks()
             frame = (kept.picture, kept.time)
             isKeptFrame = true
+            shownSeek = SentSeek(number: number, time: time)
             Task { @MainActor [weak self] in
                 guard let self, self.seeks == number else { return }
                 done()
@@ -220,11 +234,22 @@ final class PreviewMovie {
         if let given, PreviewMovieRules.isNearer(given.time, than: frame?.time, to: time) { frame = given }
         isKeptFrame = false
         sought = nil
-        if keeping { asked.sent(to: time, from: Self.mediaTime(player.currentTime())) } else { asked.played() }
+        let seek = SentSeek(number: number, time: time)
+        if keeping {
+            asked.sent(to: time, from: Self.mediaTime(player.currentTime()))
+            sent = (seek, sent.last)
+        } else {
+            asked.played()
+            (shownSeek, sent) = (nil, (nil, nil))
+        }
+        let item = item
         sendSeek(player, Self.cmTime(time)) { finished in
             guard finished else { return }
             Task { @MainActor [weak self] in
-                guard let self, self.seeks == number else { return }
+                guard let self, self.item === item else { return }
+                // It may have ended after a later one was sent.
+                if keeping { self.shows(seek) }
+                guard self.seeks == number else { return }
                 if keeping {
                     self.asked.finished()
                     self.sought = time
@@ -243,12 +268,20 @@ final class PreviewMovie {
     /// left long ago, and is let go.
     private func takeWaitingFrame() {
         guard isKeptFrame else {
+            let before = taken
             takeFrame(for: player.currentTime())
+            if taken > before { shows(sent.last) }
             return
         }
         let shown = frame
         takeFrame(for: Self.cmTime(duration))
         frame = shown
+    }
+
+    /// The picture on show is for `seek`, unless it is already for a later one.
+    private func shows(_ seek: SentSeek?) {
+        guard let seek, seek.number > shownSeek?.number ?? 0 else { return }
+        shownSeek = seek
     }
 
     /// The movie has stopped on a frame taken while playing. If that has no picture, it is
@@ -440,7 +473,11 @@ final class PreviewMovie {
     func frame(forHostTime hostTime: CFTimeInterval) -> (buffer: CVPixelBuffer, time: MediaTime)? {
         guard !isKeptFrame else { return frame }
         let itemTime = output.itemTime(forHostTime: hostTime)
+        let before = taken
         takeFrame(for: itemTime.isNumeric ? itemTime : player.currentTime())
+        // Nothing says which seek a picture is from. Until the last one ends, it is taken to be
+        // from the one before, so what is drawn over it is never ahead of it.
+        if taken > before, !isPlaying { shows(sent.before) }
         if let sought, !isPlaying { decodePassedOver(for: sought) }
         return frame
     }

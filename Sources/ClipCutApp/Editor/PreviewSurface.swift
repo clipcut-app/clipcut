@@ -121,7 +121,15 @@ final class PreviewLayerView: NSView {
     /// The movie was asked to play, and has started.
     private var asked = false
     private var started = false
-    private var redraw = PreviewRedraw()
+    /// The time in the finished video the cursor and the zoom are drawn at.
+    private var place: MediaTime = .zero
+    private(set) var redraw = PreviewRedraw()
+    /// What the next frame is drawn into: the layer's next drawable. Tests give a texture of
+    /// their own.
+    var nextTarget: @MainActor (CAMetalLayer) -> (texture: any MTLTexture, drawable: (any MTLDrawable)?)? = { layer in
+        guard let drawable = layer.nextDrawable() else { return nil }
+        return (drawable.texture, drawable)
+    }
 
     /// Tests pass their own `makeRenderer`.
     init(
@@ -260,6 +268,7 @@ final class PreviewLayerView: NSView {
             }
             if joined {
                 shown = playback.pictureTime
+                place = playback.pictureTime
                 waiting = true
                 asked = false
                 started = false
@@ -339,17 +348,35 @@ final class PreviewLayerView: NSView {
     }
 
     @objc private func refresh(_ link: CADisplayLink) {
-        let hostTime = link.targetTimestamp
-        if let movie { keepInStep(movie, at: hostTime) }
+        let refresh = PreviewRefresh(time: link.targetTimestamp, duration: link.targetTimestamp - link.timestamp)
+        if draw(at: refresh) { link.isPaused = true }
+    }
+
+    /// Draws what is new or has moved by `refresh`. Returns true once the refreshes can stop.
+    func draw(at refresh: PreviewRefresh) -> Bool {
+        if let movie { keepInStep(movie, at: refresh.time) }
         var isNew = false
-        if let movie, let frame = movie.frame(forHostTime: hostTime) {
+        if let movie, let frame = movie.frame(forHostTime: refresh.time) {
             isNew = frame.time != drawnAt || frame.buffer !== drawn
-            if redraw.shouldDraw(isNew: isNew) { draw(frame) }
+            // Not the frame's own time: a still screen has one frame for as long as it stays
+            // still, while the cursor and the zoom move on.
+            if !waiting {
+                place = playback.drawingTime(movieAt: started ? movie.time(forHostTime: refresh.time) : nil)
+            } else if playback.isPlaying {
+                // Play has moved the playhead, as from the end to the start, but not yet the
+                // picture. The first one it brings can come before the movie is said to play.
+                if isNew, frame.time <= playback.playhead + .milliseconds(1) { place = playback.playhead }
+            } else {
+                // The frame for the playhead isn't here yet. The cursor and the zoom stay with
+                // the one on show.
+                place = min(max(movie.shownFor ?? place, frame.time), playback.lastFrameTime)
+            }
+            draw(frame, isNew: isNew, at: place, for: refresh)
         }
         // A paused preview with its frame on screen, or with no movie, has nothing more to
         // do until something changes.
         let isBusy = playback.isPlaying || waiting || drawFailures.isRecent(at: .now)
-        if redraw.refreshed(isNew: isNew, isBusy: isBusy) { link.isPaused = true }
+        return redraw.refreshed(isNew: isNew, isBusy: isBusy)
     }
 
     /// Plays, pauses or seeks the movie to match the playhead.
@@ -388,8 +415,8 @@ final class PreviewLayerView: NSView {
             }
             if shown != playback.pictureTime {
                 shown = playback.pictureTime
-                waiting = true
-                movie.seek(to: playback.pictureTime) { [weak self] in
+                // A frame kept from before is there at once.
+                waiting = !movie.seek(to: playback.pictureTime) { [weak self] in
                     self?.waiting = false
                     self?.changed()
                 }
@@ -400,17 +427,26 @@ final class PreviewLayerView: NSView {
     private var drawn: CVPixelBuffer?
     private var drawnAt: MediaTime?
 
-    private func draw(_ frame: (buffer: CVPixelBuffer, time: MediaTime)) {
-        guard let renderer, metalLayer.drawableSize.width >= 1, metalLayer.drawableSize.height >= 1,
-            let drawable = metalLayer.nextDrawable()
+    private func draw(
+        _ frame: (buffer: CVPixelBuffer, time: MediaTime), isNew: Bool, at time: MediaTime, for refresh: PreviewRefresh
+    ) {
+        let size = metalLayer.drawableSize
+        guard let renderer, size.width >= 1, size.height >= 1 else { return }
+        let motion = PreviewMotion(
+            view: plan.view(atOutput: time),
+            cursor: pointer?.picture.flatMap {
+                plan.cursorFrame(
+                    atOutput: time, width: Int(size.width), height: Int(size.height), metrics: $0.metrics)
+            })
+        let rate = playback.isPlaying ? playback.plan.framesPerSecond : nil
+        guard redraw.shouldDraw(isNew: isNew, motion: motion, at: refresh, framesPerSecond: rate),
+            let target = nextTarget(metalLayer)
         else { return }
-        // Composed at the frame's own time, so a zoom always matches the picture under it.
-        let time = min(frame.time, playback.lastFrameTime)
         let (wasFailing, opening) = (hasFailedToDraw, reopenings)
         do {
             _ = try renderer.draw(
-                frame.buffer, plan: plan, cursor: pointer?.picture, at: time, into: drawable.texture,
-                present: drawable
+                frame.buffer, plan: plan, cursor: pointer?.picture, at: time, into: target.texture,
+                present: target.drawable
             ) { [weak self] error in
                 // Nothing to say about most frames, so the main actor isn't asked for them.
                 guard error != nil || wasFailing else { return }
@@ -418,7 +454,7 @@ final class PreviewLayerView: NSView {
             }
             drawn = frame.buffer
             drawnAt = frame.time
-            redraw.drew()
+            redraw.drew(motion, at: refresh)
         } catch {
             drawingEnded(error, opening)
         }

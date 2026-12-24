@@ -289,21 +289,77 @@ import Testing
         #expect(!PreviewMovieRules.isReadable(size: CGSize(width: 100, height: CGFloat.nan)))
     }
 
-    @Test func aRefreshWithNoNewFrameAndNoChangeDrawsNothing() {
+    /// The refreshes of a display with `rate` of them a second, from its first.
+    private func refresh(_ index: Int, of rate: Double) -> PreviewRefresh {
+        PreviewRefresh(time: 100 + Double(index) / rate, duration: 1 / rate)
+    }
+
+    /// A zoom that has moved by so many steps.
+    private func motion(_ steps: Int) -> PreviewMotion {
+        PreviewMotion(
+            view: CameraView(scale: 1 + Double(steps) / 1_000, center: NormalizedPoint(x: 0.5, y: 0.5)), cursor: nil)
+    }
+
+    @Test func aRefreshWithNothingNewAndNothingMovedDrawsNothing() {
         var redraw = PreviewRedraw()
-        #expect(redraw.shouldDraw(isNew: false))
-        redraw.drew()
+        let still = motion(0)
+        func draws(isNew: Bool = false, _ index: Int) -> Bool {
+            redraw.shouldDraw(isNew: isNew, motion: still, at: refresh(index, of: 60), framesPerSecond: 60)
+        }
+        #expect(draws(0))
+        redraw.drew(still, at: refresh(0, of: 60))
         // Playing a still screen: refreshes keep coming, frames do not.
-        for _ in 0..<120 {
-            #expect(!redraw.shouldDraw(isNew: false))
+        for index in 1...120 {
+            #expect(!draws(index))
             let pauses = redraw.refreshed(isNew: false, isBusy: true)
             #expect(!pauses)
         }
-        #expect(redraw.shouldDraw(isNew: true))
+        #expect(draws(isNew: true, 121))
         redraw.wake()
-        #expect(!redraw.shouldDraw(isNew: false))
+        #expect(!draws(121))
         redraw.invalidate()
-        #expect(redraw.shouldDraw(isNew: false))
+        #expect(draws(121))
+    }
+
+    /// A second of a still screen, with something over it moving all the time.
+    @Test(arguments: [(60, 60, 60), (120, 60, 60), (60, 30, 30), (120, 30, 30), (59.94, 60, 60)])
+    func whatMovesIsDrawnAtTheSavedVideosRate(display: Double, saved: Int, expected: Int) {
+        var redraw = PreviewRedraw()
+        var drawn: [Int] = []
+        for index in 0..<Int(display.rounded()) {
+            let now = refresh(index, of: display)
+            let moved = motion(index)
+            guard redraw.shouldDraw(isNew: index == 0, motion: moved, at: now, framesPerSecond: saved) else { continue }
+            redraw.drew(moved, at: now)
+            drawn.append(index)
+        }
+        #expect(drawn.count == expected)
+        // Evenly, or it would still look uneven.
+        #expect(Set(zip(drawn, drawn.dropFirst()).map { $1 - $0 }).count == 1)
+    }
+
+    @Test func aPausedPictureIsDrawnAsSoonAsSomethingMoved() {
+        var redraw = PreviewRedraw()
+        redraw.drew(motion(0), at: refresh(0, of: 120))
+        #expect(!redraw.shouldDraw(isNew: false, motion: motion(1), at: refresh(1, of: 120), framesPerSecond: 60))
+        #expect(redraw.shouldDraw(isNew: false, motion: motion(1), at: refresh(1, of: 120), framesPerSecond: nil))
+        #expect(!redraw.shouldDraw(isNew: false, motion: motion(0), at: refresh(1, of: 120), framesPerSecond: nil))
+    }
+
+    @Test func theCursorIsDrawnWhereTheMovieIsWhilePlayingAndAtThePlayheadWhenPaused() throws {
+        let playback = try makePlayback()
+        playback.seek(to: .milliseconds(1_000))
+        let playhead = playback.playhead
+        #expect(playback.drawingTime(movieAt: .milliseconds(1_500)) == playhead)
+        playback.hold(.firstFrame)
+        #expect(playback.drawingTime(movieAt: nil) == .zero)
+        playback.togglePlay(clock: 0)
+        // Not started yet.
+        #expect(playback.drawingTime(movieAt: nil) == playhead)
+        // Between two frames of the saved video, never back and never past the end.
+        #expect(playback.drawingTime(movieAt: .milliseconds(1_507)) == .milliseconds(1_507))
+        #expect(playback.drawingTime(movieAt: .milliseconds(900)) == playhead)
+        #expect(playback.drawingTime(movieAt: .milliseconds(3_600_000)) == playback.lastFrameTime)
     }
 
     @Test func drawingHasFailedForTooLongAfterTwoSecondsWithoutAFrame() {
@@ -332,7 +388,7 @@ import Testing
 
     @Test func theLinkPausesAfterItsIdleRefreshes() {
         var redraw = PreviewRedraw()
-        redraw.drew()
+        redraw.drew(motion(0), at: refresh(0, of: 60))
         var pauses: [Bool] = []
         for _ in 0...PreviewRedraw.idleLimit { pauses.append(redraw.refreshed(isNew: false, isBusy: false)) }
         #expect(pauses == Array(repeating: false, count: PreviewRedraw.idleLimit) + [true])
