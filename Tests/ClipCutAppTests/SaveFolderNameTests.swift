@@ -27,6 +27,17 @@ import Testing
         #expect(name("/").full == "/")
     }
 
+    @MainActor @Test func lineBreaksAndHiddenMarksNeverReachASentence() {
+        #expect(name("/Volumes/Archive/Clips\nof \u{202E}May").full == "Archive/Clips of May")
+        for kept in ["Vidéos 動画", "👨‍👩‍👧 Clips", "می‌خواهم"] {
+            #expect(name("/Volumes/Archive/" + kept).full == "Archive/" + kept)
+        }
+        let notice = RecordingStripView.folderNotice(
+            URL(filePath: "/Volumes/Archive/Clips\u{2028}A", directoryHint: .isDirectory),
+            savingTo: name("/Users/someone/Movies/ClipCut"))
+        #expect(notice.text == "Clips A is not available. Saving to ~/Movies/ClipCut.")
+    }
+
     @Test func theMiddleFoldersGoFirst() {
         let path = "/Volumes/Archive/2026/Clients/Clips"
         #expect(shortened(path, to: 40) == "Archive/2026/Clients/Clips")

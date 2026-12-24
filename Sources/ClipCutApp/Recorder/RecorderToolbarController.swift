@@ -221,6 +221,9 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
 
     var isVisible: Bool { wantsVisible }
 
+    /// Where the toolbar or the strip is on screen.
+    var barFrame: CGRect { panel.frame }
+
     /// Gives the bar keyboard focus where it is, for when it is already showing. Focus
     /// starts on the chosen mode, so Space or Return straight after never hides the bar.
     func focus() {
@@ -438,6 +441,11 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
     }
 
     private func announce(_ text: String, priority: NSAccessibilityPriorityLevel = .high) {
+        postAnnouncement(text, priority)
+    }
+
+    /// Has VoiceOver read a sentence. Tests replace it.
+    var postAnnouncement: @MainActor (String, NSAccessibilityPriorityLevel) -> Void = { text, priority in
         NSAccessibility.post(
             element: NSApplication.shared, notification: .announcementRequested,
             userInfo: [.announcement: text, .priority: priority.rawValue])
@@ -533,13 +541,16 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
     private func holdFolderNotice() {
         guard let notice = model.folderNotice else { return }
         folderNoticeTimer = Task { [weak self, folderNoticeLasts] in
-            self?.announce(notice)
+            self?.announce(notice.sentence)
             // The low disk line takes its place, if the disk that stands in is nearly full.
             await self?.checkDisk()
             try? await Task.sleep(for: folderNoticeLasts)
             guard !Task.isCancelled, let self else { return }
             endFolderNotice()
-            if let warning = model.diskWarning { announce(warning.sentence) }
+            // The low disk line needs less room than the notice did.
+            widestWarningStrip = 0
+            // Not after Stop, when there is nothing left to do about it.
+            if flow.isRecording, let warning = model.diskWarning { announce(warning.sentence) }
             if flow.phase == .recording, model.showsStrip { fitStrip() }
         }
     }

@@ -79,7 +79,7 @@ struct RecordingStripView: View {
         } else {
             let warning = model.diskWarning
             // One line at a time: where the recording goes comes first.
-            let line = model.folderNotice ?? warning?.sentence
+            let line = model.folderNotice?.text ?? warning?.sentence
             VStack(alignment: .leading, spacing: 4) {
                 TimelineView(.periodic(from: model.recordingStartedAt ?? .now, by: 1)) { context in
                     let time = elapsed(at: context.date)
@@ -88,15 +88,14 @@ struct RecordingStripView: View {
                         .foregroundStyle(Color(warning == nil ? Palette.text : Palette.marker))
                         .oneLine()
                         // Read on focus only, not every second; the warning comes after the time.
-                        .accessibilityLabel(
-                            [Timecode.spoken(time), model.folderNotice, warning?.sentence].compactMap { $0 }.joined(
-                                separator: ". "))
+                        .accessibilityLabel(Self.spoken(time, model))
                 }
                 if let line {
                     Text(line)
                         .textStyle(Typography.label)
                         .foregroundStyle(Color(Palette.textSecondary))
                         .oneLine()
+                        .help(model.folderNotice?.skipped ?? "")
                         // Read with the time, and announced once when it appears.
                         .accessibilityHidden(true)
                 }
@@ -105,6 +104,12 @@ struct RecordingStripView: View {
             // so Stop and Discard stay where they are as the numbers change.
             .frame(maxWidth: warning == nil ? nil : .infinity, alignment: .leading)
         }
+    }
+
+    /// The time as VoiceOver reads it, with everything the line under it has to say.
+    static func spoken(_ time: Duration, _ model: RecorderToolbarModel) -> String {
+        [Timecode.spoken(time), model.folderNotice?.sentence, model.diskWarning?.sentence].compactMap { $0 }
+            .joined(separator: ". ")
     }
 
     /// Capture stopped by itself: why, in place of the time and buttons, while the editor opens.
@@ -141,7 +146,7 @@ struct RecordingStripView: View {
 
     /// Where a recording goes when its folder can't be used. The folder's own name gives way
     /// past `folderNameRoom`, and where the strip would get wider than the toolbar.
-    static func folderNotice(_ skipped: URL, savingTo folder: SaveFolderName) -> String {
+    static func folderNotice(_ skipped: URL, savingTo folder: SaveFolderName) -> FolderNotice {
         func sentence(_ name: String) -> String { "\(name) is not available. Saving to \(folder.full)." }
         let labels: CGFloat =
             FittedSentence.width(of: "Stop", style: QuietLabel.style)
@@ -150,11 +155,12 @@ struct RecordingStripView: View {
         // The grip, the lamp, the rule, the gaps, and what Stop and Discard have round their labels.
         let rest: CGFloat = 34 + 44 + 1 + 5 * groupGap + 68 + 32
         let room = ToolbarPlacement.barSize.width - rest - labels
-        let name = SaveFolderName.cut(skipped.lastPathComponent) {
+        let whole = SaveFolderName.readable(skipped.lastPathComponent)
+        let name = SaveFolderName.cut(whole) {
             FittedSentence.width(of: $0, style: Typography.label) <= folderNameRoom
                 && FittedSentence.width(of: sentence($0), style: Typography.label) <= room
         }
-        return sentence(name)
+        return FolderNotice(text: sentence(name), sentence: sentence(whole), skipped: name == whole ? nil : whole)
     }
 
     private var confirmRow: some View {
@@ -194,6 +200,16 @@ struct RecordingStripView: View {
     /// The confirm row's cross-fade, on the clamp curve like all motion.
     static let crossFade = Animation.timingCurve(
         Motion.clampCurve.x1, Motion.clampCurve.y1, Motion.clampCurve.x2, Motion.clampCurve.y2, duration: Motion.clamp)
+}
+
+/// Why a recording goes somewhere else, under the strip's time.
+struct FolderNotice: Equatable {
+    /// As the strip shows it.
+    let text: String
+    /// With the folder's whole name, for VoiceOver.
+    let sentence: String
+    /// That name, for a tooltip, when `text` has it cut.
+    let skipped: String?
 }
 
 /// The strip's presses, carried out by the controller.

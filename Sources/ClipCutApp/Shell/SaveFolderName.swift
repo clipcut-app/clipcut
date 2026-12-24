@@ -6,7 +6,7 @@ struct SaveFolderName: Equatable, Sendable {
     let full: String
 
     init(_ folder: URL, home: String = CaptureEngine.home) {
-        let path = folder.path(percentEncoded: false)
+        let path = Self.readable(folder.path(percentEncoded: false))
         let trimmed = path.count > 1 && path.hasSuffix("/") ? String(path.dropLast()) : path
         if !home.isEmpty, home != "/", trimmed == home || trimmed.hasPrefix(home + "/") {
             full = "~" + trimmed.dropFirst(home.count)
@@ -15,6 +15,21 @@ struct SaveFolderName: Equatable, Sendable {
         } else {
             full = trimmed
         }
+    }
+
+    /// A name with spaces for line breaks, which would end the one line a sentence has, and
+    /// without the hidden marks that would turn its words around. Anyone who can write to a
+    /// shared disk can name a folder so.
+    static func readable(_ name: String) -> String {
+        var scalars = String.UnicodeScalarView()
+        for scalar in name.unicodeScalars {
+            if scalar.properties.isBidiControl { continue }
+            switch scalar.properties.generalCategory {
+            case .control, .lineSeparator, .paragraphSeparator: scalars.append(" ")
+            default: scalars.append(scalar)
+            }
+        }
+        return String(scalars)
     }
 
     /// The longest way to write it that `fits`: in full, then with one ellipsis for the
