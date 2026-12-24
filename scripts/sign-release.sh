@@ -142,5 +142,4 @@ if "$notarizing"; then
     retry xcrun stapler staple "$dmg"
 fi
 chmod 644 "$dmg"
-(cd "$out" && shasum -a 256 ClipCut.dmg | tee ClipCut.dmg.sha256)
 echo "Signed by${subject#*subject=}"

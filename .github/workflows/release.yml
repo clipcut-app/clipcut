@@ -21,14 +21,33 @@ jobs:
     timeout-minutes: 30
     permissions:
       contents: read
+      # To read the rules of the release environment.
+      actions: read
     env:
       DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
     outputs:
       version: ${{ steps.version.outputs.version }}
+      sha256: ${{ steps.pack.outputs.sha256 }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: The secrets are only in the protected environment
+        # This job is outside it. A secret seen from here is open to the workflows of any branch.
+        env:
+          EXPOSED: >-
+            ${{ secrets.DEVELOPER_ID_KEY != '' || secrets.DEVELOPER_ID_CERTIFICATE != '' ||
+                secrets.NOTARY_KEY != '' || secrets.NOTARY_KEY_ID != '' || secrets.NOTARY_ISSUER_ID != '' }}
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          if [ "$EXPOSED" != "false" ]; then
+            echo "::error::A signing secret is saved for the repository or the organization. Move it to the release environment and replace it."
+            exit 1
+          fi
+          gh api "repos/$REPO/environments/release" > "$RUNNER_TEMP/environment.json"
+          gh api "repos/$REPO/environments/release/deployment-branch-policies" > "$RUNNER_TEMP/branches.json"
+          scripts/check-release-environment.py "$RUNNER_TEMP/environment.json" "$RUNNER_TEMP/branches.json"
       - name: Version
         id: version
         env:
@@ -45,8 +64,12 @@ jobs:
       - name: Build ClipCut.app
         run: scripts/build-app.sh release
       - name: Pack it
-        # A plain artifact would lose the executable bit.
-        run: ditto -c -k --keepParent .build/app/ClipCut.app "$RUNNER_TEMP/ClipCut-unsigned.zip"
+        # A plain artifact would lose the executable bit. The checksums go from job to job
+        # outside the artifacts, so whatever replaced a file could not replace its checksum.
+        id: pack
+        run: |
+          ditto -c -k --norsrc --noextattr --keepParent .build/app/ClipCut.app "$RUNNER_TEMP/ClipCut-unsigned.zip"
+          echo "sha256=$(shasum -a 256 "$RUNNER_TEMP/ClipCut-unsigned.zip" | cut -d ' ' -f 1)" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: unsigned
@@ -69,6 +92,8 @@ jobs:
       contents: read
     env:
       DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
+    outputs:
+      sha256: ${{ steps.sign.outputs.sha256 }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -78,15 +103,22 @@ jobs:
           name: unsigned
           path: ${{ runner.temp }}/unsigned
       - name: Unpack
-        run: ditto -x -k "$RUNNER_TEMP/unsigned/ClipCut-unsigned.zip" "$RUNNER_TEMP/app"
+        env:
+          SHA256: ${{ needs.build.outputs.sha256 }}
+        run: |
+          echo "$SHA256  $RUNNER_TEMP/unsigned/ClipCut-unsigned.zip" | shasum -a 256 --check --strict
+          scripts/unpack-app.py "$RUNNER_TEMP/unsigned/ClipCut-unsigned.zip" "$RUNNER_TEMP/app"
       - name: Sign, notarize and package
+        id: sign
         env:
           DEVELOPER_ID_KEY: ${{ secrets.DEVELOPER_ID_KEY }}
           DEVELOPER_ID_CERTIFICATE: ${{ secrets.DEVELOPER_ID_CERTIFICATE }}
           NOTARY_KEY: ${{ secrets.NOTARY_KEY }}
           NOTARY_KEY_ID: ${{ secrets.NOTARY_KEY_ID }}
           NOTARY_ISSUER_ID: ${{ secrets.NOTARY_ISSUER_ID }}
-        run: scripts/sign-release.sh "$RUNNER_TEMP/app/ClipCut.app" "$RUNNER_TEMP/release"
+        run: |
+          scripts/sign-release.sh "$RUNNER_TEMP/app/ClipCut.app" "$RUNNER_TEMP/release"
+          echo "sha256=$(shasum -a 256 "$RUNNER_TEMP/release/ClipCut.dmg" | cut -d ' ' -f 1)" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release
@@ -115,11 +147,15 @@ jobs:
           name: release
           path: ${{ runner.temp }}/release
       - name: Signed, notarized, and opens
-        run: scripts/check-release.sh "$RUNNER_TEMP/release/ClipCut.dmg"
+        env:
+          SHA256: ${{ needs.sign.outputs.sha256 }}
+        run: |
+          echo "$SHA256  $RUNNER_TEMP/release/ClipCut.dmg" | shasum -a 256 --check --strict
+          scripts/check-release.sh "$RUNNER_TEMP/release/ClipCut.dmg"
 
   draft:
     name: Draft the release
-    needs: [build, check]
+    needs: [build, sign, check]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -134,7 +170,11 @@ jobs:
           path: release
       - name: Checksum
         working-directory: release
-        run: sha256sum --check --strict ClipCut.dmg.sha256
+        env:
+          SHA256: ${{ needs.sign.outputs.sha256 }}
+        run: |
+          echo "$SHA256  ClipCut.dmg" > ClipCut.dmg.sha256
+          sha256sum --check --strict ClipCut.dmg.sha256
       - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
           subject-path: release/ClipCut.dmg
@@ -145,13 +185,22 @@ jobs:
           SHA: ${{ github.sha }}
           VERSION: ${{ needs.build.outputs.version }}
         run: |
+          draft="$(gh api "repos/$REPO/releases?per_page=100" --jq ".[] | select(.tag_name == \"v$VERSION\") | .html_url")"
+          if [ -n "$draft" ]; then
+            echo "::error::There is a release for $VERSION already: $draft. If it is an old draft, delete it and run this job again."
+            exit 1
+          fi
           cat > notes.md <<EOF
           Needs macOS 15 or later on a Mac with Apple silicon. Open ClipCut.dmg and drag
           ClipCut to Applications.
 
-          To check that the file was built here, from the source of this release:
+          To check that this workflow built the file from the source of this release:
 
-              gh attestation verify ClipCut.dmg --repo $REPO
+          \`\`\`sh
+          gh attestation verify ClipCut.dmg --repo $REPO \\
+            --signer-workflow $REPO/.github/workflows/release.yml \\
+            --source-ref refs/heads/main --source-digest $SHA
+          \`\`\`
 
           SHA-256: \`$(cut -d ' ' -f 1 release/ClipCut.dmg.sha256)\`
           EOF

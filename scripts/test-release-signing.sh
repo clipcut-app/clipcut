@@ -31,9 +31,12 @@ make_certificate other "Apple Development: Throwaway (TEST)"
 sign() { # key, certificate, options for sign-release.sh
     local key="$scratch/$1.key" certificate="$scratch/$2.cer"
     shift 2
-    ditto "$app" "$scratch/ClipCut.app"
+    # The way the app travels from the build job to the signing job.
+    rm -rf "$scratch/app"
+    ditto -c -k --norsrc --noextattr --keepParent "$app" "$scratch/ClipCut.zip"
+    scripts/unpack-app.py "$scratch/ClipCut.zip" "$scratch/app"
     DEVELOPER_ID_KEY="$(cat "$key")" DEVELOPER_ID_CERTIFICATE="$(base64 -i "$certificate")" \
-        scripts/sign-release.sh "$@" "$scratch/ClipCut.app" "$scratch/out" > "$scratch/log" 2>&1
+        scripts/sign-release.sh "$@" "$scratch/app/ClipCut.app" "$scratch/out" > "$scratch/log" 2>&1
 }
 refuses() { # what, the words expected in the log, the command
     local what="$1" words="$2"
@@ -60,7 +63,6 @@ if grep -qF -- "$(sed -n 2p "$scratch/good.key")" "$scratch/log"; then
     exit 1
 fi
 
-(cd "$scratch/out" && shasum -a 256 --check ClipCut.dmg.sha256)
 mkdir "$scratch/image"
 hdiutil attach -quiet -nobrowse -readonly -mountpoint "$scratch/image" "$scratch/out/ClipCut.dmg"
 for signed in "$scratch/out/ClipCut.dmg" "$scratch/image/ClipCut.app"; do
@@ -73,9 +75,8 @@ done
 hdiutil detach -quiet -force "$scratch/image"
 
 # sign-release.sh counts on this to find the ticket of an earlier run.
-code_hash() { codesign --display --verbose=4 "$scratch/ClipCut.app" 2>&1 | sed -n 's/^CDHash=//p'; }
+code_hash() { codesign --display --verbose=4 "$scratch/app/ClipCut.app" 2>&1 | sed -n 's/^CDHash=//p'; }
 first="$(code_hash)"
-rm -rf "$scratch/ClipCut.app"
 if ! sign good good --without-notarizing; then
     cat "$scratch/log"
     exit 1
