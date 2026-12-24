@@ -230,6 +230,8 @@ struct ModeSwitch: View {
                 ForEach(RecordingMode.allCases, id: \.self) { Text($0.title).tag($0) }
             }
             .pickerStyle(.radioGroup)
+            // Read as dimmed from the countdown on.
+            .disabled(model.phase != .idle)
         }
     }
 

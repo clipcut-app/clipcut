@@ -266,12 +266,18 @@ struct DisplayPickerTests {
         menu.performActionForItem(at: 3)
         toolbar.model.onPickWindow()
         toolbar.model.onPickArea()
+        let listed = NSMenuItem()
+        listed.representedObject = WindowChoice(id: 7, processID: 42, app: "Notes", title: "Ideas")
+        toolbar.chooseListedWindow(listed)
         #expect(!toolbar.isPicking)
         #expect(toolbar.barDisplay == main.id)
+        #expect(toolbar.model.window == nil)
         // Unplugging the toolbar's display ends the countdown.
         toolbar.barDisplay = "unplugged"
         notifications.post(name: NSApplication.didChangeScreenParametersNotification, object: nil)
         #expect(toolbar.model.phase == .idle)
+        toolbar.chooseListedWindow(listed)
+        #expect(toolbar.model.window?.id == 7)
         toolbar.hide()
     }
 

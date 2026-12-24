@@ -879,8 +879,9 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
         return menu
     }
 
-    @objc private func chooseListedWindow(_ item: NSMenuItem) {
-        guard let choice = item.representedObject as? WindowChoice else { return }
+    @objc func chooseListedWindow(_ item: NSMenuItem) {
+        // The list may have been open since before the countdown.
+        guard flow.phase == .idle, let choice = item.representedObject as? WindowChoice else { return }
         model.window = choice
         // A choice from the list ends the window picker, if it was open.
         windowPicker.cancel()
