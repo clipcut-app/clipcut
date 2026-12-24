@@ -13,7 +13,8 @@ report a problem in private, email
 
 ## Setup
 
-- macOS 15 or later with Xcode 26 or later for the full package.
+- macOS 15 or later with Xcode 26.6 or later (Swift 6.3) for the full package. The app
+  itself also builds with Swift 6.2.4, but the tests don't.
 - Or any Linux with Swift 6.3 for `ClipCutCore` and the command-line tool.
 
 ```sh
