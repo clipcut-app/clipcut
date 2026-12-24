@@ -14,7 +14,12 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - run: swiftc -swift-version 5 probe/main.swift -o /tmp/probe
+      - run: |
+          for v in V1 V2 V3 V4; do
+            echo "== $v"
+            if swiftc -swift-version 5 -D $v probe/main.swift -o /tmp/probe; then echo "PROBE built with $v"; exit 0; fi
+          done
+          exit 1
       - run: /tmp/probe
         timeout-minutes: 6
       - if: always()

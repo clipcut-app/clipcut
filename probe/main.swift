@@ -80,9 +80,21 @@ func client(_ alert: NSAlert) {
     alert.window.orderOut(nil)
     RunLoop.main.run(until: Date().addingTimeInterval(0.2))
 }
+#if V1
 class SpokenField: NSTextField {
-    override func accessibilityValue() -> Any? { spoken }
+    override func accessibilityValue() -> String? { spoken }
 }
+#elseif V2
+class SpokenField: NSTextField {
+    override func accessibilityValue() -> Any { spoken }
+}
+#elseif V3
+class SpokenField: NSTextField {
+    @objc(accessibilityValue) func spokenValue() -> Any? { spoken }
+}
+#else
+class SpokenField: NSTextField {}
+#endif
 
 let app = NSApplication.shared
 app.setActivationPolicy(.accessory)
