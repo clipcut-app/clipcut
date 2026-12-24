@@ -168,10 +168,62 @@ struct ScreenAskTests {
         toolbar.hide()
     }
 
-    /// A Mac where the sentence before macOS asks has been seen, and macOS never answers.
-    func recordWithoutAnAnswer() throws {
+    /// As on a Mac where the sentence before macOS asks has been seen.
+    func seeTheSentence() throws {
         try #require(!toolbar.model.mayReadScreen() && toolbar.model.mayReadScreen())
         toolbar.model.status.dropScreenAsk()
+    }
+
+    @Test func theShortcutFilmsTheAreaBeingChosen() async throws {
+        try seeTheSentence()
+        toolbar.model.choose(.area)
+        try #require(toolbar.isPicking && toolbar.model.canRecord)
+        toolbar.toggleRecording()
+        #expect(!toolbar.isPicking)
+        try await wait { engine.starts == 1 }
+        toolbar.hide()
+    }
+
+    @Test func theShortcutFilmsTheWindowChosenBefore() async throws {
+        let window = NSWindow(
+            contentRect: CGRect(x: 200, y: 200, width: 300, height: 200), styleMask: [.titled], backing: .buffered,
+            defer: false)
+        window.isReleasedWhenClosed = false
+        window.orderFrontRegardless()
+        defer { window.close() }
+        try seeTheSentence()
+        toolbar.model.choose(.window)
+        let choice = WindowChoice(
+            id: UInt32(window.windowNumber), processID: ProcessInfo.processInfo.processIdentifier, app: "Tests",
+            title: "Test")
+        // The window server lists a new window a moment later, and Record drops one it doesn't.
+        try await wait { WindowPickerController.exists(choice) }
+        toolbar.model.window = choice
+        try #require(toolbar.isPicking)
+        toolbar.toggleRecording()
+        #expect(!toolbar.isPicking)
+        try await wait { engine.starts == 1 }
+        toolbar.hide()
+    }
+
+    @Test(arguments: [RecordingMode.area, .window])
+    func theShortcutLeavesThePickerOpenWithNothingChosen(_ mode: RecordingMode) async throws {
+        try seeTheSentence()
+        toolbar.model.choose(mode)
+        toolbar.model.area = nil
+        toolbar.model.window = nil
+        toolbar.toggleRecording()
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(toolbar.isPicking)
+        #expect(engine.starts == 0)
+        #expect(reads.count == 0)
+        toolbar.hide()
+        #expect(!toolbar.isPicking)
+    }
+
+    /// A Mac where macOS never answers.
+    func recordWithoutAnAnswer() throws {
+        try seeTheSentence()
         toolbar.answerWait = .milliseconds(300)
         reads.holds = true
         toolbar.toggleRecording()
