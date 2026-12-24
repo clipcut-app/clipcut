@@ -1,0 +1,35 @@
+# Temporary: on a branch that is never merged.
+name: Small text probe
+
+on:
+  push:
+    branches: [render/probe-small-text]
+
+permissions: {}
+
+jobs:
+  probe:
+    name: Probe
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-26-intel]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    permissions:
+      contents: read
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: swift build --build-tests
+      - name: Shrink the text
+        env:
+          PROBE_OUT: /tmp/probe
+        run: |
+          swift test --skip-build --filter smallText | grep -E "PROBE|failed|error|passed"
+          tar -C /tmp -cf - probe | xz -9 > /tmp/probe.tar.xz
+          ls -l /tmp/probe.tar.xz
+          base64 -b 3000 -i /tmp/probe.tar.xz | sed 's/^/B64 /'
