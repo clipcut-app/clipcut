@@ -119,6 +119,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // The recording toolbar is the first thing ClipCut shows, except at login.
         let toolbar = RecorderToolbarController(model: toolbarModel, defaults: defaults)
         toolbar.engine = engine
+        editors.isRecording = { [engine] in await engine.isRecording(into: $0) }
         // Stop opens the recording just saved.
         toolbar.onOpenEditor = { [weak self] wasPressed, wasCutShort in
             guard let self, let package = engine.package else { return }
