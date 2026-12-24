@@ -42,6 +42,41 @@ import Testing
             && (try? files.contentsOfDirectory(atPath: earlier.path).count) == 2
     }
 
+    /// As on some network shares, which give a new folder a mode of their own.
+    @Test func aFolderThatOpensThePackageToOthersIsLeftWithoutIt() async throws {
+        try await withFolder { folder in
+            let package = folder.appendingPathComponent("new.clipcut")
+            #expect(throws: RecordingError.self) {
+                try PackageFolder(creatingAt: package, whenMade: { chmod(package.path, 0o755) })
+            }
+            let left = try files.contentsOfDirectory(atPath: folder.path)
+            #expect(left.isEmpty)
+        }
+    }
+
+    @Test(arguments: [false, true])
+    func aPackageReplacedAsItIsMadeIsNotRemoved(_ byALink: Bool) async throws {
+        try await withFolder { folder in
+            let earlier = try makeEarlierPackage(in: folder)
+            let package = folder.appendingPathComponent("new.clipcut")
+            #expect(throws: RecordingError.self) {
+                try PackageFolder(
+                    creatingAt: package,
+                    whenMade: {
+                        try? files.removeItem(at: package)
+                        if byALink {
+                            try? files.createSymbolicLink(at: package, withDestinationURL: earlier)
+                        } else {
+                            try? files.copyItem(at: earlier, to: package)
+                            chmod(package.path, 0o755)
+                        }
+                    })
+            }
+            #expect(isUntouched(earlier))
+            #expect(isUntouched(package))
+        }
+    }
+
     @Test func aFailedStartRemovesNothingOutsideTheNewPackage() async throws {
         try await withFolder { folder in
             let earlier = try makeEarlierPackage(in: folder)

@@ -64,6 +64,9 @@ final class RecorderToolbarPanel: NSPanel {
 /// each to finish.
 @MainActor
 protocol RecordingEngine: AnyObject, Sendable {
+    /// Record was pressed, or the toolbar came up: the folder the next recording goes to can
+    /// be looked for, which can take a disk that is asleep a moment.
+    func prepare()
     /// Starts capture of what was chosen. False when it could not start.
     func start(_ target: RecordingTarget) async -> Bool
     /// Stops and writes the recording: saved when the editor can open it, unsaved when the
@@ -76,8 +79,10 @@ protocol RecordingEngine: AnyObject, Sendable {
     var onEnded: (@MainActor (CaptureEnding) -> Void)? { get set }
     /// The package being recorded, then the last one saved.
     var package: URL? { get }
-    /// Where recordings are saved.
+    /// Where the last recording went.
     var folder: URL { get }
+    /// The chosen folder, when that recording could not go there.
+    var skippedFolder: URL? { get }
     /// Bytes free where recordings go, and bytes written so far; nil when not recording.
     func diskSpace() async -> (free: Int64, written: Int64)?
 }
@@ -275,6 +280,7 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
         // ⇧⌘2 and the area picker start here too, not only the Record button.
         model.status.clearAfterPress()
         model.status.clearDisplayGone()
+        engine?.prepare()
         guard model.mayReadScreen() else {
             updateSlip()
             return
@@ -390,11 +396,11 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
         case .discardCapture(let id):
             guard let engine else { return }
             Task { [weak self] in
-                let folder = engine.folder
                 let left = await engine.discard()
                 guard let self else { return }
-                // Shown under the toolbar once it is back.
-                if let left { self.model.status.set(.discardLeft(left, recordedIn: folder)) }
+                // Shown under the toolbar once it is back. The folder is read now: a discard
+                // pressed as the recording started comes before there is one.
+                if let left { self.model.status.set(.discardLeft(left, recordedIn: engine.folder)) }
                 self.apply { $0.captureEnded(id, saved: false) }
                 self.updateSlip()
             }
@@ -800,6 +806,7 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
         picker.cancel()
         windowPicker.cancel()
         wantsVisible = true
+        engine?.prepare()
         // Shown again during the fade after a save: it comes back as the toolbar.
         model.showsStrip = false
         model.lampLit = false
