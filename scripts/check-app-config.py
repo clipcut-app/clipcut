@@ -15,6 +15,7 @@ tap that only hears the mouse.
 
 The app icon is App/AppIcon.icon, an Icon Composer file that build-app.sh compiles
 with actool. Every layer it names must be in its Assets folder, and nothing else may be.
+None of it may be a link.
 """
 
 import json
@@ -92,25 +93,42 @@ def problems(security: pathlib.Path, entitlements_path: pathlib.Path, info_path:
 
 
 def icon_problems(bundle: pathlib.Path) -> list[str]:
+    # actool follows a link on the machine that builds a release, and would put whatever it
+    # points at into the app.
+    found = []
+    assets = bundle / "Assets"
+    for path in sorted([bundle, *bundle.rglob("*")]):
+        name = path.relative_to(bundle.parent).as_posix()
+        if path.is_symlink():
+            found.append(f"{name} is a link")
+        elif path in (bundle, assets):
+            if not path.is_dir():
+                found.append(f"{name} is not a folder")
+        elif not path.is_file():
+            found.append(f"{name} is not a regular file")
+        # Finder leaves dot files, which git ignores.
+        elif path.parent == bundle and path.name != "icon.json" and not path.name.startswith("."):
+            found.append(f"{name} does not belong in an icon")
+    if found:
+        return found
+
     try:
         icon = json.loads((bundle / "icon.json").read_text())
     except (OSError, ValueError) as error:
         return [f"{bundle.name}/icon.json cannot be read: {error}"]
-    names = [
-        layer.get("image-name")
-        for group in icon.get("groups", [])
-        for layer in group.get("layers", [])
-    ]
+    try:
+        names = [layer.get("image-name") for group in icon.get("groups", []) for layer in group.get("layers", [])]
+    except (AttributeError, TypeError):
+        return [f"{bundle.name}/icon.json does not have the shape of an icon"]
     if not names:
         return [f"{bundle.name}/icon.json has no layers"]
-    found = []
-    assets = bundle / "Assets"
     present = {path.name for path in assets.iterdir()} if assets.is_dir() else set()
     for name in names:
         if not isinstance(name, str) or "/" in name or name not in present:
             found.append(f"{bundle.name}/icon.json names {name!r}, which is not in {bundle.name}/Assets")
-    for name in sorted(present - set(names)):
-        found.append(f"{bundle.name}/Assets/{name} is not used by icon.json")
+    for name in sorted(present - {name for name in names if isinstance(name, str)}):
+        if not name.startswith("."):
+            found.append(f"{bundle.name}/Assets/{name} is not used by icon.json")
     return found
 
 

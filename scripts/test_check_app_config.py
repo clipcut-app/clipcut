@@ -91,13 +91,15 @@ class CheckAppConfigTests(unittest.TestCase):
 
 
 class CheckIconTests(unittest.TestCase):
-    def run_check(self, icon=ICON, assets=("ground.svg", "film.svg", "cut.svg"), raw=None):
+    def run_check(self, icon=ICON, assets=("ground.svg", "film.svg", "cut.svg"), raw=None, change=None):
         with tempfile.TemporaryDirectory() as tmp:
             bundle = pathlib.Path(tmp) / "AppIcon.icon"
             (bundle / "Assets").mkdir(parents=True)
             for name in assets:
                 (bundle / "Assets" / name).write_text("<svg xmlns='http://www.w3.org/2000/svg'/>")
             (bundle / "icon.json").write_text(raw if raw is not None else json.dumps(icon))
+            if change:
+                change(bundle)
             return check.icon_problems(bundle)
 
     def test_complete_icon_passes(self):
@@ -108,6 +110,45 @@ class CheckIconTests(unittest.TestCase):
 
     def test_unused_asset_fails(self):
         self.assertTrue(any("extra.svg" in p for p in self.run_check(assets=("ground.svg", "film.svg", "cut.svg", "extra.svg"))))
+
+    def test_finder_files_pass(self):
+        def finder(bundle):
+            (bundle / ".DS_Store").write_text("")
+            (bundle / "Assets" / ".DS_Store").write_text("")
+
+        self.assertEqual(self.run_check(change=finder), [])
+
+    def test_icon_json_of_another_shape_fails(self):
+        layers = [[], "ground.svg", {"image-name": ["ground.svg"]}, {"image-name": {}}, {"image-name": None}, {}]
+        shapes = [[], "icon", 1, None, {"groups": {}}, {"groups": None}, {"groups": [1]}, {"groups": [{"layers": 1}]}]
+        shapes += [{"groups": [{"layers": [layer]}]} for layer in layers]
+        for shape in shapes:
+            with self.subTest(shape):
+                self.assertTrue(self.run_check(raw=json.dumps(shape)))
+
+    def test_only_regular_files_in_known_places_pass(self):
+        def link(bundle):
+            (bundle / "Assets" / "cut.svg").unlink()
+            (bundle / "Assets" / "cut.svg").symlink_to("/etc/hosts")
+
+        def folder(bundle):
+            (bundle / "Assets" / "cut.svg").unlink()
+            (bundle / "Assets" / "cut.svg").mkdir()
+
+        def linked_assets(bundle):
+            (bundle / "Assets").rename(bundle.parent / "Elsewhere")
+            (bundle / "Assets").symlink_to(bundle.parent / "Elsewhere")
+
+        def linked_json(bundle):
+            (bundle / "icon.json").rename(bundle.parent / "icon.json")
+            (bundle / "icon.json").symlink_to(bundle.parent / "icon.json")
+
+        def stray_file(bundle):
+            (bundle / "notes.txt").write_text("")
+
+        for change in (link, folder, linked_assets, linked_json, stray_file):
+            with self.subTest(change.__name__):
+                self.assertTrue(self.run_check(change=change))
 
     def test_icon_without_layers_fails(self):
         self.assertTrue(self.run_check(icon={"groups": []}, assets=()))
