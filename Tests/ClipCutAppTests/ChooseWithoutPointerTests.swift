@@ -63,7 +63,7 @@ import Testing
         var opened: [String] = []
         model.onPickArea = { opened.append("area picker") }
         model.onPickWindow = { opened.append("window picker") }
-        model.onListWindows = { opened.append("window list") }
+        model.onListSource = { opened.append("window list") }
         let choice = ModeSwitch.spokenChoice(for: model)
         choice.wrappedValue = .area
         #expect(model.mode == .area)
