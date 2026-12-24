@@ -11,6 +11,19 @@ updates:
         patterns: ["*"]
     commit-message:
       prefix: ci
+  # The Swift image in .github/swift/Dockerfile. New builds of the same Swift version only:
+  # a new version comes with a new Xcode for the macOS jobs, and this line moves with them.
+  - package-ecosystem: docker
+    directory: /.github/swift
+    ignore:
+      - dependency-name: swift
+        versions: [">= 6.4"]
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    commit-message:
+      prefix: ci
   - package-ecosystem: swift
     directory: /
     schedule:
