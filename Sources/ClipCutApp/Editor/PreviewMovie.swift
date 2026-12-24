@@ -61,6 +61,8 @@ final class PreviewMovie {
     private var unanswered: UnansweredSeek?
     /// How long the player can be at the place of a seek without saying that it has ended. Tests
     /// that hold an answer back give it longer.
+    var rescued = 0
+    var early: [Double] = []
     var answerLimit = Duration.milliseconds(500)
     /// Counts seeks, so a finished seek can tell whether a later one replaced it.
     private var seeks = 0
@@ -263,6 +265,7 @@ final class PreviewMovie {
             if keeping { shows(seek) }
             guard seeks == number else { return }
             let hadEnded = unanswered == nil
+            if isAnswer, let arrived = unanswered?.arrived { early.append(Double((ContinuousClock.now - arrived).components.attoseconds) / 1e15) }
             unanswered = nil
             if keeping {
                 if isAnswer { asked.finished() }
@@ -301,7 +304,7 @@ final class PreviewMovie {
             unanswered?.arrived = now
             return
         }
-        if now - arrived >= answerLimit { seek.end(false) }
+        if now - arrived >= answerLimit { rescued += 1; seek.end(false) }
     }
 
     /// A frame still waiting in the output is shown before a new seek, so a steady drag shows
