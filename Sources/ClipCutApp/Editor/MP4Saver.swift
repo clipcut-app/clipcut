@@ -239,7 +239,7 @@ final class MP4Saver {
     }
 
     /// Keep saving, or Keep waiting: the save row comes back. Once the question has been
-    /// answered this changes nothing: its row is still there while it fades out.
+    /// answered this changes nothing.
     func keepSaving() {
         guard isAskingToClose else { return }
         takeBackClose()

@@ -131,12 +131,17 @@ private struct HeaderSavePart: View {
         case question(MP4Saver.CloseQuestion)
     }
 
-    /// How wide the part on show is, once it has been laid out.
-    @State private var measured: (part: Part, width: Double)?
+    /// How wide each part was when it was last laid out, and the room there is.
+    @State private var widths: [Part: Double] = [:]
+    @State private var room: (part: Part, width: Double)?
+
+    private var part: Part {
+        model.saver.closeQuestion.map { .question($0) } ?? (model.saver.isSaving ? .row : .button)
+    }
 
     var body: some View {
         let saver = model.saver
-        let part: Part = saver.closeQuestion.map { .question($0) } ?? (saver.isSaving ? .row : .button)
+        let part = part
         ZStack(alignment: .trailing) {
             switch part {
             case .button: placed(saveButton, as: part)
@@ -148,7 +153,11 @@ private struct HeaderSavePart: View {
             }
         }
         .animation(.clamp(), value: part)
-        .frame(width: measured?.width, alignment: .trailing)
+        .frame(width: room?.width, alignment: .trailing)
+        // A part that comes back while it is still fading out is not laid out again.
+        .onChange(of: part) {
+            if room?.part != part, let width = widths[part] { makeRoom(width, for: part) }
+        }
     }
 
     /// Each part takes no width of its own and reaches left from the header's end, so one that
@@ -159,13 +168,18 @@ private struct HeaderSavePart: View {
             .onGeometryChange(for: Double.self) {
                 $0.size.width
             } action: { width in
-                // The row gets narrower as Stop goes. Nothing fades then, so nothing slides.
-                let isNew = measured != nil && measured?.part != part
-                withAnimation(isNew && !reduceMotion ? .clamp() : nil) { measured = (part, width) }
+                widths[part] = width
+                if self.part == part { makeRoom(width, for: part) }
             }
-            .frame(width: measured == nil ? nil : 0, alignment: .trailing)
+            .frame(width: room == nil ? nil : 0, alignment: .trailing)
             .id(part)
-            .transition(.opacity)
+            .transition(FadeInPlace())
+    }
+
+    private func makeRoom(_ width: Double, for part: Part) {
+        // The row gets narrower as Stop goes. Nothing fades then, so nothing slides.
+        let isNew = room != nil && room?.part != part
+        withAnimation(isNew && !reduceMotion ? .clamp() : nil) { room = (part, width) }
     }
 
     private var fraction: Double {
@@ -343,6 +357,21 @@ private struct StatusLine: View {
     }
 }
 
+/// A cross-fade in which what goes takes no more clicks and keys: they are for what comes.
+private struct FadeInPlace: Transition {
+    func body(content: Content, phase: TransitionPhase) -> some View {
+        content
+            .opacity(phase.isIdentity ? 1 : 0)
+            .allowsHitTesting(phase != .didDisappear)
+            .environment(\.isFadingOut, phase == .didDisappear)
+    }
+}
+
+extension EnvironmentValues {
+    /// Buttons on their way out give up their keys, and look as they did.
+    @Entry fileprivate var isFadingOut = false
+}
+
 /// Save MP4 while it saves: a ruler that fills as frames are written, the share done, and
 /// Stop. Once the file starts to move into place it can't be stopped, so Stop goes.
 private struct SaveRow: View {
@@ -352,6 +381,7 @@ private struct SaveRow: View {
     let stop: () -> Void
     @State private var quarter = 0
     @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.isFadingOut) private var isFadingOut
 
     var body: some View {
         let percent = Int((fraction * 100).rounded(.down))
@@ -382,7 +412,7 @@ private struct SaveRow: View {
                     Text("Stop").textStyle(Typography.label).padding(.horizontal, 14)
                 }
                 .buttonStyle(EditorButtonStyle(kind: .quiet))
-                .keyboardShortcut(.cancelAction)
+                .keyboardShortcut(isFadingOut ? nil : .cancelAction)
             }
         }
         // VoiceOver hears each quarter as it is passed.
@@ -401,6 +431,7 @@ private struct SaveRow: View {
 private struct CloseWhileSavingRow: View {
     let saver: MP4Saver
     let question: MP4Saver.CloseQuestion
+    @Environment(\.isFadingOut) private var isFadingOut
 
     var body: some View {
         HStack(spacing: Spacing.s3) {
@@ -416,13 +447,13 @@ private struct CloseWhileSavingRow: View {
                 Text(question.keep).textStyle(Typography.bodyStrong).padding(.horizontal, Spacing.s4)
             }
             .buttonStyle(EditorButtonStyle(kind: .primary))
-            .keyboardShortcut(.defaultAction)
+            .keyboardShortcut(isFadingOut ? nil : .defaultAction)
         }
         // Esc is the default answer too. A button can take only one key, so this one has no look,
         // takes no clicks and is not a Tab stop.
         .background {
             Button(question.keep, action: saver.keepSaving)
-                .keyboardShortcut(.cancelAction)
+                .keyboardShortcut(isFadingOut ? nil : .cancelAction)
                 .opacity(0)
                 .allowsHitTesting(false)
                 .focusable(false)

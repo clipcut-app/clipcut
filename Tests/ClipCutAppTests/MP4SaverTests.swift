@@ -495,8 +495,7 @@ extension ExportProgress {
         #expect(closed == 1)
     }
 
-    /// The question's row fades out once it is answered, and a second Return or Esc can still
-    /// reach it.
+    /// A second Return or Esc can come just after the answer.
     @Test func keepSavingAfterStopAndCloseIsTooLate() async throws {
         let fake = FakeExport()
         let saver = MP4Saver(exporting: fake.make(), calendar: Self.utc)
