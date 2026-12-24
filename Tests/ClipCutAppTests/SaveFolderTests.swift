@@ -76,7 +76,7 @@ private final class Disk: Sendable {
     }
 
     @Test func aChosenFolderLastsAcrossLaunchesUntilReset() async throws {
-        try saveFolder().choose(clips)
+        try await saveFolder().choose(clips)
         let relaunched = saveFolder()
         #expect(relaunched.isChosen)
         #expect(relaunched.name.full == clips.path)
@@ -88,15 +88,15 @@ private final class Disk: Sendable {
         #expect(await saveFolder().place().url == standard)
     }
 
-    @Test func choosingTheStandardFolderIsAReset() throws {
+    @Test func choosingTheStandardFolderIsAReset() async throws {
         let folder = saveFolder()
-        try folder.choose(clips)
-        try folder.choose(standard)
+        try await folder.choose(clips)
+        try await folder.choose(standard)
         #expect(!folder.isChosen)
     }
 
     @Test func aMissingFolderIsSkippedAndTriedAgainNextTime() async throws {
-        try saveFolder().choose(clips)
+        try await saveFolder().choose(clips)
         let away = root.appending(path: "away", directoryHint: .isDirectory)
         // Gone, not moved: a bookmark would follow a folder that was moved.
         try FileManager.default.removeItem(at: clips)
@@ -116,7 +116,7 @@ private final class Disk: Sendable {
     }
 
     @Test func aRenamedFolderIsFollowed() async throws {
-        try saveFolder().choose(clips)
+        try await saveFolder().choose(clips)
         let renamed = root.appending(path: "Work clips", directoryHint: .isDirectory)
         try FileManager.default.moveItem(at: clips, to: renamed)
         let folder = saveFolder()
@@ -125,7 +125,7 @@ private final class Disk: Sendable {
     }
 
     @Test func aFolderInTheTrashIsMissing() async throws {
-        try saveFolder().choose(clips)
+        try await saveFolder().choose(clips)
         let trash = root.appending(path: ".Trash", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: trash, withIntermediateDirectories: true)
         try FileManager.default.moveItem(at: clips, to: trash.appending(path: "Clips"))
@@ -136,14 +136,14 @@ private final class Disk: Sendable {
     }
 
     @Test func aFolderThatCannotBeWrittenToIsSkipped() async throws {
-        try saveFolder().choose(clips)
+        try await saveFolder().choose(clips)
         try FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: clips.path)
         defer { try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: clips.path) }
         #expect(await saveFolder().place() == .init(url: standard, skipped: clips))
     }
 
     @Test func aStaleBookmarkIsMadeAgain() async throws {
-        try saveFolder().choose(clips)
+        try await saveFolder().choose(clips)
         let resolve = bookmarks.resolve
         bookmarks.resolve = { (try resolve($0).folder, true) }
         bookmarks.make = { _ in Data("again".utf8) }
@@ -162,10 +162,10 @@ private final class Disk: Sendable {
         let other = root.appending(path: "Other", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: other, withIntermediateDirectories: true)
         let folder = saveFolder()
-        try folder.choose(clips)
+        try await folder.choose(clips)
         _ = await folder.place()
         #expect(started.paths == [clips.path])
-        try folder.choose(other)
+        try await folder.choose(other)
         _ = await folder.place()
         #expect(started.paths == [clips.path, other.path])
         #expect(stopped.paths.isEmpty)
@@ -175,12 +175,29 @@ private final class Disk: Sendable {
         #expect(stopped.paths == [other.path])
     }
 
-    @Test func aChoiceThatFailsLeavesTheSettingAsItWas() throws {
-        try saveFolder().choose(clips)
+    @Test func aChoiceThatFailsLeavesTheSettingAsItWas() async throws {
+        try await saveFolder().choose(clips)
         bookmarks.make = { _ in throw CocoaError(.fileReadNoPermission) }
         let folder = saveFolder()
-        #expect(throws: CocoaError.self) { try folder.choose(root) }
+        await #expect(throws: CocoaError.self) { try await folder.choose(root) }
         #expect(folder.name.full == clips.path)
+    }
+
+    @Test func aFolderThatTakesLongToKeepDoesNotUndoAReset() async throws {
+        let (asked, answers) = (Log(), DispatchSemaphore(value: 0))
+        let make = bookmarks.make
+        bookmarks.make = {
+            asked.add($0.path)
+            answers.wait()
+            return try make($0)
+        }
+        let folder = saveFolder()
+        let choosing = Task { [clips] in try await folder.choose(clips) }
+        while asked.paths.isEmpty { try await Task.sleep(for: .milliseconds(10)) }
+        folder.reset()
+        answers.signal()
+        try await choosing.value
+        #expect(!folder.isChosen)
     }
 
     @Test func aDamagedSettingCountsAsNone() async {
@@ -191,7 +208,7 @@ private final class Disk: Sendable {
     }
 
     @Test func aFolderThatDoesNotAnswerIsSkippedUntilItDoes() async throws {
-        try saveFolder().choose(clips)
+        try await saveFolder().choose(clips)
         let asked = Log()
         let answers = DispatchSemaphore(value: 0)
         let disk = Disk()
@@ -219,7 +236,7 @@ private final class Disk: Sendable {
     }
 
     @Test func aFolderThatAnswersInTimeIsUsedHoweverBusyTheMainThreadIs() async throws {
-        try saveFolder().choose(clips)
+        try await saveFolder().choose(clips)
         let mainThreadIsHeld = DispatchSemaphore(value: 0)
         let resolve = bookmarks.resolve
         bookmarks.resolve = {
@@ -238,7 +255,7 @@ private final class Disk: Sendable {
     }
 
     @Test func theWaitCountsFromTheStartOfTheLook() async throws {
-        try saveFolder().choose(clips)
+        try await saveFolder().choose(clips)
         let (asked, limits) = (Log(), Log())
         let answers = DispatchSemaphore(value: 0)
         defer { answers.signal() }
@@ -268,13 +285,13 @@ private final class Disk: Sendable {
         let other = root.appending(path: "Other", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: other, withIntermediateDirectories: true)
         let folder = saveFolder()
-        try folder.choose(clips)
+        try await folder.choose(clips)
         folder.prepare()
         while started.paths.isEmpty || folder.isLooking { try await Task.sleep(for: .milliseconds(10)) }
         // The look has ended; the folder is kept open a moment later.
         try await Task.sleep(for: .milliseconds(50))
         #expect(stopped.paths.isEmpty)
-        try folder.choose(other)
+        try await folder.choose(other)
         #expect(stopped.paths == [clips.path])
     }
 
@@ -288,7 +305,7 @@ private final class Disk: Sendable {
             return try resolve($0)
         }
         let folder = saveFolder()
-        try folder.choose(clips)
+        try await folder.choose(clips)
         folder.prepare()
         while asked.paths.isEmpty { try await Task.sleep(for: .milliseconds(10)) }
         folder.reset()
@@ -300,7 +317,7 @@ private final class Disk: Sendable {
     }
 
     @Test func aBookmarkThatLeadsToTheWholeDiskIsMissing() async throws {
-        try saveFolder().choose(clips)
+        try await saveFolder().choose(clips)
         let (started, _) = logAccess()
         bookmarks.resolve = { _ in (URL(filePath: "/"), false) }
         #expect(await saveFolder().place() == .init(url: standard, skipped: clips))
@@ -308,7 +325,7 @@ private final class Disk: Sendable {
     }
 
     @Test func aLinkInTheFoldersPlaceIsMissing() async throws {
-        try saveFolder().choose(clips)
+        try await saveFolder().choose(clips)
         let other = root.appending(path: "Other", directoryHint: .isDirectory)
         try FileManager.default.moveItem(at: clips, to: other)
         try FileManager.default.createSymbolicLink(at: clips, withDestinationURL: other)
@@ -323,7 +340,7 @@ private final class Disk: Sendable {
         let link = root.appending(path: "Link", directoryHint: .isDirectory)
         try FileManager.default.createSymbolicLink(at: link, withDestinationURL: clips)
         let folder = saveFolder()
-        try folder.choose(link)
+        try await folder.choose(link)
         let place = await folder.place()
         #expect(place.skipped == nil)
         #expect(place.url.lastPathComponent == "Clips")
