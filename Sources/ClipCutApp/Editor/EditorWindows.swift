@@ -11,6 +11,9 @@ final class EditorWindows {
     /// Asks what to do with a recording that was cut short, before anything in it changes.
     private let askAboutCutShort: @MainActor (CutShortRecording.State, URL) async -> CutShortAnswer
 
+    /// Makes a window's editor. Tests put a stand-in for the disk under it.
+    private let makeModel: @MainActor (EditorPackage.Opened, _ wasCutShort: Bool) -> EditorModel
+
     enum CutShortAnswer { case recover, leave }
 
     /// Until there is a question to ask, a recording that was cut short gets the same alert
@@ -20,9 +23,13 @@ final class EditorWindows {
         askAboutCutShort: @escaping @MainActor (CutShortRecording.State, URL) async -> CutShortAnswer = {
             EditorWindows.alert(.unreadable, package: $1)
             return .leave
+        },
+        makeModel: @escaping @MainActor (EditorPackage.Opened, _ wasCutShort: Bool) -> EditorModel = {
+            EditorModel($0, wasCutShort: $1)
         }
     ) {
         self.showsWindows = showsWindows
+        self.makeModel = makeModel
         self.askAboutCutShort = askAboutCutShort
         focus.undoTyping = { [weak self] redo in
             guard let self, let controller = windows.values.first(where: { $0.model === focus.model }) else { return }
@@ -93,7 +100,7 @@ final class EditorWindows {
                 await open(url, wasCutShort: wasCutShort)
                 return
             }
-            let model = EditorModel(opened, wasCutShort: wasCutShort)
+            let model = makeModel(opened, wasCutShort)
             let controller = EditorWindowController(model: model)
             controller.onClose = { [weak self] in self?.closed(identity, model) }
             controller.onKeyChange = { [weak self, weak model, weak controller] isKey in
@@ -176,11 +183,11 @@ final class EditorWindows {
     }
 
     /// Writes every window's unsaved edits, and waits for saves started by windows that
-    /// have closed, for when ClipCut quits.
+    /// have closed, for when ClipCut quits. All at once: a disk that doesn't answer doesn't
+    /// hold up the edits of a recording on another one.
     func saveAll() async {
-        for controller in windows.values {
-            await controller.model.close()
-        }
+        let saves = windows.values.map { controller in Task { await controller.model.close() } }
+        for save in saves { await save.value }
         for entry in closing.values {
             await entry.task.value
         }
