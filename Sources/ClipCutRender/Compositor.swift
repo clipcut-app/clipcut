@@ -14,7 +14,7 @@ public final class Compositor {
     /// The pixel format of every target this compositor draws into.
     public let pixelFormat: MTLPixelFormat
 
-    private let pipeline: any MTLRenderPipelineState
+    var pipeline: any MTLRenderPipelineState
     private let sampler: any MTLSamplerState
     /// Reads the cursor picture between its sizes when it is drawn smaller.
     private let cursorSampler: any MTLSamplerState

@@ -13,7 +13,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-26-intel]
+        os: [macos-26-intel, macos-26]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 25
     permissions:
@@ -25,13 +25,5 @@ jobs:
         with:
           persist-credentials: false
       - run: swift build --build-tests
-      - name: Shrink the text
-        env:
-          PROBE_OUT: /tmp/probe
-          CLIPCUT_GOLDEN_FAILURES: /tmp/probe/golden
-        run: |
-          swift test --skip-build --filter smallText | grep -E "PROBE|failed|error|passed"
-          swift test --skip-build --filter "GoldenFrame|frameMatches|aKnownScale|shrinking|sharpness|thinLines|smallTextKeeps|aDecodedFrame" | grep -vE "started"
-          tar -C /tmp -cf - probe | xz -9 > /tmp/probe.tar.xz
-          ls -l /tmp/probe.tar.xz
-          base64 -b 3000 -i /tmp/probe.tar.xz | sed 's/^/B64 /'
+      - name: Cost of a frame
+        run: swift test --skip-build --filter shrinkCost | grep -E "PROBE|failed|error|passed"
