@@ -117,6 +117,25 @@ extension ExporterTests {
         }
     }
 
+    /// The second look at a black picture does not use up the tries for a frame that is lost.
+    @Test func aBlackFrameThatIsLostTwiceIsSaved() async throws {
+        try await withTemporaryFolder { folder in
+            var recording = try await TestRecording.make(in: folder, frames: 6, rate: 30)
+            recording.project.style = bare
+            let movies = try destination(in: folder)
+            let blackening = Emptying([3: .max], with: Self.black)
+            let losing = Losing([3: 2])
+            let result = try await Exporter.export(
+                recording.project, in: recording.package, toFolder: movies, name: "both",
+                limits: ExportPulse.Limits(),
+                pictures: ExportPictures(recorded: { blackening($0) }, drawn: { losing($0, $1) }))
+
+            #expect(blackening.reads == 7 + blackening.emptyByItself)
+            let brightest = try await open(result.url).frames.map { $0.pixel(x: 5, y: 120).prefix(3).max() ?? 0 }
+            #expect(brightest.map { $0 < 20 } == [false, false, false, true, false, false], "\(brightest)")
+        }
+    }
+
     /// A screen can be black, and a recording of it is saved as it is.
     @Test func aRecordingThatIsBlackIsSaved() async throws {
         // Black for a while, and then on and off within a second of that.

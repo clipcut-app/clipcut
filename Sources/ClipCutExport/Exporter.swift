@@ -381,7 +381,8 @@ struct Stage {
         var frame = pictures.recorded(try reader.frame(at: sourceTime))
         var fault = ""
         var wasReadAsBlack = false
-        for attempt in 1...Self.attempts {
+        var attempt = 1
+        while attempt <= Self.attempts {
             try DrawnFrameCheck.mark(buffer)
             try draw(frame, at: time, into: target)
             pictures.drawn(index, buffer)
@@ -390,13 +391,15 @@ struct Stage {
             if check.foundEmptyPixels {
                 fault = "the recording's picture for frame \(index) was empty"
                 exportLog.error("\(fault, privacy: .public), attempt \(attempt)")
+                attempt += 1
             } else if try !DrawnFrameCheck.isDrawn(buffer) {
                 fault = "frame \(index) was not in its buffer once it was drawn"
                 exportLog.error("\(fault, privacy: .public), attempt \(attempt)")
+                attempt += 1
                 // The picture is fine, so the same one is drawn again.
                 continue
             } else if check.foundOnlyBlack, !wasJustBlack, !wasReadAsBlack {
-                fault = "the recording's picture for frame \(index) was black"
+                // Most likely it is black, so this is no failed attempt. It happens only once.
                 wasReadAsBlack = true
             } else {
                 if wasReadAsBlack, !check.foundOnlyBlack {
@@ -405,7 +408,7 @@ struct Stage {
                 if check.foundOnlyBlack { lastBlack = time }
                 return
             }
-            if attempt < Self.attempts { frame = pictures.recorded(try reader.frameDecodedAgain(at: sourceTime)) }
+            if attempt <= Self.attempts { frame = pictures.recorded(try reader.frameDecodedAgain(at: sourceTime)) }
         }
         throw .renderFailed("\(fault), and drawing it again did not help")
     }
