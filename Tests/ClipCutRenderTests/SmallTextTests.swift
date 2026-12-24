@@ -1,4 +1,5 @@
 import AppKit
+import ClipCutCore
 import CoreText
 import Metal
 import Testing
@@ -43,7 +44,7 @@ extension GPUTests.CompositorTests {
     /// A display of 2560 pixels that is not Retina, a 4K one and a 5K one, saved 1920 wide,
     /// each a quarter of its size here. Averaged as light, dark text would keep 0.8, 0.86 and
     /// 0.72 of its weight, and light text would have 1.22, 1.12 and 1.28.
-    @Test(arguments: [false, true], [(640, 1), (960, 2), (1280, 2)])
+    @Test(arguments: [false, true], [(width: 640, scale: 1), (width: 960, scale: 2), (width: 1280, scale: 2)])
     func smallTextKeepsItsWeightWhenShrunk(isDark: Bool, display: (width: Int, scale: Int)) throws {
         let height = display.width * 9 / 16
         let page = try makeTextPage(width: display.width, height: height, scale: display.scale, isDark: isDark)
