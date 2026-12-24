@@ -126,7 +126,7 @@ private struct EditorHeader: View {
         .frame(maxHeight: .infinity)
         // Behind the header's parts, so dragging the file chip never moves the window. The
         // mark and the text let the pointer through to it.
-        .background { Color.clear.contentShape(Rectangle()).gesture(WindowDragGesture()) }
+        .background { HeaderHandle() }
     }
 
     /// Shortcuts after a button's label: mono, 11 pt.

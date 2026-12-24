@@ -163,7 +163,7 @@ final class WindowPickerController {
 
 /// One display's part of the window picker: the rest of the display dimmed, and the
 /// window under the pointer outlined just outside its edge.
-final class WindowPickerView: NSView {
+class WindowPickerView: NSView {
     var onMove: () -> Void = {}
     var onChoose: () -> Void = {}
     var onCancel: () -> Void = {}
@@ -195,7 +195,12 @@ final class WindowPickerView: NSView {
     }
 
     override func mouseMoved(with event: NSEvent) { onMove() }
-    override func mouseDown(with event: NSEvent) { onChoose() }
+    override func mouseDown(with event: NSEvent) {
+        guard let window else { return }
+        let point = window.convertPoint(toScreen: event.locationInWindow)
+        onChoose()
+        if !window.isVisible { ClickShield.cover(point) }
+    }
     override func cursorUpdate(with event: NSEvent) { NSCursor.arrow.set() }
 
     override func keyDown(with event: NSEvent) {

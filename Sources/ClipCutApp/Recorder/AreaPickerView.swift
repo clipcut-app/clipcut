@@ -4,9 +4,11 @@ import ClipCutDesign
 /// A borderless panel over one whole display, menu bar and Dock included, where the area
 /// is drawn. It takes keys without making ClipCut the active app.
 final class AreaPickerPanel: NSPanel {
-    init(screen: NSScreen) {
+    convenience init(screen: NSScreen) { self.init(frame: screen.frame) }
+
+    init(frame: CGRect) {
         super.init(
-            contentRect: screen.frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+            contentRect: frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         isFloatingPanel = true
         level = .statusBar
         collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
@@ -24,7 +26,7 @@ final class AreaPickerPanel: NSPanel {
         // asks for them. The area itself is clear, and pressing in it must move the area,
         // not select text in the window under it.
         ignoresMouseEvents = false
-        setFrame(screen.frame, display: false)
+        setFrame(frame, display: false)
     }
 
     override var canBecomeKey: Bool { true }
@@ -56,7 +58,7 @@ final class AreaPickerView: NSView {
 
     private let scale: CGFloat
     private let tagFont = DesignFonts.appKitFont(for: Typography.tag)
-    private let hintFont = DesignFonts.appKitFont(for: Typography.label)
+    private let hint = [PickerPlate.line(AreaPickerView.hint, Typography.label)]
     private var dragging = false
 
     init(selection: AreaSelection, scale: CGFloat) {
@@ -243,22 +245,7 @@ final class AreaPickerView: NSView {
     /// With nothing drawn yet, the hint sits on an opaque plate in the middle of the display,
     /// so it reads over any desktop.
     private func drawHint() {
-        let text = NSAttributedString(
-            string: Self.hint, attributes: [.font: hintFont, .foregroundColor: NSColor(Palette.text)])
-        let textSize = text.size()
-        let plate = CGRect(
-            x: (bounds.midX - textSize.width / 2 - Spacing.s4).rounded(),
-            y: (bounds.midY - textSize.height / 2 - Spacing.s3).rounded(),
-            width: (textSize.width + Spacing.s4 * 2).rounded(.up),
-            height: (textSize.height + Spacing.s3 * 2).rounded(.up))
-        fill(plate, Palette.bench300)
-        // Increase Contrast moves dividers to acetate-400.
-        let contrast = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
-        NSColor(contrast ? Palette.edgeIncreased : Palette.divider).setStroke()
-        let edge = NSBezierPath(rect: plate.insetBy(dx: 0.5, dy: 0.5))
-        edge.lineWidth = 1
-        edge.stroke()
-        text.draw(at: CGPoint(x: plate.minX + Spacing.s4, y: plate.minY + Spacing.s3))
+        PickerPlate.draw(hint, in: DisplayPick.plate(PickerPlate.size(for: hint), on: bounds, clearOf: nil))
     }
 
     /// A snap hairline across the whole display.
