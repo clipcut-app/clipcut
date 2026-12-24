@@ -185,9 +185,11 @@ extension Compositor {
                 if (s.a < 0.99) {
                     atomic_store_explicit(&found[0], 1, memory_order_relaxed);
                 }
-                // One pixel in 64 is enough to tell a picture from a black frame.
+                // One pixel in 64 is enough to tell a picture from a black frame. Once one has
+                // said so, the others only read, which many pixels can do at the same time.
                 uint2 spot = uint2(p) & 7;
-                if (spot.x == 0 && spot.y == 0 && any(s.rgb > 0.0)) {
+                if (spot.x == 0 && spot.y == 0 && any(s.rgb > 0.0) &&
+                    atomic_load_explicit(&found[1], memory_order_relaxed) == 0) {
                     atomic_store_explicit(&found[1], 1, memory_order_relaxed);
                 }
                 s.rgb *= s.a;

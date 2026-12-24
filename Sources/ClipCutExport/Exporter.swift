@@ -314,8 +314,8 @@ struct Stage {
     let check: EmptyPixelCheck
     /// Makes render targets over the encoder's buffers.
     let targets: CVMetalTextureCache
-    /// Whether the last frame was black because the recording is.
-    private var isBlack = false
+    /// When the video last showed the recording as black, and it was.
+    private var lastBlack: MediaTime?
 
     init(
         project: Project, events: [InputEvent], arrow: CursorBitmap?, movie: RecordingMovie, plan: ExportPlan,
@@ -360,7 +360,9 @@ struct Stage {
     ///
     /// The same goes for a frame that is not in the buffer once the GPU is done, which an
     /// encoder saves as black. And where the recording turns black, that frame is decoded a
-    /// second time, and is taken as black if it still is.
+    /// second time, and is taken as black if it still is. Less than a second after a black
+    /// frame it is not: decoding again starts at the key frame before, which would be slow for
+    /// a dark screen with a blinking caret.
     mutating func draw(frame index: Int, into buffer: CVPixelBuffer) throws(ExportError) {
         guard let sourceTime = plan.sourceTime(ofFrame: index) else {
             throw .renderFailed("frame \(index) is outside the video")
@@ -374,12 +376,14 @@ struct Stage {
         guard status == kCVReturnSuccess, let backing, let target = CVMetalTextureGetTexture(backing) else {
             throw .renderFailed("could not make a render target for a frame")
         }
+        let time = plan.time(ofFrame: index)
+        let wasJustBlack = lastBlack.map { time < $0 + .milliseconds(1000) } ?? false
         var frame = pictures.recorded(try reader.frame(at: sourceTime))
         var fault = ""
         var wasReadAsBlack = false
         for attempt in 1...Self.attempts {
             try DrawnFrameCheck.mark(buffer)
-            try draw(frame, at: plan.time(ofFrame: index), into: target)
+            try draw(frame, at: time, into: target)
             pictures.drawn(index, buffer)
             // Over a see-through background an empty picture leaves an empty buffer as well,
             // so the picture is asked about first.
@@ -391,14 +395,14 @@ struct Stage {
                 exportLog.error("\(fault, privacy: .public), attempt \(attempt)")
                 // The picture is fine, so the same one is drawn again.
                 continue
-            } else if check.foundOnlyBlack, !isBlack, !wasReadAsBlack {
+            } else if check.foundOnlyBlack, !wasJustBlack, !wasReadAsBlack {
                 fault = "the recording's picture for frame \(index) was black"
                 wasReadAsBlack = true
             } else {
                 if wasReadAsBlack, !check.foundOnlyBlack {
                     exportLog.error("The recording's picture for frame \(index) was black only once")
                 }
-                isBlack = check.foundOnlyBlack
+                if check.foundOnlyBlack { lastBlack = time }
                 return
             }
             if attempt < Self.attempts { frame = pictures.recorded(try reader.frameDecodedAgain(at: sourceTime)) }

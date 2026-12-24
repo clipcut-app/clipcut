@@ -119,24 +119,27 @@ extension ExporterTests {
 
     /// A screen can be black, and a recording of it is saved as it is.
     @Test func aRecordingThatIsBlackIsSaved() async throws {
+        // Black for a while, and then on and off within a second of that.
+        let black = Set(4..<9).union([11, 15, 30])
+        // Black again more than a second after the last time.
+        let late = 70
         try await withTemporaryFolder { folder in
-            var recording = try await TestRecording.make(in: folder, frames: 12, rate: 30)
+            var recording = try await TestRecording.make(in: folder, frames: 75, rate: 30)
             recording.project.style = bare
             let movies = try destination(in: folder)
-            // Black from the fifth frame to the ninth.
             let blackening = Emptying(
-                Dictionary(uniqueKeysWithValues: (4..<9).map { ($0, Int.max) }), with: Self.black)
+                Dictionary(uniqueKeysWithValues: black.union([late]).map { ($0, Int.max) }), with: Self.black)
             let result = try await Exporter.export(
                 recording.project, in: recording.package, toFolder: movies, name: "black",
                 limits: ExportPulse.Limits(), pictures: ExportPictures(recorded: { blackening($0) }))
 
-            // Only the first black frame is read a second time.
-            #expect(blackening.reads == 13 + blackening.emptyByItself)
+            // Only the first black frame and the late one are read a second time.
+            #expect(blackening.reads == 77 + blackening.emptyByItself)
             let frames = try await open(result.url).frames
-            #expect(frames.count == 12)
+            #expect(frames.count == 75)
             for (index, frame) in frames.enumerated() {
                 let brightest = frame.pixel(x: 5, y: 120).prefix(3).max() ?? 0
-                #expect((brightest < 20) == (4..<9).contains(index), "frame \(index): \(brightest)")
+                #expect((brightest < 20) == (black.contains(index) || index == late), "frame \(index): \(brightest)")
             }
         }
     }
