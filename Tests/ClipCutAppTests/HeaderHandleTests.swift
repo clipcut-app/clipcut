@@ -19,10 +19,12 @@ import Testing
         override func miniaturize(_ sender: Any?) { calls.append("minimize") }
     }
 
-    static func event(_ type: NSEvent.EventType, clicks: Int, x: CGFloat = 0, in window: NSWindow) throws -> NSEvent {
+    static func event(
+        _ type: NSEvent.EventType, clicks: Int, x: CGFloat = 0, at time: TimeInterval = 0, in window: NSWindow
+    ) throws -> NSEvent {
         try #require(
             NSEvent.mouseEvent(
-                with: type, location: CGPoint(x: x, y: 0), modifierFlags: [], timestamp: 0,
+                with: type, location: CGPoint(x: x, y: 0), modifierFlags: [], timestamp: time,
                 windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: clicks, pressure: 1))
     }
 
@@ -55,8 +57,31 @@ import Testing
         #expect(window.calls == calls)
     }
 
+    /// The first press was on a button that made way, as Save MP4 does, or long before.
+    @Test func aSecondPressAloneIsNoDoubleClick() throws {
+        handle.setting = { nil }
+        func click(_ clicks: Int, at time: TimeInterval) throws {
+            handle.mouseDown(with: try Self.event(.leftMouseDown, clicks: clicks, at: time, in: window))
+            handle.mouseUp(with: try Self.event(.leftMouseUp, clicks: clicks, at: time, in: window))
+        }
+        try click(2, at: 10)
+        #expect(window.calls == ["drag"])
+        try click(1, at: 20)
+        try click(2, at: 20 + NSEvent.doubleClickInterval * 2)
+        #expect(window.calls == ["drag", "drag", "drag"])
+        try click(1, at: 30)
+        try click(2, at: 30 + NSEvent.doubleClickInterval / 2)
+        #expect(window.calls == ["drag", "drag", "drag", "drag", "zoom"])
+        // The pair is used up.
+        try click(2, at: 30 + NSEvent.doubleClickInterval / 2)
+        #expect(window.calls.last == "drag")
+    }
+
     @Test func aSecondPressThatIsDraggedMovesTheWindow() throws {
         handle.setting = { nil }
+        handle.mouseDown(with: try Self.event(.leftMouseDown, clicks: 1, in: window))
+        handle.mouseUp(with: try Self.event(.leftMouseUp, clicks: 1, in: window))
+        window.calls = []
         handle.mouseDown(with: try Self.event(.leftMouseDown, clicks: 2, in: window))
         handle.mouseDragged(with: try Self.event(.leftMouseDragged, clicks: 2, x: 2, in: window))
         #expect(window.calls.isEmpty)

@@ -31,6 +31,9 @@ struct HeaderHandle: NSViewRepresentable {
         var setting: () -> String? = { UserDefaults.standard.string(forKey: TitleBarAction.key) }
         /// Hands a drag to macOS. Tests replace it.
         var drag: (NSWindow, NSEvent) -> Void = { $0.performDrag(with: $1) }
+        /// When a first press came here. A second one alone began on something that has gone:
+        /// Save MP4 makes way for the saving row as it is pressed.
+        private var firstAt: TimeInterval?
         /// The second press of a double click, until it is let go or becomes a drag.
         private var second: NSEvent?
 
@@ -39,7 +42,11 @@ struct HeaderHandle: NSViewRepresentable {
 
         override func mouseDown(with event: NSEvent) {
             guard let window else { return }
-            if event.clickCount == 2 { second = event } else { drag(window, event) }
+            let isSecond =
+                event.clickCount == 2
+                && firstAt.map { event.timestamp - $0 <= NSEvent.doubleClickInterval } ?? false
+            firstAt = event.clickCount == 1 ? event.timestamp : nil
+            if isSecond { second = event } else { drag(window, event) }
         }
 
         override func mouseDragged(with event: NSEvent) {
