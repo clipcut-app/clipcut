@@ -220,6 +220,7 @@ public final class DisplayCaptureSource: CaptureSource {
         let icons = configuration.hidesDesktopIcons ? iconWindows() : []
         let (filter, leftOut) = try displayFilter(wanted, leavingOut: icons, in: content)
         let scale = Double(filter.pointPixelScale)
+        output.pixelsPerPoint.withLock { $0 = scale }
         let region = try CaptureRegion(display: filter.contentRect.size, scale: scale, area: configuration.area)
         let settings = streamSettings(width: region.width, height: region.height, configuration)
         if let area = region.sourceRect { settings.sourceRect = area }
@@ -248,9 +249,10 @@ public final class DisplayCaptureSource: CaptureSource {
                 let content = try await shareableContent()
                 let (filter, leftOut) = try displayFilter(wanted, leavingOut: icons, in: content)
                 if leftOut != before {
-                    try await running.updateContentFilter(filter)
-                    // A first picture that is still asked for leaves the same icons out.
+                    // A first picture that is still asked for leaves the same icons out, and one
+                    // taken with the old filter no longer counts.
                     output.first.prepare(canShow: isAwake, ask: screenshot(filter, settings, for: output))
+                    try await running.updateContentFilter(filter)
                 }
                 return leftOut
             }
@@ -308,6 +310,7 @@ public final class DisplayCaptureSource: CaptureSource {
         }
         let filter = SCContentFilter(desktopIndependentWindow: window)
         let scale = Double(filter.pointPixelScale)
+        output.pixelsPerPoint.withLock { $0 = scale }
         let region = try CaptureRegion(display: filter.contentRect.size, scale: scale, area: nil)
         let settings = streamSettings(width: region.width, height: region.height, configuration)
         settings.scalesToFit = true
@@ -319,7 +322,8 @@ public final class DisplayCaptureSource: CaptureSource {
             throw captureError(for: error)
         }
         output.first.prepare(
-            canShow: { windowState(chosen)?.isOnScreen == true }, ask: screenshot(filter, settings, for: output))
+            canShow: { windowState(chosen).map { $0.isOnScreen && isOnAwakeDisplay($0.bounds) } ?? false },
+            ask: screenshot(filter, settings, for: output))
         output.watch.start(window: chosen, queue: output.queue) { [channel = output.channel] in
             channel.fail(.sourceUnavailable("the window closed"))
         }
@@ -354,6 +358,16 @@ public final class DisplayCaptureSource: CaptureSource {
         return (bounds, (info[kCGWindowIsOnscreen as String] as? Bool) ?? false)
     }
 
+    /// Whether a display that shows part of these bounds is awake. Also true if none shows any:
+    /// a window is filmed wherever it is.
+    static func isOnAwakeDisplay(_ bounds: CGRect) -> Bool {
+        var displays = [CGDirectDisplayID](repeating: 0, count: 16)
+        var count: UInt32 = 0
+        guard CGGetDisplaysWithRect(bounds, UInt32(displays.count), &displays, &count) == .success, count > 0
+        else { return true }
+        return displays.prefix(Int(count)).contains { CGDisplayIsAsleep($0) == 0 }
+    }
+
     /// What the window server says of one window: one entry, or none once it has closed.
     /// Never the whole list, which grows with every window that is open.
     static func windowInfo(_ id: CGWindowID) -> [[String: Any]] {
@@ -385,7 +399,7 @@ public final class DisplayCaptureSource: CaptureSource {
         // Neither is changed once the stream is made.
         nonisolated(unsafe) let filter = filter
         nonisolated(unsafe) let settings = settings
-        return {
+        return { isCurrent in
             let asked = StreamOutput.now()
             let shot = try? await SCScreenshotManager.captureSampleBuffer(
                 contentFilter: filter, configuration: settings)
@@ -394,7 +408,7 @@ public final class DisplayCaptureSource: CaptureSource {
                 CVPixelBufferGetHeight(picture) == settings.height,
                 CVPixelBufferGetPixelFormatType(picture) == settings.pixelFormat
             else { return }
-            output.receiveFirst(picture, askedAt: asked)
+            output.receiveFirst(picture, askedAt: asked, isCurrent: isCurrent)
         }
     }
 
@@ -432,6 +446,9 @@ public final class DisplayCaptureSource: CaptureSource {
         let icons: DesktopIconWatch
         let first: FirstPictureWatch
         let clock = RecordingClock()
+        /// Set once, before the stream starts. It stays as it was if a display's resolution
+        /// changes or a window moves to another display.
+        let pixelsPerPoint = Mutex<Double?>(nil)
         let queue = DispatchQueue(label: "io.github.clipcut-app.display-capture", qos: .userInteractive)
 
         init(
@@ -494,7 +511,11 @@ public final class DisplayCaptureSource: CaptureSource {
             switch status {
             case .complete:
                 guard let picture else { return }
-                channel.offer(CaptureFrame(time: clock.frameTime(at: nanoseconds), pixelBuffer: picture))
+                RecordedColors.name(on: picture)
+                channel.offer(
+                    CaptureFrame(
+                        time: clock.frameTime(at: nanoseconds), pixelBuffer: picture,
+                        pixelsPerPoint: pixelsPerPoint.withLock { $0 }))
             case .idle:
                 if let time = clock.time(at: nanoseconds) { channel.repeatNewestFrame(at: time) }
             default:
@@ -503,12 +524,15 @@ public final class DisplayCaptureSource: CaptureSource {
         }
 
         /// Takes a picture that was asked for at `nanoseconds`, unless the stream has sent one
-        /// since. It shows that moment or a later one, so whatever the stream sends for a
-        /// later change comes after it. On the stream's queue, so the two never cross.
-        func receiveFirst(_ picture: CVPixelBuffer, askedAt nanoseconds: Int64) {
+        /// since or it is no longer wanted. It shows that moment or a later one, so whatever the
+        /// stream sends for a later change comes after it. On the stream's queue, so the two
+        /// never cross.
+        func receiveFirst(
+            _ picture: CVPixelBuffer, askedAt nanoseconds: Int64, isCurrent: @escaping @Sendable () -> Bool
+        ) {
             let frame = CaptureFrame(time: .zero, pixelBuffer: picture)
             queue.async { [self] in
-                guard !channel.hasPicture else { return }
+                guard isCurrent(), !channel.hasPicture else { return }
                 receive(.complete, at: nanoseconds, picture: frame.pixelBuffer)
             }
         }

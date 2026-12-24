@@ -1,5 +1,6 @@
 import AVFoundation
 import ClipCutCore
+import ClipCutRender
 import CoreVideo
 import Metal
 
@@ -36,7 +37,7 @@ final class FrameReader {
     private let movie: RecordingMovie
     private let segments: [TimeRange]
     private let usesMovieIndex: Bool
-    private let cache: CVMetalTextureCache
+    private let textures: FrameTextures
     private var segmentIndex: Int?
     private var reader: AVAssetReader?
     private var output: AVAssetReaderTrackOutput?
@@ -56,12 +57,12 @@ final class FrameReader {
     init(
         movie: RecordingMovie, keptSegments: [TimeRange], device: any MTLDevice, usesMovieIndex: Bool = true
     ) throws(ExportError) {
-        var cache: CVMetalTextureCache?
-        guard CVMetalTextureCacheCreate(kCFAllocatorDefault, nil, device, nil, &cache) == kCVReturnSuccess,
-            let cache
-        else { throw .renderFailed("could not make a texture cache") }
+        do {
+            textures = try FrameTextures(device: device)
+        } catch {
+            throw .renderFailed(String(describing: error))
+        }
         self.movie = movie
-        self.cache = cache
         self.usesMovieIndex = usesMovieIndex
         segments = keptSegments.isEmpty ? [TimeRange(start: .zero, end: ProjectLimits.maxDuration)] : keptSegments
     }
@@ -198,14 +199,12 @@ final class FrameReader {
         else { throw .unreadableRecording("a frame has a size or format that cannot be drawn") }
         // The texture of the frame returned before this one goes back to the cache here.
         shown = nil
-        CVMetalTextureCacheFlush(cache, 0)
-        var backing: CVMetalTexture?
-        let status = CVMetalTextureCacheCreateTextureFromImage(
-            kCFAllocatorDefault, cache, buffer, nil, .bgra8Unorm_srgb, width, height, 0, &backing)
-        guard status == kCVReturnSuccess, let backing, let texture = CVMetalTextureGetTexture(backing) else {
-            throw .renderFailed("could not make a texture for a frame")
+        do {
+            let made = try textures.texture(for: buffer)
+            return Frame(time: decoded.time, texture: made.texture, pixelBuffer: buffer, backing: made.backing)
+        } catch {
+            throw .renderFailed(String(describing: error))
         }
-        return Frame(time: decoded.time, texture: texture, pixelBuffer: buffer, backing: backing)
     }
 
     private static func time(_ time: MediaTime) -> CMTime {

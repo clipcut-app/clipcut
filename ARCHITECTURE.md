@@ -12,8 +12,8 @@ baked into the video until export.
 │ pointer log  │──────────▶│  media/       │            └────────┬─────────┘
 └──────────────┘           │  events.jsonl │                     │ frames
                            └───────────────┘            ┌────────▼─────────┐
-                                  ▲                     │ Export           │──▶ .mp4 / .gif
-                     EditCommand  │                     │ VideoToolbox     │
+                                  ▲                     │ Export           │──▶ .mp4
+                     EditCommand  │                     │ AVFoundation     │
                            editor, CLI                  └──────────────────┘
 ```
 
@@ -25,8 +25,7 @@ baked into the video until export.
 - **The recording is never changed.** Cuts, trims, zooms and styling live in
   `project.json`. Undo is cheap and nothing is lost.
 - **The cursor is data.** The real cursor is hidden from capture. It is redrawn
-  from the event log, so its size, smoothing and visibility can change after
-  recording.
+  from the event log, so its size can change after recording.
 - **Every edit is a command.** The editor, the `clipcut` tool and any later
   automation all go through `EditCommand`, so there is one code path to test.
 - **Project files are untrusted input.** They may come from someone else. Decoding
@@ -39,19 +38,21 @@ All modules live in one Swift package (`Package.swift`).
 | Module | Status | Contents | Builds on Linux |
 | --- | --- | --- | --- |
 | `ClipCutCore` | in place | Project model, format versions and validation, timeline maths, event log format, edit commands | Yes |
-| `ClipCutCommandLine`, `clipcut` | in place | The command-line tool | Yes |
-| `ClipCutRender` | started | Metal device setup and a render probe; the compositor comes next | No |
-| `ClipCutCapture` | planned | ScreenCaptureKit display, window and area capture, pointer events, crash-safe writer | No |
-| `ClipCutExport` | in place | MP4 export: plans size and frame times, reads the recording's frames, draws each one through the compositor and encodes H.264. GIF comes later | No |
-| `ClipCutDesign` | started | Design tokens as plain values: colours, type, spacing, shapes, motion | No |
-| `ClipCutApp` | started | The app: floating toolbar, editor window, timeline, settings, updates. Bundled by `scripts/build-app.sh` | No |
+| `ClipCutCommandLine`, `clipcut` | in place | The command-line tool | Yes, except `export` |
+| `ClipCutRender` | in place | The compositor: background, shadow, rounded corners, zooms and cursor, drawn with Metal | No |
+| `ClipCutCapture` | in place | ScreenCaptureKit display, window and area capture, pointer events, crash-safe writer | No |
+| `ClipCutExport` | in place | MP4 export: plans size and frame times, reads the recording's frames, draws each one through the compositor and encodes H.264 | No |
+| `ClipCutDesign` | in place | Design tokens as plain values: colours, type, spacing, shapes, motion | No |
+| `ClipCutApp` | in place, not released | The app: floating toolbar, recording controls, editor window, timeline. Bundled by `scripts/build-app.sh` | No |
 
 `ClipCutCore` imports only Foundation. Anything that needs an Apple media or UI
 framework goes in another module, so the core keeps building and testing on Linux.
 The macOS-only modules are declared inside `#if os(macOS)` in `Package.swift`.
 
 Dependencies point one way: `Core` ← `Capture`, `Render` ← `Export` ← `App`.
-Modules other than `App` never import AppKit or SwiftUI.
+Only `App` imports SwiftUI. `Capture` and `Render` use AppKit in a few places: to
+follow the pointer, to keep ClipCut's own windows and Finder's desktop icons out of a
+recording, and to get the system's arrow.
 
 ## Time
 
@@ -81,9 +82,11 @@ demo.clipcut/
 | --- | --- |
 | Core unit and property tests, format fixtures | Linux and macOS CI |
 | Command-line tool | Linux and macOS CI |
-| Metal render probe, later golden frames | macOS CI |
-| Real screen capture, permissions, multiple displays | By hand on a Mac before each release |
+| Drawn frames, compared with golden pictures | macOS CI |
+| Recording, editing and saving, from a synthetic source | macOS CI |
+| Recording the real screen: a display, an area and a window | macOS CI, on one display |
+| Permission prompts, several displays, Retina displays | By hand on a Mac before each release |
 
-Hosted CI machines cannot grant the Screen Recording permission, so automated
-tests never use real capture. Capture sits behind a protocol, and tests feed the
-pipeline from a synthetic source instead.
+Capture sits behind a protocol, so most tests feed the pipeline from a synthetic
+source and need no permission. The tests that record the real screen run only when
+`CLIPCUT_REAL_CAPTURE` is set, as it is on CI, where macOS already lets them.

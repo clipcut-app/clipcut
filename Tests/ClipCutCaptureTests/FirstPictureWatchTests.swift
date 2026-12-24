@@ -60,7 +60,7 @@ struct FirstPictureWatchTests {
         let asks = Atomic(0)
         let (cancelled, cancel) = AsyncStream.makeStream(of: Void.self)
         let watch = FirstPictureWatch()
-        watch.prepare(pause: .milliseconds(1), canShow: { true }) {
+        watch.prepare(pause: .milliseconds(1), canShow: { true }) { _ in
             asks.add(1, ordering: .relaxed)
             try? await Task.sleep(for: .seconds(600))
             cancel.yield()
@@ -80,23 +80,30 @@ struct FirstPictureWatchTests {
 
     @Test func nothingIsAskedAfterTheEnd() async throws {
         let watch = FirstPictureWatch()
-        watch.prepare(pause: .milliseconds(1), canShow: { true }) { Issue.record("asked after the end") }
+        watch.prepare(pause: .milliseconds(1), canShow: { true }) { _ in Issue.record("asked after the end") }
         watch.end()
-        watch.prepare(pause: .milliseconds(1), canShow: { true }) { Issue.record("asked after the end") }
+        watch.prepare(pause: .milliseconds(1), canShow: { true }) { _ in Issue.record("asked after the end") }
         watch.start(hasPicture: { false }) { Issue.record("failed after the end") }
         try await Task.sleep(for: .milliseconds(200))
     }
 
-    /// What is filmed can change while the picture is waited for: icons left out, for one.
-    @Test(.timeLimit(.minutes(1))) func theNewestWayToAskIsUsed() async throws {
+    /// What is filmed can change while the picture is waited for: icons left out, for one. An
+    /// ask from before the change is told that its picture isn't wanted any more.
+    @Test(.timeLimit(.minutes(1))) func onlyTheNewestWayToAskCounts() async throws {
+        typealias Asked = (name: String, isCurrent: @Sendable () -> Bool)
         let watch = FirstPictureWatch()
-        let (asked, ask) = AsyncStream.makeStream(of: String.self)
-        watch.prepare(pause: .milliseconds(1), canShow: { true }) { ask.yield("before") }
+        let (asked, ask) = AsyncStream.makeStream(of: Asked.self)
+        watch.prepare(pause: .milliseconds(1), canShow: { true }) { ask.yield(("before", $0)) }
         watch.start(hasPicture: { false }) {}
-        var names = asked.makeAsyncIterator()
-        #expect(await names.next() == "before")
-        watch.prepare(pause: .milliseconds(1), canShow: { true }) { ask.yield("after") }
-        while let name = await names.next(), name != "after" {}
+        var asks = asked.makeAsyncIterator()
+        let before = try #require(await asks.next())
+        #expect(before.name == "before" && before.isCurrent())
+        watch.prepare(pause: .milliseconds(1), canShow: { true }) { ask.yield(("after", $0)) }
+        #expect(!before.isCurrent())
+        var after = before
+        while after.name != "after", let next = await asks.next() { after = next }
+        #expect(after.name == "after" && after.isCurrent())
         watch.end()
+        #expect(!after.isCurrent())
     }
 }

@@ -11,7 +11,9 @@ import Synchronization
 /// quarter of a second after the start, asks only while there is none, and is over once there
 /// is one, so it costs a recording that has its picture one look.
 final class FirstPictureWatch: Sendable {
-    typealias Ask = @Sendable () async -> Void
+    /// Asks for a picture. `isCurrent` says whether a picture that comes is still wanted: not
+    /// after the end, nor once `prepare` was called again.
+    typealias Ask = @Sendable (_ isCurrent: @escaping @Sendable () -> Bool) async -> Void
     typealias CanShow = @Sendable () -> Bool
 
     private struct State {
@@ -19,6 +21,8 @@ final class FirstPictureWatch: Sendable {
         var pause = Duration.zero
         var canShow: CanShow?
         var ask: Ask?
+        /// Counts the calls of `prepare`, to tell an ask from before the newest one.
+        var version = 0
         var task: Task<Void, Never>?
     }
 
@@ -39,6 +43,7 @@ final class FirstPictureWatch: Sendable {
             state.pause = pause
             state.canShow = canShow
             state.ask = ask
+            state.version += 1
         }
     }
 
@@ -51,7 +56,7 @@ final class FirstPictureWatch: Sendable {
                 // The end of the recording cancels this task, and the asks with it.
                 await withTaskGroup(of: Void.self) { group in
                     let came = await Self.follow(hasPicture: hasPicture, canShow: canShow) {
-                        group.addTask { await self.state.withLock { $0.ask }?() }
+                        group.addTask { await self.askNow() }
                     } wait: {
                         try await Task.sleep(for: pause)
                     }
@@ -69,6 +74,12 @@ final class FirstPictureWatch: Sendable {
             state.task?.cancel()
             state.task = nil
         }
+    }
+
+    /// Asks once, in the newest way.
+    func askNow() async {
+        let (ask, version) = state.withLock { ($0.ask, $0.version) }
+        await ask? { self.state.withLock { !$0.hasEnded && $0.version == version } }
     }
 
     /// Calls `ask` after the first look that finds no picture, and then after every

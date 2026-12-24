@@ -70,6 +70,7 @@ actor MovieWriter {
             AVVideoCodecKey: AVVideoCodecType.hevc,
             AVVideoWidthKey: width,
             AVVideoHeightKey: height,
+            AVVideoColorPropertiesKey: RecordedColors.movieSettings,
             // Without reordering, frames are stored in the order they are shown, so each
             // fragment holds every frame up to its end.
             AVVideoCompressionPropertiesKey: [

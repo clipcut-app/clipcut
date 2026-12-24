@@ -323,10 +323,36 @@ extension GPUTests {
             #expect(made == 0, "encoding 60 frames made \(made) GPU resources")
         }
 
+        @Test func theShaderIsCompiledOnceForEachFormat() throws {
+            let device = renderDevice.device
+            let pipelines = CompositorPipelines()
+            func compiled(_ format: MTLPixelFormat) throws -> Int {
+                try DeviceAllocationCounter.compiling(on: device) {
+                    _ = try pipelines.pipeline(for: format, on: device)
+                }
+            }
+            // A library and a pipeline.
+            #expect(try compiled(.bgra8Unorm) == 2)
+            #expect(try compiled(.bgra8Unorm) == 0)
+            #expect(try compiled(.rgba16Float) == 2)
+            #expect(try compiled(.bgra8Unorm) == 0)
+        }
+
+        @Test func aSecondCompositorCompilesNothing() throws {
+            try Compositor.prepare(for: renderDevice, pixelFormat: .bgra8Unorm)
+            // Preview and export each make their own device value, for the same GPU.
+            let other = try RenderDevice()
+            let compiled = try DeviceAllocationCounter.compiling(on: other.device) {
+                _ = try Compositor(device: other, pixelFormat: .bgra8Unorm)
+            }
+            #expect(compiled == 0)
+        }
+
         @Test func allocationCounterSeesEveryKindOfResource() throws {
             let device = renderDevice.device
             let pipelines = try DeviceAllocationCounter.counting(on: device) {
-                _ = try Compositor(device: renderDevice, pixelFormat: .bgra8Unorm)
+                _ = try CompositorPipelines().pipeline(for: .bgra8Unorm, on: device)
+                _ = device.makeSamplerState(descriptor: MTLSamplerDescriptor())
             }
             // A library, a pipeline and a sampler.
             #expect(pipelines >= 3)

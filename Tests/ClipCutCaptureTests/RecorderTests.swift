@@ -101,6 +101,61 @@ import Testing
         }
     }
 
+    /// A movie this small that doesn't name its colours is read with the wrong matrix.
+    @Test func aSmallMovieNamesItsColorsAndShowsThemAsDrawn() async throws {
+        try await withFolder { folder in
+            let package = folder.appendingPathComponent("demo.clipcut")
+            _ = try await Recorder.record(try source(frames: 5), to: package, settings: patient)
+            let asset = AVURLAsset(url: package.appendingPathComponent(videoPath))
+            let track = try #require(try await asset.loadTracks(withMediaType: .video).first)
+            let format = try #require(try await track.load(.formatDescriptions).first)
+            #expect(Self.colorNames(of: format) == RecordedColors.movieSettings)
+
+            // As the timeline reads it, with the curve and the primaries the movie names.
+            let image = try await AVAssetImageGenerator(asset: asset).image(at: .zero).image
+            let space = try #require(CGColorSpace(name: CGColorSpace.sRGB))
+            var pixels = [UInt8](repeating: 0, count: 320 * 180 * 4)
+            try pixels.withUnsafeMutableBytes { bytes in
+                let context = try #require(
+                    CGContext(
+                        data: bytes.baseAddress, width: 320, height: 180, bitsPerComponent: 8, bytesPerRow: 320 * 4,
+                        space: space, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue))
+                context.draw(image, in: CGRect(x: 0, y: 0, width: 320, height: 180))
+            }
+            var (worst, sum, count) = (0, 0, 0)
+            // Below the band with the frame's number, and away from the edges.
+            for y in stride(from: 30, to: 176, by: 5) {
+                for x in stride(from: 4, to: 316, by: 5) {
+                    let drawn = SyntheticPattern.backgroundColor(x: x, y: y, width: 320, height: 180)
+                    for channel in 0..<3 {
+                        let off = abs(Int(pixels[(y * 320 + x) * 4 + channel]) - Int(drawn[2 - channel]))
+                        worst = max(worst, off)
+                        sum += off
+                        count += 1
+                    }
+                }
+            }
+            print("QA colors: \(Double(sum) / Double(count)) levels off on average, \(worst) at worst")
+            // Without the names it is 13.5 off on average and 66 at worst. With them it is at
+            // most 1, and at worst 3 on an Intel Mac and 11 on Apple silicon, whose encoder
+            // keeps less of a picture this small.
+            #expect(worst <= 20)
+            #expect(sum <= 3 * count)
+        }
+    }
+
+    /// The primaries, the curve and the matrix a movie names, by the writer's keys.
+    static func colorNames(of format: CMFormatDescription) -> [String: String] {
+        let names = [
+            AVVideoColorPrimariesKey: kCMFormatDescriptionExtension_ColorPrimaries,
+            AVVideoTransferFunctionKey: kCMFormatDescriptionExtension_TransferFunction,
+            AVVideoYCbCrMatrixKey: kCMFormatDescriptionExtension_YCbCrMatrix,
+        ]
+        return names.compactMapValues {
+            CMFormatDescriptionGetExtension(format, extensionKey: $0) as? String
+        }
+    }
+
     @Test func aMovieStillBeingWrittenPlaysUpToItsLastFragment() async throws {
         try await withFolder { folder in
             let package = folder.appendingPathComponent("live.clipcut")
@@ -562,6 +617,43 @@ import Testing
             let outcome = try await Recorder.record(
                 ScriptedSource(frames: frames), to: folder.appendingPathComponent("still.clipcut"), settings: patient)
             #expect(outcome.project.timeline.sourceDuration == .milliseconds(10_000) + Recorder.longestLastFrame)
+        }
+    }
+
+    @Test(arguments: [1, 1.5, 2]) func theProjectHasThePixelsInAPointOfTheSource(_ value: Double) async throws {
+        try await withFolder { folder in
+            let package = folder.appendingPathComponent("scale.clipcut")
+            let source = try SyntheticCaptureSource(
+                .init(width: 320, height: 180, framesPerSecond: 30, frameCount: 3, pixelsPerPoint: value))
+            _ = try await Recorder.record(source, to: package, settings: patient)
+            #expect(try ProjectFile.load(package: package).recording.pixelsPerPoint == value)
+        }
+    }
+
+    /// A display's resolution can change while it is recorded. The frames keep the size, and
+    /// so the scale, they started with.
+    @Test func aScaleThatChangesWhileRecordingIsTheOneItStartedWith() async throws {
+        try await withFolder { folder in
+            var frames = try await numberedFrames(3)
+            for (index, value) in [2.0, 1, 3].enumerated() { frames[index].pixelsPerPoint = value }
+            let outcome = try await Recorder.record(
+                ScriptedSource(frames: frames), to: folder.appendingPathComponent("changed.clipcut"),
+                settings: patient)
+            #expect(outcome.project.recording.pixelsPerPoint == 2)
+        }
+    }
+
+    /// Something odd from the system must not cost the recording.
+    @Test(arguments: [0, 9, Double.nan]) func aScaleNoDisplayHasIsLeftOutAndTheRecordingIsSaved(
+        _ value: Double
+    ) async throws {
+        try await withFolder { folder in
+            let package = folder.appendingPathComponent("odd.clipcut")
+            var frames = try await numberedFrames(3)
+            for index in frames.indices { frames[index].pixelsPerPoint = value }
+            let outcome = try await Recorder.record(ScriptedSource(frames: frames), to: package, settings: patient)
+            #expect(outcome.writtenFrames == 3)
+            #expect(try ProjectFile.load(package: package).recording.pixelsPerPoint == nil)
         }
     }
 
