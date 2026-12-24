@@ -23,7 +23,9 @@ extension MP4Saver.Exporting {
             estimate: { @MainActor (project: Project) async throws(ExportError) -> Int in
                 try await Exporter.plan(project, in: package()).estimatedFileSize
             },
-            freeSpace: { folder async throws(ExportError) -> Int64? in try await askFreeSpace(at: folder) },
+            freeSpace: { folder async throws(ExportError) -> Int64? in
+                try await askDisk { FreeSpace.bytes(at: folder) }
+            },
             clearLeftovers: { await Exporter.removeLeftovers(in: $0) },
             export: {
                 @MainActor
@@ -37,7 +39,9 @@ extension MP4Saver.Exporting {
                 // Made with the first recording, but it may have been deleted since. A chosen
                 // folder that has gone is not made again.
                 if folder == CaptureEngine.moviesFolder {
-                    try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+                    try await askDisk {
+                        _ = try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+                    }
                 }
                 let result = try await Exporter.export(
                     project, in: package(), toFolder: folder, name: name, progress: progress)
@@ -47,16 +51,15 @@ extension MP4Saver.Exporting {
             })
     }
 
-    private enum SpaceAnswer { case free(Int64?), timeUp }
+    private enum Answer<Value: Sendable>: Sendable { case value(Value), timeUp }
 
-    /// Reads the free space on a thread of its own, which a server that is gone can hold for
-    /// as long as it likes. Stop doesn't wait for it, and neither does the save after `limit`.
-    static func askFreeSpace(
-        at folder: URL, limit: Duration = .seconds(3),
-        read: @escaping @Sendable (URL) -> Int64? = { FreeSpace.bytes(at: $0) }
-    ) async throws(ExportError) -> Int64? {
-        let (answers, answer) = AsyncStream.makeStream(of: SpaceAnswer.self)
-        DispatchQueue.global(qos: .userInitiated).async { answer.yield(.free(read(folder))) }
+    /// Runs `ask` on a thread of its own, which a server that is gone can hold for as long
+    /// as it likes. Stop doesn't wait for it, and neither does the save after `limit`.
+    static func askDisk<Value: Sendable>(
+        limit: Duration = .seconds(3), _ ask: @escaping @Sendable () -> Value
+    ) async throws(ExportError) -> Value {
+        let (answers, answer) = AsyncStream.makeStream(of: Answer<Value>.self)
+        DispatchQueue.global(qos: .userInitiated).async { answer.yield(.value(ask())) }
         let waiting = Task {
             try? await Task.sleep(for: limit)
             answer.yield(.timeUp)
@@ -64,7 +67,7 @@ extension MP4Saver.Exporting {
         defer { waiting.cancel() }
         for await answer in answers {
             switch answer {
-            case .free(let bytes): return bytes
+            case .value(let value): return value
             case .timeUp: throw .destinationUnavailable("its disk does not answer")
             }
         }

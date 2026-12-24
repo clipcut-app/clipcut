@@ -17,6 +17,8 @@ extension ExporterTests {
         let numbers = exported.frames.map(\.number)
         #expect(numbers == expected, sourceLocation: sourceLocation)
         guard numbers != expected else { return }
+        // An export logs each frame it drew again. With nothing logged, it was lost after that.
+        printExportLog()
         let recorded = recording.package.appendingPathComponent(recording.project.recording.video)
         for (index, frame) in exported.frames.enumerated() where frame.number == nil {
             let colors = bandColors(of: frame).joined(separator: " ")

@@ -43,6 +43,7 @@ struct GroupRule: View {
             .overlay(alignment: .leading) {
                 Color(contrast.edge(Palette.divider)).frame(width: contrast.hairline)
             }
+            .allowsHitTesting(false)
     }
 }
 

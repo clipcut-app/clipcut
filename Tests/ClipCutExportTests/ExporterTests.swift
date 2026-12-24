@@ -311,11 +311,15 @@ import Testing
 
             let seen = reports.withLock { $0 }
             #expect(seen.first?.framesDone ?? 0 > 0)
-            #expect(seen.last == ExportProgress(framesDone: 300, frameCount: 300))
-            #expect(seen.last?.fraction == 1)
-            #expect(zip(seen, seen.dropFirst()).allSatisfy { $0.framesDone < $1.framesDone })
+            // The last says that the file is complete and moves into place.
+            #expect(seen.last == ExportProgress(framesDone: 300, frameCount: 300, isMovingIntoPlace: true))
+            let frames = seen.dropLast()
+            #expect(frames.last == ExportProgress(framesDone: 300, frameCount: 300))
+            #expect(frames.last?.fraction == 1)
+            #expect(frames.allSatisfy { !$0.isMovingIntoPlace })
+            #expect(zip(frames, frames.dropFirst()).allSatisfy { $0.framesDone < $1.framesDone })
             // One report for each whole percent, not one for each frame.
-            #expect(seen.count == 100)
+            #expect(frames.count == 100)
         }
     }
 
@@ -446,6 +450,76 @@ import Testing
             }
             try await Task.sleep(for: .milliseconds(200))
             #expect(try names(in: movies).isEmpty)
+        }
+    }
+
+    @Test func stoppingDoesNotWaitForAFolderToOpen() async throws {
+        try await withTemporaryFolder { folder in
+            let recording = try await TestRecording.make(in: folder, frames: 6, rate: 30)
+            let movies = try destination(in: folder)
+            let disk = OutputFileTests.SlowDisk()
+
+            let export = Task {
+                try await Exporter.export(
+                    recording.project, in: recording.package, toFolder: movies, name: "stopped",
+                    limits: ExportPulse.Limits(opening: .seconds(3600)),
+                    open: { folder, name, _ throws(ExportError) in
+                        disk.wait()
+                        return try OutputFile(in: folder, name: name)
+                    })
+            }
+            await disk.isAsked()
+            export.cancel()
+            await #expect(throws: ExportError.cancelled) { try await export.value }
+
+            // The folder opens after all. Nothing is saved to it.
+            disk.answer()
+            try await Task.sleep(for: .milliseconds(300))
+            #expect(try names(in: movies).isEmpty)
+        }
+    }
+
+    @Test func anExportGivenUpDoesNotWaitForItsFileToGo() async throws {
+        try await withTemporaryFolder { folder in
+            let recording = try await TestRecording.make(in: folder, frames: 6, rate: 30)
+            let movies = try destination(in: folder)
+            let disk = OutputFileTests.SlowDisk()
+            let stuck = DispatchSemaphore(value: 0)
+            let (reports, report) = AsyncStream<Void>.makeStream()
+
+            let export = Task {
+                // An export that ends before its first report must not leave the test waiting.
+                defer { report.finish() }
+                return try await Exporter.export(
+                    recording.project, in: recording.package, toFolder: movies, name: "stuck",
+                    limits: ExportPulse.Limits(
+                        quietOnceCancelled: .milliseconds(200), removing: .milliseconds(100)),
+                    open: { folder, name, _ throws(ExportError) in
+                        try OutputFile(in: folder, name: name) { folder, name in
+                            disk.wait()
+                            unlinkat(folder, name, 0)
+                        }
+                    },
+                    progress: { _ in
+                        report.yield()
+                        stuck.wait()
+                    })
+            }
+            // Stopped once a frame is written, so the file is there.
+            for await _ in reports { break }
+            export.cancel()
+            await #expect(throws: ExportError.cancelled) { try await export.value }
+            #expect(try names(in: movies).count == 1)
+
+            // Once the disk answers the file goes, though nobody waits for that.
+            disk.answer(times: 2)
+            let clock = ContinuousClock()
+            let latest = clock.now + .seconds(10)
+            while clock.now < latest, try !names(in: movies).isEmpty {
+                try await Task.sleep(for: .milliseconds(20))
+            }
+            #expect(try names(in: movies).isEmpty)
+            stuck.signal()
         }
     }
 

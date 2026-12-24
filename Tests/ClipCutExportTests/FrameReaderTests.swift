@@ -280,6 +280,31 @@ func onItsOwnThread<T: Sendable>(_ body: @escaping @Sendable () throws -> T) asy
         }
     }
 
+    @Test func aMovieWhoseDiskDoesNotAnswerIsNotWaitedFor() async throws {
+        try await withTemporaryFolder { folder in
+            let recording = try await TestRecording.make(in: folder, frames: 2, rate: 30)
+            let disk = OutputFileTests.SlowDisk()
+            let locate = { @Sendable (_: Project, _: URL) throws(ExportError) -> URL in
+                disk.wait()
+                throw .unreadableRecording("too late")
+            }
+
+            await #expect(throws: ExportError.unreadableRecording("its disk does not answer")) {
+                try await RecordingMovie.open(
+                    recording.project, in: recording.package, limit: .milliseconds(100), locate: locate)
+            }
+            await disk.isAsked()
+            let opening = Task {
+                try await RecordingMovie.open(
+                    recording.project, in: recording.package, limit: .seconds(3600), locate: locate)
+            }
+            await disk.isAsked()
+            opening.cancel()
+            await #expect(throws: ExportError.cancelled) { _ = try await opening.value }
+            disk.answer(times: 2)
+        }
+    }
+
     @Test func refusesAMovieWhoseFramesAreInAnotherFile() async throws {
         try await withTemporaryFolder { folder in
             let recording = try await TestRecording.make(in: folder, frames: 4, rate: 30)

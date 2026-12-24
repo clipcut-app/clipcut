@@ -145,6 +145,14 @@ struct DisplayGoneTests {
         toolbar.model.choose(.display, byKeyboard: true)
         #expect(toolbar.displayPicker.isOpen)
         #expect(!toolbar.model.status.all.contains { if case .displayGone = $0 { true } else { false } })
+        // So does choosing from the list.
+        toolbar.displayPicker.cancel()
+        toolbar.barDisplay = "unplugged"
+        displaysChange()
+        #expect(toolbar.model.status.all.contains { if case .displayGone = $0 { true } else { false } })
+        toolbar.displayMenu(byKeyboard: true).performActionForItem(at: 1)
+        #expect(toolbar.barDisplay == right.id)
+        #expect(!toolbar.model.status.all.contains { if case .displayGone = $0 { true } else { false } })
         toolbar.hide()
     }
 

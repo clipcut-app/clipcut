@@ -116,7 +116,8 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
     private let picker: AreaPickerController
     private let windowPicker = WindowPickerController()
     let displayPicker = DisplayPickerController()
-    /// The display picker was opened by key, so the bar takes the keyboard back when it closes.
+    /// The display picker was opened by key or with VoiceOver, so the bar takes the keyboard
+    /// back when it closes.
     private var displayPickerTookKeys = false
     /// A picker covers the screen: the area picker on the bar's display, the window and
     /// display pickers on every display.
@@ -738,7 +739,7 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
     /// Area mode hands the display the bar is on to the picker. The bar stays where it is,
     /// above the picker, so Record can confirm: dimmed to 40% until there is an area.
     private func openPicker() {
-        guard let screen = panel.screen ?? NSScreen.main else { return }
+        guard flow.phase == .idle, let screen = panel.screen ?? NSScreen.main else { return }
         picker.open(on: screen, displayID: screen.displayIdentifier)
         raiseBarOverPicker()
     }
@@ -769,6 +770,8 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
     /// Window mode covers every display with the window picker. The bar stays above it,
     /// dimmed to 40%: choosing a window closes the picker.
     private func openWindowPicker() {
+        // Chosen from a list that was open as the countdown began.
+        guard flow.phase == .idle else { return }
         windowPicker.open()
         raiseBarOverPicker()
     }
@@ -777,7 +780,7 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
     /// stays above it at full strength: Record films the display in the readout throughout.
     private func openDisplayPicker(byKeyboard: Bool) {
         let displays = namedDisplays
-        guard displays.count > 1 else { return }
+        guard flow.phase == .idle, displays.count > 1 else { return }
         // It names a display that may not be the one chosen now.
         clearDisplayGone()
         displayPicker.open(displays, toolbarOn: barDisplay)
@@ -839,6 +842,8 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
         let takesKeys = displayPickerTookKeys
         displayPicker.cancel()
         guard let display, display.id != barDisplay, wantsVisible, flow.phase == .idle else { return }
+        // It names the display chosen before.
+        clearDisplayGone()
         appear(on: display, takingFocus: takesKeys)
     }
 

@@ -37,11 +37,14 @@ extension Exporter {
         let movie = try await RecordingMovie.open(project, in: package)
         let plan = try ExportPlan(
             project: project, recordingFramesPerSecond: movie.framesPerSecond, settings: settings)
-        let file = try OutputFile(
-            in: folder, name: name, fileExtension: OutputFile.pictureExtension,
-            numbersTakenNames: settings.numbersTakenNames)
+        let limits = ExportPulse.Limits()
+        let file = try await OutputFile.opened(within: limits.opening) { () throws(ExportError) in
+            try OutputFile(
+                in: folder, name: name, fileExtension: OutputFile.pictureExtension,
+                numbersTakenNames: settings.numbersTakenNames)
+        }
         let session = ExportSession()
-        let ended = await ExportPulse.watch(ExportPulse.Limits()) { pulse -> Result<StillFrame, ExportError> in
+        let ended = await ExportPulse.watch(limits) { pulse -> Result<StillFrame, ExportError> in
             do throws(ExportError) {
                 return .success(
                     try await session.saveStill(
@@ -53,7 +56,7 @@ extension Exporter {
             }
         }
         guard let ended else {
-            file.discard()
+            await file.discard(within: limits.removing)
             if Task.isCancelled { throw .cancelled }
             throw .stalled
         }
@@ -68,7 +71,7 @@ extension ExportSession {
         pulse: ExportPulse, savesWithoutArrow: Bool
     ) async throws(ExportError) -> StillFrame {
         do throws(ExportError) {
-            let stage = try await makeStage(
+            var stage = try await makeStage(
                 project: project, package: package, movie: movie, plan: plan, pictures: ExportPictures(),
                 savesWithoutArrow: savesWithoutArrow)
             let buffer = try Self.makeBuffer(width: plan.width, height: plan.height)
