@@ -14,7 +14,13 @@
 set -euo pipefail
 
 notarizing=true
-if [ "${1:-}" = "--without-notarizing" ]; then notarizing=false; shift; fi
+timestamp=--timestamp
+if [ "${1:-}" = "--without-notarizing" ]; then
+    notarizing=false
+    # A test in CI shouldn't fail because Apple's time server is away.
+    timestamp=--timestamp=none
+    shift
+fi
 if [ $# -ne 2 ]; then
     echo "usage: $0 [--without-notarizing] path/to/ClipCut.app output-folder" >&2
     exit 64
@@ -91,12 +97,13 @@ retry() {
     done
     return 1
 }
-sign() { retry codesign --force --sign "$identity" --timestamp "$@"; }
+sign() { retry codesign --force --sign "$identity" "$timestamp" "$@"; }
 
 notarize() {
     local result="$work/result.json" status id
     echo "Sending $(basename "$1") to Apple's notary service."
-    # Most take minutes. The first ones of a new team can take hours.
+    # Most take minutes. The first ones of a new team can take hours. What notarytool writes at
+    # the time limit isn't documented, so the answer is printed when it isn't a yes.
     xcrun notarytool submit "$1" "${notary[@]}" --no-progress --wait --timeout 150m \
         --output-format json > "$result" || true
     status="$(plutil -extract status raw -o - "$result" 2>/dev/null || true)"
@@ -107,7 +114,12 @@ notarize() {
     fi
     # notarytool can exit with 0 for a file Apple refused, so only the word counts.
     if [ "$status" != "Accepted" ]; then
-        echo "::error::Apple did not notarize $(basename "$1")."
+        cat "$result"
+        if [ "$status" = "In Progress" ]; then
+            echo "::error::Apple is still looking at $(basename "$1"). Run the failed jobs again later."
+        else
+            echo "::error::Apple did not notarize $(basename "$1")."
+        fi
         return 1
     fi
 }
@@ -142,4 +154,3 @@ if "$notarizing"; then
     retry xcrun stapler staple "$dmg"
 fi
 chmod 644 "$dmg"
-echo "Signed by${subject#*subject=}"

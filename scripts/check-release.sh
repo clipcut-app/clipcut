@@ -18,10 +18,12 @@ developer_id='notarized and anchor apple generic and certificate 1[field.1.2.840
 
 codesign --verify --strict --verbose=2 --check-notarization -R="$developer_id" "$dmg"
 xcrun stapler validate "$dmg"
+# What macOS asks when a downloaded file is opened.
+spctl --assess --type open --context context:primary-signature "$dmg"
 
 mkdir "$scratch/image"
 hdiutil attach -quiet -nobrowse -readonly -mountpoint "$scratch/image" "$dmg"
-if [ "$(ls "$scratch/image")" != $'Applications\nClipCut.app' ] || [ "$(readlink "$scratch/image/Applications")" != /Applications ]; then
+if [ "$(ls -A "$scratch/image")" != $'Applications\nClipCut.app' ] || [ "$(readlink "$scratch/image/Applications")" != /Applications ]; then
     echo "::error::The image must hold ClipCut.app and a link to Applications, nothing else."
     exit 1
 fi
@@ -30,4 +32,5 @@ identifier="$(plutil -extract CFBundleIdentifier raw -o - App/Info.plist)"
 codesign --verify --strict --verbose=2 --check-notarization \
     -R="identifier \"$identifier\" and $developer_id" "$scratch/ClipCut.app"
 xcrun stapler validate "$scratch/ClipCut.app"
+spctl --assess --type execute "$scratch/ClipCut.app"
 scripts/check-app.sh "$scratch/ClipCut.app"

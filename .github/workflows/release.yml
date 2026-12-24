@@ -76,7 +76,8 @@ jobs:
           path: ${{ runner.temp }}/ClipCut-unsigned.zip
           if-no-files-found: error
           overwrite: true
-          retention-days: 3
+          # As long as GitHub lets a failed job run again.
+          retention-days: 30
 
   sign:
     name: Sign and notarize
@@ -125,7 +126,8 @@ jobs:
           path: ${{ runner.temp }}/release
           if-no-files-found: error
           overwrite: true
-          retention-days: 3
+          # As long as GitHub lets a failed job run again.
+          retention-days: 30
 
   check:
     name: Check the download

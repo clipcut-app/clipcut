@@ -65,6 +65,11 @@ fi
 
 mkdir "$scratch/image"
 hdiutil attach -quiet -nobrowse -readonly -mountpoint "$scratch/image" "$scratch/out/ClipCut.dmg"
+if [ "$(ls -A "$scratch/image")" != $'Applications\nClipCut.app' ]; then
+    ls -lA "$scratch/image"
+    echo "::error::The image holds something besides ClipCut.app and a link to Applications."
+    exit 1
+fi
 for signed in "$scratch/out/ClipCut.dmg" "$scratch/image/ClipCut.app"; do
     codesign --verify --strict "$signed"
     if ! grep -qF "Authority=Developer ID Application: Throwaway (TEST)" <<< "$(codesign --display --verbose=2 "$signed" 2>&1)"; then

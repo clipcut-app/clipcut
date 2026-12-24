@@ -170,7 +170,8 @@ Maintainers only. The secrets are in the `release` environment, which only `main
 3. Approve the "Sign and notarize" job when it asks. Approve only a run you started
    yourself, and look first that its commit is the one you mean to release. Apple takes a
    few minutes, sometimes hours. If the job runs out of time, run the failed jobs again
-   later: it picks up what Apple has notarized by then.
+   later and approve again. An app that Apple has notarized by then is not sent again, but
+   the image is.
 4. The run ends in a draft under Releases. Try its `ClipCut.dmg` on a Mac and write what
    changed.
 5. Right before you publish, check two things. Download the image again and run the
