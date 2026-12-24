@@ -130,6 +130,18 @@ import Testing
         #expect(try undoEdges(width: width) == edges)
     }
 
+    /// The save row is still coming in when Save MP4 is back.
+    @Test func aSaveThatFailsAtOnceLeavesNoGapInTheHeader() async throws {
+        let edges = try undoEdges(width: 1120)
+        controller.model.saveMP4()
+        await settle()
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.03))
+        fake.end(.failure(.encodeFailed("no")))
+        await settle()
+        #expect(controller.model.canSave)
+        #expect(try undoEdges(width: 1120) == edges)
+    }
+
     /// The length follows the name, however short the name is.
     @Test func theLengthComesRightAfterTheName() throws {
         let picture = try picture(width: 1440)

@@ -30,13 +30,13 @@ struct EditorView: View {
                 PreviewStage(
                     model: model, timeline: timeline, onShowInFinder: onShowInFinder, onShowFolder: onShowFolder)
                 InspectorView(inspector: inspector)
-                    .opacity(held ? contrast.heldOpacity : 1)
+                    .animation(Self.dimming) { $0.opacity(held ? contrast.heldOpacity : 1) }
                     .allowsHitTesting(!held)
                     .frame(width: Self.inspectorWidth)
                     .overlay(alignment: .leading) { rule(.vertical) }
             }
             EditorTimeline(model: model, timeline: timeline)
-                .opacity(held ? contrast.heldOpacity : 1)
+                .animation(Self.dimming) { $0.opacity(held ? contrast.heldOpacity : 1) }
                 .allowsHitTesting(!held)
                 .frame(height: Self.timelineHeight)
                 .overlay(alignment: .top) { rule(.horizontal) }
@@ -45,6 +45,9 @@ struct EditorView: View {
         .ignoresSafeArea()
         .focusEffectDisabled()  // EditorButtonStyle draws the design's focus box instead.
     }
+
+    /// Only the opacity: input is held from the first frame.
+    private static let dimming = Animation.linear(duration: Motion.fade)
 
     private func rule(_ axis: Axis) -> some View {
         Rectangle()
@@ -105,24 +108,7 @@ private struct EditorHeader: View {
             .disabled(!model.canUndo)
             .help("Undo (⌘Z)")
 
-            if let question = model.saver.closeQuestion {
-                CloseWhileSavingRow(saver: model.saver, question: question).id(question).fixedSize()
-            } else if model.saver.isSaving {
-                SaveRow(saver: model.saver, stop: model.stopSaving).fixedSize()
-            } else {
-                Button(action: model.saveMP4) {
-                    HStack(spacing: 10) {
-                        EditorIcon(glyph: .save)
-                        Text("Save MP4").textStyle(Typography.bodyStrong)
-                        Text("⌘S").textStyle(Self.shortcut)
-                    }
-                    .padding(.horizontal, Spacing.s4)
-                }
-                .buttonStyle(EditorButtonStyle(kind: .primary))
-                .fixedSize()
-                .disabled(!model.canSave)
-                .help("Save MP4 (⌘S)")
-            }
+            HeaderSavePart(model: model)
         }
         .padding(.leading, leadingInset)
         .padding(.trailing, Spacing.s5)
@@ -131,9 +117,91 @@ private struct EditorHeader: View {
         // mark and the text let the pointer through to it.
         .background { HeaderHandle() }
     }
+}
+
+/// The header's far end: Save MP4, the save row, or the question about closing. One fades
+/// into the next in place while the room for it goes from one width to the other.
+private struct HeaderSavePart: View {
+    let model: EditorModel
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private enum Part: Hashable {
+        case button
+        case row
+        case question(MP4Saver.CloseQuestion)
+    }
+
+    /// How wide each part was when it was last laid out, and the room there is.
+    @State private var widths: [Part: Double] = [:]
+    @State private var room: (part: Part, width: Double)?
+
+    private var part: Part {
+        model.saver.closeQuestion.map { .question($0) } ?? (model.saver.isSaving ? .row : .button)
+    }
+
+    var body: some View {
+        let saver = model.saver
+        let part = part
+        ZStack(alignment: .trailing) {
+            switch part {
+            case .button: placed(saveButton, as: part)
+            // What it shows is handed over, so a row on its way out stays as it was.
+            case .row:
+                placed(SaveRow(fraction: fraction, canStop: saver.canStop, stop: model.stopSaving), as: part)
+            case .question(let question):
+                placed(CloseWhileSavingRow(saver: saver, question: question), as: part)
+            }
+        }
+        .animation(.clamp(), value: part)
+        .frame(width: room?.width, alignment: .trailing)
+        // A part that comes back while it is still fading out is not laid out again.
+        .onChange(of: part) {
+            if room?.part != part, let width = widths[part] { makeRoom(width, for: part) }
+        }
+    }
+
+    /// Each part takes no width of its own and reaches left from the header's end, so one that
+    /// fades out keeps its place there. Until the first has been measured it takes its width.
+    private func placed(_ view: some View, as part: Part) -> some View {
+        view
+            .fixedSize()
+            .onGeometryChange(for: Double.self) {
+                $0.size.width
+            } action: { width in
+                widths[part] = width
+                if self.part == part { makeRoom(width, for: part) }
+            }
+            .frame(width: room == nil ? nil : 0, alignment: .trailing)
+            .id(part)
+            .transition(FadeInPlace())
+    }
+
+    private func makeRoom(_ width: Double, for part: Part) {
+        // The row gets narrower as Stop goes. Nothing fades then, so nothing slides.
+        let isNew = room != nil && room?.part != part
+        withAnimation(isNew && !reduceMotion ? .clamp() : nil) { room = (part, width) }
+    }
+
+    private var fraction: Double {
+        if case .saving(_, let fraction) = model.saver.state { fraction } else { 1 }
+    }
+
+    private var saveButton: some View {
+        Button(action: model.saveMP4) {
+            HStack(spacing: 10) {
+                EditorIcon(glyph: .save)
+                Text("Save MP4").textStyle(Typography.bodyStrong)
+                Text("⌘S").textStyle(Self.shortcut)
+            }
+            .padding(.horizontal, Spacing.s4)
+        }
+        .buttonStyle(EditorButtonStyle(kind: .primary))
+        .disabled(!model.canSave)
+        .help("Save MP4 (⌘S)")
+    }
 
     /// Shortcuts after a button's label: mono, 11 pt.
-    static let shortcut = TypeStyle(family: .mono, size: 11, lineHeight: 14, weight: 600)
+    private static let shortcut = TypeStyle(family: .mono, size: 11, lineHeight: 14, weight: 600)
 }
 
 /// The stage the finished frame sits on, with one line of readout under it. The frame
@@ -289,20 +357,31 @@ private struct StatusLine: View {
     }
 }
 
+/// A cross-fade in which what goes takes no more clicks and keys: they are for what comes.
+private struct FadeInPlace: Transition {
+    func body(content: Content, phase: TransitionPhase) -> some View {
+        content
+            .opacity(phase.isIdentity ? 1 : 0)
+            .allowsHitTesting(phase != .didDisappear)
+            .environment(\.isFadingOut, phase == .didDisappear)
+    }
+}
+
+extension EnvironmentValues {
+    /// Buttons on their way out give up their keys, and look as they did.
+    @Entry fileprivate var isFadingOut = false
+}
+
 /// Save MP4 while it saves: a ruler that fills as frames are written, the share done, and
 /// Stop. Once the file starts to move into place it can't be stopped, so Stop goes.
 private struct SaveRow: View {
-    let saver: MP4Saver
+    /// The share done, from 0 to 1.
+    let fraction: Double
+    let canStop: Bool
     let stop: () -> Void
     @State private var quarter = 0
     @Environment(\.colorSchemeContrast) private var contrast
-
-    private var fraction: Double {
-        switch saver.state {
-        case .saving(_, let fraction): fraction
-        case .finishing, .idle: 1
-        }
-    }
+    @Environment(\.isFadingOut) private var isFadingOut
 
     var body: some View {
         let percent = Int((fraction * 100).rounded(.down))
@@ -328,12 +407,12 @@ private struct SaveRow: View {
                 .frame(width: 44, alignment: .trailing)
                 .allowsHitTesting(false)
                 .accessibilityHidden(true)
-            if saver.canStop {
+            if canStop {
                 Button(action: stop) {
                     Text("Stop").textStyle(Typography.label).padding(.horizontal, 14)
                 }
                 .buttonStyle(EditorButtonStyle(kind: .quiet))
-                .keyboardShortcut(.cancelAction)
+                .keyboardShortcut(isFadingOut ? nil : .cancelAction)
             }
         }
         // VoiceOver hears each quarter as it is passed.
@@ -352,6 +431,7 @@ private struct SaveRow: View {
 private struct CloseWhileSavingRow: View {
     let saver: MP4Saver
     let question: MP4Saver.CloseQuestion
+    @Environment(\.isFadingOut) private var isFadingOut
 
     var body: some View {
         HStack(spacing: Spacing.s3) {
@@ -367,13 +447,13 @@ private struct CloseWhileSavingRow: View {
                 Text(question.keep).textStyle(Typography.bodyStrong).padding(.horizontal, Spacing.s4)
             }
             .buttonStyle(EditorButtonStyle(kind: .primary))
-            .keyboardShortcut(.defaultAction)
+            .keyboardShortcut(isFadingOut ? nil : .defaultAction)
         }
         // Esc is the default answer too. A button can take only one key, so this one has no look,
         // takes no clicks and is not a Tab stop.
         .background {
             Button(question.keep, action: saver.keepSaving)
-                .keyboardShortcut(.cancelAction)
+                .keyboardShortcut(isFadingOut ? nil : .cancelAction)
                 .opacity(0)
                 .allowsHitTesting(false)
                 .focusable(false)
