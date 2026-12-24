@@ -13,7 +13,9 @@ report a problem in private, email
 
 ## Setup
 
-- macOS 15 or later with Xcode 26 or later for the full package.
+- macOS 26.2 or a later macOS 26 with Xcode 26.6 (Swift 6.3), as CI has, for the full
+  package. The app itself runs on macOS 15 and also builds with Swift 6.2.4, but the tests
+  don't. Xcode 27 hasn't been tried yet.
 - Or any Linux with Swift 6.3 for `ClipCutCore` and the command-line tool.
 
 ```sh
@@ -135,8 +137,15 @@ on any branch under Actions, CI, Run workflow.
 | Dependency licenses, Dependency review | License allowlist and known vulnerabilities |
 | Repository hygiene | Title format, change note, size warning, files that must not be committed |
 | Secret scan, Workflow lint | Security checks |
-| CodeQL (Swift) | Static analysis. Runs in the merge queue, on main and weekly, and on pull requests that need a security review once they leave draft. Skipped when only docs or tests change |
+| CodeQL (Swift) | Static analysis. Runs in the merge queue, on main and weekly, not on the pull request itself. A finding fails it. Skipped when only docs or tests change |
 | gates | Every `requires:` label has a matching `passed:` label |
+
+A CodeQL finding takes the pull request out of the merge queue. The log is public, so it
+says only how many there are, with a link for maintainers. If the page no longer shows the
+queue's branch, `gh api "repos/clipcut-app/clipcut/code-scanning/analyses?sarif_id=<scan>"`
+finds the scan. Fix the code and queue it again. If the finding is in code that is already on
+main, handle it in a private advisory, as [SECURITY.md](SECURITY.md) says. For a false alarm,
+add its rule and file to `FALSE_ALARMS` in `scripts/check-scan-results.py`, with the reason.
 
 Labels are added by path. `requires:review` is on every pull request, and `gates` fails
 without it or when labelling failed. Changes to file parsing, zooms, the cursor's path,
