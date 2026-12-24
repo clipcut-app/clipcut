@@ -81,6 +81,18 @@ struct ScreenAskTests {
         toolbar.hide()
     }
 
+    /// Settings closes then: at the press, and again if it was opened while macOS asked.
+    @Test func recordSaysSoBeforeAnythingIsFilmed() async throws {
+        var said: [Int] = []
+        toolbar.onWillRecord = { [engine] in said.append(engine.starts) }
+        toolbar.toggleRecording()
+        #expect(said == [0])
+        toolbar.toggleRecording()
+        try await wait { engine.starts == 1 }
+        #expect(said == [0, 0, 0])
+        toolbar.hide()
+    }
+
     @Test func continueReadsThenFilms() async throws {
         toolbar.toggleRecording()
         toolbar.pressStatusButton()

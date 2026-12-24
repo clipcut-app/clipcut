@@ -10,6 +10,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private(set) var toolbar: RecorderToolbarController?
     private var hotKeys: GlobalHotKeys?
     let editors: EditorWindows
+    let settings: SettingsWindowController
     private let engine: CaptureEngine
     private let defaults: UserDefaults
     private let onlyCopy: OnlyCopy?
@@ -17,7 +18,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     override convenience init() {
         let saveFolder = SaveFolder()
         self.init(
-            engine: CaptureEngine(saveFolder: saveFolder),
+            engine: CaptureEngine(saveFolder: saveFolder), saveFolder: saveFolder,
             editors: EditorWindows(makeModel: { opened, wasCutShort in
                 EditorModel(opened, savesTo: { MP4Saver.Destination(saveFolder) }, wasCutShort: wasCutShort)
             }),
@@ -27,10 +28,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Tests pass an engine with a synthetic source and their own defaults, and run beside
     /// other copies.
     init(
-        engine: CaptureEngine, editors: EditorWindows = EditorWindows(), defaults: UserDefaults = .standard,
-        onlyCopy: OnlyCopy? = nil
+        engine: CaptureEngine, saveFolder: SaveFolder? = nil, editors: EditorWindows = EditorWindows(),
+        defaults: UserDefaults = .standard, onlyCopy: OnlyCopy? = nil
     ) {
         self.engine = engine
+        settings = SettingsWindowController(model: SettingsModel(folder: saveFolder ?? SaveFolder(defaults: defaults)))
         self.editors = editors
         self.defaults = defaults
         self.onlyCopy = onlyCopy
@@ -131,6 +133,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             guard let self, let package = engine.package else { return }
             openInFront(package, takingKeyboard: wasPressed, wasCutShort: wasCutShort)
         }
+        toolbar.onWillRecord = { [weak self] in self?.settings.close() }
         if !openedAtLogin { toolbar.show(takingFocus: false) }
         self.toolbar = toolbar
 
@@ -232,6 +235,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func showToolbar() {
         guard let toolbar else { return }
         if toolbar.isVisible { toolbar.focus() } else { toolbar.show(takingFocus: true) }
+    }
+
+    /// Off from Record until the toolbar is back.
+    var canShowSettings: Bool { toolbarModel.phase == .idle }
+
+    func showSettings() {
+        guard canShowSettings, otherCopy == nil else { return }
+        // From the menu bar ClipCut may not be the app in front.
+        NSApp.activate(ignoringOtherApps: true)
+        settings.show()
     }
 
     /// Closing the last editor window leaves ClipCut running with the toolbar.
