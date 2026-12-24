@@ -4,7 +4,7 @@ import Testing
 
 @testable import ClipCutApp
 
-/// What the toolbar does when writing a recording has failed. Runs on the macOS CI jobs, as
+/// What the toolbar says about where a recording goes, and when writing it has failed. Runs on the macOS CI jobs, as
 /// LaunchTests does: the toolbar goes on screen.
 @MainActor @Suite(.serialized, .timeLimit(.minutes(1)), .enabled(if: LaunchTests.isAskedFor))
 struct RecordingEndTests {
@@ -65,6 +65,41 @@ struct RecordingEndTests {
         toolbar.toggleRecording()
         toolbar.toggleRecording()
         try await wait { toolbar.model.phase == .recording }
+    }
+
+    @Test func theStripSaysForAWhileThatTheChosenFolderIsNotAvailable() async throws {
+        engine.skippedFolder = URL(filePath: "/Volumes/Archive/2026/Clips", directoryHint: .isDirectory)
+        engine.folder = CaptureEngine.moviesFolder
+        toolbar.folderNoticeLasts = .milliseconds(300)
+        try await record()
+        #expect(toolbar.model.folderNotice == "Clips is not available. Saving to ~/Movies/ClipCut.")
+        try await wait { toolbar.model.folderNotice == nil }
+        #expect(toolbar.model.phase == .recording)
+
+        // And not again for one that goes to its folder.
+        engine.skippedFolder = nil
+        engine.stopsAs = .unsaved(.writeFailed)
+        toolbar.toggleRecording()
+        try await wait { toolbar.model.phase == .idle }
+        toolbar.toggleRecording()
+        try await wait { toolbar.model.phase == .recording }
+        #expect(toolbar.model.folderNotice == nil)
+        engine.onEnded?(.nothingFilmed)
+        toolbar.hide()
+    }
+
+    @Test func aLongFolderNameIsCutInTheMiddle() async throws {
+        let name = "Northwind onboarding recordings for the spring release"
+        engine.skippedFolder = URL(filePath: "/Volumes/Archive/" + name, directoryHint: .isDirectory)
+        engine.folder = CaptureEngine.moviesFolder
+        try await record()
+        let notice = try #require(toolbar.model.folderNotice)
+        #expect(notice.hasPrefix("North"))
+        #expect(notice.contains("…"))
+        #expect(notice.contains("release is not available."))
+        engine.onEnded?(.nothingFilmed)
+        #expect(toolbar.model.folderNotice == nil)
+        toolbar.hide()
     }
 
     @Test func oneThatEndsByItselfWithNothingToOpenSaysSoUnderTheToolbar() async throws {

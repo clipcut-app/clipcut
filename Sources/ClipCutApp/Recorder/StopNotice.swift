@@ -43,17 +43,20 @@ struct StopNotice: Equatable, Sendable {
     var reason: Reason
     /// How much was recorded when capture stopped.
     var savedUpTo: Duration
-    /// Where recordings are saved, as the sentence writes it, such as ~/Movies/ClipCut.
-    var folder: String
+    /// Where the recording is.
+    var folder: SaveFolderName
 
-    var sentence: String {
+    /// As VoiceOver reads it.
+    var sentence: String { sentence(naming: \.full) }
+
+    func sentence(naming name: (SaveFolderName) -> String) -> String {
         let time = Timecode.message(savedUpTo)
         return switch reason {
         case .accessTurnedOff: "Recording stopped. Screen Recording access was turned off."
         case .displayGone: "Display disconnected at \(time). Recording stopped."
         case .windowClosed: "The window closed at \(time). Recording stopped."
         case .diskFull: "Disk full. Saved up to \(time)."
-        case .writeFailed: "Could not write to \(folder). Saved up to \(time)."
+        case .writeFailed: "Could not write to \(name(folder)). Saved up to \(time)."
         case .other: "Recording stopped. Saved up to \(time)."
         }
     }

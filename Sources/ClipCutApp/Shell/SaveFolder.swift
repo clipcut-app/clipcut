@@ -65,10 +65,8 @@ final class SaveFolder {
         self.limit = limit
     }
 
-    /// The folder in the setting, as a sentence writes it, whether or not it is there now.
-    var name: String {
-        CaptureEngine.displayPath(choice?.folder ?? standard)
-    }
+    /// The folder in the setting, whether or not it is there now.
+    var name: SaveFolderName { SaveFolderName(choice?.folder ?? standard) }
 
     var isChosen: Bool { choice != nil }
 

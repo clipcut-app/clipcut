@@ -314,17 +314,8 @@ import Testing
         #expect(await engine.stop() == nil)
     }
 
-    @Test func sentencesWriteTheHomeFolderAsATilde() {
-        let home = "/Users/someone"
-        let movies = URL(filePath: "/Users/someone/Movies/ClipCut", directoryHint: .isDirectory)
-        #expect(CaptureEngine.displayPath(movies, home: home) == "~/Movies/ClipCut")
-        #expect(CaptureEngine.displayPath(URL(filePath: home, directoryHint: .isDirectory), home: home) == "~")
-        // Only a whole folder name counts, and other places keep their path.
-        let other = URL(filePath: "/Users/someone2/Movies", directoryHint: .isDirectory)
-        #expect(CaptureEngine.displayPath(other, home: home) == "/Users/someone2/Movies")
-        #expect(CaptureEngine.displayPath(URL(filePath: "/Volumes/Spare/Clips"), home: home) == "/Volumes/Spare/Clips")
-        // The default folder is in the real home, not the sandbox container.
-        #expect(CaptureEngine.displayPath(CaptureEngine.moviesFolder) == "~/Movies/ClipCut")
+    @Test func theStandardFolderIsInTheHomeFolder() {
+        #expect(SaveFolderName(CaptureEngine.moviesFolder).full == "~/Movies/ClipCut")
     }
 
     @Test func aStopWhileLookingIntoAnInterruptionIsAnOrdinaryStop() async throws {

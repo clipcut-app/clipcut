@@ -446,6 +446,7 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
             model.recordingStartedAt = nil
             model.recordingStoppedAt = nil
             model.diskWarning = nil
+            endFolderNotice()
             widestWarningStrip = 0
             recordingScreen = nil
             frameWaiter?.cancel()
@@ -484,6 +485,11 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
         model.lampLit = false
         model.stopNotice = nil
         model.diskWarning = nil
+        model.folderNotice = engine?.skippedFolder.map { skipped in
+            let name = FittedSentence.name(of: skipped, in: Self.folderNameRoom, style: Typography.label)
+            let folder = SaveFolderName(engine?.folder ?? CaptureEngine.moviesFolder)
+            return "\(name) is not available. Saving to \(folder.full)."
+        }
         widestWarningStrip = 0
         model.showsStrip = true
         updateSlip()  // The slip goes with a cut; notices stay on the strip while recording.
@@ -491,14 +497,43 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
         guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else {
             setBarWidth(width)
             model.lampLit = true
+            holdFolderNotice()
             return
         }
         setBarWidth(width, duration: Motion.fold, timing: .clamp) { [weak self] in
             // A strip that unfolded again during the fold stays dark.
             guard let self, model.showsStrip, flow.isRecording else { return }
             model.lampLit = true
+            holdFolderNotice()
         }
     }
+
+    /// The strip is up: what it says about the folder is read out, and goes after a while.
+    private func holdFolderNotice() {
+        guard let notice = model.folderNotice else { return }
+        folderNoticeTimer = Task { [weak self, folderNoticeLasts] in
+            self?.announce(notice)
+            // The low disk line takes its place, if the disk that stands in is nearly full.
+            await self?.checkDisk()
+            try? await Task.sleep(for: folderNoticeLasts)
+            guard !Task.isCancelled, let self else { return }
+            endFolderNotice()
+            if let warning = model.diskWarning { announce(warning.sentence) }
+            if flow.phase == .recording, model.showsStrip { fitStrip() }
+        }
+    }
+
+    private func endFolderNotice() {
+        folderNoticeTimer?.cancel()
+        folderNoticeTimer = nil
+        model.folderNotice = nil
+    }
+
+    private var folderNoticeTimer: Task<Void, Never>?
+    /// How long the strip says so. Shorter in tests.
+    var folderNoticeLasts = Duration.seconds(6)
+    /// The widest a folder's name is there, so the strip is no wider than the toolbar.
+    private static let folderNameRoom: CGFloat = 128
 
     /// After a discard, or a recording that saved nothing: the strip opens back out into the
     /// toolbar, with the same mode and area, kept inside the display.
@@ -551,7 +586,7 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
     private func showStopNotice(_ reason: StopNotice.Reason, length: Duration) {
         let notice = StopNotice(
             reason: reason, savedUpTo: length,
-            folder: CaptureEngine.displayPath(engine?.folder ?? CaptureEngine.moviesFolder))
+            folder: SaveFolderName(engine?.folder ?? CaptureEngine.moviesFolder))
         model.lampLit = false
         model.stopNotice = notice
         announce(notice.sentence)
@@ -598,7 +633,7 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
         let appeared = model.diskWarning == nil
         model.diskWarning = warning
         if warning == nil { widestWarningStrip = 0 }
-        if appeared, let warning { announce(warning.sentence) }
+        if appeared, model.folderNotice == nil, let warning { announce(warning.sentence) }
         // The confirm row stands in for the time and the line, so its width does not change.
         if flow.phase == .recording, model.showsStrip { fitStrip() }
     }

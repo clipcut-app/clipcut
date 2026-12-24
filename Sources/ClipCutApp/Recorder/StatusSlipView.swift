@@ -9,12 +9,15 @@ struct StatusSlipView: View {
     let onButton: () -> Void
 
     var body: some View {
+        let sentence = Self.sentence(of: message)
         HStack(spacing: 16) {
-            Text(message.sentence)
+            Text(sentence.text)
                 .textStyle(Typography.body)
                 .foregroundStyle(Color(Palette.text))
                 .lineLimit(1)
                 .fixedSize()
+                .help(sentence.tooltip ?? "")
+                .accessibilityLabel(message.sentence)
                 .padding(.leading, 16)
                 .padding(.trailing, message.buttonTitle == nil ? 16 : 0)
             if let title = message.buttonTitle {
@@ -38,6 +41,15 @@ struct StatusSlipView: View {
         .clipShape(RoundedRectangle(cornerRadius: Corners.hairline))
         .focusEffectDisabled()
         .accessibilityElement(children: .contain)
+    }
+
+    /// The slip is never wider than the toolbar: a long folder gives way, not the button.
+    static func sentence(of message: StatusMessage) -> FittedSentence {
+        var room = ToolbarPlacement.barSize.width - 32
+        if let title = message.buttonTitle {
+            room -= FittedSentence.width(of: title, style: Typography.bodyStrong) + 40
+        }
+        return FittedSentence(message.sentence(naming:), in: room, style: Typography.body)
     }
 }
 
