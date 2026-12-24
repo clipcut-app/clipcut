@@ -78,6 +78,8 @@ struct RecordingStripView: View {
                 .oneLine()
         } else {
             let warning = model.diskWarning
+            // One line at a time: where the recording goes comes first.
+            let line = model.folderNotice ?? warning?.sentence
             VStack(alignment: .leading, spacing: 4) {
                 TimelineView(.periodic(from: model.recordingStartedAt ?? .now, by: 1)) { context in
                     let time = elapsed(at: context.date)
@@ -87,10 +89,11 @@ struct RecordingStripView: View {
                         .oneLine()
                         // Read on focus only, not every second; the warning comes after the time.
                         .accessibilityLabel(
-                            [Timecode.spoken(time), warning?.sentence].compactMap { $0 }.joined(separator: ". "))
+                            [Timecode.spoken(time), model.folderNotice, warning?.sentence].compactMap { $0 }.joined(
+                                separator: ". "))
                 }
-                if let warning {
-                    Text(warning.sentence)
+                if let line {
+                    Text(line)
                         .textStyle(Typography.label)
                         .foregroundStyle(Color(Palette.textSecondary))
                         .oneLine()
@@ -106,11 +109,14 @@ struct RecordingStripView: View {
 
     /// Capture stopped by itself: why, in place of the time and buttons, while the editor opens.
     private func noticeRow(_ notice: StopNotice) -> some View {
-        HStack(spacing: Self.groupGap) {
-            Text(notice.sentence)
+        let sentence = Self.sentence(of: notice)
+        return HStack(spacing: Self.groupGap) {
+            Text(sentence.text)
                 .textStyle(Typography.body)
                 .foregroundStyle(Color(Palette.text))
                 .oneLine()
+                .help(sentence.tooltip ?? "")
+                .accessibilityLabel(notice.sentence)
             if let title = notice.buttonTitle {
                 Button(action: actions.showInFinder) {
                     Text(title).textStyle(QuietLabel.style).quietButton(height: 40, isDefault: true)
@@ -118,6 +124,37 @@ struct RecordingStripView: View {
                 .toolbarButton(focused: model.keyFocus == .noticeButton)
             }
         }
+    }
+
+    /// The strip is never wider than the toolbar: a long folder gives way, not the button.
+    static func sentence(of notice: StopNotice) -> FittedSentence {
+        // The grip, the lamp and the gaps around them.
+        var room = ToolbarPlacement.barSize.width - 34 - 44 - 2 * groupGap
+        if let title = notice.buttonTitle {
+            room -= FittedSentence.width(of: title, style: QuietLabel.style) + 32 + groupGap
+        }
+        return FittedSentence(notice.sentence(naming:), in: room, style: Typography.body)
+    }
+
+    /// The most a folder's name takes in the notice.
+    static let folderNameRoom: CGFloat = 128
+
+    /// Where a recording goes when its folder can't be used. The folder's own name gives way
+    /// past `folderNameRoom`, and where the strip would get wider than the toolbar.
+    static func folderNotice(_ skipped: URL, savingTo folder: SaveFolderName) -> String {
+        func sentence(_ name: String) -> String { "\(name) is not available. Saving to \(folder.full)." }
+        let labels: CGFloat =
+            FittedSentence.width(of: "Stop", style: QuietLabel.style)
+            + FittedSentence.width(of: RecordingShortcut.label, style: Typography.tag)
+            + FittedSentence.width(of: "Discard", style: QuietLabel.style)
+        // The grip, the lamp, the rule, the gaps, and what Stop and Discard have round their labels.
+        let rest: CGFloat = 34 + 44 + 1 + 5 * groupGap + 68 + 32
+        let room = ToolbarPlacement.barSize.width - rest - labels
+        let name = SaveFolderName.cut(skipped.lastPathComponent) {
+            FittedSentence.width(of: $0, style: Typography.label) <= folderNameRoom
+                && FittedSentence.width(of: sentence($0), style: Typography.label) <= room
+        }
+        return sentence(name)
     }
 
     private var confirmRow: some View {

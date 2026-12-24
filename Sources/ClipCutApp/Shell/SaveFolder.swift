@@ -44,7 +44,7 @@ final class SaveFolder {
     private let bookmarks: SaveFolderBookmarks
     /// Folders macOS has let ClipCut into, by path.
     private var open: [String: URL] = [:]
-    /// Those that something was saved to. They stay open until ClipCut quits: an editor
+    /// Those that something was to be saved to. They stay open until ClipCut quits: an editor
     /// window goes on saving to its recording after another folder is chosen.
     private var used: Set<String> = []
     /// Returns when a recording has waited long enough to hear where the folder is.
@@ -65,10 +65,8 @@ final class SaveFolder {
         self.limit = limit
     }
 
-    /// The folder in the setting, as a sentence writes it, whether or not it is there now.
-    var name: String {
-        CaptureEngine.displayPath(choice?.folder ?? standard)
-    }
+    /// The folder in the setting, whether or not it is there now.
+    var name: SaveFolderName { SaveFolderName(choice?.folder ?? standard) }
 
     var isChosen: Bool { choice != nil }
 
@@ -104,7 +102,7 @@ final class SaveFolder {
         let prepared = prepared
         self.prepared = nil
         guard let choice else { return Place(url: standard, skipped: nil) }
-        let found =
+        var found =
             if let prepared {
                 await withTaskCancellationHandler {
                     await prepared.value
@@ -114,6 +112,8 @@ final class SaveFolder {
             } else {
                 await find(choice)
             }
+        // The disk may have answered since the look at Record ran out of time.
+        if found == nil, prepared != nil, !isLooking, !Task.isCancelled { found = await find(choice) }
         guard let found else { return Place(url: standard, skipped: choice.folder) }
         used.insert(found.path)
         return Place(url: found, skipped: nil)
