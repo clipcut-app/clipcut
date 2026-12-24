@@ -84,7 +84,7 @@ import Testing
             #expect(await engine.stop()?.isSaved == true)
             return try #require(engine.package).deletingLastPathComponent().lastPathComponent
         }
-        try saveFolder.choose(clips)
+        try await saveFolder.choose(clips)
         #expect(try await recordedIn() == "Clips")
         #expect(engine.folder.lastPathComponent == "Clips")
         #expect(engine.skippedFolder == nil)
@@ -100,7 +100,7 @@ import Testing
 
     @Test func aFolderThatRefusesTheRecordingGivesWayToTheStandardOne() async throws {
         defer { try? FileManager.default.removeItem(at: folder) }
-        let (saveFolder, clips, forget) = try chosenFolder(remaking: { made in
+        let (saveFolder, clips, forget) = try await chosenFolder(remaking: { made in
             // Asked for again once the folder has passed every check, so it turns read-only
             // just before the recording is made in it.
             try FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: made.path)
@@ -127,7 +127,7 @@ import Testing
         defer { try? FileManager.default.removeItem(at: folder) }
         let answers = DispatchSemaphore(value: 0)
         let (looks, look) = AsyncStream.makeStream(of: Void.self)
-        let (saveFolder, _, forget) = try chosenFolder(resolving: {
+        let (saveFolder, _, forget) = try await chosenFolder(resolving: {
             look.yield()
             answers.wait()
         })
@@ -164,13 +164,13 @@ import Testing
     /// It waits for an answer however long that takes.
     private func chosenFolder(
         resolving: @escaping @Sendable () -> Void = {}, remaking: (@Sendable (URL) throws -> Void)? = nil
-    ) throws -> (SaveFolder, clips: URL, forget: () -> Void) {
+    ) async throws -> (SaveFolder, clips: URL, forget: () -> Void) {
         let suite = "CaptureEngineTests-\(UUID().uuidString)"
         let defaults = try #require(UserDefaults(suiteName: suite))
         let clips = folder.appending(path: "Clips", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: clips, withIntermediateDirectories: true)
         let plain = SaveFolderBookmarks.files(creating: [], resolving: [])
-        try SaveFolder(standard: folder, defaults: defaults, bookmarks: plain).choose(clips)
+        try await SaveFolder(standard: folder, defaults: defaults, bookmarks: plain).choose(clips)
         var bookmarks = plain
         bookmarks.resolve = {
             resolving()
