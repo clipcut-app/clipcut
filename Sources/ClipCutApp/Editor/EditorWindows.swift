@@ -252,9 +252,9 @@ final class EditorWindows {
         EditorPackage.Identity(of: url).flatMap { windows[$0] }
     }
 
-    /// Quitting while a window saves an MP4 asks that window first: Stop saving and close?
-    /// Returns whether it asked. Closing calls `quit` once the save has ended; Keep
-    /// saving leaves ClipCut open.
+    /// Quitting while a window saves an MP4 asks that window first. Returns whether it asked.
+    /// Stop and close, or Quit, calls `quit` once the window has closed; Keep saving, or
+    /// Keep waiting, leaves ClipCut open.
     func askToQuit(then quit: @escaping @MainActor () -> Void) -> Bool {
         guard let controller = windows.values.first(where: { $0.model.saver.isSaving }) else { return false }
         bringForward(controller)

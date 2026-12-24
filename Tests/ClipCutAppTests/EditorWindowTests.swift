@@ -476,6 +476,7 @@ import Testing
         progress(.moving)
         await settle()
         #expect(windows.askToQuit(then: {}))
+        #expect(saver.closeQuestion == .quitBeforeSaved)
         saver.confirmClose()
         while windows.hasOpenWindow { try await Task.sleep(for: .milliseconds(5)) }
 

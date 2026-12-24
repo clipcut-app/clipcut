@@ -179,8 +179,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // Nothing was opened or recorded, and the file is the other copy's.
         if otherCopy != nil { return .terminateNow }
         // An MP4 being saved asks in its window first, and this quit (or logout or restart)
-        // is cancelled, as document apps do. Stop and close quits again once the save has
-        // ended, or after the save's close limit if it doesn't end; Keep saving stays open.
+        // is cancelled, as document apps do. Its window closes and quits again once the save
+        // has ended, or after the save's own limits if it doesn't end; Keep saving stays open.
         if editors.askToQuit(then: { NSApp.terminate(nil) }) { return .terminateCancel }
         onlyCopy?.willQuit()
         Task {

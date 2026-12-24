@@ -106,7 +106,7 @@ private struct EditorHeader: View {
             .help("Undo (⌘Z)")
 
             if let question = model.saver.closeQuestion {
-                CloseWhileSavingRow(saver: model.saver, question: question).fixedSize()
+                CloseWhileSavingRow(saver: model.saver, question: question).id(question).fixedSize()
             } else if model.saver.isSaving {
                 SaveRow(saver: model.saver, stop: model.stopSaving).fixedSize()
             } else {

@@ -417,7 +417,15 @@ extension ExportProgress {
         #expect(saver.closeQuestion?.close == "Close")
         saver.keepSaving()
         #expect(!saver.isAskingToClose)
+
+        // Quitting can lose the file, so it has words of its own, also over the other question.
         #expect(saver.askToClose())
+        #expect(saver.askToClose(quitting: true))
+        #expect(saver.closeQuestion?.text == "Quit before the MP4 is saved?")
+        #expect(saver.closeQuestion?.keep == "Keep waiting")
+        #expect(saver.closeQuestion?.close == "Quit")
+        #expect(saver.askToClose())
+        #expect(saver.closeQuestion == .closeBeforeSaved)
         saver.confirmClose()
         await settle()
         #expect(closed == 0)

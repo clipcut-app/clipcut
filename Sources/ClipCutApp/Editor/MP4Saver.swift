@@ -64,21 +64,26 @@ final class MP4Saver {
     enum CloseQuestion: Equatable {
         /// Stop saving and close?
         case stopSaving
-        /// Close before the MP4 is saved? Asked once the save can't be stopped any more.
-        case beforeSaved
+        /// Close before the MP4 is saved? Asked once the save can't be stopped any more, and
+        /// goes on without the window.
+        case closeBeforeSaved
+        /// Quit before the MP4 is saved? Then the file can be lost.
+        case quitBeforeSaved
 
         var text: String {
             switch self {
             case .stopSaving: "Stop saving and close?"
-            case .beforeSaved: "Close before the MP4 is saved?"
+            case .closeBeforeSaved: "Close before the MP4 is saved?"
+            case .quitBeforeSaved: "Quit before the MP4 is saved?"
             }
         }
 
-        /// The button that closes.
+        /// The button that closes, or quits.
         var close: String {
             switch self {
             case .stopSaving: "Stop and close"
-            case .beforeSaved: "Close"
+            case .closeBeforeSaved: "Close"
+            case .quitBeforeSaved: "Quit"
             }
         }
 
@@ -86,7 +91,7 @@ final class MP4Saver {
         var keep: String {
             switch self {
             case .stopSaving: "Keep saving"
-            case .beforeSaved: "Keep waiting"
+            case .closeBeforeSaved, .quitBeforeSaved: "Keep waiting"
             }
         }
     }
@@ -104,8 +109,8 @@ final class MP4Saver {
     @ObservationIgnored private(set) var savedProject: Project?
     /// Shows a saved file in Finder.
     @ObservationIgnored var onShowInFinder: ((URL) -> Void)?
-    /// The question that is up. It keeps its words, also when the file starts to move into
-    /// place meanwhile.
+    /// The question that is up. Stop saving and close? keeps its words when the file starts
+    /// to move into place meanwhile.
     private(set) var closeQuestion: CloseQuestion?
     var isAskingToClose: Bool { closeQuestion != nil }
     /// Called once a save that is closed on has ended, saved or not, or takes too long to.
@@ -218,11 +223,15 @@ final class MP4Saver {
         task?.cancel()
     }
 
-    /// Asks before closing, while a save runs. Returns whether anything is being saved, so
-    /// the window knows to stay open.
-    func askToClose() -> Bool {
+    /// Asks before closing or quitting, while a save runs. Returns whether anything is being
+    /// saved, so the window knows to stay open.
+    func askToClose(quitting: Bool = false) -> Bool {
         guard isSaving else { return false }
-        if closeQuestion == nil { closeQuestion = canStop ? .stopSaving : .beforeSaved }
+        if canStop {
+            closeQuestion = .stopSaving
+        } else if closeQuestion != .stopSaving {
+            closeQuestion = quitting ? .quitBeforeSaved : .closeBeforeSaved
+        }
         return true
     }
 
@@ -231,10 +240,10 @@ final class MP4Saver {
         closeQuestion = nil
     }
 
-    /// Stop and close, or Close: stops the save, or lets the file finish moving into place,
-    /// then calls `onClose` once it has ended. A save that doesn't end closes too: after
-    /// `closeLimit` for Stop and close, and `moveLimit` after the move began for Close, so
-    /// at once when it is known to be slow. The move goes on without the window.
+    /// Stop and close, Close or Quit: stops the save, or lets the file finish moving into
+    /// place, then calls `onClose` once it has ended. A save that doesn't end closes too: after
+    /// `closeLimit` for Stop and close, and `moveLimit` after the move began for the others,
+    /// so at once when it is known to be slow. The move goes on without the window.
     func confirmClose() {
         guard let question = closeQuestion else { return }
         closeQuestion = nil

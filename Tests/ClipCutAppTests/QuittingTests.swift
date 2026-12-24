@@ -90,6 +90,34 @@ import Testing
         _ = await discard.value
     }
 
+    /// Its window closed while the file was on the way to a disk that doesn't answer.
+    @Test func anMP4ThatTakesTooLongToMoveIsLeft() async throws {
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let fake = MP4SaverTests.FakeExport()
+        let editors = EditorWindows(
+            showsWindows: false,
+            makeModel: { opened, _ in
+                EditorModel(
+                    opened, exporting: fake.make(), savesTo: { [folder] in .folder(folder, "~/Movies/ClipCut") })
+            })
+        let app = AppDelegate(engine: engine, editors: editors)
+        let (package, _) = try await editorWithTyping()
+        await editors.open(package)
+        let controller = try #require(editors.controller(for: package))
+        controller.model.saveMP4()
+        while fake.progress == nil { try await Task.sleep(for: .milliseconds(5)) }
+        fake.progress?(.moving)
+        while controller.model.saver.canStop { try await Task.sleep(for: .milliseconds(5)) }
+        controller.window.close()
+
+        await app.finishWork(within: .milliseconds(100))
+        #expect(fake.isRunning)
+        fake.end(.failure(.writeFailed("gone")))
+        await app.finishWork(within: .seconds(600))
+        #expect(!fake.isRunning)
+        self.app.editors.controller(for: package)?.window.close()
+    }
+
     @Test func withNothingToRecordItWaitsForTheEdits() async throws {
         defer { try? FileManager.default.removeItem(at: folder) }
         let (edited, model) = try await editorWithTyping()
