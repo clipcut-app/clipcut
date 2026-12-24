@@ -9,6 +9,8 @@ enum EditorStatus: Equatable {
     /// Writing the project failed. Shown with Try again until a write succeeds.
     case editsNotKept(folder: SaveFolderName)
     case saving(file: String, folder: SaveFolderName)
+    /// The finished file has been on its way into `folder` for a while.
+    case waiting(folder: SaveFolderName)
     case saved(length: String, width: Int, height: Int, size: String)
     /// The folder in Settings was not there, so the file went to `folder`.
     case savedElsewhere(skipped: SaveFolderName, folder: SaveFolderName)
@@ -33,6 +35,8 @@ enum EditorStatus: Equatable {
         case .editsNotKept(let folder):
             "Could not save your edits to \(name(folder)). They stay in this window until it closes."
         case .saving(let file, let folder): "Saving \(file) to \(name(folder))"
+        case .waiting(let folder):
+            "Waiting for \(name(folder)) to store the MP4. This can't be stopped, but you can close the window."
         case .saved(let length, let width, let height, let size): "Saved. \(length), \(width) × \(height), \(size)."
         // Only the skipped folder gives way when the line is too long.
         case .savedElsewhere(let skipped, let folder):

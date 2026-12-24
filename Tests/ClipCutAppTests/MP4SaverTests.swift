@@ -5,6 +5,11 @@ import Testing
 
 @testable import ClipCutApp
 
+extension ExportProgress {
+    /// The file is complete and moves into place.
+    static let moving = ExportProgress(framesDone: 1_000, frameCount: 1_000, isMovingIntoPlace: true)
+}
+
 /// Save MP4 without the encoder: a stand-in export that the test moves along by hand.
 @MainActor @Suite struct MP4SaverTests {
     let folder = URL(fileURLWithPath: "/Users/someone/Movies/ClipCut")
@@ -183,8 +188,13 @@ import Testing
         progress(ExportProgress(framesDone: 420, frameCount: 1_000))
         await settle()
         #expect(saver.state == .saving(file: "recording-2026-12-19-14-12.mp4", fraction: 0.42))
-        // Every frame written: the file is being moved into place, which can't be stopped.
+        // Every frame written, but the file is not complete yet, so Stop still ends the save.
         progress(ExportProgress(framesDone: 1_000, frameCount: 1_000))
+        await settle()
+        #expect(saver.state == .saving(file: "recording-2026-12-19-14-12.mp4", fraction: 1))
+        #expect(saver.canStop)
+        // The file is being moved into place, which can't be stopped.
+        progress(.moving)
         await settle()
         #expect(saver.state == .finishing(file: "recording-2026-12-19-14-12.mp4"))
         #expect(!saver.canStop)
@@ -256,7 +266,7 @@ import Testing
         saver.save(project, named: "Signup bug", to: folder, folderName: "~/Movies/ClipCut")
         await settle()
         #expect(saver.askToClose())
-        saver.stopAndClose()
+        saver.confirmClose()
         #expect(closed == 0)
         fake.end(.failure(.cancelled))
         await settle()
@@ -278,10 +288,14 @@ import Testing
         saver.save(project, named: "Signup bug", to: folder, folderName: "~/Movies/ClipCut")
         await settle()
         let progress = try #require(fake.progress)
-        progress(ExportProgress(framesDone: 10, frameCount: 10))
+        #expect(saver.askToClose())
+        #expect(saver.closeQuestion == .stopSaving)
+        // The question that is up keeps its words.
+        progress(.moving)
         await settle()
         #expect(saver.askToClose())
-        saver.stopAndClose()
+        #expect(saver.closeQuestion == .stopSaving)
+        saver.confirmClose()
         #expect(fake.isRunning)
         fake.end(.success(saved("signup-bug.mp4")))
         await settle()
@@ -313,11 +327,170 @@ import Testing
         saver.save(project, named: "Signup bug", to: folder, folderName: "~/Movies/ClipCut")
         await settle()
         #expect(saver.askToClose())
-        saver.stopAndClose()
+        saver.confirmClose()
         // The export never answers, as on a disk that has stopped.
         for _ in 0..<200 where closed == 0 { try await Task.sleep(for: .milliseconds(10)) }
         #expect(closed == 1)
         fake.end(.failure(.cancelled))
+        await settle()
+        #expect(closed == 1)
+    }
+
+    /// A save whose file has started to move into place.
+    func moving(
+        _ fake: FakeExport, within limit: Duration, to destination: MP4Saver.Destination? = nil
+    ) async throws -> MP4Saver {
+        let saver = MP4Saver(exporting: fake.make(), calendar: Self.utc)
+        #expect(saver.moveLimit == .seconds(5))
+        saver.moveLimit = limit
+        saver.save(project, named: "Signup bug", to: destination ?? .folder(folder, "~/Movies/ClipCut"))
+        await settle()
+        let progress = try #require(fake.progress)
+        progress(.moving)
+        await settle()
+        #expect(!saver.canStop)
+        return saver
+    }
+
+    func waitUntil(_ isTrue: () -> Bool) async throws {
+        for _ in 0..<500 where !isTrue() { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(isTrue())
+    }
+
+    @Test func aFileThatMovesInTimeIsNotWaitedForInWords() async throws {
+        let fake = FakeExport()
+        var saver = try await moving(fake, within: .seconds(600))
+        #expect(saver.status?.text == "Saving signup-bug.mp4 to ~/Movies/ClipCut")
+        fake.end(.success(saved("signup-bug.mp4")))
+        await settle()
+
+        // Nor after the save has ended, once the limit passes.
+        saver = try await moving(fake, within: .milliseconds(20))
+        fake.end(.success(saved("signup-bug.mp4")))
+        try await Task.sleep(for: .milliseconds(60))
+        #expect(saver.status?.text == "Saved. 0:31, 1920 × 1080, 9.8 MB.")
+    }
+
+    @Test func stopStillEndsASaveWhoseFramesAreAllWritten() async throws {
+        let fake = FakeExport()
+        let saver = MP4Saver(exporting: fake.make(), calendar: Self.utc)
+        saver.save(project, named: "Signup bug", to: folder, folderName: "~/Movies/ClipCut")
+        await settle()
+        let progress = try #require(fake.progress)
+        progress(ExportProgress(framesDone: 1_000, frameCount: 1_000))
+        await settle()
+        saver.stop()
+        fake.end(.failure(.cancelled))
+        await settle()
+        #expect(saver.status?.text == "Stopped. No file was saved.")
+    }
+
+    @Test(
+        arguments: [
+            (nil, "Saved. 0:31, 1920 × 1080, 9.8 MB."),
+            (.writeFailed("gone"), "Could not write to Archive/Clips. Nothing was saved."),
+            (.diskFull, "Save stopped: the disk is full. Free about 9.9 MB and try again."),
+        ] as [(ExportError?, String)])
+    func aFileThatTakesLongToMoveSaysWhatItWaitsFor(error: ExportError?, message: String) async throws {
+        let fake = FakeExport()
+        let saver = try await moving(fake, within: .milliseconds(20), to: chosen(found: true).destination)
+        try await waitUntil { saver.status == .waiting(folder: "Archive/Clips") }
+        #expect(
+            saver.status?.text
+                == "Waiting for Archive/Clips to store the MP4. This can't be stopped, but you can close the window.")
+        #expect(saver.status?.showsInFinder == false)
+        #expect(saver.isSaving)
+        fake.end(error.map { .failure($0) } ?? .success(saved("signup-bug.mp4")))
+        await settle()
+        #expect(saver.status?.text == message)
+        #expect(saver.state == .idle)
+    }
+
+    @Test func closeWaitsForTheMoveAndKeepWaitingStaysOpen() async throws {
+        let fake = FakeExport()
+        let saver = try await moving(fake, within: .seconds(600))
+        var closed = 0
+        saver.onClose = { closed += 1 }
+        #expect(saver.askToClose())
+        #expect(saver.closeQuestion?.text == "Close before the MP4 is saved?")
+        #expect(saver.closeQuestion?.keep == "Keep waiting")
+        #expect(saver.closeQuestion?.close == "Close")
+        saver.keepSaving()
+        #expect(!saver.isAskingToClose)
+
+        // Quitting can lose the file, so it has words of its own, also over the other question.
+        #expect(saver.askToClose())
+        #expect(saver.askToClose(quitting: true))
+        #expect(saver.closeQuestion?.text == "Quit before the MP4 is saved?")
+        #expect(saver.closeQuestion?.keep == "Keep waiting")
+        #expect(saver.closeQuestion?.close == "Quit")
+        #expect(saver.askToClose())
+        #expect(saver.closeQuestion == .closeBeforeSaved)
+        saver.confirmClose()
+        await settle()
+        #expect(closed == 0)
+        fake.end(.success(saved("signup-bug.mp4")))
+        await settle()
+        #expect(closed == 1)
+        #expect(saver.lastSaved == saved("signup-bug.mp4"))
+    }
+
+    @Test func closeClosesAtOnceWhenTheMoveIsKnownToBeSlow() async throws {
+        let fake = FakeExport()
+        let saver = try await moving(fake, within: .milliseconds(20))
+        saver.closeLimit = .seconds(600)
+        var closed = 0
+        saver.onClose = { closed += 1 }
+        try await waitUntil { saver.status == .waiting(folder: "~/Movies/ClipCut") }
+        #expect(saver.askToClose())
+        #expect(closed == 0)
+        saver.confirmClose()
+        try await waitUntil { closed == 1 }
+        // The move goes on without the window.
+        #expect(fake.isRunning)
+        fake.end(.success(saved("signup-bug.mp4")))
+        await settle()
+        #expect(saver.lastSaved == saved("signup-bug.mp4"))
+        #expect(closed == 1)
+    }
+
+    /// Close is waiting for the move when quitting asks. Keep waiting then keeps the window too.
+    @Test func aNewQuestionTakesBackTheAnswerToTheOneBefore() async throws {
+        let fake = FakeExport()
+        let saver = try await moving(fake, within: .milliseconds(300))
+        var closed = 0
+        saver.onClose = { closed += 1 }
+        #expect(saver.askToClose())
+        saver.confirmClose()
+        #expect(saver.askToClose(quitting: true))
+        try await waitUntil { saver.status == .waiting(folder: "~/Movies/ClipCut") }
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(closed == 0)
+        #expect(saver.closeQuestion == .quitBeforeSaved)
+        saver.keepSaving()
+        fake.end(.success(saved("signup-bug.mp4")))
+        await settle()
+        #expect(closed == 0)
+    }
+
+    /// Stop and close has a wait of its own, which a slow move doesn't cut short.
+    @Test func stopAndCloseKeepsItsOwnLimitWhenTheFileStartsToMove() async throws {
+        let fake = FakeExport()
+        let saver = MP4Saver(exporting: fake.make(), calendar: Self.utc)
+        saver.moveLimit = .milliseconds(20)
+        saver.closeLimit = .seconds(600)
+        var closed = 0
+        saver.onClose = { closed += 1 }
+        saver.save(project, named: "Signup bug", to: folder, folderName: "~/Movies/ClipCut")
+        await settle()
+        #expect(saver.askToClose())
+        let progress = try #require(fake.progress)
+        progress(.moving)
+        await settle()
+        saver.confirmClose()
+        try await waitUntil { saver.status == .waiting(folder: "~/Movies/ClipCut") }
+        #expect(closed == 0)
+        fake.end(.success(saved("signup-bug.mp4")))
         await settle()
         #expect(closed == 1)
     }
@@ -525,9 +698,8 @@ import Testing
     @Test func theSaveDoesNotWaitForADiskThatDoesNotAnswer() async throws {
         let answer = DispatchSemaphore(value: 0)
         defer { for _ in 0..<2 { answer.signal() } }
-        let folder = self.folder
         await #expect(throws: ExportError.destinationUnavailable("its disk does not answer")) {
-            try await MP4Saver.Exporting.askFreeSpace(at: folder, limit: .milliseconds(50)) { _ in
+            try await MP4Saver.Exporting.askDisk(limit: .milliseconds(50)) {
                 answer.wait()
                 return 1
             }
@@ -535,7 +707,7 @@ import Testing
         // Stop ends the wait at once, long before the limit.
         let asking = Task {
             await #expect(throws: ExportError.cancelled) {
-                try await MP4Saver.Exporting.askFreeSpace(at: folder, limit: .seconds(600)) { _ in
+                try await MP4Saver.Exporting.askDisk(limit: .seconds(600)) {
                     answer.wait()
                     return 1
                 }
@@ -543,7 +715,7 @@ import Testing
         }
         asking.cancel()
         _ = await asking.value
-        let free = try await MP4Saver.Exporting.askFreeSpace(at: folder) { _ in 7 }
+        let free = try await MP4Saver.Exporting.askDisk { 7 }
         #expect(free == 7)
     }
 
