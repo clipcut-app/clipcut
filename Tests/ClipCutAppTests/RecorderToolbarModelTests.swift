@@ -56,7 +56,7 @@ import Testing
         var windowLists = 0
         var areaPicks = 0
         model.onPickWindow = { windowPicks += 1 }
-        model.onListWindows = { windowLists += 1 }
+        model.onListSource = { windowLists += 1 }
         model.onPickArea = { areaPicks += 1 }
         model.choose(.window)
         model.choose(.window)
