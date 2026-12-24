@@ -1,0 +1,162 @@
+name: Release
+
+# Started by hand on main, under Actions, Release, Run workflow. Not by a tag: a tag can point
+# at a commit nobody reviewed, with its own version of this file. The version is the one in
+# App/Info.plist. Every run ends in a draft release. Publishing the draft makes the tag.
+on:
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build
+    # Compiles the app without any secret in reach.
+    if: github.ref == 'refs/heads/main'
+    runs-on: macos-26
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Version
+        id: version
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          version="$(scripts/release-version.py)"
+          tags="$(gh api "repos/$REPO/git/matching-refs/tags/v$version" --jq '.[].ref')"
+          if grep -qxF "refs/tags/v$version" <<< "$tags"; then
+            echo "::error::Version $version is out already. Raise it in App/Info.plist first."
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - name: Build ClipCut.app
+        run: scripts/build-app.sh release
+      - name: Pack it
+        # A plain artifact would lose the executable bit.
+        run: ditto -c -k --keepParent .build/app/ClipCut.app "$RUNNER_TEMP/ClipCut-unsigned.zip"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: unsigned
+          path: ${{ runner.temp }}/ClipCut-unsigned.zip
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 3
+
+  sign:
+    name: Sign and notarize
+    # The only job with the secrets. It waits for a maintainer's approval, and the environment
+    # lets nothing but main in. It never runs the app or compiles anything.
+    needs: build
+    if: github.ref == 'refs/heads/main'
+    environment: release
+    runs-on: macos-26
+    # Two rounds with Apple, each with a limit of 150 minutes.
+    timeout-minutes: 330
+    permissions:
+      contents: read
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: unsigned
+          path: ${{ runner.temp }}/unsigned
+      - name: Unpack
+        run: ditto -x -k "$RUNNER_TEMP/unsigned/ClipCut-unsigned.zip" "$RUNNER_TEMP/app"
+      - name: Sign, notarize and package
+        env:
+          DEVELOPER_ID_KEY: ${{ secrets.DEVELOPER_ID_KEY }}
+          DEVELOPER_ID_CERTIFICATE: ${{ secrets.DEVELOPER_ID_CERTIFICATE }}
+          NOTARY_KEY: ${{ secrets.NOTARY_KEY }}
+          NOTARY_KEY_ID: ${{ secrets.NOTARY_KEY_ID }}
+          NOTARY_ISSUER_ID: ${{ secrets.NOTARY_ISSUER_ID }}
+        run: scripts/sign-release.sh "$RUNNER_TEMP/app/ClipCut.app" "$RUNNER_TEMP/release"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release
+          path: ${{ runner.temp }}/release
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 3
+
+  check:
+    name: Check the download
+    needs: sign
+    # The oldest macOS that ClipCut runs on, and the newest.
+    strategy:
+      matrix:
+        os: [macos-15, macos-26]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release
+          path: ${{ runner.temp }}/release
+      - name: Signed, notarized, and opens
+        run: scripts/check-release.sh "$RUNNER_TEMP/release/ClipCut.dmg"
+
+  draft:
+    name: Draft the release
+    needs: [build, check]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      # Both for the attestation, which ties the file to this workflow and commit.
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release
+          path: release
+      - name: Checksum
+        working-directory: release
+        run: sha256sum --check --strict ClipCut.dmg.sha256
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: release/ClipCut.dmg
+      - name: Draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          cat > notes.md <<EOF
+          Needs macOS 15 or later on a Mac with Apple silicon. Open ClipCut.dmg and drag
+          ClipCut to Applications.
+
+          To check that the file was built here, from the source of this release:
+
+              gh attestation verify ClipCut.dmg --repo $REPO
+
+          SHA-256: \`$(cut -d ' ' -f 1 release/ClipCut.dmg.sha256)\`
+          EOF
+          options=(--draft --target "$SHA" --title "ClipCut $VERSION" --notes-file notes.md)
+          if [[ "$VERSION" == 0.* ]]; then options+=(--prerelease); fi
+          url="$(gh release create "v$VERSION" --repo "$REPO" "${options[@]}" \
+            release/ClipCut.dmg release/ClipCut.dmg.sha256)"
+          echo "Drafted $url" >> "$GITHUB_STEP_SUMMARY"

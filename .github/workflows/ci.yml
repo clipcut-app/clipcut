@@ -140,6 +140,10 @@ jobs:
         run: scripts/build-app.sh release
       - name: Check the app's signature, entitlements and launch
         run: scripts/check-app.sh .build/app/ClipCut.app
+      - name: Sign and package it as a release does, with a throwaway certificate
+        # The release workflow only runs on main and with the real secrets, so this is where a
+        # change to its scripts shows that they still work.
+        run: scripts/test-release-signing.sh .build/app/ClipCut.app
       - name: Show crash reports from the tests
         if: failure()
         run: python3 scripts/show-crash-reports.py "$RUNNER_TEMP/tests-started" "$RUNNER_TEMP/crash-reports"
