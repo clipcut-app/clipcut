@@ -5,7 +5,7 @@ import Testing
 
 @Suite struct StopNoticeTests {
     func notice(_ reason: StopNotice.Reason, _ time: Duration = .seconds(243)) -> StopNotice {
-        StopNotice(reason: reason, savedUpTo: time, folder: "~/Movies/ClipCut")
+        StopNotice(reason: reason, savedUpTo: time, folder: SaveFolderName(URL(filePath: "/Volumes/Archive/Clips")))
     }
 
     @Test func wordsMatchTheSpec() {
@@ -13,7 +13,7 @@ import Testing
         #expect(notice(.displayGone).sentence == "Display disconnected at 4:03. Recording stopped.")
         #expect(notice(.windowClosed, .seconds(72)).sentence == "The window closed at 1:12. Recording stopped.")
         #expect(notice(.diskFull, .seconds(23 * 60 + 41)).sentence == "Disk full. Saved up to 23:41.")
-        #expect(notice(.writeFailed, .seconds(58)).sentence == "Could not write to ~/Movies/ClipCut. Saved up to 0:58.")
+        #expect(notice(.writeFailed, .seconds(58)).sentence == "Could not write to Archive/Clips. Saved up to 0:58.")
         #expect(notice(.other).sentence == "Recording stopped. Saved up to 4:03.")
     }
 

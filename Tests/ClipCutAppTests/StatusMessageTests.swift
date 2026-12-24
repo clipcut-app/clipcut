@@ -84,6 +84,10 @@ import Testing
         let package = URL(filePath: "/tmp/a.clipcut")
         #expect(
             StatusMessage.discardFailed(package, moved: false).sentence
+                == "Could not delete the recording. It is still in /tmp.")
+        let standard = CaptureEngine.home + "/Movies/ClipCut"
+        #expect(
+            StatusMessage.discardFailed(URL(filePath: standard + "/a.clipcut"), moved: false).sentence
                 == "Could not delete the recording. It is still in ~/Movies/ClipCut.")
         // Renamed in the folder it was recorded in, it is still there.
         let folder = URL(filePath: "/tmp", directoryHint: .isDirectory)
@@ -93,7 +97,11 @@ import Testing
         #expect(StatusMessage.discardFailed(package, moved: false).buttonTitle == "Show in Finder")
         #expect(
             StatusMessage.saveFailed(package, diskFull: false).sentence
-                == "Could not finish saving the recording. It is in ~/Movies/ClipCut.")
+                == "Could not finish saving the recording. It is in /tmp.")
+        // One that was moved is not known by its path any more, only by its folder.
+        #expect(
+            StatusMessage.saveFailed(URL(filePath: "/Volumes/Archive/Clips"), diskFull: false).sentence
+                == "Could not finish saving the recording. It is in Archive/Clips.")
         #expect(
             StatusMessage.saveFailed(package, diskFull: true).sentence
                 == "Disk full. Could not finish saving the recording.")

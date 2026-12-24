@@ -9,7 +9,7 @@ import Testing
 /// rounding on another display, must never wrap or squeeze a label.
 @MainActor @Suite struct RecordingStripLayoutTests {
     enum Look: String, CaseIterable {
-        case recording, lowDisk, saving, confirming, writeFailed
+        case recording, lowDisk, folderAway, saving, confirming, writeFailed, writeFailedFarAway
     }
 
     static func model(_ look: Look) -> RecorderToolbarModel {
@@ -27,7 +27,14 @@ import Testing
         case .confirming:
             model.phase = .confirmingDiscard
         case .writeFailed:
-            model.stopNotice = StopNotice(reason: .writeFailed, savedUpTo: .seconds(42), folder: "~/Movies/ClipCut")
+            model.stopNotice = StopNotice(
+                reason: .writeFailed, savedUpTo: .seconds(42), folder: SaveFolderName(CaptureEngine.moviesFolder))
+        case .writeFailedFarAway:
+            let folder = "/Volumes/Archive/2026/Clients/Northwind/Onboarding/" + String(repeating: "Clips ", count: 20)
+            model.stopNotice = StopNotice(
+                reason: .writeFailed, savedUpTo: .seconds(42), folder: SaveFolderName(URL(filePath: folder)))
+        case .folderAway:
+            model.folderNotice = "Northwind onb…recordings is not available. Saving to ~/Movies/ClipCut."
         }
         return model
     }
@@ -48,6 +55,7 @@ import Testing
                 .environment(\.displayScale, scale)
         ).fittingSize
         #expect(ideal.width > 200)
+        #expect(ideal.width <= ToolbarPlacement.barSize.width)
         #expect(ideal.height == ToolbarPlacement.barSize.height)
         for short in [CGFloat(1), 20, 100] {
             let given = Self.size(look, offered: ideal.width - short, scale: scale)

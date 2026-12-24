@@ -71,7 +71,7 @@ private final class Disk: Sendable {
     @Test func isTheStandardFolderUntilOneIsChosen() async {
         let folder = saveFolder()
         #expect(!folder.isChosen)
-        #expect(folder.name == standard.path)
+        #expect(folder.name.full == standard.path)
         #expect(await folder.place() == .init(url: standard, skipped: nil))
     }
 
@@ -79,7 +79,7 @@ private final class Disk: Sendable {
         try saveFolder().choose(clips)
         let relaunched = saveFolder()
         #expect(relaunched.isChosen)
-        #expect(relaunched.name == clips.path)
+        #expect(relaunched.name.full == clips.path)
         #expect(await relaunched.place().url.path == clips.path)
         #expect(await relaunched.place().skipped == nil)
 
@@ -121,7 +121,7 @@ private final class Disk: Sendable {
         try FileManager.default.moveItem(at: clips, to: renamed)
         let folder = saveFolder()
         #expect(await folder.place().url.path == renamed.path)
-        #expect(folder.name == renamed.path)
+        #expect(folder.name.full == renamed.path)
     }
 
     @Test func aFolderInTheTrashIsMissing() async throws {
@@ -180,7 +180,7 @@ private final class Disk: Sendable {
         bookmarks.make = { _ in throw CocoaError(.fileReadNoPermission) }
         let folder = saveFolder()
         #expect(throws: CocoaError.self) { try folder.choose(root) }
-        #expect(folder.name == clips.path)
+        #expect(folder.name.full == clips.path)
     }
 
     @Test func aDamagedSettingCountsAsNone() async {

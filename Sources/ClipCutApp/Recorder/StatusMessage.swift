@@ -1,3 +1,4 @@
+import ClipCutCore
 import Foundation
 
 /// The one sentence the StatusSlip under the toolbar can show. Never under the strip:
@@ -32,7 +33,11 @@ enum StatusMessage: Equatable, Sendable {
     /// on the bar.
     case displayGone(switchedTo: String)
 
-    var sentence: String {
+    /// As VoiceOver reads it.
+    var sentence: String { sentence(naming: \.full) }
+
+    /// `name` writes the folder, for a sentence that has one.
+    func sentence(naming name: (SaveFolderName) -> String) -> String {
         switch self {
         case .permissionNeeded, .screenRefused: "ClipCut needs Screen Recording access."
         case .screenAsk, .screenAsking:
@@ -40,11 +45,18 @@ enum StatusMessage: Equatable, Sendable {
         case .screenWaiting: "Waiting for macOS to answer."
         case .startFailed: RecordingFlow.startFailedSentence
         case .discardFailed(_, moved: true): "Could not delete the recording. It was moved to another folder."
-        case .discardFailed(_, moved: false): "Could not delete the recording. It is still in ~/Movies/ClipCut."
+        case .discardFailed(let left, moved: false):
+            "Could not delete the recording. It is still in \(name(Self.folder(of: left)))."
         case .saveFailed(_, diskFull: true): "Disk full. Could not finish saving the recording."
-        case .saveFailed(_, diskFull: false): "Could not finish saving the recording. It is in ~/Movies/ClipCut."
+        case .saveFailed(let left, diskFull: false):
+            "Could not finish saving the recording. It is in \(name(Self.folder(of: left)))."
         case .displayGone(let name): "That display is gone. Switched to \(name)."
         }
+    }
+
+    /// The folder a recording is in. What is left of one that was moved is its folder.
+    private static func folder(of left: URL) -> SaveFolderName {
+        SaveFolderName(left.pathExtension == ProjectFile.packageExtension ? left.deletingLastPathComponent() : left)
     }
 
     var buttonTitle: String? {
