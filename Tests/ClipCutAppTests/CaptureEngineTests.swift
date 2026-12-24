@@ -87,9 +87,15 @@ import Testing
         try saveFolder.choose(clips)
         #expect(try await recordedIn() == "Clips")
         #expect(engine.folder.lastPathComponent == "Clips")
+        #expect(engine.skippedFolder == nil)
         // Gone by the next recording, which is saved all the same.
         try FileManager.default.removeItem(at: clips)
         #expect(try await recordedIn() == folder.lastPathComponent)
+        #expect(engine.skippedFolder?.lastPathComponent == "Clips")
+        // Back at the standard folder, nothing is skipped.
+        saveFolder.reset()
+        #expect(try await recordedIn() == folder.lastPathComponent)
+        #expect(engine.skippedFolder == nil)
     }
 
     @Test func aFolderThatRefusesTheRecordingGivesWayToTheStandardOne() async throws {
@@ -107,6 +113,7 @@ import Testing
         }
         #expect(await engine.start(.display(1)))
         #expect(engine.folder == folder)
+        #expect(engine.skippedFolder?.lastPathComponent == "Clips")
         try await Task.sleep(for: .milliseconds(300))
         #expect(await engine.stop()?.isSaved == true)
         let package = try #require(engine.package)
@@ -445,6 +452,22 @@ import Testing
         #expect(ending == .unsaved(.writeFailed) || ending == .unsaved(.diskFull))
         let package = try #require(engine.package)
         #expect(!FileManager.default.fileExists(atPath: package.appending(path: "project.json").path))
+    }
+
+    @Test func aDiskThatDoesNotAnswerAfterAFailureHoldsUpNothing() async throws {
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let engine = engineWhoseWritingFails(.writeFailed("the disk is gone", movieKept: true))
+        let answers = DispatchSemaphore(value: 0)
+        defer { answers.signal() }
+        engine.diskLimit = .milliseconds(100)
+        engine.readDisk = { _, _ in
+            answers.wait()
+            return (false, false)
+        }
+        // The movie may well be there once the disk is back.
+        #expect(try await ending(of: engine) == .unsaved(.writeFailed))
+        #expect(engine.package != nil)
+        #expect(!engine.isRecording)
     }
 
     @Test func aStopIsNotReportedAsEndingByItself() async throws {
