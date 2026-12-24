@@ -35,11 +35,33 @@ jobs:
       - name: Toolchain
         run: swift --version
       - name: Format
-        run: swift format lint --strict --recursive Package.swift Sources Tests
+        run: swift format lint --strict --recursive Package.swift Sources Tests Fuzz
       - name: Build
         run: swift build --build-tests -Xswiftc -warnings-as-errors
       - name: Test
         run: swift test --skip-build
+      - name: The fuzz targets still build and run
+        run: scripts/fuzz.sh 0
+
+  fuzz:
+    name: Fuzz the file decoders
+    # Made-up projects and events files, in the nightly run and in one started by hand.
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    container:
+      # swift:6.3-noble
+      image: swift@sha256:d537278870c89bf370127584b7953f11885b9255b64970e681f7473a7cebfbc6
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Ten minutes for each decoder
+        # Don't upload the inputs or logs in .build/fuzz: an input that fails can be a way to
+        # attack ClipCut, and artifacts here are public. The seed is enough to find it again.
+        run: scripts/fuzz.sh 600
 
   macos:
     name: macOS build and tests
@@ -364,7 +386,7 @@ jobs:
     name: Report a failed nightly run
     # Nothing else runs CI on main, so a failed nightly run opens an issue instead of only
     # sending a notification email.
-    needs: [core-linux, macos, changes, capture-tsan, licenses, dependency-review, hygiene]
+    needs: [core-linux, fuzz, macos, changes, capture-tsan, licenses, dependency-review, hygiene]
     if: ${{ github.event_name == 'schedule' && (failure() || cancelled()) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
