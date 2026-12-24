@@ -7,13 +7,15 @@ import Observation
 /// line of its own while edits can't be kept.
 enum EditorStatus: Equatable {
     /// Writing the project failed. Shown with Try again until a write succeeds.
-    case editsNotKept(folder: String)
-    case saving(file: String, folder: String)
+    case editsNotKept(folder: SaveFolderName)
+    case saving(file: String, folder: SaveFolderName)
     case saved(length: String, width: Int, height: Int, size: String)
+    /// The folder in Settings was not there, so the file went to `folder`.
+    case savedElsewhere(skipped: SaveFolderName, folder: SaveFolderName)
     case stopped
     case noSpace(needed: String, free: String)
     case diskFull(needed: String)
-    case cantWrite(folder: String)
+    case cantWrite(folder: SaveFolderName)
     case encoderFailed
     case recordingUnreadable
     case stalled
@@ -22,16 +24,23 @@ enum EditorStatus: Equatable {
     /// The recording was cut short, and its missing project has just been made.
     case cutShort(length: String, spoken: String)
 
-    var text: String {
+    /// With every folder in full, as VoiceOver reads it.
+    var text: String { sentence(naming: \.full) }
+
+    /// `name` writes a folder, for a sentence that has one.
+    func sentence(naming name: (SaveFolderName) -> String) -> String {
         switch self {
         case .editsNotKept(let folder):
-            "Could not save your edits to \(folder). They stay in this window until it closes."
-        case .saving(let file, let folder): "Saving \(file) to \(folder)"
+            "Could not save your edits to \(name(folder)). They stay in this window until it closes."
+        case .saving(let file, let folder): "Saving \(file) to \(name(folder))"
         case .saved(let length, let width, let height, let size): "Saved. \(length), \(width) × \(height), \(size)."
+        // Only the skipped folder gives way when the line is too long.
+        case .savedElsewhere(let skipped, let folder):
+            "\(name(skipped)) is not available. Saved to \(folder.full) instead."
         case .stopped: "Stopped. No file was saved."
         case .noSpace(let needed, let free): "Not enough space to save. Needs about \(needed), \(free) free."
         case .diskFull(let needed): "Save stopped: the disk is full. Free about \(needed) and try again."
-        case .cantWrite(let folder): "Could not write to \(folder). Nothing was saved."
+        case .cantWrite(let folder): "Could not write to \(name(folder)). Nothing was saved."
         case .encoderFailed: "Save stopped: the video could not be encoded. Try again."
         case .recordingUnreadable: "Save stopped: the recording in this project can't be read."
         // The stuck export keeps the encoder until ClipCut quits, so a retry alone may stall too.
@@ -114,13 +123,14 @@ final class EditorModel {
     /// Kept in memory only: closing the window ends it.
     private var history: EditHistory
     /// Tests name the folder; otherwise it is where the package is when saving fails.
-    @ObservationIgnored private let folderName: String?
-    /// Where Save MP4 writes, and how the status line names it.
-    @ObservationIgnored private let saveFolder: (url: URL, name: String)
+    @ObservationIgnored private let folderName: SaveFolderName?
+    /// Where Save MP4 writes, asked at each save: the setting can change in between.
+    @ObservationIgnored private let savesTo: @MainActor () -> MP4Saver.Destination
 
     init(
-        _ opened: EditorPackage.Opened, autosave: ProjectAutosave? = nil, folderName: String? = nil,
-        exporting: MP4Saver.Exporting? = nil, saveFolder: (url: URL, name: String)? = nil, wasCutShort: Bool = false
+        _ opened: EditorPackage.Opened, autosave: ProjectAutosave? = nil, folderName: SaveFolderName? = nil,
+        exporting: MP4Saver.Exporting? = nil,
+        savesTo: @escaping @MainActor () -> MP4Saver.Destination = { .standard }, wasCutShort: Bool = false
     ) {
         package = opened.package
         project = opened.project
@@ -138,7 +148,7 @@ final class EditorModel {
         self.folderName = folderName
         saver = MP4Saver(
             exporting: exporting ?? .exporter(package: { [package = opened.package] in package.currentURL }))
-        self.saveFolder = saveFolder ?? MP4Saver.Exporting.saveFolder
+        self.savesTo = savesTo
         self.autosave.onFailingChange = { [weak self] failing in self?.savingFailed(failing) }
     }
 
@@ -212,7 +222,7 @@ final class EditorModel {
         applyTyping?()
         playback?.pause()
         cutShort = nil
-        saver.save(project, named: name, to: saveFolder.url, folderName: saveFolder.name)
+        saver.save(project, named: name, to: savesTo())
     }
 
     /// The last MP4 saved, for the header. An edit marks it as out of date, and undoing

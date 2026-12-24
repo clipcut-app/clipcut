@@ -127,9 +127,11 @@ final class SaveFolder {
 
     /// The folder for a recording that starts now. One that is gone, can't be written to or
     /// takes too long to answer stays in the setting, so the next recording tries it again.
-    func place() async -> Place {
-        let prepared = prepared
-        self.prepared = nil
+    /// With `lookingAgain` what `prepare()` found is left for the recording it is for: that
+    /// look can be as old as the toolbar.
+    func place(lookingAgain: Bool = false) async -> Place {
+        let prepared = lookingAgain ? nil : prepared
+        if !lookingAgain { self.prepared = nil }
         guard let choice else { return Place(url: standard, skipped: nil) }
         var found =
             if let prepared {

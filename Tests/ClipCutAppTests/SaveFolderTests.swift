@@ -282,7 +282,7 @@ private final class Disk: Sendable {
 
     /// As when macOS asks about the screen first, and the person takes a while.
     @Test func aFolderThatAnswersAfterTheLimitIsUsedByARecordingThatStartsLater() async throws {
-        try saveFolder().choose(clips)
+        try await saveFolder().choose(clips)
         let (disk, limits, answers) = (Disk(), Log(), DispatchSemaphore(value: 0))
         let resolve = bookmarks.resolve
         bookmarks.resolve = {
@@ -301,6 +301,19 @@ private final class Disk: Sendable {
         for _ in 0..<10 { answers.signal() }
         while folder.isLooking { try await Task.sleep(for: .milliseconds(10)) }
         #expect(await folder.place().url.path == clips.path)
+    }
+
+    @Test func anMP4LooksForTheFolderAgain() async throws {
+        try await saveFolder().choose(clips)
+        try FileManager.default.removeItem(at: clips)
+        let folder = saveFolder()
+        // As when the toolbar comes up while the disk is away.
+        folder.prepare()
+        #expect(await folder.place(lookingAgain: true) == .init(url: standard, skipped: clips))
+        try FileManager.default.createDirectory(at: clips, withIntermediateDirectories: true)
+        let place = await MP4Saver.Destination(folder).find()
+        #expect(place.url.path == clips.path)
+        #expect(place.skipped == nil)
     }
 
     @Test func accessEndsForAFolderThatNothingWasSavedTo() async throws {
