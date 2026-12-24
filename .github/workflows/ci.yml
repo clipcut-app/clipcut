@@ -74,7 +74,7 @@ jobs:
     # runs the same tests. ClipCut ships for Apple silicon, so nightly runs and those started
     # by hand stay on it. Go back to macos-26 for all of them, here and in the ThreadSanitizer
     # job, once those runners start promptly again. GitHub ends Intel Macs in fall 2027.
-    runs-on: ${{ (github.event_name == 'pull_request' || github.event_name == 'merge_group') && 'macos-26-intel' || 'macos-26' }}
+    runs-on: macos-26-intel
     timeout-minutes: 30
     permissions:
       contents: read
@@ -218,7 +218,7 @@ jobs:
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.capture != 'false' }}
     # As in the macos job.
-    runs-on: ${{ (github.event_name == 'pull_request' || github.event_name == 'merge_group') && 'macos-26-intel' || 'macos-26' }}
+    runs-on: macos-26-intel
     # Some Intel runners stop answering during the build. GitHub then takes the machine back 5
     # to 10 minutes after this limit; a limit on the step does nothing, as the runner itself
     # would have to act on it. The slowest good run took 13 minutes.
