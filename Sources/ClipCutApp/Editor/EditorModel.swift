@@ -81,6 +81,9 @@ final class EditorModel {
     /// pressed or the film's length changes, and is then given another try. Editing and saving
     /// go on, since a cut can take out what failed.
     private(set) var hasPreviewFailed = false
+    /// Counts those failures. A preview that gave up is not used again: the next one is new.
+    private(set) var previewFailures = 0
+    @ObservationIgnored private var previewRetry: Task<Void, Never>?
     @ObservationIgnored private var hasOpenedMovie = false
     /// The recording has pointer events, so there is a cursor to size and follow. The
     /// project says so until the preview has read them.
@@ -168,12 +171,26 @@ final class EditorModel {
     /// The preview can't play or draw the movie it opened, or can't draw at all.
     func previewFailed() {
         hasPreviewFailed = true
+        previewFailures += 1
         playback?.pause()
     }
 
     /// Something is played: a preview that failed is given another try.
     func openPreviewAgain() {
+        previewRetry?.cancel()
+        previewRetry = nil
         hasPreviewFailed = false
+    }
+
+    /// The same once the film's length has stood still for half a second. Each try reads the
+    /// movie and the pointer events again, too much for every step of a drag.
+    private func openPreviewAgainSoon() {
+        previewRetry?.cancel()
+        previewRetry = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(500))
+            guard !Task.isCancelled else { return }
+            self?.openPreviewAgain()
+        }
     }
 
     /// The preview has read the recording's pointer events. `isEmpty` when it found none
@@ -273,7 +290,7 @@ final class EditorModel {
         edits += 1
         if timelineChanged {
             timelineChanges += 1
-            openPreviewAgain()
+            if hasPreviewFailed { openPreviewAgainSoon() }
         }
         if zoomsChanged { zoomChanges += 1 }
         saver.clearStatus()

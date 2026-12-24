@@ -6,7 +6,7 @@ import Testing
 
 /// The toolbar and the strip move when they are dragged by anything that is not a button.
 @MainActor @Suite struct MoveHandleTests {
-    final class Bar {
+    @MainActor final class Bar {
         let model: RecorderToolbarModel
         let window: NSWindow
         var moves = 0

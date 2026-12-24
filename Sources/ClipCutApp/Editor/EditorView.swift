@@ -169,7 +169,9 @@ private struct PreviewStage: View {
                 }
             } else if let playback = model.playback {
                 PreviewFrame(
-                    model: model, playback: playback, bottomMargin: rowHeight + Spacing.s4 + Spacing.s2)
+                    model: model, playback: playback, bottomMargin: rowHeight + Spacing.s4 + Spacing.s2
+                )
+                .id(model.previewFailures)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -202,7 +204,7 @@ private struct PreviewStage: View {
             .padding(.bottom, Spacing.s4)
         }
         .onChange(of: cannotPlay) { _, cannotPlay in
-            if cannotPlay { AccessibilityNotification.Announcement(Self.cantPlay).post() }
+            if cannotPlay { Self.announce(Self.cantPlay) }
         }
         .onChange(of: model.playback?.isPlaying) { _, isPlaying in
             if isPlaying == true { model.openPreviewAgain() }
@@ -214,10 +216,7 @@ private struct PreviewStage: View {
         }
         .onAppear {
             guard let status = model.cutShort else { return }
-            // Not lost to what is read of the new window itself.
-            var text = AttributedString(status.spoken)
-            text.accessibilitySpeechAnnouncementPriority = .high
-            AccessibilityNotification.Announcement(text).post()
+            Self.announce(status.spoken)
         }
         // Status messages are read when they appear.
         .onChange(of: model.statusNews) {
@@ -242,6 +241,13 @@ private struct PreviewStage: View {
 
     private func line(_ status: EditorStatus) -> StatusLine {
         StatusLine(status: status, retry: { Task { await model.retrySaving() } }, showFolder: onShowFolder)
+    }
+
+    /// Has VoiceOver read `text`, not lost to what it reads of a new window itself.
+    private static func announce(_ text: String) {
+        var text = AttributedString(text)
+        text.accessibilitySpeechAnnouncementPriority = .high
+        AccessibilityNotification.Announcement(text).post()
     }
 }
 

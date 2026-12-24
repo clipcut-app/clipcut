@@ -105,7 +105,7 @@ private struct SettingsButtonStyle: ButtonStyle {
             configuration.label
                 .frame(height: 36)
                 .background(fill.map { Color($0) } ?? Color.clear)
-                .overlay { Rectangle().strokeBorder(Color(Palette.border), lineWidth: Strokes.hair) }
+                .overlay { EdgeBox(color: Palette.border) }
                 .contentShape(Rectangle())
                 .overlay {
                     if isFocused {
