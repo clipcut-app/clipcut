@@ -2,8 +2,6 @@ name: Security
 
 on:
   pull_request:
-    # ready_for_review: CodeQL on a pull request runs only once it leaves draft.
-    types: [opened, synchronize, reopened, ready_for_review]
   push:
     branches: [main]
   merge_group:
@@ -58,15 +56,14 @@ jobs:
 
   changes:
     name: Code changed
+    # Only CodeQL asks, and it doesn't run on a pull request.
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-24.04
-    timeout-minutes: 8
+    timeout-minutes: 5
     permissions:
-      actions: read
       contents: read
-      pull-requests: read
     outputs:
       code: ${{ steps.diff.outputs.code }}
-      security: ${{ steps.review.outputs.security }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -77,15 +74,14 @@ jobs:
         shell: bash
         env:
           EVENT: ${{ github.event_name }}
-          PR_BASE: ${{ github.event.pull_request.base.sha }}
           QUEUE_BASE: ${{ github.event.merge_group.base_sha }}
         run: |
-          case "$EVENT" in
-            pull_request) base="$PR_BASE" ;;
-            merge_group) base="$QUEUE_BASE" ;;
-            *) echo "code=true" >> "$GITHUB_OUTPUT"; exit 0 ;;
-          esac
-          if [ -z "$base" ]; then echo "code=true" >> "$GITHUB_OUTPUT"; exit 0; fi
+          # Main and the weekly run always scan.
+          base="$QUEUE_BASE"
+          if [ "$EVENT" != "merge_group" ] || [ -z "$base" ]; then
+            echo "code=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
           # Fails closed: only a diff that succeeds and lists nothing but docs and tests skips CodeQL.
           # --no-renames lists both paths of a move, so moving code out of Sources/ counts as code.
           if ! files=$(git diff --no-renames --name-only "$base"...HEAD); then
@@ -100,62 +96,18 @@ jobs:
             echo "Only docs and tests changed, so CodeQL is skipped."
             echo "code=false" >> "$GITHUB_OUTPUT"
           fi
-      - name: The pull request needs a security review
-        id: review
-        # A draft skips CodeQL anyway, so there is nothing to wait for.
-        if: github.event_name == 'pull_request' && !github.event.pull_request.draft
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-          REPO: ${{ github.repository }}
-          NUMBER: ${{ github.event.pull_request.number }}
-          SHA: ${{ github.event.pull_request.head.sha }}
-        run: |
-          # The labeler adds requires:security in a Review gates run for the same event, so the
-          # labels in this event can be out of date. Wait for that run's label job, then read the
-          # labels. Fails closed: if the label job doesn't finish in time or a lookup fails, scan.
-          label_job_done() {
-            local runs run result
-            runs=$(gh api "repos/$REPO/actions/workflows/review-gates.yml/runs?event=pull_request_target&head_sha=$SHA&per_page=100" \
-              --jq '.workflow_runs[].id') || return 1
-            for run in $runs; do
-              result=$(gh api "repos/$REPO/actions/runs/$run/jobs?per_page=100" \
-                --jq '.jobs[] | select(.name == "Label by path" and .status == "completed") | .conclusion') || return 1
-              if grep -qx success <<< "$result"; then return 0; fi
-            done
-            return 1
-          }
-          for _ in $(seq 1 36); do
-            if label_job_done; then
-              if labels=$(gh api "repos/$REPO/issues/$NUMBER/labels?per_page=100" --jq '.[].name'); then
-                if grep -qxF "requires:security" <<< "$labels"; then
-                  echo "security=true" >> "$GITHUB_OUTPUT"
-                else
-                  echo "No requires:security label, so CodeQL is skipped on this pull request."
-                  echo "security=false" >> "$GITHUB_OUTPUT"
-                fi
-                exit 0
-              fi
-              break
-            fi
-            sleep 5
-          done
-          echo "::warning::Could not read this commit's labels, so CodeQL runs."
-          echo "security=true" >> "$GITHUB_OUTPUT"
 
   codeql:
     name: CodeQL (Swift)
-    # A skipped job counts as passing for a required check, so docs and test changes are not blocked.
+    # A full traced build takes 20 to 30 minutes of a Mac, so a change is scanned once: in the
+    # merge queue, as the exact commit that lands. Main and the weekly run scan too. A skipped
+    # job counts as passing for a required check, so a pull request doesn't wait for one. In the
+    # queue it runs unless the filter succeeded and found only docs and tests, so a failed filter
+    # job cannot skip it.
     needs: changes
-    # A full traced build takes about ten minutes of a macOS runner, so on a pull request it runs
-    # only once the pull request is out of draft and needs a security review (requires:security,
-    # read after this commit's label job). The merge queue entry (the exact commit that lands),
-    # main and the weekly run always scan. It runs unless the filter succeeded and found only docs
-    # and tests, so a failed filter job cannot skip it.
     if: >-
-      ${{ !cancelled() && needs.changes.outputs.code != 'false' &&
-          (github.event_name != 'pull_request' ||
-           (!github.event.pull_request.draft && needs.changes.outputs.security != 'false')) }}
+      ${{ !cancelled() && github.event_name != 'pull_request' &&
+          needs.changes.outputs.code != 'false' }}
     # Intel, because GitHub is often short of Apple silicon runners and this is the longest macOS
     # job. It has the same Xcode and CodeQL, and the scan does not depend on the processor.
     runs-on: macos-26-intel
@@ -176,8 +128,18 @@ jobs:
           languages: swift
           build-mode: manual
           queries: security-extended
+          # The version pinned with the action. By default GitHub picks one, and its new rules
+          # could start failing changes that have nothing to do with them.
+          tools: linked
       - name: Build
         run: swift build
       - uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        id: analyze
         with:
           category: /language:swift
+      # The step above passes whatever it finds, and nobody sees the scan on a pull request.
+      - name: No findings
+        env:
+          RESULTS: ${{ steps.analyze.outputs.sarif-output }}
+          SARIF_ID: ${{ steps.analyze.outputs.sarif-id }}
+        run: python3 scripts/check-scan-results.py "$RESULTS"
