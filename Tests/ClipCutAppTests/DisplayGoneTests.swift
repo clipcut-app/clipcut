@@ -12,6 +12,8 @@ struct DisplayGoneTests {
     let toolbar: RecorderToolbarController
     let main: NSScreen
     let gone: StatusMessage
+    /// Not the one that every other toolbar and picker in the process listens to.
+    let notifications = NotificationCenter()
 
     init() throws {
         _ = NSApplication.shared
@@ -19,7 +21,9 @@ struct DisplayGoneTests {
         gone = .displayGone(switchedTo: main.localizedName)
         let defaults = try #require(UserDefaults(suiteName: "DisplayGoneTests-\(UUID().uuidString)"))
         let model = RecorderToolbarModel(defaults: defaults)
-        toolbar = RecorderToolbarController(model: model, defaults: defaults)
+        AreaMemory(defaults: defaults).save(
+            CGRect(x: 100, y: 100, width: 400, height: 300), forDisplay: try #require(main.displayIdentifier))
+        toolbar = RecorderToolbarController(model: model, defaults: defaults, notifications: notifications)
         toolbar.engine = engine
         toolbar.readScreen = { .allowed }
         toolbar.show(takingFocus: false)
@@ -29,7 +33,7 @@ struct DisplayGoneTests {
     }
 
     func displaysChange() {
-        NotificationCenter.default.post(name: NSApplication.didChangeScreenParametersNotification, object: nil)
+        notifications.post(name: NSApplication.didChangeScreenParametersNotification, object: nil)
     }
 
     func wait(until done: () -> Bool) async throws {
@@ -51,11 +55,45 @@ struct DisplayGoneTests {
         toolbar.hide()
     }
 
-    @Test func aModeOrRecordEndsTheSentence() {
+    @Test func aModeRecordOrHidingEndsTheSentence() {
+        let presses: [@MainActor () -> Void] = [
+            { toolbar.model.stepMode(by: 1) }, { toolbar.toggleRecording() }, { toolbar.hide() },
+        ]
+        for press in presses {
+            toolbar.show(takingFocus: false)
+            toolbar.model.mode = .display
+            toolbar.barDisplay = "unplugged"
+            displaysChange()
+            #expect(toolbar.model.status.all.contains(gone))
+            press()
+            #expect(!toolbar.model.status.all.contains(gone))
+        }
+    }
+
+    /// The display goes after the countdown, when capture is already starting.
+    @Test func aStartThatFailsBecauseTheDisplayWentSaysThat() async throws {
+        toolbar.model.countdownOn = false
+        toolbar.model.mode = .area
+        try #require(toolbar.model.canRecord)
+        toolbar.barDisplay = "unplugged"
+        toolbar.toggleRecording()
+        toolbar.toggleRecording()
+        try await wait { engine.starts == 1 && toolbar.model.phase == .idle }
+        #expect(toolbar.model.status.all.contains(gone))
+        #expect(!toolbar.model.status.all.contains(.startFailed))
+        // Another press films the display it names, not an area drawn on it before.
+        #expect(toolbar.model.mode == .display)
+        toolbar.hide()
+    }
+
+    @Test func aRecordingThatCouldNotBeDeletedIsStillNamed() {
+        let left = StatusMessage.discardFailed(URL(filePath: "/tmp/a.clipcut"), moved: false)
+        toolbar.model.mode = .area
+        toolbar.model.status.set(left)
         toolbar.barDisplay = "unplugged"
         displaysChange()
-        toolbar.model.stepMode(by: 1)
-        #expect(!toolbar.model.status.all.contains(gone))
+        #expect(toolbar.model.status.all.contains(left))
+        #expect(toolbar.model.status.all.contains(gone))
         toolbar.hide()
     }
 

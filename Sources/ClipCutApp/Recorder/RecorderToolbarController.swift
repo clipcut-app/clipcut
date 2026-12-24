@@ -119,7 +119,8 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
     /// Checks free space while recording.
     private var diskWatch: Task<Void, Never>?
     private var wantsVisible = false
-    /// The UUID of the display the bar is on, kept to notice when that display goes away.
+    /// The UUID of the display the bar is on, or was as the recording began, kept to notice
+    /// when that display goes away.
     var barDisplay: String?
     /// Takes the sentence about a display that went away off again.
     private var displayGoneTimer: Task<Void, Never>?
@@ -128,7 +129,11 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
     /// The SOURCE readout's frame in the bar, top-left origin, where the window list opens.
     private var sourceFrame = CGRect.zero
 
-    init(model: RecorderToolbarModel, defaults: UserDefaults = .standard) {
+    /// `notifications` is where macOS says that the displays changed. Tests that say so pass
+    /// their own, so nothing else in the process hears it.
+    init(
+        model: RecorderToolbarModel, defaults: UserDefaults = .standard, notifications: NotificationCenter = .default
+    ) {
         self.model = model
         positions = ToolbarPositions(defaults: defaults)
         picker = AreaPickerController(defaults: defaults)
@@ -192,7 +197,7 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
             self?.model.keyFocus = nil
             self?.clearDisplayGone()
         }
-        NotificationCenter.default.addObserver(
+        notifications.addObserver(
             self, selector: #selector(displaysChanged), name: NSApplication.didChangeScreenParametersNotification,
             object: nil)
     }
@@ -266,6 +271,7 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
         guard engine != nil, model.canRecord, flow.phase == .idle, screenRead == nil || readIsOverdue else { return }
         // ⇧⌘2 and the area picker start here too, not only the Record button.
         model.status.clearAfterPress()
+        model.status.clearDisplayGone()
         guard model.mayReadScreen() else {
             updateSlip()
             return
@@ -320,10 +326,12 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
 
     /// Changes the flow and carries out what the change asks for.
     private func apply(_ change: (inout RecordingFlow) -> [RecordingFlow.Effect]) {
-        let wasConfirming = flow.phase == .confirmingDiscard
+        let before = flow.phase
         let effects = change(&flow)
-        sync(wasConfirming: wasConfirming)
+        sync(wasConfirming: before == .confirmingDiscard)
         for effect in effects { run(effect) }
+        // The bar is back. Its display may have gone since Record was pressed.
+        if before != .idle, flow.phase == .idle { leaveMissingDisplay() }
     }
 
     private func run(_ effect: RecordingFlow.Effect) {
@@ -824,6 +832,7 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
         picker.cancel()
         windowPicker.cancel()
         model.status.clearAfterPress()
+        model.status.clearDisplayGone()
         dropScreenAsk(hiding: true)
         updateSlip()
         let animate = !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
@@ -1087,21 +1096,29 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
     }
 
     /// When the display the bar was on is no longer connected, puts the bar on the main one
-    /// and says so. Returns whether it did. Before a recording only: once capture starts it
-    /// notices by itself, and the strip says so.
+    /// and says so. Returns whether it did. Once capture starts it notices by itself, and the
+    /// strip says so; if nothing came of it, this looks again as the bar comes back.
     @discardableResult private func leaveMissingDisplay() -> Bool {
         let screens = NSScreen.screens
         // With no display at all, as while they sleep, the bar waits for one to come back.
         guard let main = screens.first else { return false }
         let counting = Self.isCounting(flow.phase)
-        guard wantsVisible, flow.phase == .idle || counting, let barDisplay,
+        guard flow.phase == .idle || counting else { return false }
+        guard wantsVisible, let barDisplay,
             !screens.contains(where: { $0.displayIdentifier == barDisplay })
         else {
-            self.barDisplay = panel.screen?.displayIdentifier
+            self.barDisplay = panel.screen?.displayIdentifier ?? self.barDisplay
             return false
         }
         self.barDisplay = main.displayIdentifier
         if counting { apply { $0.escape() } }
+        // A recording that could not be deleted or saved still needs the person to act.
+        let leftBehind = model.status.all.filter {
+            switch $0 {
+            case .discardFailed, .saveFailed: true
+            default: false
+            }
+        }
         // A window is still there to film. An area or a display is not, and a recording
         // waiting for macOS to answer would film a display nobody chose.
         if model.mode == .window {
@@ -1120,6 +1137,9 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
         }
         model.displayName = main.localizedName
         updateArea()
+        // This says why a start failed.
+        model.status.clear { $0 == .startFailed }
+        for message in leftBehind { model.status.set(message) }
         sayDisplayGone(switchedTo: main.localizedName)
         return true
     }
