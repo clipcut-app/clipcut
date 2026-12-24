@@ -342,6 +342,38 @@ import Testing
             #expect(RecordingRecovery.isBeingWritten(renamed))
             #expect(!RecordingRecovery.isBeingWritten(package))
             #expect(!files.fileExists(atPath: renamed.appendingPathComponent("project.json").path))
+            #expect(throws: RecoveryError.beingWritten) { try RecordingRecovery.moveToTrash(renamed) }
+            #expect(files.fileExists(atPath: renamed.appendingPathComponent(videoPath).path))
+        }
+    }
+
+    @Test func aCutShortRecordingGoesToTheTrashWhole() async throws {
+        try await withFolder { folder in
+            // Its own name, to be found by hand if the test fails to remove it.
+            let package = folder.appendingPathComponent("ClipCut test \(UUID().uuidString).clipcut")
+            _ = try await cutShort(package, frames: 6)
+            let before = try contents(package)
+            let inTrash = try #require(try RecordingRecovery.moveToTrash(package))
+            defer { try? files.removeItem(at: inTrash) }
+            #expect(!files.fileExists(atPath: package.path))
+            #expect(try contents(inTrash) == before)
+            #expect(throws: RecoveryError.notARecording) { try RecordingRecovery.moveToTrash(package) }
+        }
+    }
+
+    @Test func aRecordingWithAProjectIsNotMovedToTheTrash() async throws {
+        try await withFolder { folder in
+            let package = folder.appendingPathComponent("whole.clipcut")
+            _ = try await Recorder.record(try source(frames: 6), to: package, settings: patient)
+            #expect(throws: RecoveryError.hasProject) { try RecordingRecovery.moveToTrash(package) }
+            // Held before it was moved, and another one is at its path now.
+            try files.removeItem(at: package.appendingPathComponent("project.json"))
+            let held = try #require(PackageFolder(opening: package))
+            let moved = folder.appendingPathComponent("moved.clipcut")
+            try files.moveItem(at: package, to: moved)
+            try files.copyItem(at: moved, to: package)
+            #expect(throws: RecoveryError.self) { try held.moveToTrash() }
+            #expect(try contents(package) == contents(moved))
         }
     }
 
@@ -352,6 +384,9 @@ import Testing
             try files.createDirectory(at: media, withIntermediateDirectories: true)
             await #expect(throws: RecoveryError.noMovie) { try await RecordingRecovery.recover(package) }
             #expect(try contents(package) == ["media"])
+            let inTrash = try #require(try RecordingRecovery.moveToTrash(package))
+            defer { try? files.removeItem(at: inTrash) }
+            #expect(!files.fileExists(atPath: package.path))
         }
     }
 }

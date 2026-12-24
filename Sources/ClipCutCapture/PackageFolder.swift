@@ -269,6 +269,28 @@ final class PackageFolder: Sendable {
         return currentURL
     }
 
+    /// Moves the whole package to the Trash, and returns where it is then, if macOS says.
+    ///
+    /// The Trash only takes a path, so what went there is looked at afterwards. Something else
+    /// that had come to the package's path is put back.
+    func moveToTrash() throws(RecoveryError) -> URL? {
+        guard isAtItsPath else { throw .trashFailed("it was moved") }
+        var inTrash: NSURL?
+        do {
+            try FileManager.default.trashItem(at: url, resultingItemURL: &inTrash)
+        } catch {
+            throw .trashFailed(Recorder.brief(error))
+        }
+        guard let place = inTrash as URL? else { return nil }
+        var info = stat()
+        // The sandbox can keep ClipCut from looking there. That says nothing against it.
+        if let moved = Identity(lstat(place.path, &info), info), moved != identity {
+            renamex_np(place.path, url.path, UInt32(RENAME_EXCL))
+            throw .trashFailed("something else was at its path")
+        }
+        return place
+    }
+
     /// Removes the files a recording writes and leaves the folders. `false` if the movie
     /// could not be removed, which leaves the other files as well.
     @discardableResult func removeFiles() -> Bool {
