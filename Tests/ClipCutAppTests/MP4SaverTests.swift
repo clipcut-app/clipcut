@@ -318,6 +318,52 @@ extension ExportProgress {
         #expect(saver.lastSaved == saved("signup-bug.mp4"))
     }
 
+    @Test func aSaveThatFailsWhileTheQuestionIsUpSaysWhy() async throws {
+        let fake = FakeExport()
+        let saver = MP4Saver(exporting: fake.make(), calendar: Self.utc)
+        var closed = 0
+        saver.onClose = { closed += 1 }
+        saver.save(project, named: "Signup bug", to: folder, folderName: "~/Movies/ClipCut")
+        await settle()
+        #expect(saver.askToClose(quitting: true))
+        fake.end(.failure(.diskFull))
+        await settle()
+        #expect(closed == 0)
+        #expect(!saver.isAskingToClose)
+        #expect(saver.status == .diskFull(needed: "9.9 MB"))
+        // Nothing is being saved, so closing asks nothing.
+        #expect(!saver.askToClose())
+    }
+
+    @Test func aSaveToAnotherFolderWhileTheQuestionIsUpSaysWhere() async throws {
+        let fake = FakeExport()
+        let saver = MP4Saver(exporting: fake.make(), calendar: Self.utc)
+        var closed = 0
+        saver.onClose = { closed += 1 }
+        saver.save(project, named: "Signup bug", to: chosen(found: false).destination)
+        await settle()
+        #expect(saver.askToClose())
+        fake.end(.success(saved("signup-bug.mp4")))
+        await settle()
+        #expect(closed == 0)
+        #expect(!saver.isAskingToClose)
+        #expect(saver.status?.text == "Archive/Clips is not available. Saved to ~/Movies/ClipCut instead.")
+    }
+
+    @Test func aSaveThatWasStoppedClosesWhileTheQuestionIsUp() async throws {
+        let fake = FakeExport()
+        let saver = MP4Saver(exporting: fake.make(), calendar: Self.utc)
+        var closed = 0
+        saver.onClose = { closed += 1 }
+        saver.save(project, named: "Signup bug", to: folder, folderName: "~/Movies/ClipCut")
+        await settle()
+        saver.stop()
+        #expect(saver.askToClose())
+        fake.end(.failure(.cancelled))
+        await settle()
+        #expect(closed == 1)
+    }
+
     @Test func stopAndCloseClosesAfterItsLimitIfTheSaveDoesNotEnd() async throws {
         let fake = FakeExport()
         let saver = MP4Saver(exporting: fake.make(), calendar: Self.utc)

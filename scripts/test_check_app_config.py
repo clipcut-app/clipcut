@@ -141,9 +141,10 @@ class CheckIconTests(unittest.TestCase):
             '<svg><rect fill="&#117;rl(other.svg#a)"/></svg>',
             '<svg><rect style="fill: u\\72l(other.svg#a)"/></svg>',
             '<svg><style>@import "x.css"</style></svg>',
-            '<!DOCTYPE svg [<!ENTITY a SYSTEM "/etc/hosts">]><svg>&a;</svg>',
-            '<?xml-stylesheet href="x.css"?><svg/>',
+            '<!DOCTYPE svg SYSTEM "/etc/hosts"><svg/>',
+            '<?xml version="1.0"?><svg/>',
             "<svg/>".encode("utf-16"),
+            '<svg><image href="/etc/hosts"/></svg>'.encode("utf-16-le"),
         ):
             data = text if isinstance(text, bytes) else text.encode()
             with self.subTest(text):
@@ -222,6 +223,15 @@ class CheckPermissionApisTests(unittest.TestCase):
             "AXUIElementCreateSystemWide()",
             "event.post(tap: .cghidEventTap)",
             "event.postToPid(1)",
+            "CGEventSource.keyState(.combinedSessionState, key: 0)",
+            "CGEventSourceKeyState(kCGEventSourceStateHIDSystemState, 0)",
+            "CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: .keyDown)",
+            "CGEventSourceSecondsSinceLastEventType(kCGEventSourceStateHIDSystemState, kCGEventKeyDown)",
+            "GetKeys(&map)",
+            "GetEventMonitorTarget()",
+            "CGEventSource.flagsState(.hidSystemState)",
+            "CGEventSourceFlagsState(kCGEventSourceStateHIDSystemState)",
+            "GetCurrentKeyModifiers()",
         ):
             with self.subTest(call):
                 found = self.run_check({"ClipCutApp/A.swift": f"import AppKit\nlet a = {call}\n"})

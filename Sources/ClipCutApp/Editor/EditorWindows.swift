@@ -52,6 +52,8 @@ final class EditorWindows {
     private var closes = 0
     /// Finished MP4s still being moved into place for windows that have closed.
     private var moves: [ObjectIdentifier: Task<Void, Never>] = [:]
+    /// ClipCut is about to end, so nothing more is said.
+    var isQuitting = false
     private var opening: Set<String> = []
     /// Recordings that were opened again while they were being opened, and whether that was
     /// as one that was cut short.
@@ -297,10 +299,17 @@ final class EditorWindows {
             focus.timeline = nil
             focus.inspector = nil
         }
-        let saver = ObjectIdentifier(model.saver)
-        moves[saver] = Task {
-            await model.saver.finishMove()
-            moves[saver] = nil
+        let key = ObjectIdentifier(model.saver)
+        moves[key] = Task { [saver = model.saver, package = model.package] in
+            let failed = await saver.finishMove()
+            moves[key] = nil
+            guard let failed, !isQuitting else { return }
+            // In a task of its own: quitting waits for the move, not for the alert.
+            Task {
+                await alerts.say(
+                    EditorAlert(couldNotMoveMP4To: failed), about: package.currentURL.path,
+                    unless: { isQuitting })
+            }
         }
         closes += 1
         let number = closes

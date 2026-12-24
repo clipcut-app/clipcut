@@ -125,6 +125,10 @@ final class MP4Saver {
     /// How long the file may take to move into place before the status line says what the
     /// save waits for, and Close stops waiting for it.
     @ObservationIgnored var moveLimit = Duration.seconds(5)
+    /// The question that was last answered with yes, also once the window has closed.
+    @ObservationIgnored private var closedOn: CloseQuestion?
+    /// Where a finished file could not be put, when there is no window left to say so.
+    @ObservationIgnored private var lostTo: SaveFolderName?
     /// When the file started to move into place.
     @ObservationIgnored private var moveStart: ContinuousClock.Instant?
 
@@ -249,6 +253,7 @@ final class MP4Saver {
     private func takeBackClose() {
         closing?.cancel()
         closesWhenEnded = false
+        closedOn = nil
     }
 
     /// Stop and close, Close or Quit: stops the save, or lets the file finish moving into
@@ -259,6 +264,7 @@ final class MP4Saver {
         guard let question = closeQuestion else { return }
         closeQuestion = nil
         closesWhenEnded = true
+        closedOn = question
         stop()
         let now = ContinuousClock.now
         let deadline = question == .stopSaving ? now + closeLimit : (moveStart ?? now) + moveLimit
@@ -270,10 +276,13 @@ final class MP4Saver {
         }
     }
 
-    /// Waits until a file that is being moved into place is there, or could not be put there.
-    func finishMove() async {
-        guard case .finishing = state else { return }
-        await task?.value
+    /// For a window that has closed: waits until a file that is being moved into place is
+    /// there. Returns the folder if it could not be put there, also if the window closed as
+    /// that happened. Returns `nil` when no file was being moved, and after Stop and close,
+    /// which asked for no file.
+    func finishMove() async -> SaveFolderName? {
+        if case .finishing = state { await task?.value }
+        return lostTo
     }
 
     private func close() {
@@ -328,14 +337,25 @@ final class MP4Saver {
 
     private func ended(_ number: Int, status: EditorStatus) {
         guard number == saveNumber else { return }
+        if case .finishing = state, closedOn == .closeBeforeSaved || closedOn == .quitBeforeSaved {
+            switch (self.status, status) {
+            case (_, .saved), (_, .savedElsewhere): break
+            case (.saving(_, let folder), _), (.waiting(let folder), _): lostTo = folder
+            default: break
+            }
+        }
         task = nil
         state = .idle
         self.status = status
         // A save that ends while the question is up has nothing left to stop, so the close
-        // or quit that was asked for goes ahead.
+        // or quit that was asked for goes ahead. The window stays if it has to say why there
+        // is no file, or that it is in another folder.
         if isAskingToClose {
             closeQuestion = nil
-            closesWhenEnded = true
+            switch status {
+            case .saved, .stopped: closesWhenEnded = true
+            default: break
+            }
         }
         close()
     }

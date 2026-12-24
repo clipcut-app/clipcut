@@ -48,6 +48,50 @@ import Testing
         #expect(alerts.alert == nil)
     }
 
+    @Test func aLostMP4IsSaidWithoutTakingTheKeyboard() {
+        let alert = EditorAlert(couldNotMoveMP4To: "Archive/Clips")
+        #expect(alert.text == "Could not write to Archive/Clips. The MP4 was not saved.")
+        #expect(alert.buttons == [.ok])
+        #expect(alert.comesByItself)
+        #expect(!alert.takesKeyboard(isActive: true, isAnotherKey: true))
+        #expect(!alert.takesKeyboard(isActive: false, isAnotherKey: false))
+        #expect(!alert.takesKeyboard(isActive: false, isAnotherKey: true))
+        #expect(alert.takesKeyboard(isActive: true, isAnotherKey: false))
+        // One that answers what was just asked for always does.
+        #expect(self.alert(.empty).takesKeyboard(isActive: false, isAnotherKey: true))
+    }
+
+    /// Until no other alert is up and nothing is recorded. Opening its recording leaves it up.
+    @Test func anAlertThatComesByItselfWaits() async throws {
+        let alerts = EditorAlerts(showsWindows: false)
+        let toolbar = RecorderToolbarModel(defaults: try #require(UserDefaults(suiteName: "EditorAlertTests")))
+        alerts.recordingIsOver = { await toolbar.becomesIdle() }
+        async let first = alerts.ask(alert(.empty), about: "first")
+        while alerts.alert == nil { try await Task.sleep(for: .milliseconds(5)) }
+        let lost = EditorAlert(couldNotMoveMP4To: "Archive/Clips")
+        async let said: Void = alerts.say(lost, about: "/a/Demo.clipcut")
+        for _ in 0..<20 { await Task.yield() }
+        toolbar.phase = .recording
+        alerts.alert?.buttons[0].performClick(nil)
+        #expect(await first == .ok)
+        alerts.end("first")
+        for _ in 0..<20 { await Task.yield() }
+        #expect(alerts.alert == nil)
+        toolbar.phase = .stopping(showsSaving: false)
+        for _ in 0..<20 { await Task.yield() }
+        #expect(alerts.alert == nil)
+
+        toolbar.phase = .idle
+        while alerts.alert == nil { try await Task.sleep(for: .milliseconds(5)) }
+        alerts.openedAgain("/a/Demo.clipcut", isOver: true)
+        alerts.end("/a/Demo.clipcut")
+        #expect(alerts.alert?.messageText == lost.text)
+        #expect(alerts.alert?.informativeText == "Demo")
+        alerts.alert?.buttons[0].performClick(nil)
+        await said
+        #expect(alerts.alert == nil)
+    }
+
     /// Its recording ended while another recording's alert was up.
     @Test func anAlertThatIsOverStopsWaiting() async throws {
         let alerts = EditorAlerts(showsWindows: false)
