@@ -102,10 +102,12 @@ final class SaveFolder {
         endUnusedAccess()
     }
 
-    /// Whether the folder in the setting can be used now, as a recording would find it.
-    func isAvailable() async -> Bool {
+    /// Whether the folder in the setting can be used now, as a recording would find it. When
+    /// its disk takes too long the answer is no, and `onLateAnswer` hears what the disk says
+    /// in the end, if it ever does.
+    func isAvailable(onLateAnswer: (@MainActor (Bool) -> Void)? = nil) async -> Bool {
         guard let choice else { return true }
-        return await find(choice) != nil
+        return await find(choice, onLateAnswer: onLateAnswer) != nil
     }
 
     /// Back to ~/Movies/ClipCut.
@@ -154,7 +156,7 @@ final class SaveFolder {
     var isLooking: Bool { lookup?.isAnswered.isSet == false }
 
     /// Nil also when the limit passes or the recording is called off first.
-    private func find(_ choice: Choice) async -> URL? {
+    private func find(_ choice: Choice, onLateAnswer: (@MainActor (Bool) -> Void)? = nil) async -> URL? {
         // One that is still going is asked again, so a disk that never answers holds up one
         // thread and not one for each recording.
         let lookup = self.lookup.flatMap { $0.bookmark == choice.bookmark ? $0 : nil } ?? look(for: choice)
@@ -171,7 +173,10 @@ final class SaveFolder {
         for await _ in answers { break }
         // Asked of the look itself: on a busy main thread, an answer that came in time can
         // still be waiting for its turn when the limit passes.
-        guard lookup.isAnswered.isSet else { return nil }
+        guard lookup.isAnswered.isSet else {
+            if let onLateAnswer { Task { onLateAnswer(await lookup.task.value != nil) } }
+            return nil
+        }
         return await lookup.task.value
     }
 

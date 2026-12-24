@@ -1,4 +1,6 @@
+import AppKit
 import ClipCutCore
+import ClipCutDesign
 import ClipCutExport
 import Foundation
 import Testing
@@ -722,9 +724,54 @@ extension ExportProgress {
         await settle()
         fake.end(.failure(.destinationUnavailable("read only")))
         await settle()
-        #expect(saver.status?.text == "Could not write to ~/Movies/ClipCut. Nothing was saved.")
+        #expect(
+            saver.status?.text
+                == "Archive/Clips is not available. Could not write to ~/Movies/ClipCut. Nothing was saved.")
+        #expect(saver.status?.showsInFinder == true)
         #expect(saver.folder == destination.standard)
         #expect(saver.state == .idle)
+    }
+
+    /// The folder in the setting may be on a disk with room, so the line says which one is full.
+    @Test func aFullDiskAfterASkippedFolderNamesBoth() async throws {
+        let fake = FakeExport()
+        let saver = MP4Saver(exporting: fake.make(), calendar: Self.utc)
+        let (_, destination) = chosen(found: false)
+        fake.free = 1_200_000
+        saver.save(project, named: "Signup bug", to: destination)
+        await settle()
+        #expect(
+            saver.status?.text
+                == "Archive/Clips is not available. Not enough space in ~/Movies/ClipCut: needs about 9.9 MB, 1.2 MB free."
+        )
+        #expect(saver.status?.showsInFinder == false)
+
+        fake.free = 1_000_000_000
+        saver.save(project, named: "Signup bug", to: destination)
+        await settle()
+        fake.end(.failure(.diskFull))
+        await settle()
+        let full = try #require(saver.status)
+        #expect(
+            full.text
+                == "Archive/Clips is not available. Saving to ~/Movies/ClipCut stopped: the disk is full. Free about 9.9 MB and try again."
+        )
+        // Even the longest leaves a folder its name. Measured in the app's own font: a test
+        // has no app bundle, so FittedSentence would use the wider system font here.
+        let line = full.sentence { _ in "Archive/…/Work clips" }
+        let style = Typography.label
+        let font = try #require(
+            DesignFonts.font(DesignFonts.sans, in: DesignFontsTests.fonts, size: style.size, weight: style.weight))
+        let width = NSAttributedString(string: line, attributes: [.font: font as NSFont, .kern: style.tracking])
+            .size().width
+        #expect(width <= 760, "\(width)")
+
+        // What has nothing to do with the folder stays as it is.
+        saver.save(project, named: "Signup bug", to: destination)
+        await settle()
+        fake.end(.failure(.encodeFailed("x")))
+        await settle()
+        #expect(saver.status == .encoderFailed)
     }
 
     @Test func aDiskThatStopsAnsweringIsSkippedToo() async throws {

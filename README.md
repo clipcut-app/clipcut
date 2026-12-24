@@ -4,8 +4,8 @@ A screen recorder and editor for macOS. Record a display, a window or part of th
 screen, cut out the slow parts, put it on a background, and save an MP4 you can
 drop into a chat.
 
-ClipCut does one job and keeps everything on your Mac. There is no account, no
-telemetry and no upload.
+ClipCut does one job and keeps everything on your Mac, unless you choose to save on a
+server or in a synced folder. There is no account, no telemetry and no upload.
 
 > **Status:** in development, with no release yet. The recorder and the editor work
 > when you build the app from source. What is left before version 1 is in the

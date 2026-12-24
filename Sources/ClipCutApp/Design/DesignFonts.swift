@@ -89,7 +89,13 @@ enum DesignFonts {
             return font as NSFont
         }
         logger.error("Could not load \(face.file, privacy: .public); using the system font")
-        let weight: NSFont.Weight = style.weight >= 600 ? .semibold : style.weight >= 500 ? .medium : .regular
+        let weight: NSFont.Weight =
+            switch style.weight {
+            case ..<450: .regular
+            case ..<550: .medium
+            case ..<650: .semibold
+            default: .bold
+            }
         return style.family == .mono
             ? .monospacedSystemFont(ofSize: style.size, weight: weight)
             : .systemFont(ofSize: style.size, weight: weight)
