@@ -475,7 +475,8 @@ import Testing
         let progress = try #require(fake.progress)
         progress(.moving)
         await settle()
-        #expect(windows.askToQuit(then: {}))
+        let asked = windows.askToQuit(then: {})
+        #expect(asked)
         #expect(saver.closeQuestion == .quitBeforeSaved)
         saver.confirmClose()
         while windows.hasOpenWindow { try await Task.sleep(for: .milliseconds(5)) }
