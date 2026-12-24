@@ -152,6 +152,7 @@ private struct HeaderSavePart: View {
                 placed(CloseWhileSavingRow(saver: saver, question: question), as: part)
             }
         }
+        .animation(.clamp(), value: part)
         .frame(width: room?.width, alignment: .trailing)
         // Nothing fades over Undo as it slides past. The focus box reaches outside a button.
         .clipShape(Rectangle().inset(by: -(Strokes.focus + Strokes.focusOffset)))
@@ -174,8 +175,9 @@ private struct HeaderSavePart: View {
             }
             .frame(width: room == nil ? nil : 0, alignment: .trailing)
             .id(part)
-            // Only the fade: with an animation round the parts their places would move too.
-            .transition(FadeInPlace().animation(.clamp()))
+            // Only the fade is animated. The part itself would slide as the room for it changes.
+            .transaction { $0.animation = nil }
+            .transition(FadeInPlace())
     }
 
     private func makeRoom(_ width: CGFloat, for part: Part) {
@@ -183,7 +185,7 @@ private struct HeaderSavePart: View {
         let isNew = room != nil && room?.part != part
         let force = ProcessInfo.processInfo.environment["TRIAL_MOTION"] != nil
         print("reduce motion \(reduceMotion), \(part), \(width)")
-        withAnimation(isNew && (force || !reduceMotion) ? .clamp() : nil) { room = (part, width) }
+        withAnimation(isNew && part != .button && (force || !reduceMotion) ? .clamp() : nil) { room = (part, width) }
     }
 
     private var fraction: Double {
