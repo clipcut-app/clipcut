@@ -11,6 +11,11 @@ struct BarDisplay: Equatable, Sendable {
     var visible: CGRect
 }
 
+/// The displays the SOURCE readout's menu lists in Display mode.
+enum DisplayList {
+    static let pointAt = "Point at a display…"
+}
+
 /// Which display the display picker outlines, and what it says on each.
 enum DisplayPick {
     static let hint = "Click to choose this display. Esc goes back."

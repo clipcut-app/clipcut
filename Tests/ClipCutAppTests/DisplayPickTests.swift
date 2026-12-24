@@ -70,6 +70,8 @@ import Testing
 struct DisplayPickerTests {
     let engine = ScreenAskTests.Engine()
     let toolbar: RecorderToolbarController
+    /// Not the one that every other toolbar and picker in the process listens to.
+    let notifications = NotificationCenter()
     let main: BarDisplay
     let second: BarDisplay
 
@@ -81,7 +83,8 @@ struct DisplayPickerTests {
             visible: main.visible.offsetBy(dx: main.frame.width, dy: 0))
         (self.main, self.second) = (main, second)
         let defaults = try #require(UserDefaults(suiteName: "DisplayPickerTests-\(UUID().uuidString)"))
-        toolbar = RecorderToolbarController(model: RecorderToolbarModel(defaults: defaults), defaults: defaults)
+        toolbar = RecorderToolbarController(
+            model: RecorderToolbarModel(defaults: defaults), defaults: defaults, notifications: notifications)
         toolbar.engine = engine
         toolbar.readScreen = { .allowed }
         toolbar.displays = { [main, second] }
@@ -227,6 +230,48 @@ struct DisplayPickerTests {
         #expect(toolbar.model.displayName == main.name)
         #expect(!picker.isOpen)
         #expect(toolbar.barDisplay == main.id)
+        toolbar.hide()
+    }
+
+    /// The readout's list: the displays, the toolbar's own checked, then the picker.
+    @Test func theReadoutListsTheDisplays() throws {
+        #expect(toolbar.model.sourceIsMenu)
+        let menu = toolbar.displayMenu(byKeyboard: false)
+        #expect(menu.items.map(\.title) == [main.name, "Second Display", "", DisplayList.pointAt])
+        #expect(menu.items.map(\.state) == [.on, .off, .off, .off])
+
+        // Choosing from it moves the toolbar, and closes a picker left open.
+        toolbar.model.choose(.display)
+        menu.performActionForItem(at: 1)
+        #expect(!picker.isOpen)
+        #expect(toolbar.barDisplay == second.id)
+        #expect(toolbar.model.displayName == "Second Display")
+        #expect(toolbar.displayMenu(byKeyboard: false).items.map(\.state) == [.off, .on, .off, .off])
+
+        toolbar.displayMenu(byKeyboard: false).performActionForItem(at: 3)
+        #expect(picker.isOpen)
+        #expect(picker.outlined == second.id)
+        toolbar.hide()
+    }
+
+    /// The list is there while there is something to choose, and needs no Screen Recording access.
+    @Test func theListComesAndGoesWithTheOtherDisplay() {
+        toolbar.model.hasScreenAccess = false
+        toolbar.model.keyFocus = .modes
+        toolbar.model.moveFocus(forward: true)
+        #expect(toolbar.model.keyFocus == .source)
+        toolbar.displays = { [main] }
+        notifications.post(name: NSApplication.didChangeScreenParametersNotification, object: nil)
+        #expect(!toolbar.model.sourceIsMenu)
+        #expect(toolbar.model.keyFocus == nil)
+        // The other one comes back, now with the same name.
+        let twin = BarDisplay(id: second.id, name: main.name, frame: second.frame, visible: second.visible)
+        toolbar.displays = { [main, twin] }
+        notifications.post(name: NSApplication.didChangeScreenParametersNotification, object: nil)
+        #expect(toolbar.model.sourceIsMenu)
+        #expect(toolbar.model.displayName == main.name + " (1)")
+        toolbar.model.mode = .area
+        #expect(!toolbar.model.sourceIsMenu)
         toolbar.hide()
     }
 
