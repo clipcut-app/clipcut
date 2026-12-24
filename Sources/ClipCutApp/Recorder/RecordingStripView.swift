@@ -2,7 +2,8 @@ import ClipCutDesign
 import SwiftUI
 
 /// What the toolbar becomes while recording: grip, lamp, time, Stop and Discard, or the
-/// Discard confirm row. It has the toolbar's body and height; its width fits its parts.
+/// Discard confirm row. It has the toolbar's body and height; its width fits its parts. What
+/// is not a button lets presses through to the `MoveHandle` behind it.
 struct RecordingStripView: View {
     let model: RecorderToolbarModel
     let actions: StripActions
@@ -11,7 +12,7 @@ struct RecordingStripView: View {
     var body: some View {
         HStack(spacing: Self.groupGap) {
             ZStack {
-                GripHandle(onMoved: onMoved)
+                MoveHandle(isGrip: true, onMoved: onMoved)
                 ToolbarIcon(glyph: .grip).allowsHitTesting(false)
             }
             .frame(width: 34, height: 60)
@@ -19,7 +20,7 @@ struct RecordingStripView: View {
             .help("Move strip")
 
             // The lamp stays in the confirm row too: capture is still running.
-            Lamp(lit: model.lampLit)
+            Lamp(lit: model.lampLit).allowsHitTesting(false)
 
             ZStack(alignment: .leading) {
                 if let notice = model.stopNotice {
@@ -43,7 +44,7 @@ struct RecordingStripView: View {
 
     private var stripParts: some View {
         HStack(spacing: Self.groupGap) {
-            time
+            time.allowsHitTesting(false)
             GroupRule(height: 44)
             Button(action: actions.stop) {
                 HStack(spacing: 10) {
@@ -111,6 +112,7 @@ struct RecordingStripView: View {
                 .textStyle(Typography.body)
                 .foregroundStyle(Color(Palette.text))
                 .oneLine()
+                .allowsHitTesting(false)
             if let title = notice.buttonTitle {
                 Button(action: actions.showInFinder) {
                     Text(title).textStyle(QuietLabel.style).quietButton(height: 40, isDefault: true)
@@ -129,6 +131,7 @@ struct RecordingStripView: View {
                     .foregroundStyle(Color(Palette.text))
                     .oneLine()
             }
+            .allowsHitTesting(false)
             Button(action: actions.keep) {
                 Text("Keep").textStyle(QuietLabel.style).quietButton(height: 40, isDefault: true)
             }
