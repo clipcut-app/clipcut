@@ -41,7 +41,7 @@ actor MovieWriter {
         let adaptor: AVAssetWriterInputPixelBufferAdaptor
 
         var failure: RecordingError {
-            .writeFailed(writer.error.map(Recorder.brief) ?? "the movie writer stopped")
+            .writeFailed("status \(writer.status.rawValue) " + (writer.error.map(Recorder.brief) ?? "the movie writer stopped"))
         }
     }
 

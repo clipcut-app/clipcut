@@ -12,19 +12,17 @@ import Testing
     struct Run: Sendable, CustomStringConvertible {
         var system: String
         var film: String
-        /// Seconds from the moment the disk is full to Stop, or nil to let the writing fail.
-        var stopAfter: Double?
+        /// Seconds from the start of finishing to filling the rest; nil fills it before.
+        var after: Double?
         var description: String {
-            "FULL \(system), \(film) film, \(stopAfter.map { "stopped \($0) s after full" } ?? "not stopped")"
+            "END \(system), \(film) film, full \(after.map { "\($0) s into" } ?? "before") finishing"
         }
     }
 
-    static let runs: [Run] = ["APFS", "HFS+", "ExFAT"].flatMap { system in
-        [
-            Run(system: system, film: "busy", stopAfter: 0), Run(system: system, film: "busy", stopAfter: 0),
-            Run(system: system, film: "busy", stopAfter: 0.7), Run(system: system, film: "busy", stopAfter: nil),
-            Run(system: system, film: "plain", stopAfter: 0), Run(system: system, film: "plain", stopAfter: nil),
-        ]
+    static let runs: [Run] = ["ExFAT", "APFS", "HFS+"].flatMap { system in
+        ["busy", "plain"].flatMap { film in
+            [nil, 0, 0.5].map { Run(system: system, film: film, after: $0) }
+        }
     }
 
     @Test(arguments: runs) func untilFull(_ run: Run) async throws {
@@ -39,42 +37,45 @@ import Testing
             _ = tool("/usr/bin/hdiutil", "detach", "-force", mount.path)
             try? FileManager.default.removeItem(at: base)
         }
+        // Leaves 40 MB, which the film doesn't need.
+        fill(mount, leaving: 40 << 20, name: "first")
         let package = mount.appending(path: "Full.clipcut")
         let movie = package.appending(path: "media/screen.mov")
         let source = BusySource(
             inner: try SyntheticCaptureSource(
-                .init(
-                    width: 1280, height: 720, framesPerSecond: 30, frameCount: 1_500,
-                    pointerEvents: (0..<2000).map {
-                        InputEvent(time: .milliseconds(Int64($0) * 20), kind: .move(x: Double($0 % 1200), y: 100))
-                    }, pacing: .realTime)), isBusy: run.film == "busy")
-        let isFull = Atomic(false)
-        let filling = Thread { [self] in
-            Thread.sleep(forTimeInterval: 7)
-            let filler = open(mount.appending(path: "filler").path, O_WRONLY | O_CREAT, 0o600)
-            let block = [UInt8](repeating: 7, count: 8 << 20)
-            var size = block.count
-            while size >= 4096 {
-                if free(mount) < size || write(filler, block, size) != size { size /= 2 }
-            }
-            fsync(filler)
-            say("\(run): filled, free \(free(mount)), movie \(bytes(movie))")
-            isFull.store(true, ordering: .sequentiallyConsistent)
-            close(filler)
-        }
-        filling.start()
-        if let after = run.stopAfter {
-            Task {
-                while !isFull.load(ordering: .sequentiallyConsistent) { try await Task.sleep(for: .milliseconds(5)) }
-                try await Task.sleep(for: .seconds(after))
-                await source.stop()
-            }
-        }
+                .init(width: 1280, height: 720, framesPerSecond: 30, frameCount: 450, pacing: .realTime)),
+            isBusy: run.film == "busy")
         let began = ContinuousClock.now
+        let isDone = Atomic(false)
+        // What is in the media folder, each time that changes from the end of the film on.
+        let watching = Thread { [self] in
+            var last: [String] = []
+            while !isDone.load(ordering: .sequentiallyConsistent) {
+                let folder = movie.deletingLastPathComponent().path
+                let names = ((try? FileManager.default.contentsOfDirectory(atPath: folder)) ?? ["no folder"]).sorted()
+                if names != last { say("\(run): at \(ContinuousClock.now - began) media has \(names), movie \(bytes(movie))") }
+                last = names
+                Thread.sleep(forTimeInterval: 0.005)
+            }
+        }
+        watching.start()
+        var watched = Recorder.Settings(dropsFramesWhenBusy: true)
+        watched.whenMovieFinishes = { [self] in
+            say("\(run): at \(ContinuousClock.now - began) finishing, movie \(bytes(movie)), free \(free(mount))")
+            let work = { @Sendable in
+                fill(mount, leaving: 0, name: "second")
+                say("\(run): at \(ContinuousClock.now - began) full, free \(free(mount)), movie \(bytes(movie))")
+            }
+            guard let after = run.after else { return work() }
+            Thread {
+                Thread.sleep(forTimeInterval: after)
+                work()
+            }.start()
+        }
+        let settings = watched
         let ended = await Limited.run(for: .seconds(60)) { () async -> String in
             do {
-                let outcome = try await Recorder.record(
-                    source, to: package, settings: .init(dropsFramesWhenBusy: true))
+                let outcome = try await Recorder.record(source, to: package, settings: settings)
                 return "whole, \(outcome.project.timeline.sourceDuration.seconds) s"
             } catch {
                 return "\(error)"
@@ -84,12 +85,24 @@ import Testing
         if ended?.hasPrefix("whole") != true {
             do {
                 let project = try await RecordingRecovery.recover(package)
-                say("\(run): RECOVERED \(project.timeline.sourceDuration.seconds) s, events \(project.recording.events ?? "none")")
+                say("\(run): RECOVERED \(project.timeline.sourceDuration.seconds) s")
             } catch {
-                say("\(run): NOT RECOVERED \(error), free \(free(mount))")
+                say("\(run): NOT RECOVERED \(error)")
             }
         }
-        say("\(run): plays \(await frames(movie)) frames, project \(bytes(package.appending(path: "project.json")))")
+        say("\(run): plays \(await frames(movie).prefix(60)) frames")
+        isDone.store(true, ordering: .sequentiallyConsistent)
+    }
+
+    private func fill(_ mount: URL, leaving: Int, name: String) {
+        let filler = open(mount.appending(path: name).path, O_WRONLY | O_CREAT, 0o600)
+        let block = [UInt8](repeating: 7, count: 8 << 20)
+        var size = block.count
+        while size >= 4096 {
+            if free(mount) - size < leaving || write(filler, block, size) != size { size /= 2 }
+        }
+        fsync(filler)
+        close(filler)
     }
 
     /// Decodes the whole movie.
