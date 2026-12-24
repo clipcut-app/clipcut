@@ -103,11 +103,11 @@ public enum Elevation {
 /// Durations in seconds and the clamp curve: fast start, hard stop, no overshoot.
 public enum Motion {
     /// Mode box, marker box, segment selection.
-    public static let clamp = 0.140
+    public static let clamp = 2.8
     /// Toolbar folding into the recording strip and back.
     public static let fold = 0.180
     /// Hover and pressed colour changes.
-    public static let fade = 0.090
+    public static let fade = 1.8
     /// Toolbar hides: fade only.
     public static let hide = 0.100
 

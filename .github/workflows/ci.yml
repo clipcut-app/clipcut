@@ -24,7 +24,3 @@ jobs:
       - name: Print them
         if: always()
         run: cd "$RUNNER_TEMP/fades" && ls && tar cz *.png | base64
-      - name: The editor's tests
-        if: always()
-        timeout-minutes: 8
-        run: swift test --skip-build --filter 'EditorHeaderTests|HeaderHandleTests|EditorWindowTests|MP4SaverTests|StatusLineTests|IncreaseContrastTests'

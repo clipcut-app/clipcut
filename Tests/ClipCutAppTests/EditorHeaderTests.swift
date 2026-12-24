@@ -165,7 +165,7 @@ import Testing
                 let png = try #require(bitmap.representation(using: .png, properties: [:]))
                 try png.write(to: out.appending(path: String(format: "%@-%02d-%04dms.png", name, step, ms)))
             }
-            RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.3))
+            RunLoop.main.run(until: Date(timeIntervalSinceNow: 1))
         }
         controller.model.saveMP4()
         await settle()
