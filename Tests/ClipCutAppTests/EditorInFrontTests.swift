@@ -212,6 +212,9 @@ private enum RecordingApp {
         try process.run()
         for _ in 0..<1000 where process.isRunning { try await Task.sleep(for: .milliseconds(50)) }
         if process.isRunning { kill(process.processIdentifier, SIGKILL) }
+        for line in try String(contentsOf: log, encoding: .utf8).split(separator: "\n") where line.contains("trace ") || line.contains("app: ") {
+            print("QA", line)
+        }
         if !FileManager.default.fileExists(atPath: file.path) {
             process.waitUntilExit()
             let how = process.terminationReason == .exit ? "exit status" : "signal"
@@ -231,7 +234,7 @@ private enum RecordingApp {
 
     /// Says how far the app got, for when it ends early.
     private static func note(_ step: String) {
-        FileHandle.standardError.write(Data("app: \(step)\n".utf8))
+        FileHandle.standardError.write(Data("app: \(Date().timeIntervalSince1970) \(step)\n".utf8))
     }
 
     @MainActor static func run(savingTo file: URL) async throws -> Never {
@@ -362,6 +365,7 @@ private enum RecordingApp {
         ) { _ in
             UserDefaults.standard.removePersistentDomain(forName: suite)
             try? FileManager.default.removeItem(at: folder)
+            AppDelegate.trace("will terminate")
             SeenQuitting(hasQuit: true).write(to: file)
         }
         // As the menu does: from the run loop, not from a task.
@@ -376,6 +380,7 @@ private enum RecordingApp {
             SeenQuitting(hasQuit: false).write(to: file)
             exit(0)
         }
+        AppDelegate.trace("confirmed")
         saver.confirmClose()
         try await Task.sleep(for: .seconds(40))
         exit(3)

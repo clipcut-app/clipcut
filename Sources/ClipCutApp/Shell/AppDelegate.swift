@@ -176,7 +176,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// A volume that stops answering mid-write cannot hold up quitting, logout or shutdown:
     /// ClipCut quits after `quitWaitLimit` whatever the writes are doing.
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        // Nothing was opened or recorded, and the file is the other copy's.
+        Self.trace("applicationShouldTerminate")
         if otherCopy != nil { return .terminateNow }
         // An MP4 being saved asks in its window first, and this quit (or logout or restart)
         // is cancelled, as document apps do. Its window closes and quits again once the save
@@ -184,7 +184,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if editors.askToQuit(then: { Self.quitFromTheRunLoop() }) { return .terminateCancel }
         onlyCopy?.willQuit()
         Task {
+            Self.trace("task started")
             await finishWork(within: Self.quitWaitLimit)
+            Self.trace("work finished")
             sender.reply(toApplicationShouldTerminate: true)
         }
         return .terminateLater
@@ -193,7 +195,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Quits as a menu does. After a save the call comes from a task on the main actor, and
     /// `.terminateLater` waits inside the call: no other task could start there, so the one that
     /// finishes the work and answers never would.
+    nonisolated static func trace(_ step: String) {
+        FileHandle.standardError.write(Data("trace \(Date().timeIntervalSince1970) \(step)\n".utf8))
+    }
+
     private static func quitFromTheRunLoop() {
+        trace("quit again asked")
+        if ProcessInfo.processInfo.environment["TRIAL_OLD_QUIT"] != nil { return NSApp.terminate(nil) }
         RunLoop.main.perform { MainActor.assumeIsolated { NSApp.terminate(nil) } }
     }
 
@@ -209,10 +217,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             // A recording keeps what was filmed, as Stop would; a save or discard under way
             // finishes first.
             await engine.finish()
+            Self.trace("engine finished")
             await edits.value
+            Self.trace("edits saved")
             // Any made since. With none it returns at once.
             await editors.saveAll()
             await editors.finishMoves()
+            Self.trace("moves finished")
             end.finish()
         }
         Task {
