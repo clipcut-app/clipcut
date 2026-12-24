@@ -81,7 +81,9 @@ func makeProject(
     func gradientRunsCornerToCornerAlongItsAngle(angle: Double, start: (Double, Double), end: (Double, Double)) {
         let style = Style(background: .linearGradient(from: black, to: white, angle: angle))
         let gradient = CompositionPlan(project: makeProject(style: style))
-            .uniforms(width: 200, height: 100, sourceWidth: 1, sourceHeight: 1, decodeSource: true, encodeOutput: true)
+            .uniforms(
+                width: 200, height: 100, sourceWidth: 1, sourceHeight: 1, sourceIsEncoded: true, encodeOutput: true
+            )
             .gradient
         func position(_ point: (Double, Double)) -> Double {
             point.0 * Double(gradient.x) + point.1 * Double(gradient.y) + Double(gradient.z)
@@ -100,7 +102,7 @@ func makeProject(
             let style = Style(background: .linearGradient(from: black, to: white, angle: angle))
             return CompositionPlan(project: makeProject(style: style))
                 .uniforms(
-                    width: 200, height: 100, sourceWidth: 1, sourceHeight: 1, decodeSource: true, encodeOutput: true
+                    width: 200, height: 100, sourceWidth: 1, sourceHeight: 1, sourceIsEncoded: true, encodeOutput: true
                 )
                 .gradient
         }
@@ -113,7 +115,7 @@ func makeProject(
     @Test func solidBackgroundHasNoGradient() {
         let plan = CompositionPlan(project: makeProject(style: Style(background: .solid(white))))
         let uniforms = plan.uniforms(
-            width: 64, height: 64, sourceWidth: 64, sourceHeight: 64, decodeSource: true, encodeOutput: true)
+            width: 64, height: 64, sourceWidth: 64, sourceHeight: 64, sourceIsEncoded: true, encodeOutput: true)
         #expect(uniforms.gradient == .zero)
         #expect(uniforms.backgroundFrom == uniforms.backgroundTo)
     }
@@ -131,7 +133,7 @@ func makeProject(
     @Test func samplingReportsTexelsPerPixelAndColourFlags() {
         let plan = CompositionPlan(project: makeProject(style: Style(padding: 0)))
         let uniforms = plan.uniforms(
-            width: 960, height: 540, sourceWidth: 1920, sourceHeight: 1080, decodeSource: true, encodeOutput: false)
+            width: 960, height: 540, sourceWidth: 1920, sourceHeight: 1080, sourceIsEncoded: true, encodeOutput: false)
         #expect(uniforms.sampling == SIMD4(2, 2, 1, 0))
         #expect(uniforms.rect == SIMD4(0, 0, 960, 540))
     }
@@ -140,7 +142,7 @@ func makeProject(
         let plan = CompositionPlan(project: makeProject(style: Style(padding: 0)))
         func uniforms(_ cursor: CursorFrame?, texels: (width: Int, height: Int)) -> CompositorUniforms {
             plan.uniforms(
-                width: 960, height: 540, sourceWidth: 1920, sourceHeight: 1080, decodeSource: true,
+                width: 960, height: 540, sourceWidth: 1920, sourceHeight: 1080, sourceIsEncoded: true,
                 encodeOutput: false, cursor: cursor, cursorTexels: texels)
         }
         let frame = CursorFrame(x: 10.5, y: 20, width: 16, height: 32)

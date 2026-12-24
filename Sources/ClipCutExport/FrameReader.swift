@@ -17,7 +17,7 @@ final class FrameReader {
     struct Frame {
         /// When the frame starts showing, in source time.
         let time: MediaTime
-        /// sRGB-encoded BGRA that the GPU decodes when it samples. It shares memory with
+        /// BGRA that gives its sRGB values as they are stored. It shares memory with
         /// `pixelBuffer`; nothing is copied.
         let texture: any MTLTexture
         let pixelBuffer: CVPixelBuffer

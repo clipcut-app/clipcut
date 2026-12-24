@@ -218,9 +218,10 @@ extension GPUTests {
         }
 
         /// A black and white checkerboard of single texels, shrunk 2:1 or 4:1, averages to
-        /// half the light: linear 0.5, stored as 188. The same in every frame format.
+        /// half the stored value: 128, not half the light, which is stored as 188. The same in
+        /// every frame format.
         @Test(arguments: [MTLPixelFormat.rgba8Unorm, .rgba8Unorm_srgb, .bgr10a2Unorm], [2, 4])
-        func shrinkingAveragesInLinearLight(format: MTLPixelFormat, ratio: Int) throws {
+        func shrinkingAveragesTheStoredValues(format: MTLPixelFormat, ratio: Int) throws {
             let size = 64
             var pixels: [UInt8] = []
             for y in 0..<size {
@@ -239,7 +240,7 @@ extension GPUTests {
             let image = try render(project, frame: frame, width: size / ratio, height: size / ratio)
             for (x, y) in [(3, 3), (8, 8), (11, 5)] {
                 #expect(
-                    isClose(image[x, y], [188, 188, 188, 255]),
+                    isClose(image[x, y], [128, 128, 128, 255]),
                     "\(format.rawValue) at \(ratio):1, \(x), \(y): \(image[x, y])")
             }
         }
@@ -278,9 +279,9 @@ extension GPUTests {
         }
 
         /// White lines one texel wide, shrunk 9:7, fall differently on the pixels. Each
-        /// gives off nearly the same light all the same, or thin lines would flicker as a zoom
-        /// moves them. One tap a pixel lets some give off a quarter more.
-        @Test func thinLinesKeepTheirLightWhenShrunkALittle() throws {
+        /// adds up to nearly the same stored value all the same, or thin lines would flicker as a
+        /// zoom moves them. One tap a pixel lets some have a quarter more.
+        @Test func thinLinesKeepTheirWeightWhenShrunkALittle() throws {
             let (width, height, gap) = (360, 90, 17)
             var pixels: [UInt8] = []
             for _ in 0..<height {
@@ -295,7 +296,7 @@ extension GPUTests {
             let image = try render(project, frame: frame, width: 280, height: 70)
             for line in 0..<(width / gap) {
                 let middle = Int((Double(line * gap) + 8.5) * 7 / 9)
-                let total = (middle - 3...middle + 3).map { light(image[$0, 35][0]) }.reduce(0, +) * 9 / 7
+                let total = (middle - 3...middle + 3).map { Double(image[$0, 35][0]) / 255 }.reduce(0, +) * 9 / 7
                 #expect(abs(total - 1) < 0.12, "line \(line): \(total)")
             }
         }
@@ -438,6 +439,29 @@ extension GPUTests {
             let image = try render(plan, frame: makeFrame(filledWith: amber), into: target, with: linear)
             #expect(isClose(image[0, 0], bytes(teal)), "background \(image[0, 0])")
             #expect(isClose(image[32, 18], bytes(amber)), "recording \(image[32, 18])")
+        }
+
+        /// The preview and Save MP4 leave the encoding to the GPU. The reference pictures are drawn
+        /// with the shader's.
+        @Test func theGPUStoresTheSameColoursAsTheShader() throws {
+            let hardware = try Compositor(device: renderDevice, pixelFormat: .rgba8Unorm_srgb)
+            // Dark to light, so every part of the curve is used, with a shadow and round corners.
+            let black = RGBAColor(red: 0, green: 0, blue: 0)
+            let style = Style(
+                background: .linearGradient(from: black, to: amber, angle: 30), padding: 0.2, cornerRadius: 12,
+                shadow: 1)
+            let plan = CompositionPlan(project: makeProject(style: style))
+            let frame = try makeFrame(filledWith: teal)
+            let (width, height) = (160, 90)
+            let encoded = try render(plan, frame: frame, into: compositor.makeTarget(width: width, height: height))
+            let stored = try render(
+                plan, frame: frame, into: hardware.makeTarget(width: width, height: height), with: hardware)
+            for y in 0..<height {
+                for x in 0..<width where !isClose(encoded[x, y], stored[x, y], tolerance: 1) {
+                    Issue.record("at \(x), \(y): \(encoded[x, y]) and \(stored[x, y])")
+                    return
+                }
+            }
         }
 
         @Test func translucentBackgroundStoresTheSameBytesInEveryFormat() throws {

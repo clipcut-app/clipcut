@@ -157,7 +157,7 @@ public struct CompositionPlan: Sendable {
     }
 
     func uniforms(
-        width: Int, height: Int, sourceWidth: Int, sourceHeight: Int, decodeSource: Bool, encodeOutput: Bool,
+        width: Int, height: Int, sourceWidth: Int, sourceHeight: Int, sourceIsEncoded: Bool, encodeOutput: Bool,
         view: CameraView = .whole, cursor: CursorFrame? = nil, cursorTexels: (width: Int, height: Int) = (1, 1)
     ) -> CompositorUniforms {
         let layout = layout(width: width, height: height)
@@ -195,7 +195,7 @@ public struct CompositionPlan: Sendable {
             // A whole view multiplies by exactly 1, so the values match those without zooms.
             sampling: SIMD4(
                 Float(sourceWidth) / Float(rect.width) * crop.z, Float(sourceHeight) / Float(rect.height) * crop.w,
-                decodeSource ? 1 : 0, encodeOutput ? 1 : 0),
+                sourceIsEncoded ? 1 : 0, encodeOutput ? 1 : 0),
             crop: crop,
             cursor: cursor.map {
                 SIMD4(Float($0.x), Float($0.y), Float($0.x + $0.width), Float($0.y + $0.height))
@@ -242,7 +242,7 @@ struct CompositorUniforms {
     var rect: SIMD4<Float>
     /// Corner radius, shadow blur, shadow opacity, shadow offset.
     var shape: SIMD4<Float>
-    /// xy: source texels per output pixel. z: 1 to decode sRGB from the source.
+    /// xy: source texels per output pixel. z: 1 if the source gives stored sRGB values, 0 if light.
     /// w: 1 to encode sRGB on output.
     var sampling: SIMD4<Float>
     /// The part of the source drawn in the rectangle. xy: top left corner. zw: size.

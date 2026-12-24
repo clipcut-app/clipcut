@@ -17,7 +17,7 @@ final class PreviewRenderer {
     /// first editor window since launch would stall for it. Tests pass their own `compile`.
     static func make(
         compile: @escaping @Sendable () throws -> Void = {
-            try Compositor.prepare(for: RenderDevice(), pixelFormat: .bgra8Unorm)
+            try Compositor.prepare(for: RenderDevice(), pixelFormat: Compositor.videoPixelFormat)
         }
     ) async throws -> PreviewRenderer {
         try await inBackground(compile)
@@ -30,7 +30,7 @@ final class PreviewRenderer {
 
     init() throws {
         let device = try RenderDevice()
-        compositor = try Compositor(device: device, pixelFormat: .bgra8Unorm)
+        compositor = try Compositor(device: device, pixelFormat: Compositor.videoPixelFormat)
         textures = try FrameTextures(device: device.device)
     }
 
@@ -142,7 +142,7 @@ final class PreviewLayerView: NSView {
         plan = CompositionPlan(project: model.project)
         super.init(frame: .zero)
         wantsLayer = true
-        metalLayer.pixelFormat = .bgra8Unorm
+        metalLayer.pixelFormat = Compositor.videoPixelFormat
         metalLayer.colorspace = CGColorSpace(name: CGColorSpace.sRGB)
         metalLayer.framebufferOnly = true
         layer = metalLayer
