@@ -360,8 +360,12 @@ final class PreviewLayerView: NSView {
             isNew = frame.time != drawnAt || frame.buffer !== drawn
             // Not the frame's own time: a still screen has one frame for as long as it stays
             // still, while the cursor and the zoom move on.
-            if playback.isPlaying || !waiting {
+            if !waiting {
                 place = playback.drawingTime(movieAt: started ? movie.time(forHostTime: refresh.time) : nil)
+            } else if playback.isPlaying {
+                // Play has moved the playhead, as from the end to the start, but not yet the
+                // picture. The first one it brings can come before the movie is said to play.
+                if isNew, frame.time <= playback.playhead + .milliseconds(1) { place = playback.playhead }
             } else {
                 // The frame for the playhead isn't here yet. The cursor and the zoom stay with
                 // the one on show.

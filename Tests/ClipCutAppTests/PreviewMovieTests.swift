@@ -612,6 +612,44 @@ import Testing
         still.view.stop()
     }
 
+    /// Play at the end starts again from the first frame, whose picture takes a moment.
+    @Test func theCursorStaysAtTheEndUntilTheFirstPictureIsThereAgain() async throws {
+        let still = try await makeStillPreview()
+        let (movie, playback) = (still.movie, still.playback)
+        playback.toEnd()
+        let end = try #require(still.savedCursor(at: playback.playhead))
+        let start = try #require(still.savedCursor(at: .zero))
+        #expect(end != start)
+        try await wait {
+            still.refresh()
+            return movie.shownFor == playback.playhead && still.cursor == end
+        }
+
+        var sent: (player: AVPlayer, time: CMTime, ended: @Sendable (Bool) -> Void)?
+        movie.sendSeek = { sent = ($0, $1, $2) }
+        playback.togglePlay(clock: 0)
+        for _ in 0..<3 { still.refresh() }
+        #expect(playback.playhead == .zero)
+        #expect(still.cursor == end)
+
+        // Its picture comes before the seek is said to have ended.
+        let seek = try #require(sent)
+        seek.player.seek(
+            to: seek.time, toleranceBefore: .zero, toleranceAfter: .zero, completionHandler: { _ in })
+        try await wait {
+            still.refresh()
+            return still.cursor == start
+        }
+        #expect(!movie.isPlaying)
+        seek.ended(true)
+        try await wait {
+            still.refresh()
+            return playback.playhead > .zero
+        }
+        #expect(playback.isPlaying)
+        still.view.stop()
+    }
+
     /// The place changes at every refresh, as in a steady drag of the playhead.
     @Test func theCursorFollowsADragOverAStillScreen() async throws {
         let still = try await makeStillPreview()
