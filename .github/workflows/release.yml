@@ -177,6 +177,18 @@ jobs:
         run: |
           echo "$SHA256  ClipCut.dmg" > ClipCut.dmg.sha256
           sha256sum --check --strict ClipCut.dmg.sha256
+      - name: No other draft of this version
+        # Before the attestation, which is public at once and can't be taken back.
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          draft="$(gh api "repos/$REPO/releases?per_page=100" --jq ".[] | select(.tag_name == \"v$VERSION\") | .html_url")"
+          if [ -n "$draft" ]; then
+            echo "::error::There is a release for $VERSION already: $draft. If it is an old draft, delete it and run this job again."
+            exit 1
+          fi
       - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
           subject-path: release/ClipCut.dmg
@@ -187,11 +199,6 @@ jobs:
           SHA: ${{ github.sha }}
           VERSION: ${{ needs.build.outputs.version }}
         run: |
-          draft="$(gh api "repos/$REPO/releases?per_page=100" --jq ".[] | select(.tag_name == \"v$VERSION\") | .html_url")"
-          if [ -n "$draft" ]; then
-            echo "::error::There is a release for $VERSION already: $draft. If it is an old draft, delete it and run this job again."
-            exit 1
-          fi
           cat > notes.md <<EOF
           Needs macOS 15 or later on a Mac with Apple silicon. Open ClipCut.dmg and drag
           ClipCut to Applications.

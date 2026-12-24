@@ -5,6 +5,7 @@ import pathlib
 import stat
 import tempfile
 import unittest
+import unittest.mock
 import zipfile
 
 
@@ -118,6 +119,7 @@ class UnpackAppTests(unittest.TestCase):
             ("ClipCut.app/./x", file),
             ("ClipCut.app//x", file),
             ("ClipCut.app/..\\x", file),
+            ("ClipCut.app/a\nb", file),
             ("ClipCut.app/link", stat.S_IFLNK | 0o755),
             ("ClipCut.app/pipe", stat.S_IFIFO | 0o644),
             ("ClipCut.app/contents/info.plist", file),
@@ -125,6 +127,12 @@ class UnpackAppTests(unittest.TestCase):
         ):
             with self.subTest(entry), self.assertRaises(ValueError):
                 self.unpack(*self.GOOD, entry)
+
+    def test_an_app_that_is_far_too_large_fails(self):
+        with unittest.mock.patch.object(unpacker, "LIMIT", 19), self.assertRaisesRegex(ValueError, "larger"):
+            self.unpack(*self.GOOD)
+        with unittest.mock.patch.object(unpacker, "LIMIT", 20):
+            self.unpack(*self.GOOD)
 
 
 if __name__ == "__main__":
