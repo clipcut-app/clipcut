@@ -166,6 +166,13 @@ import Testing
         let deep = root.appending(
             path: "Clients/Northwind/Onboarding recordings for the spring release", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: deep, withIntermediateDirectories: true)
+        // The app's own ~/Movies/ClipCut, only for its name. The one in `root` has a random
+        // name, and the line under the folder wraps differently with each.
+        let folder = SaveFolder(
+            standard: CaptureEngine.moviesFolder, defaults: defaults,
+            bookmarks: .files(creating: [], resolving: []), limit: SaveFolderTests.noLimit)
+        let settings = SettingsWindowController(model: SettingsModel(folder: folder))
+        let model = settings.model
         try await model.choose(deep)
         let path = SettingsView.path(of: model)
         #expect(path.text.contains("/…/"))
@@ -180,8 +187,9 @@ import Testing
             window.contentView?.layoutSubtreeIfNeeded()
             try await Task.sleep(for: .milliseconds(20))
         }
-        // The line takes a second row, or a third: both folders have a long path here.
-        #expect([16, 32].contains(window.frame.height - before.height), "\(window.frame) after \(before)")
+        #expect(model.note.standard.full == "~/Movies/ClipCut")
+        // The line takes a second row.
+        #expect(window.frame.height - before.height == 16, "\(window.frame) after \(before)")
         #expect(window.frame.maxY == before.maxY)
         #expect(window.frame.width == before.width)
     }
