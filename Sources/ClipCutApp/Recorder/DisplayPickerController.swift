@@ -83,8 +83,13 @@ final class DisplayPickerController {
     }
 
     private func step(by offset: Int) {
-        guard let next = DisplayPick.step(from: outlined, by: offset, in: covers.map(\.display)) else { return }
+        guard let next = DisplayPick.step(from: outlined, by: offset, in: covers.map(\.display)),
+            let cover = covers.first(where: { $0.display.id == next.id })
+        else { return }
         outline(next.id)
+        // The focus goes with the outline, so VoiceOver's press chooses what Return does.
+        cover.panel.makeKey()
+        cover.panel.makeFirstResponder(cover.view)
     }
 
     private func chooseOutlined() {

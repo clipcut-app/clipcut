@@ -114,8 +114,7 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
     private let picker: AreaPickerController
     private let windowPicker = WindowPickerController()
     let displayPicker = DisplayPickerController()
-    /// The display picker was opened by key or with VoiceOver, so the bar takes the keyboard
-    /// back when it closes.
+    /// The display picker was opened by key, so the bar takes the keyboard back when it closes.
     private var displayPickerTookKeys = false
     /// A picker covers the screen: the area picker on the bar's display, the window and
     /// display pickers on every display.
@@ -730,6 +729,8 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
     private func openDisplayPicker(byKeyboard: Bool) {
         let displays = namedDisplays
         guard displays.count > 1 else { return }
+        // It names a display that may not be the one chosen now.
+        clearDisplayGone()
         displayPicker.open(displays, toolbarOn: barDisplay)
         displayPickerTookKeys = byKeyboard
         raiseBarOverPicker()
@@ -1175,7 +1176,11 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
         let counting = Self.isCounting(flow.phase)
         guard flow.phase == .idle || counting else { return false }
         guard wantsVisible, let barDisplay, !displays.contains(where: { $0.id == barDisplay }) else {
-            self.barDisplay = DisplayPick.display(under: panel.frame, in: displays)?.id ?? self.barDisplay
+            if let display = DisplayPick.display(under: panel.frame, in: displays) {
+                self.barDisplay = display.id
+                // Displays that share a name can have other numbers now.
+                model.displayName = display.name
+            }
             return false
         }
         self.barDisplay = main.id

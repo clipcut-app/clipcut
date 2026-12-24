@@ -12,9 +12,11 @@ struct ScreenAskTests {
     /// Never films: each start is counted and turned down.
     final class Engine: RecordingEngine {
         var starts = 0
+        var target: RecordingTarget?
         func prepare() {}
         func start(_ target: RecordingTarget) async -> Bool {
             starts += 1
+            self.target = target
             return false
         }
         func stop() async -> CaptureEnding? { nil }

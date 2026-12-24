@@ -134,6 +134,39 @@ struct DisplayPickerTests {
         toolbar.hide()
     }
 
+    /// The picker is gone after the first click of a double click.
+    @Test func theSecondClickOfADoubleClickPressesNothingBehind() async throws {
+        toolbar.model.choose(.display)
+        let cover = picker.covers[1]
+        let click = try #require(
+            NSEvent.mouseEvent(
+                with: .leftMouseDown, location: CGPoint(x: 300, y: 200), modifierFlags: [], timestamp: 0,
+                windowNumber: cover.panel.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
+        cover.view.mouseDown(with: click)
+        #expect(!picker.isOpen)
+        #expect(toolbar.barDisplay == second.id)
+        let shield = try #require(ClickShield.panel)
+        #expect(shield.isVisible && !shield.ignoresMouseEvents)
+        #expect(shield.level > cover.panel.level)
+        #expect(shield.frame.midX == second.frame.minX + 300 && shield.frame.midY == second.frame.minY + 200)
+        // It lets go of the pointer when no second click can come any more.
+        for _ in 0..<200 where shield.isVisible { try await Task.sleep(for: .milliseconds(20)) }
+        #expect(!shield.isVisible)
+        #expect(ClickShield.panel == nil)
+
+        // A click that chooses nothing leaves the picker there, and it takes the next one.
+        let view = WindowPickerView()
+        let window = AreaPickerPanel(frame: main.frame)
+        window.contentView = view
+        window.orderFrontRegardless()
+        view.mouseDown(with: click)
+        #expect(ClickShield.panel == nil)
+        view.onChoose = { window.orderOut(nil) }
+        view.mouseDown(with: click)
+        #expect(ClickShield.panel != nil)
+        toolbar.hide()
+    }
+
     @Test func theKeysChooseToo() throws {
         toolbar.model.choose(.display, byKeyboard: true)
         // The Return that pressed Display, still held.
@@ -141,6 +174,8 @@ struct DisplayPickerTests {
         #expect(picker.isOpen)
         try press(124)
         #expect(picker.outlined == second.id)
+        // VoiceOver's press goes to the outlined display too.
+        #expect(picker.covers[1].panel.firstResponder === picker.covers[1].view)
         try press(125)
         #expect(picker.outlined == main.id)
         try press(123)
@@ -188,6 +223,8 @@ struct DisplayPickerTests {
         toolbar.toggleRecording()
         for _ in 0..<100 where engine.starts == 0 { try await Task.sleep(for: .milliseconds(20)) }
         #expect(engine.starts == 1)
+        #expect(engine.target == .display(CGMainDisplayID()))
+        #expect(toolbar.model.displayName == main.name)
         #expect(!picker.isOpen)
         #expect(toolbar.barDisplay == main.id)
         toolbar.hide()
