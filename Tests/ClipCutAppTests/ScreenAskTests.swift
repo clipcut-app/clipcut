@@ -12,6 +12,7 @@ struct ScreenAskTests {
     /// Never films: each start is counted and turned down.
     final class Engine: RecordingEngine {
         var starts = 0
+        func prepare() {}
         func start(_ target: RecordingTarget) async -> Bool {
             starts += 1
             return false
@@ -21,6 +22,7 @@ struct ScreenAskTests {
         var onEnded: (@MainActor (CaptureEnding) -> Void)?
         var package: URL? { nil }
         var folder: URL { FileManager.default.temporaryDirectory }
+        var skippedFolder: URL? { nil }
         func diskSpace() async -> (free: Int64, written: Int64)? { nil }
     }
 

@@ -237,6 +237,68 @@ private final class Disk: Sendable {
         #expect(await folder.place().url.path == clips.path)
     }
 
+    @Test func theWaitCountsFromTheStartOfTheLook() async throws {
+        try saveFolder().choose(clips)
+        let (asked, limits) = (Log(), Log())
+        let answers = DispatchSemaphore(value: 0)
+        defer { answers.signal() }
+        bookmarks.resolve = { [clips] _ in
+            asked.add("")
+            answers.wait()
+            return (clips, false)
+        }
+        let folder = saveFolder(limit: { limits.add("") })
+        folder.prepare()
+        while limits.paths.isEmpty { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(await folder.place() == .init(url: standard, skipped: clips))
+        #expect(limits.paths.count == 1)
+
+        // Awake again: found by the look that Record begins, and not looked for twice.
+        answers.signal()
+        while folder.isLooking { try await Task.sleep(for: .milliseconds(10)) }
+        let patient = saveFolder()
+        answers.signal()
+        patient.prepare()
+        #expect(await patient.place().url.path == clips.path)
+        #expect(asked.paths.count == 2)
+    }
+
+    @Test func accessEndsForAFolderThatNothingWasSavedTo() async throws {
+        let (started, stopped) = logAccess()
+        let other = root.appending(path: "Other", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: other, withIntermediateDirectories: true)
+        let folder = saveFolder()
+        try folder.choose(clips)
+        folder.prepare()
+        while started.paths.isEmpty || folder.isLooking { try await Task.sleep(for: .milliseconds(10)) }
+        // The look has ended; the folder is kept open a moment later.
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(stopped.paths.isEmpty)
+        try folder.choose(other)
+        #expect(stopped.paths == [clips.path])
+    }
+
+    @Test func accessEndsForAFolderFoundAfterAnotherWasChosen() async throws {
+        let (started, stopped) = logAccess()
+        let (asked, answers) = (Log(), DispatchSemaphore(value: 0))
+        let resolve = bookmarks.resolve
+        bookmarks.resolve = {
+            asked.add("")
+            answers.wait()
+            return try resolve($0)
+        }
+        let folder = saveFolder()
+        try folder.choose(clips)
+        folder.prepare()
+        while asked.paths.isEmpty { try await Task.sleep(for: .milliseconds(10)) }
+        folder.reset()
+        answers.signal()
+        while stopped.paths.isEmpty { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(started.paths == [clips.path])
+        #expect(stopped.paths == [clips.path])
+        #expect(await folder.place() == .init(url: standard, skipped: nil))
+    }
+
     @Test func aBookmarkThatLeadsToTheWholeDiskIsMissing() async throws {
         try saveFolder().choose(clips)
         let (started, _) = logAccess()
