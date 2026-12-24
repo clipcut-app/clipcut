@@ -2,7 +2,7 @@
 # Asks a pull request for a new note in .changes/. Dependabot adds none, so its updates of
 # what CI uses pass without one: every file they change is under .github/.
 #
-# BASE_SHA is the commit the pull request starts from, AUTHOR the account that opened it.
+# BASE_SHA is the commit of main it was merged into, AUTHOR the account that opened it.
 set -euo pipefail
 cd "$(git rev-parse --show-toplevel)"
 

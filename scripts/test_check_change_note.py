@@ -2,12 +2,14 @@
 
 import os
 import pathlib
+import re
 import subprocess
 import tempfile
 import unittest
 
 SCRIPT = pathlib.Path(__file__).resolve().parent / "check-change-note.sh"
 WORKFLOW = ".github/workflows/ci.yml"
+BASES = re.findall(r"BASE_SHA: (.+)", (SCRIPT.parents[1] / WORKFLOW).read_text())
 
 
 class ChangeNoteTests(unittest.TestCase):
@@ -78,6 +80,19 @@ class ChangeNoteTests(unittest.TestCase):
         self.git("mv", "Sources/App.swift", ".github/App.swift")
         self.git("commit", "-qm", "move")
         self.assertFalse(self.passes("dependabot[bot]", base=base))
+
+    def test_what_others_merged_meanwhile_does_not_count(self):
+        self.git("checkout", "-qb", "update")
+        self.commit({WORKFLOW: "uses: actions/checkout@two\n"})
+        self.git("checkout", "-qb", "newer", self.base)
+        self.commit({"Sources/App.swift": "new\n", ".changes/new.md": "new\n"})
+        self.git("merge", "-q", "--no-ff", "-m", "merge", "update")
+        merge = self.git("rev-parse", "HEAD").strip()
+        self.assertEqual(len(BASES), 2, "the note check and the size")
+        for base in BASES:
+            base = base.replace("${{ github.sha }}", merge)
+            self.assertTrue(self.passes("dependabot[bot]", base=base))
+            self.assertFalse(self.passes("someone", base=base))
 
     def test_an_empty_change_or_an_unknown_base_fails(self):
         self.assertFalse(self.passes("dependabot[bot]"))
