@@ -14,6 +14,16 @@ import Testing
         try await body(folder.appending(path: "Test.clipcut"))
     }
 
+    /// Waits until `done`, for at most 20 seconds. A time limit on the test would count its
+    /// wait for a turn as well, which can be longer than the test itself.
+    func wait(until done: () -> Bool) async throws {
+        let end = ContinuousClock.now + .seconds(20)
+        while !done() {
+            try #require(ContinuousClock.now < end, "waited for 20 seconds")
+            try await Task.sleep(for: .milliseconds(20))
+        }
+    }
+
     @Test func isHeldUnderNoNameUntilItIsFreed() async throws {
         try await withPackage { package in
             let folder = try PackageFolder(creatingAt: package)
@@ -47,7 +57,7 @@ import Testing
     }
 
     /// A disk that is spinning up, or has stopped answering, can take any time to store it.
-    @Test(.timeLimit(.minutes(1))) func aRecordingEndsWithoutWaitingForTheDiskToTakeIt() async throws {
+    @Test func aRecordingEndsWithoutWaitingForTheDiskToTakeIt() async throws {
         try await withPackage { package in
             let disk = SlowDisk()
             defer { disk.answer.signal() }
@@ -71,7 +81,7 @@ import Testing
 
             // Once the disk answers the file goes, although nobody asks for it any more.
             disk.answer.signal()
-            while disk.hasFile { try await Task.sleep(for: .milliseconds(20)) }
+            try await wait { !disk.hasFile }
         }
     }
 
@@ -114,7 +124,7 @@ import Testing
         }
     }
 
-    @Test(.timeLimit(.minutes(1))) func aRecordingHoldsItUntilItsMovieIsFinished() async throws {
+    @Test func aRecordingHoldsItUntilItsMovieIsFinished() async throws {
         try await withPackage { package in
             let reserve = ReservedSpace()
             let atTheFinish = Atomic(-1)
@@ -124,12 +134,14 @@ import Testing
             let settings = watched
             let source = try SyntheticCaptureSource(
                 .init(width: 320, height: 180, framesPerSecond: 30, pacing: .realTime))
-            async let ended = Recorder.record(source, to: package, settings: settings)
-            while reserve.held == 0 { try await Task.sleep(for: .milliseconds(20)) }
+            let recording = Task { try await Recorder.record(source, to: package, settings: settings) }
+            defer { recording.cancel() }
+            try await wait { reserve.held > 0 }
             // Long enough for a frame, without which there is no movie to finish.
             try await Task.sleep(for: .milliseconds(300))
             await source.stop()
-            _ = try await ended
+            let ended = await Limited.run(for: .seconds(20)) { await recording.result }
+            _ = try #require(ended, "the recording did not end").get()
             let held = atTheFinish.load(ordering: .sequentiallyConsistent)
             #expect(held >= ReservedSpace.size)
             #expect(reserve.held == 0)
