@@ -25,7 +25,7 @@ import Testing
         controller = EditorWindowController(
             model: EditorModel(
                 try EditorPackage.open(package), exporting: fake.make(),
-                savesTo: { .folder(folder, "~/Movies/ClipCut") }))
+                savesTo: { [folder] in .folder(folder, "~/Movies/ClipCut") }))
     }
 
     func settle() async {
