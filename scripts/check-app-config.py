@@ -15,7 +15,7 @@ tap that only hears the mouse.
 
 The app icon is App/AppIcon.icon, an Icon Composer file that build-app.sh compiles
 with actool. Every layer it names must be in its Assets folder, and nothing else may be.
-None of it may be a link.
+None of it may be a link, and a layer may not refer to another file.
 """
 
 import json
@@ -92,6 +92,22 @@ def problems(security: pathlib.Path, entitlements_path: pathlib.Path, info_path:
     return found
 
 
+# Ways for an SVG to refer to something else, a file on the build machine included, or
+# to spell one so that this can't see it. The layers are plain shapes and need none of them.
+SVG_REFERENCES = re.compile(r"href|url\s*\(|@import|<!|<\?|&|\\", re.IGNORECASE)
+
+
+def icon_object(pairs: list[tuple[str, object]]) -> dict:
+    """An object of icon.json, refused if it could name an image that is not checked."""
+    names = [name for name, _ in pairs]
+    for name in names:
+        if names.count(name) > 1:
+            raise ValueError(f"{name} is there twice")
+        if name.startswith("image-name") and name != "image-name":
+            raise ValueError(f"{name} is not checked, and the icon has no variants")
+    return dict(pairs)
+
+
 def icon_problems(bundle: pathlib.Path) -> list[str]:
     # actool follows a link on the machine that builds a release, and would put whatever it
     # points at into the app.
@@ -113,7 +129,7 @@ def icon_problems(bundle: pathlib.Path) -> list[str]:
         return found
 
     try:
-        icon = json.loads((bundle / "icon.json").read_text())
+        icon = json.loads((bundle / "icon.json").read_text(), object_pairs_hook=icon_object)
     except (OSError, ValueError) as error:
         return [f"{bundle.name}/icon.json cannot be read: {error}"]
     try:
@@ -126,6 +142,16 @@ def icon_problems(bundle: pathlib.Path) -> list[str]:
     for name in names:
         if not isinstance(name, str) or "/" in name or name not in present:
             found.append(f"{bundle.name}/icon.json names {name!r}, which is not in {bundle.name}/Assets")
+        elif not name.endswith(".svg"):
+            found.append(f"{bundle.name}/Assets/{name} must be an SVG")
+        else:
+            try:
+                reference = SVG_REFERENCES.search((assets / name).read_text(encoding="utf-8"))
+            except ValueError:
+                found.append(f"{bundle.name}/Assets/{name} is not UTF-8")
+            else:
+                if reference:
+                    found.append(f"{bundle.name}/Assets/{name} has {reference.group()!r}; layers are plain shapes")
     for name in sorted(present - {name for name in names if isinstance(name, str)}):
         if not name.startswith("."):
             found.append(f"{bundle.name}/Assets/{name} is not used by icon.json")

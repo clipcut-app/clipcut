@@ -126,6 +126,32 @@ class CheckIconTests(unittest.TestCase):
             with self.subTest(shape):
                 self.assertTrue(self.run_check(raw=json.dumps(shape)))
 
+    def test_image_names_in_other_places_fail(self):
+        layer = {"image-name": "ground.svg", "image-name-specializations": [{"appearance": "dark", "value": "/etc/hosts"}]}
+        variant = {"groups": [{"layers": [layer]}]}
+        self.assertTrue(any("image-name-specializations" in p for p in self.run_check(icon=variant, assets=("ground.svg",))))
+        twice = '{"groups": [{"layers": [{"image-name": "/etc/hosts", "image-name": "ground.svg"}]}]}'
+        self.assertTrue(any("twice" in p for p in self.run_check(raw=twice, assets=("ground.svg",))))
+
+    def test_layers_that_are_not_plain_shapes_fail(self):
+        for text in (
+            '<svg><image HREF="/etc/hosts"/></svg>',
+            '<svg><use xlink:href="other.svg#a"/></svg>',
+            '<svg><rect fill="url(other.svg#a)"/></svg>',
+            '<svg><rect fill="&#117;rl(other.svg#a)"/></svg>',
+            '<svg><rect style="fill: u\\72l(other.svg#a)"/></svg>',
+            '<svg><style>@import "x.css"</style></svg>',
+            '<!DOCTYPE svg [<!ENTITY a SYSTEM "/etc/hosts">]><svg>&a;</svg>',
+            '<?xml-stylesheet href="x.css"?><svg/>',
+            "<svg/>".encode("utf-16"),
+        ):
+            data = text if isinstance(text, bytes) else text.encode()
+            with self.subTest(text):
+                found = self.run_check(change=lambda bundle: (bundle / "Assets" / "cut.svg").write_bytes(data))
+                self.assertEqual(len(found), 1, found)
+        icon = {"groups": [{"layers": [{"image-name": "a.png"}]}]}
+        self.assertTrue(self.run_check(icon=icon, assets=("a.png",)))
+
     def test_only_regular_files_in_known_places_pass(self):
         def link(bundle):
             (bundle / "Assets" / "cut.svg").unlink()
