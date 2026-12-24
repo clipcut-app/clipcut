@@ -265,6 +265,7 @@ struct DisplayPickerTests {
         menu.performActionForItem(at: 1)
         menu.performActionForItem(at: 3)
         toolbar.model.onPickWindow()
+        toolbar.model.onPickArea()
         #expect(!toolbar.isPicking)
         #expect(toolbar.barDisplay == main.id)
         // Unplugging the toolbar's display ends the countdown.
