@@ -96,6 +96,32 @@ import Testing
         #expect(fixture.endCount == 0)
     }
 
+    @Test func countsSayWhereFramesWereLeftOut() async throws {
+        let pictures = try await pictures(4)
+        let fixture = Fixture()
+        var iterator = LiveSamples(fixture.channel).makeAsyncIterator()
+        fixture.channel.offer(frame(0, pictures[0]))
+        #expect(await read(&iterator, 1) == [.frame(.zero)])
+        fixture.channel.offer(frame(10, pictures[1]))
+        fixture.channel.offer(frame(20, pictures[2]))
+        fixture.channel.offer(frame(20, pictures[3]))
+        #expect(await read(&iterator, 1) == [.frame(.milliseconds(20))])
+        fixture.channel.repeatNewestFrame(at: .milliseconds(30))
+        // Delivered once more, and not a picture the system sent.
+        fixture.channel.repeatNewestFrame(at: .milliseconds(400))
+        #expect(await read(&iterator, 1) == [.frame(.milliseconds(400))])
+
+        let counts = FrameCounts(sent: 4, unchanged: 2, outOfOrder: 1, replaced: 1)
+        #expect(fixture.channel.counts == counts)
+        fixture.channel.stop(at: .milliseconds(500))
+        fixture.channel.offer(frame(510, pictures[3]))
+        fixture.channel.repeatNewestFrame(at: .milliseconds(900))
+        #expect(fixture.channel.counts == counts, "nothing counts once the samples have ended")
+        #expect(
+            counts.description
+                == "4 frames sent by the system, 2 times nothing new, 1 out of order, 1 replaced before they were read")
+    }
+
     /// The first picture can come just as the source gives up on it.
     @Test func onlySamplesWithNoPictureFailForThatReason() async throws {
         let error = CaptureError.interrupted("no picture")

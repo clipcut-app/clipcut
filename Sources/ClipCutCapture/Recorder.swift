@@ -1,6 +1,7 @@
 import ClipCutCore
 import CoreVideo
 import Foundation
+import os
 
 public enum RecordingError: Error, Equatable, Sendable, CustomStringConvertible {
     /// Something is already at the destination. A recording never replaces anything.
@@ -148,6 +149,10 @@ public enum Recorder {
         DispatchQueue.global(qos: .utility).async { reserve.fill() }
         var take = Take(folder: folder, settings: settings, recorded: recorded)
         defer { if !take.writerIsStuck, !take.writerIsOpen { folder.endWriting() } }
+        defer {
+            let (written, dropped) = (take.written, take.dropped)
+            captureLog.notice("\(written) frames written, \(dropped) left out by the recorder")
+        }
         do throws(RecordingError) {
             let captureError = try await take.write(samples)
             if !take.sourceEnded {
