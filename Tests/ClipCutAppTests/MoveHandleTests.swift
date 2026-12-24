@@ -101,8 +101,7 @@ import Testing
         // The first press works while another app is in front.
         #expect(handle.acceptsFirstMouse(for: nil))
         #expect(!handle.isAccessibilityElement())
-        var pointer = NSPoint(x: 200, y: 200)
-        handle.pointer = { pointer }
+        handle.pointer = { NSPoint(x: 200, y: 200) }
         let event = try #require(
             NSEvent.mouseEvent(
                 with: .leftMouseDown, location: .zero, modifierFlags: [], timestamp: 0,
@@ -114,7 +113,7 @@ import Testing
         #expect(bar.moves == 0)
 
         handle.mouseDown(with: event)
-        pointer = NSPoint(x: 230, y: 190)
+        handle.pointer = { NSPoint(x: 230, y: 190) }
         handle.mouseDragged(with: event)
         #expect(bar.window.frame.origin == NSPoint(x: start.x + 30, y: start.y - 10))
         #expect(bar.moves == 0)

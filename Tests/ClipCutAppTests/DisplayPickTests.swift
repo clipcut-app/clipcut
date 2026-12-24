@@ -227,8 +227,7 @@ struct DisplayPickerTests {
         #expect(!toolbar.model.sourceIsMenu)
         #expect(toolbar.model.keyFocus == nil)
         // The other one comes back, now with the same name.
-        var twin = second
-        twin.name = main.name
+        let twin = BarDisplay(id: second.id, name: main.name, frame: second.frame, visible: second.visible)
         toolbar.displays = { [main, twin] }
         notifications.post(name: NSApplication.didChangeScreenParametersNotification, object: nil)
         #expect(toolbar.model.sourceIsMenu)
