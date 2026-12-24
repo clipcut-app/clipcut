@@ -381,15 +381,18 @@ import Testing
 
     /// The preview of a package that holds this suite's movie.
     private func makePreview(
-        of recorded: URL? = nil, lasting duration: MediaTime = .milliseconds(2_000),
+        of recorded: URL? = nil, lasting duration: MediaTime = .milliseconds(2_000), events: [InputEvent] = [],
         makeRenderer: @escaping @MainActor () async throws -> PreviewRenderer = { try await PreviewRenderer.make() }
     ) throws -> (view: PreviewLayerView, model: EditorModel, movie: URL) {
         let folder = movieURL.deletingLastPathComponent()
         let package = folder.appendingPathComponent("Recording.clipcut")
-        try ProjectFile.save(
-            Project(
-                recording: Recording(video: "screen.mov", pixelWidth: 128, pixelHeight: 128),
-                duration: duration), package: package)
+        var project = Project(
+            recording: Recording(video: "screen.mov", pixelWidth: 128, pixelHeight: 128), duration: duration)
+        if !events.isEmpty { project.recording.events = "events.jsonl" }
+        try ProjectFile.save(project, package: package)
+        if !events.isEmpty {
+            try InputEventLog.encode(events).write(to: package.appendingPathComponent("events.jsonl"))
+        }
         let movie = package.appendingPathComponent("screen.mov")
         try FileManager.default.copyItem(at: recorded ?? movieURL, to: movie)
         let model = EditorModel(try EditorPackage.open(package))
@@ -499,6 +502,77 @@ import Testing
             return playback.playhead > stopped
         }
         #expect(playback.isPlaying)
+        view.stop()
+    }
+
+    /// The screen stays still, so the recording has no frame after its first moment, while
+    /// the pointer moves for 12 of its 20 seconds and then rests.
+    @Test func theCursorMovesOnWhileTheScreenIsStill() async throws {
+        let url = movieURL.deletingLastPathComponent().appendingPathComponent("still.mov")
+        // A 60th of a second apart, so the saved video has 60 frames a second.
+        let times = [0, 1, 2].map { CMTime(value: $0, timescale: 60) }
+        try await Self.writeMovie(to: url, framesAt: times, end: CMTime(value: 20, timescale: 1))
+        let events = (0...1_200).map {
+            InputEvent(time: .milliseconds($0 * 10), kind: .move(x: 10 + Double($0) / 12, y: 64))
+        }
+        let (view, model, _) = try makePreview(of: url, lasting: .milliseconds(20_000), events: events)
+        view.frame = NSRect(x: 0, y: 0, width: 160, height: 90)
+        view.layout()
+        let size = try #require(view.layer as? CAMetalLayer).drawableSize
+        try await wait { view.movie != nil && view.renderer != nil && model.hasClicks != nil }
+        let movie = try #require(view.movie)
+        let playback = try #require(model.playback)
+        let target = try #require(view.renderer).compositor.makeTarget(
+            width: Int(size.width), height: Int(size.height))
+        var cursors: [Double] = []
+        var draws = 0
+        view.nextTarget = { _ in
+            draws += 1
+            return (target, nil)
+        }
+
+        /// Draws a second of refreshes from `start` at once, as a 60 Hz display would ask for
+        /// them. Returns how many were drawn, and how many brought a new frame of the movie.
+        func second(from start: CFTimeInterval) -> (drawn: Int, new: Int) {
+            var count = (drawn: 0, new: 0)
+            for index in 0..<60 {
+                let before = (draws: draws, frame: movie.frame?.buffer)
+                _ = view.draw(at: PreviewRefresh(time: start + Double(index) / 60, duration: 1.0 / 60))
+                if movie.frame?.buffer !== before.frame { count.new += 1 }
+                if draws > before.draws {
+                    count.drawn += 1
+                    cursors.append(view.redraw.drawn?.cursor?.x ?? -1)
+                }
+            }
+            return count
+        }
+
+        playback.togglePlay(clock: 0)
+        try await wait {
+            _ = view.draw(at: PreviewRefresh(time: CACurrentMediaTime(), duration: 1.0 / 60))
+            return playback.playhead > .zero
+        }
+        let started = CACurrentMediaTime()
+        let moving = second(from: started + 0.1)
+        #expect(moving.drawn == 60, "\(moving) while the pointer moves")
+        #expect(moving.new <= times.count)
+        #expect(zip(cursors, cursors.dropFirst()).allSatisfy { $0 < $1 }, "\(cursors)")
+
+        // It rests from 12 s on.
+        _ = second(from: started + 13)
+        let resting = second(from: started + 14)
+        #expect(resting.drawn <= resting.new, "\(resting) while the pointer rests")
+
+        // Paused, the cursor is where the saved video has it, not where the last frame came.
+        playback.seek(to: .milliseconds(5_000))
+        let metrics = try await CursorBitmap.systemArrow().metrics
+        let saved = CompositionPlan(project: model.project, events: events).cursorFrame(
+            atOutput: playback.playhead, width: Int(size.width), height: Int(size.height), metrics: metrics)
+        #expect(saved != nil)
+        try await wait {
+            _ = view.draw(at: PreviewRefresh(time: CACurrentMediaTime(), duration: 1.0 / 60))
+            return view.redraw.drawn?.cursor == saved
+        }
         view.stop()
     }
 
