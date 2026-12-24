@@ -68,6 +68,7 @@ struct RecordingToolbarView: View {
                     onSourceFrame($0)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.trailing, 12)
 
             Button(action: onRecord) { RecordLabel() }
                 .toolbarButton(focused: model.keyFocus == .record)
@@ -103,25 +104,41 @@ struct RecordingToolbarView: View {
     }
 
     private func readout(chevron: Bool) -> some View {
-        VStack(alignment: .leading, spacing: 5) {
-            Text("Source").textStyle(Typography.edge).foregroundStyle(Color(Palette.textMuted))
-            HStack(spacing: 4) {
-                Text(model.sourceReadout)
-                    .textStyle(Self.readout)
-                    .foregroundStyle(Color(Palette.text))
-                    .lineLimit(1)
-                    .truncationMode(.tail)  // A long window title gives way; the app name stays.
-                if chevron { ToolbarIcon(glyph: .chevron, size: 16) }
-            }
-        }
+        SourceReadout(
+            source: model.sourceReadout,
+            // The end of a window's title gives way, so the app's name stays. A display's name
+            // can end in the number that tells it from another.
+            truncation: model.mode == .display ? .middle : .tail, chevron: chevron)
     }
 
     private func rule(margin: CGFloat) -> some View {
         GroupRule(height: 44).padding(.horizontal, margin)
     }
+}
+
+/// What Record will film, under its label: on two lines before anything is cut.
+struct SourceReadout: View {
+    let source: String
+    let truncation: Text.TruncationMode
+    let chevron: Bool
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Text("Source").textStyle(Typography.edge).foregroundStyle(Color(Palette.textMuted))
+            HStack(spacing: 4) {
+                Text(source)
+                    .textStyle(Self.style)
+                    .foregroundStyle(Color(Palette.text))
+                    .lineLimit(2)
+                    .truncationMode(truncation)
+                    .fixedSize(horizontal: false, vertical: true)
+                if chevron { ToolbarIcon(glyph: .chevron, size: 16) }
+            }
+        }
+    }
 
     // Size from the RecordingToolbar component; face and colour from the tokens.
-    static let readout = TypeStyle(family: .mono, size: 13, lineHeight: 16, weight: 600)
+    static let style = TypeStyle(family: .mono, size: 13, lineHeight: 16, weight: 600)
 }
 
 /// Record: splice fill with splice-ink label, diamond and shortcut at full strength. Off, it
