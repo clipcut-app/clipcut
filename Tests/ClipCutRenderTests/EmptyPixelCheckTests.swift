@@ -8,7 +8,7 @@ extension GPUTests.CompositorTests {
     /// Draws a square recording and returns whether it was found to have an empty pixel.
     private func findsEmptyPixels(
         in project: Project, side: Int, emptyAt empty: (x: Int, y: Int)? = nil,
-        format: MTLPixelFormat = .bgra8Unorm_srgb, target size: (width: Int, height: Int), at time: MediaTime = .zero
+        format: MTLPixelFormat, target size: (width: Int, height: Int), at time: MediaTime = .zero
     ) throws -> Bool {
         var pixels = [UInt8](repeating: 255, count: side * side * 4)
         // Black and opaque everywhere, as the darkest recording is.
@@ -28,7 +28,7 @@ extension GPUTests.CompositorTests {
 
     /// A false alarm would make a good recording impossible to save, so every way a
     /// recording meets the background, and every size it is drawn at, is tried.
-    @Test(arguments: [MTLPixelFormat.bgra8Unorm_srgb, .bgra8Unorm])
+    @Test(arguments: [MTLPixelFormat.bgra8Unorm, .bgra8Unorm_srgb])
     func anOpaqueRecordingIsNeverFoundEmpty(format: MTLPixelFormat) throws {
         for style in [
             Style(padding: 0, cornerRadius: 0, shadow: 0), Style(padding: 0.1, cornerRadius: 0.2, shadow: 1),
@@ -50,17 +50,20 @@ extension GPUTests.CompositorTests {
         }
     }
 
-    @Test func oneEmptyPixelIsFoundWhereItIsDrawn() throws {
+    /// Decoded frames are plain BGRA. The other kind takes another way through the shader.
+    @Test(arguments: [MTLPixelFormat.bgra8Unorm, .bgra8Unorm_srgb])
+    func oneEmptyPixelIsFoundWhereItIsDrawn(format: MTLPixelFormat) throws {
         let bare = makeZoomProject([], size: 64, style: Style(padding: 0, cornerRadius: 0, shadow: 0))
         for spot in [(0, 0), (31, 40), (63, 63)] {
-            #expect(try findsEmptyPixels(in: bare, side: 64, emptyAt: spot, target: (64, 64)), "\(spot)")
-            // Drawn at half the size, and at nearly twice.
-            #expect(try findsEmptyPixels(in: bare, side: 64, emptyAt: spot, target: (32, 32)), "\(spot)")
-            #expect(try findsEmptyPixels(in: bare, side: 64, emptyAt: spot, target: (120, 120)), "\(spot)")
+            // At its own size, at half the size, and at nearly twice.
+            for size in [(64, 64), (32, 32), (120, 120)] {
+                let found = try findsEmptyPixels(in: bare, side: 64, emptyAt: spot, format: format, target: size)
+                #expect(found, "\(spot) at \(size)")
+            }
         }
         // Behind a rounded corner the pixel is not drawn, so nothing is missing.
         let round = makeZoomProject([], size: 64, style: Style(padding: 0, cornerRadius: 0.5, shadow: 0))
-        #expect(try !findsEmptyPixels(in: round, side: 64, emptyAt: (0, 0), target: (64, 64)))
+        #expect(try !findsEmptyPixels(in: round, side: 64, emptyAt: (0, 0), format: format, target: (64, 64)))
     }
 
     /// Draws a square recording of one colour, with one white pixel or none, and returns
@@ -71,7 +74,7 @@ extension GPUTests.CompositorTests {
         if let white {
             for channel in 0..<3 { pixels[(white.y * side + white.x) * 4 + channel] = 255 }
         }
-        let frame = try makeFrame(width: side, height: side, pixels: pixels, format: .bgra8Unorm_srgb)
+        let frame = try makeFrame(width: side, height: side, pixels: pixels, format: .bgra8Unorm)
         let check = try EmptyPixelCheck(device: renderDevice)
         let commands = try #require(renderDevice.queue.makeCommandBuffer())
         let project = makeZoomProject([], size: side, style: Style(padding: padding, cornerRadius: 0, shadow: 0))
