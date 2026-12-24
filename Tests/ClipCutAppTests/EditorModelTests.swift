@@ -162,7 +162,7 @@ import Testing
         #expect(model.project == before)
     }
 
-    @Test func aPreviewThatFailsLeavesEditingAndSaving() throws {
+    @Test func aPreviewThatFailsLeavesEditingAndSaving() async throws {
         let model = makeModel()
         model.setRecordingFramesPerSecond(30)
         model.playback?.togglePlay(clock: 0)
@@ -174,11 +174,36 @@ import Testing
         try model.apply(.setPadding(0.1))
         #expect(model.hasPreviewFailed)
         try model.apply(.cut(range(10_000, 21_000)))
-        #expect(!model.hasPreviewFailed)
+        try await waitForAnotherTry(of: model)
         model.previewFailed()
         #expect(model.hasPreviewFailed)
         model.openPreviewAgain()
         #expect(!model.hasPreviewFailed)
+        #expect(model.previewFailures == 2)
+    }
+
+    private func waitForAnotherTry(of model: EditorModel) async throws {
+        for _ in 0..<10_000 where model.hasPreviewFailed { try await Task.sleep(for: .milliseconds(1)) }
+        #expect(!model.hasPreviewFailed)
+    }
+
+    @Test func aFailedPreviewIsTriedAgainOnceATrimIsOver() async throws {
+        let model = makeModel()
+        model.setRecordingFramesPerSecond(60)
+        model.previewFailed()
+        for step in 1...8 {
+            try model.apply(.trim(range(Int64(step) * 1_000, 42_000)), mergingWithLast: step > 1)
+            #expect(model.hasPreviewFailed)
+        }
+        try await waitForAnotherTry(of: model)
+
+        // Play doesn't wait, and the try that an edit asked for is then not made any more.
+        model.previewFailed()
+        try model.apply(.cut(range(30_000, 31_000)))
+        model.openPreviewAgain()
+        model.previewFailed()
+        try await Task.sleep(for: .milliseconds(700))
+        #expect(model.hasPreviewFailed)
     }
 
     @Test func undoTakesBackTheLastEditAndSavesTheProjectBeforeIt() async throws {
