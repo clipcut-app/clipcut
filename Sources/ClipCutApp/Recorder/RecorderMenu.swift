@@ -6,6 +6,7 @@ struct RecorderMenu: View {
     @Bindable var model: RecorderToolbarModel
     let loginItem: LoginItem
     let showToolbar: () -> Void
+    let showSettings: () -> Void
 
     var body: some View {
         // Shown in the menu's shortcut column. The global hot key does the work: it takes the
@@ -27,8 +28,21 @@ struct RecorderMenu: View {
             Button("Allow in System Settings…") { loginItem.set(true) }
         }
         Divider()
+        SettingsButton(model: model, show: showSettings)
         Button("Quit ClipCut") { NSApp.terminate(nil) }
             .keyboardShortcut("q")
+    }
+}
+
+/// Settings… in both menus, off while recording.
+struct SettingsButton: View {
+    let model: RecorderToolbarModel
+    let show: () -> Void
+
+    var body: some View {
+        Button("Settings…", action: show)
+            .keyboardShortcut(",")
+            .disabled(model.phase != .idle)
     }
 }
 

@@ -8,13 +8,18 @@ and is kept up to date as the code lands.
 
 ## What ClipCut stores
 
-- Recordings, in ~/Movies/ClipCut. Each one is written there from its first
-  frame while it records, and Discard deletes it.
-- Projects you open and exports you save, where you choose.
-- Settings, in the app's preferences.
+- Recordings and saved MP4s, in ~/Movies/ClipCut or in the folder you choose in
+  Settings. Each recording is written there from its first frame while it records, and
+  Discard deletes it. When the folder you chose is not available, they go to
+  ~/Movies/ClipCut and ClipCut says so.
+- Settings, in the app's preferences. If you choose a folder, they hold its path and the
+  permission macOS gives ClipCut to use it again. Reset removes both.
 - Whether ClipCut opens at login, if you turn it on. macOS keeps this, in its list of
   login items. At login ClipCut waits in the menu bar and doesn't read the screen until
   you press Record.
+
+A folder on a shared disk, a network share or an exFAT disk can be open to other people:
+anyone who can read that folder can watch what you save there.
 
 Nothing else. No analytics, no usage statistics, no crash reports sent anywhere.
 Crash logs, if any, go to macOS's own reports, which you control.

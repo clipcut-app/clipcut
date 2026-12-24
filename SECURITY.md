@@ -46,8 +46,8 @@ version 1 is designed to ask for.
 | Permission or entitlement | Why | When |
 | --- | --- | --- |
 | Screen Recording | To record the screen | When you first record |
-| Movies folder, read and write | To save recordings in ~/Movies/ClipCut. macOS grants the whole Movies folder; ClipCut only uses ~/Movies/ClipCut | Always |
-| User-selected files, read and write | To open projects and save exports where you choose | Always |
+| Movies folder, read and write | To save recordings and MP4s in ~/Movies/ClipCut. macOS grants the whole Movies folder; ClipCut only uses ~/Movies/ClipCut | Always |
+| User-selected files, read and write | To open projects, and to save in the folder you choose in Settings. macOS lets ClipCut remember that folder until you choose another or press Reset | Always |
 | Login item | To open ClipCut when you log in | Only if you turn on Open at Login |
 | Outgoing network | To check for updates | Only if you allow update checks |
 
