@@ -126,6 +126,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let toolbar = RecorderToolbarController(model: toolbarModel, defaults: defaults)
         toolbar.engine = engine
         editors.isRecording = { [engine] in await engine.isRecording(into: $0) }
+        editors.alerts.recordingIsOver = { [toolbarModel] in await toolbarModel.becomesIdle() }
         // Stop opens the recording just saved.
         toolbar.onOpenEditor = { [weak self] wasPressed, wasCutShort in
             guard let self, let package = engine.package else { return }
@@ -169,6 +170,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             await editors.open(package, wasCutShort: wasCutShort)
             // On top also while another app is active.
             editors.controller(for: package)?.window.orderFrontRegardless()
+            editors.alerts.editorOpened()
         }
     }
 
@@ -183,6 +185,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // has ended, or after the save's own limits if it doesn't end; Keep saving stays open.
         if editors.askToQuit(then: { Self.quitFromTheRunLoop() }) { return .terminateCancel }
         onlyCopy?.willQuit()
+        editors.isQuitting = true
         Task {
             await finishWork(within: Self.quitWaitLimit)
             sender.reply(toApplicationShouldTerminate: true)

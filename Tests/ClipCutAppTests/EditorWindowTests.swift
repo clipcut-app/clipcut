@@ -456,9 +456,10 @@ import Testing
         #expect(windows.controller(for: renamed) === first)
     }
 
-    /// The window can close while its finished MP4 is on the way to a slow disk.
-    @Test func quittingWaitsForAnMP4ThatIsStillBeingMoved() async throws {
-        let fake = MP4SaverTests.FakeExport()
+    /// A window whose finished MP4 is on the way to a slow disk.
+    func movingWindow(
+        _ fake: MP4SaverTests.FakeExport, beforeTheMove: (EditorWindowController) -> Void = { _ in }
+    ) async throws -> (EditorWindows, EditorWindowController) {
         let windows = EditorWindows(
             showsWindows: false,
             makeModel: { opened, _ in
@@ -468,13 +469,94 @@ import Testing
             })
         await windows.open(package)
         let controller = try #require(windows.controller(for: package))
-        let saver = controller.model.saver
-        saver.moveLimit = .zero
+        controller.model.saver.moveLimit = .zero
         controller.model.saveMP4()
         await settle()
+        beforeTheMove(controller)
         let progress = try #require(fake.progress)
         progress(.moving)
         await settle()
+        return (windows, controller)
+    }
+
+    /// Answers the question about closing with Close.
+    func close(_ controller: EditorWindowController) {
+        #expect(!controller.windowShouldClose(controller.window))
+        controller.model.saver.confirmClose()
+    }
+
+    @Test func anMP4LostAfterItsWindowClosedIsSaid() async throws {
+        let fake = MP4SaverTests.FakeExport()
+        let (windows, controller) = try await movingWindow(fake)
+        close(controller)
+        while windows.hasOpenWindow { try await Task.sleep(for: .milliseconds(5)) }
+        // Opened again, the recording has a window that knows nothing of that save.
+        await windows.open(package)
+        let second = try #require(windows.controller(for: package))
+        defer { second.window.close() }
+        await settle()
+        #expect(windows.alerts.alert == nil)
+        fake.end(.failure(.writeFailed("gone")))
+        while windows.alerts.alert == nil { try await Task.sleep(for: .milliseconds(5)) }
+        let alert = try #require(windows.alerts.alert)
+        #expect(alert.messageText == "Could not write to ~/Movies/ClipCut. The MP4 was not saved.")
+        #expect(alert.informativeText == second.model.name)
+        alert.buttons[0].performClick(nil)
+        while windows.alerts.alert != nil { try await Task.sleep(for: .milliseconds(5)) }
+    }
+
+    /// The window closes as the move fails, and takes the line that says so with it.
+    @Test func anMP4LostAsItsWindowClosesIsSaidToo() async throws {
+        let fake = MP4SaverTests.FakeExport()
+        let (windows, controller) = try await movingWindow(fake)
+        controller.model.saver.moveLimit = .seconds(600)
+        close(controller)
+        #expect(windows.hasOpenWindow)
+        fake.end(.failure(.diskFull))
+        while windows.alerts.alert == nil { try await Task.sleep(for: .milliseconds(5)) }
+        #expect(!windows.hasOpenWindow)
+        let alert = try #require(windows.alerts.alert)
+        #expect(alert.messageText == "Could not write to ~/Movies/ClipCut. The MP4 was not saved.")
+        alert.buttons[0].performClick(nil)
+        while windows.alerts.alert != nil { try await Task.sleep(for: .milliseconds(5)) }
+    }
+
+    /// Nothing is said of one that was saved, that its own window can say, as ClipCut quits, or
+    /// after Stop and close, also when that came too late to stop it.
+    @Test(arguments: ["saved", "open", "quitting", "stopped"])
+    func anMP4IsNotCalledLostWithoutNeed(when: String) async throws {
+        let fake = MP4SaverTests.FakeExport()
+        let (windows, controller) = try await movingWindow(fake) { controller in
+            controller.model.saver.closeLimit = .zero
+            guard when == "stopped" else { return }
+            close(controller)
+        }
+        switch when {
+        case "saved": close(controller)
+        case "quitting":
+            let asked = windows.askToQuit(then: { windows.isQuitting = true })
+            #expect(asked)
+            controller.model.saver.confirmClose()
+        default: break
+        }
+        while when != "open", windows.hasOpenWindow { try await Task.sleep(for: .milliseconds(5)) }
+        fake.end(when == "saved" ? .success(MP4SaverTests().saved()) : .failure(.writeFailed("gone")))
+        await windows.finishMoves()
+        await settle()
+        #expect(windows.alerts.alert == nil)
+        if when == "open" {
+            #expect(controller.model.saver.status == .cantWrite(folder: "~/Movies/ClipCut"))
+            // Nor once that window closes.
+            controller.window.close()
+            await settle()
+            #expect(windows.alerts.alert == nil)
+        }
+    }
+
+    @Test func quittingWaitsForAnMP4ThatIsStillBeingMoved() async throws {
+        let fake = MP4SaverTests.FakeExport()
+        let (windows, controller) = try await movingWindow(fake)
+        let saver = controller.model.saver
         let asked = windows.askToQuit(then: {})
         #expect(asked)
         #expect(saver.closeQuestion == .quitBeforeSaved)
