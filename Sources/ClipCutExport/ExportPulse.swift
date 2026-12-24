@@ -21,6 +21,11 @@ final class ExportPulse: Sendable {
         /// Once the task is cancelled. A working export stops at its next frame, so one
         /// that has not stopped by now is not going to, and whoever cancelled is waiting.
         var quietOnceCancelled: Duration = .seconds(5)
+        /// For the folder that is saved to, to open. It is not only the disk that takes time:
+        /// macOS may be asking whether the app can use the folder.
+        var opening: Duration = .seconds(60)
+        /// For the disk to remove the unfinished file of an export that was given up.
+        var removing: Duration = .seconds(5)
     }
 
     private enum State {
@@ -118,6 +123,25 @@ final class ExportPulse: Sendable {
         return switch outcome {
         case .ended(let value): value
         case .givenUp: nil
+        }
+    }
+
+    /// Runs `work`, which asks a disk something, for `limit` at the most, and hardly any longer
+    /// once the calling task is cancelled. Returns `nil` if the disk had not answered by then.
+    ///
+    /// Work that is given up goes on whenever the disk answers, so it must put right by
+    /// itself what nobody waits for any more.
+    static func askDisk<Value: Sendable>(
+        limit: Duration, onceCancelled: Duration = .milliseconds(200), _ work: @escaping @Sendable () -> Value
+    ) async -> Value? {
+        await watch(Limits(quiet: limit, quietOnceCancelled: onceCancelled)) { _ in await onItsOwnThread(work) }
+    }
+
+    /// Runs `work` on a thread that a disk can hold for as long as it likes. The few threads
+    /// that run tasks are not for that: every other task waits for them.
+    static func onItsOwnThread<Value: Sendable>(_ work: @escaping @Sendable () -> Value) async -> Value {
+        await withCheckedContinuation { done in
+            DispatchQueue.global(qos: .userInitiated).async { done.resume(returning: work()) }
         }
     }
 
