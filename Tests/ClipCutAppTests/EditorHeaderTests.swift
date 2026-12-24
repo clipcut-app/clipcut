@@ -130,6 +130,39 @@ import Testing
         #expect(try undoEdges(width: width) == edges)
     }
 
+    @Test func fadePictures() async throws {
+        guard let path = ProcessInfo.processInfo.environment["FADES"] else { return }
+        let out = URL(filePath: path)
+        try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
+        await saveMP4()
+        _ = try picture(width: 1120)
+        let view = try #require(controller.window.contentView)
+        controller.window.orderFrontRegardless()
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.4))
+        func shoot(_ name: String) throws {
+            let start = Date()
+            for step in 0..<14 {
+                RunLoop.main.run(until: Date(timeIntervalSinceNow: step == 0 ? 0.001 : 0.012))
+                let bitmap = try #require(view.bitmapImageRepForCachingDisplay(in: view.bounds))
+                view.cacheDisplay(in: view.bounds, to: bitmap)
+                let ms = Int(Date().timeIntervalSince(start) * 1000)
+                let png = try #require(bitmap.representation(using: .png, properties: [:]))
+                try png.write(to: out.appending(path: String(format: "%@-%02d-%04dms.png", name, step, ms)))
+            }
+            RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.3))
+        }
+        controller.model.saveMP4()
+        await settle()
+        try shoot("a-save")
+        _ = controller.model.saver.askToClose()
+        try shoot("b-ask")
+        controller.model.saver.keepSaving()
+        try shoot("c-keep")
+        fake.end(.success(MP4SaverTests().saved("recording-2026-12-19-14-12.mp4")))
+        await settle()
+        try shoot("d-done")
+    }
+
     /// The length follows the name, however short the name is.
     @Test func theLengthComesRightAfterTheName() throws {
         let picture = try picture(width: 1440)
