@@ -16,11 +16,20 @@ jobs:
         with:
           persist-credentials: false
       - run: swift build --build-tests
-      - name: Pictures
+      - name: Pictures with motion
         timeout-minutes: 5
         env:
           FADES: ${{ runner.temp }}/fades
+          TRIAL_MOTION: "1"
         run: swift test --skip-build --filter fadePictures
       - name: Print them
         if: always()
-        run: cd "$RUNNER_TEMP/fades" && ls && tar cz *.png | base64
+        run: cd "$RUNNER_TEMP/fades" && tar cz *.png | base64
+      - name: Pictures as the Mac is set
+        timeout-minutes: 5
+        env:
+          FADES: ${{ runner.temp }}/fades2
+        run: swift test --skip-build --filter fadePictures
+      - name: Print those
+        if: always()
+        run: cd "$RUNNER_TEMP/fades2" && tar cz *.png | base64
