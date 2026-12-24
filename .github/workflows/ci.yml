@@ -21,25 +21,42 @@ concurrency:
 jobs:
   core-linux:
     name: Core (Linux)
+    # Each step runs in the Swift image pinned in .github/swift/Dockerfile.
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     permissions:
       contents: read
-    container:
-      # swift:6.3-noble
-      image: swift@sha256:d537278870c89bf370127584b7953f11885b9255b64970e681f7473a7cebfbc6
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: Toolchain
-        run: swift --version
+        run: scripts/in-swift-image.sh swift --version
       - name: Format
-        run: swift format lint --strict --recursive Package.swift Sources Tests
+        run: scripts/in-swift-image.sh swift format lint --strict --recursive Package.swift Sources Tests Fuzz
       - name: Build
-        run: swift build --build-tests -Xswiftc -warnings-as-errors
+        run: scripts/in-swift-image.sh swift build --build-tests -Xswiftc -warnings-as-errors
       - name: Test
-        run: swift test --skip-build
+        run: scripts/in-swift-image.sh swift test --skip-build
+      - name: The fuzz targets still build and run
+        run: scripts/in-swift-image.sh scripts/fuzz.sh 0
+
+  fuzz:
+    name: Fuzz the file decoders
+    # Made-up projects and events files, in the nightly run and in one started by hand.
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Ten minutes for each decoder
+        # Don't upload the inputs or logs in .build/fuzz: an input that fails can be a way to
+        # attack ClipCut, and artifacts here are public. The seed is enough to find it again.
+        run: scripts/in-swift-image.sh scripts/fuzz.sh 600
 
   macos:
     name: macOS build and tests
@@ -343,16 +360,16 @@ jobs:
       - name: Change note present
         if: github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'skip-change-note')
         env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-        run: |
-          if ! git diff --name-only --diff-filter=A "$BASE_SHA"...HEAD -- .changes/ | grep -v 'README.md$' | grep -q .; then
-            echo "::error::Add a short note under .changes/ (see .changes/README.md), or label the PR skip-change-note."
-            exit 1
-          fi
+          # The main this was merged into. The event's base can be older, and would count
+          # what others merged since.
+          BASE_SHA: ${{ github.sha }}^1
+          # Who opened it, which a branch name or a commit can't fake.
+          AUTHOR: ${{ github.event.pull_request.user.login }}
+        run: scripts/check-change-note.sh
       - name: Size
         if: github.event_name == 'pull_request'
         env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          BASE_SHA: ${{ github.sha }}^1
         run: |
           lines=$(git diff --numstat "$BASE_SHA"...HEAD | awk '{ s += $1 + $2 } END { print s + 0 }')
           echo "Changed lines: $lines"
@@ -364,7 +381,7 @@ jobs:
     name: Report a failed nightly run
     # Nothing else runs CI on main, so a failed nightly run opens an issue instead of only
     # sending a notification email.
-    needs: [core-linux, macos, changes, capture-tsan, licenses, dependency-review, hygiene]
+    needs: [core-linux, fuzz, macos, changes, capture-tsan, licenses, dependency-review, hygiene]
     if: ${{ github.event_name == 'schedule' && (failure() || cancelled()) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5

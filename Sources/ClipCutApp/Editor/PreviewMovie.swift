@@ -52,6 +52,11 @@ final class PreviewMovie {
     var isEmpty: @MainActor (CVPixelBuffer) -> Bool = { PreviewMovie.isEmpty($0) }
     /// Runs when a frame that was decoded again is ready, which can be after its seek ended.
     var frameCameLate: @MainActor () -> Void = {}
+    /// Runs when the player gives up. It plays nothing more: the movie has to be opened again.
+    var gaveUp: @MainActor ((any Error)?) -> Void = { _ in }
+    private var watch: PlayerWatch?
+    /// What the player plays.
+    var item: AVPlayerItem? { player.currentItem }
     /// Counts seeks, so a finished seek can tell whether a later one replaced it.
     private var seeks = 0
     /// Frames the paused movie showed lately, so scrubbing back over them needs no seek.
@@ -138,6 +143,13 @@ final class PreviewMovie {
         player.currentItem?.remove(output)
         item.add(output)
         player.replaceCurrentItem(with: item)
+        watch = PlayerWatch(player, item, ending: AVPlayerItem.failedToPlayToEndTimeNotification) { [weak self] in
+            Task { @MainActor [weak self] in
+                // The one before this is of no interest any more.
+                guard let self, self.item === item else { return }
+                gaveUp(item.error ?? player.error)
+            }
+        }
         segments = placed
         duration = Self.mediaTime(composition.duration)
         // Times in the finished video now point at other frames, and one still waiting from
@@ -152,6 +164,12 @@ final class PreviewMovie {
     }
 
     var isPlaying: Bool { player.rate != 0 }
+
+    /// Whether the player has stopped at the end. It also stops where it runs out of frames or
+    /// fails.
+    var hasEnded: Bool {
+        !isPlaying && PreviewMovieRules.isEnd(Self.mediaTime(player.currentTime()), of: duration)
+    }
 
     /// Seeks to `time`, then plays. `started` runs once it is playing, unless another seek
     /// came first. The frames kept for scrubbing are the output's own buffers, so they are

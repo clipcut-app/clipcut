@@ -19,14 +19,23 @@ report a problem in private, email
 ```sh
 swift build
 swift test
-swift format lint --strict --recursive Package.swift Sources Tests
+swift format lint --strict --recursive Package.swift Sources Tests Fuzz
 ```
 
 `swift format` ships with the Swift toolchain. To fix formatting in place:
 
 ```sh
-swift format format --in-place --recursive Package.swift Sources Tests
+swift format format --in-place --recursive Package.swift Sources Tests Fuzz
 ```
+
+To run them with the exact toolchain CI uses on Linux, with Docker on any machine:
+
+```sh
+scripts/in-swift-image.sh swift test
+```
+
+The image is pinned in `.github/swift/Dockerfile`, and Dependabot proposes newer builds of
+the same Swift version. When one comes, check whether CI should move to a newer Xcode.
 
 ### Building the app
 
@@ -81,6 +90,21 @@ Anything that changes what `project.json` or `events.jsonl` can contain needs:
 - a new fixture in `Tests/ClipCutCoreTests/Fixtures`, keeping the old ones,
 - an update to [docs/project-format.md](docs/project-format.md).
 
+### Fuzzing the file decoders
+
+Project packages can come from anyone, so every night CI feeds made-up files to the
+code that opens `project.json` and `events.jsonl`. To do the same on Linux:
+
+```sh
+scripts/fuzz.sh 60                     # a minute for each decoder
+scripts/fuzz.sh 600 12345              # with the seed of a run that failed
+scripts/fuzz.sh project .build/fuzz/found/project/<file>   # one input, with the reason
+```
+
+The targets are in `Fuzz`. A failed run shows only which decoder failed, how, and the
+seed, because the log is public. Report the input in private, as
+[SECURITY.md](SECURITY.md) says, and turn it into a unit test with the fix.
+
 ### Changes to how frames look
 
 Render tests compare whole frames with the pictures in
@@ -111,8 +135,13 @@ on any branch under Actions, CI, Run workflow.
 | Dependency licenses, Dependency review | License allowlist and known vulnerabilities |
 | Repository hygiene | Title format, change note, size warning, files that must not be committed |
 | Secret scan, Workflow lint | Security checks |
-| CodeQL (Swift) | Static analysis. Runs in the merge queue, on main and weekly, and on pull requests that need a security review once they leave draft. Skipped when only docs or tests change |
+| CodeQL (Swift) | Static analysis. Runs in the merge queue, on main and weekly, not on the pull request itself. A finding fails it. Skipped when only docs or tests change |
 | gates | Every `requires:` label has a matching `passed:` label |
+
+A CodeQL finding takes the pull request out of the merge queue. The log says only how many
+there are; maintainers can read them under Security, Code scanning, with the queue's branch
+chosen. Fix the code and queue it again. For a false alarm, leave out that rule in
+`security.yml` and say why there.
 
 Labels are added by path. `requires:review` is on every pull request, and `gates` fails
 without it or when labelling failed. Changes to file parsing, zooms, the cursor's path,

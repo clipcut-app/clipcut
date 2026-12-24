@@ -111,4 +111,24 @@ extension GPUTests.CompositorTests {
             Issue.record(Comment(rawValue: problem))
         }
     }
+
+    /// The `cursor` picture is of a recording that does not say how many pixels were in a
+    /// point. It is also the picture of one with 2, and of one with 1 or 4 whose cursor was
+    /// made as much larger or smaller.
+    @Test(arguments: [(2.0, 1.0), (1, 2), (4, 0.5)])
+    func aKnownScaleMatchesTheSamePicture(pixelsPerPoint: Double, cursorScale: Double) throws {
+        let scene = GoldenScene.cursor
+        #expect(scene.project.recording.pixelsPerPoint == nil)
+        var project = scene.project
+        project.recording.pixelsPerPoint = pixelsPerPoint
+        project.cursor.scale = cursorScale
+        let frame = try makeChartFrame(width: scene.recording.width, height: scene.recording.height)
+        let image = try render(
+            CompositionPlan(project: project, events: scene.events), frame: frame, cursor: makePointerPicture(),
+            into: compositor.makeTarget(width: 320, height: 180), at: scene.time)
+        let drawn = GoldenImage(width: 320, height: 180, pixels: image.pixels)
+        if let problem = try GoldenFolder.standard.mismatch(of: drawn, named: scene.rawValue) {
+            Issue.record(Comment(rawValue: problem))
+        }
+    }
 }

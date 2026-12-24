@@ -380,20 +380,161 @@ import Testing
     }
 
     /// The preview of a package that holds this suite's movie.
-    private func makePreview() throws -> PreviewLayerView {
+    private func makePreview(
+        of recorded: URL? = nil, lasting duration: MediaTime = .milliseconds(2_000),
+        makeRenderer: @escaping @MainActor () async throws -> PreviewRenderer = { try await PreviewRenderer.make() }
+    ) throws -> (view: PreviewLayerView, model: EditorModel, movie: URL) {
         let folder = movieURL.deletingLastPathComponent()
         let package = folder.appendingPathComponent("Recording.clipcut")
         try ProjectFile.save(
             Project(
                 recording: Recording(video: "screen.mov", pixelWidth: 128, pixelHeight: 128),
-                duration: .milliseconds(2_000)), package: package)
-        try FileManager.default.copyItem(at: movieURL, to: package.appendingPathComponent("screen.mov"))
+                duration: duration), package: package)
+        let movie = package.appendingPathComponent("screen.mov")
+        try FileManager.default.copyItem(at: recorded ?? movieURL, to: movie)
         let model = EditorModel(try EditorPackage.open(package))
-        return PreviewLayerView(model: model, playback: try #require(model.playback))
+        let playback = try #require(model.playback)
+        return (PreviewLayerView(model: model, playback: playback, makeRenderer: makeRenderer), model, movie)
+    }
+
+    private func makeWindow(for view: NSView) -> NSWindow {
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 160, height: 90), styleMask: .titled, backing: .buffered,
+            defer: true)
+        window.isReleasedWhenClosed = false
+        window.contentView = view
+        return window
+    }
+
+    /// Waits up to 10 s until `holds`.
+    private func wait(until holds: () -> Bool) async throws {
+        for _ in 0..<10_000 where !holds() { try await Task.sleep(for: .milliseconds(1)) }
+        #expect(holds())
+    }
+
+    /// What an item sends when macOS's video service stops under it.
+    private func fail(_ movie: PreviewMovie) throws {
+        let item = try #require(movie.item)
+        NotificationCenter.default.post(name: AVPlayerItem.failedToPlayToEndTimeNotification, object: item)
+    }
+
+    @Test func aMovieWhosePlayerGivesUpIsOpenedAgainOnce() async throws {
+        let (view, model, _) = try makePreview()
+        let window = makeWindow(for: view)
+        try await wait { view.movie != nil && view.renderer != nil }
+        let first = try #require(view.movie)
+        try fail(first)
+        try await wait { view.movie != nil && view.movie !== first }
+        #expect(model.canEdit)
+        let second = try #require(view.movie)
+        // It plays as the first one did, and the one before has no say any more.
+        #expect(try await frame(of: second, at: .milliseconds(1_250)).time == .milliseconds(1_200))
+        try fail(first)
+
+        model.playback?.togglePlay(clock: 0)
+        view.changed()
+        #expect(view.isRefreshing)
+        try fail(second)
+        try await wait { model.hasPreviewFailed }
+        #expect(view.movie == nil)
+        #expect(model.playback?.isPlaying == false)
+        #expect(model.canEdit)
+        #expect(!view.isRefreshing)
+        view.changed()
+        #expect(!view.isRefreshing)
+        window.contentView = nil
+    }
+
+    @Test func aMovieThatCannotBeOpenedAgainIsSaidToBeUnplayable() async throws {
+        let (view, model, movie) = try makePreview()
+        let window = makeWindow(for: view)
+        try await wait { view.movie != nil && view.renderer != nil }
+        model.playback?.togglePlay(clock: 0)
+        try FileManager.default.removeItem(at: movie)
+        try fail(try #require(view.movie))
+        try await wait { model.hasPreviewFailed }
+        #expect(model.playback?.isPlaying == false)
+        #expect(!view.isRefreshing)
+        window.contentView = nil
+    }
+
+    @Test func aPreviewWithoutARendererIsSaidToBeUnplayable() async throws {
+        let (view, model, _) = try makePreview { throw RenderError.shaderCompilation("no") }
+        let window = makeWindow(for: view)
+        try await wait { model.hasPreviewFailed }
+        // The movie, which opens meanwhile, tells its frame rate and starts nothing.
+        try await wait { model.recordingFramesPerSecond > 0 }
+        #expect(view.movie == nil)
+        #expect(!view.isRefreshing)
+        window.contentView = nil
+    }
+
+    /// The preview of 20 seconds, so a slow test is never at the end.
+    private func makeLongPreview() async throws -> (view: PreviewLayerView, model: EditorModel, movie: URL) {
+        let url = movieURL.deletingLastPathComponent().appendingPathComponent("long.mov")
+        let times = [0, 1, 100].map { CMTime(value: $0, timescale: 10) }
+        try await Self.writeMovie(to: url, framesAt: times, end: CMTime(value: 200, timescale: 10))
+        return try makePreview(of: url, lasting: .milliseconds(20_000))
+    }
+
+    /// As when the decoder falls behind on a busy Mac.
+    @Test func aMovieThatStopsBeforeItsEndIsPlayedOnFromThePlayhead() async throws {
+        let (view, model, _) = try await makeLongPreview()
+        try await wait { view.movie != nil }
+        let movie = try #require(view.movie)
+        let playback = try #require(model.playback)
+        func refresh() { view.keepInStep(movie, at: CACurrentMediaTime()) }
+        playback.togglePlay(clock: 0)
+        try await wait {
+            refresh()
+            return playback.playhead > .zero
+        }
+        movie.pause()
+        refresh()
+        #expect(playback.isPlaying)
+        let stopped = playback.playhead
+        #expect(stopped < playback.lastFrameTime)
+        try await wait {
+            refresh()
+            return playback.playhead > stopped
+        }
+        #expect(playback.isPlaying)
+        view.stop()
+    }
+
+    @Test func aMovieThatStopsAtOnePlaceEachTimeIsOpenedAgain() async throws {
+        let (view, model, _) = try await makeLongPreview()
+        try await wait { view.movie != nil }
+        let movie = try #require(view.movie)
+        model.playback?.togglePlay(clock: 0)
+        try await wait {
+            guard let now = view.movie, now === movie else { return true }
+            // Stopped as soon as it plays, so the playhead never moves.
+            if now.isPlaying { now.pause() }
+            view.keepInStep(now, at: CACurrentMediaTime())
+            return false
+        }
+        #expect(model.playback?.isPlaying == true)
+        #expect(!model.hasPreviewFailed)
+        view.stop()
+    }
+
+    @Test func aPlayerThatStopsIsAtTheEndOnlyNearIt() {
+        let duration = MediaTime.milliseconds(2_000)
+        #expect(PreviewMovieRules.isEnd(duration, of: duration))
+        #expect(PreviewMovieRules.isEnd(.milliseconds(1_900), of: duration))
+        #expect(!PreviewMovieRules.isEnd(.milliseconds(1_700), of: duration))
+    }
+
+    @Test func aMovieIsOpenedAgainOnceAMinute() {
+        let now = ContinuousClock.now
+        #expect(PreviewMovieRules.opensAgain(after: nil, at: now))
+        #expect(!PreviewMovieRules.opensAgain(after: now - .seconds(60), at: now))
+        #expect(PreviewMovieRules.opensAgain(after: now - .seconds(61), at: now))
     }
 
     @Test func thePreviewWaitsForItsShaderWithoutHoldingUpTheWindow() async throws {
-        let view = try makePreview()
+        let view = try makePreview().view
         // Made off the main actor, so it can't be there before this test first waits.
         #expect(view.renderer == nil)
         for _ in 0..<10_000 where view.renderer == nil { try await Task.sleep(for: .milliseconds(1)) }
@@ -408,12 +549,8 @@ import Testing
     }
 
     @Test func aPreviewBehindAnotherWindowOrStoppedKeepsNoFrames() async throws {
-        let view = try makePreview()
-        let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 160, height: 90), styleMask: .titled, backing: .buffered,
-            defer: true)
-        window.isReleasedWhenClosed = false
-        window.contentView = view
+        let view = try makePreview().view
+        let window = makeWindow(for: view)
         for _ in 0..<10_000 where view.movie == nil { try await Task.sleep(for: .milliseconds(1)) }
         let movie = try #require(view.movie)
         _ = try await frame(of: movie, at: .milliseconds(1_250))
@@ -481,7 +618,12 @@ import Testing
         let compositor = renderer.compositor
 
         let preview = try compositor.makeTarget(width: 160, height: 90)
-        try await Self.finish(try renderer.draw(frame, plan: plan, cursor: nil, at: .milliseconds(250), into: preview))
+        let endings = Mutex<[Bool]>([])
+        try await Self.finish(
+            try renderer.draw(frame, plan: plan, cursor: nil, at: .milliseconds(250), into: preview) { error in
+                endings.withLock { $0.append(error == nil) }
+            })
+        try await wait { endings.withLock { $0 } == [true] }
         let direct = try compositor.makeTarget(width: 160, height: 90)
         let texture = try renderer.textures.texture(for: frame)
         let commands = try #require(compositor.renderDevice.queue.makeCommandBuffer())
