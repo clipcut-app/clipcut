@@ -14,7 +14,7 @@ final class SaveFolder {
         let skipped: URL?
     }
 
-    private struct Choice {
+    private struct Choice: Sendable {
         var bookmark: Data
         /// Where the folder was last found, to name it once it is gone.
         var path: String
@@ -51,6 +51,8 @@ final class SaveFolder {
     private let limit: @Sendable () async -> Void
     /// The look for the folder that is still going, which can outlast `limit`.
     private var lookup: Lookup?
+    /// Counts choices, so that one that took a while to keep doesn't undo a later one.
+    private var choices = 0
     /// The look begun for the next recording.
     private var prepared: Task<URL?, Never>?
 
@@ -66,22 +68,49 @@ final class SaveFolder {
     }
 
     /// The folder in the setting, whether or not it is there now.
-    var name: SaveFolderName { SaveFolderName(choice?.folder ?? standard) }
+    var url: URL { choice?.folder ?? standard }
+    var name: SaveFolderName { SaveFolderName(url) }
 
     var isChosen: Bool { choice != nil }
 
     /// Keeps a folder from an open panel. Nothing changes if macOS makes no bookmark for it.
-    func choose(_ picked: URL) throws {
-        // A link in the folder's place counts as missing later, so what it leads to is kept.
-        let isLink = SaveFolderBookmarks.kind(of: picked) == .typeSymbolicLink
-        let folder = isLink ? picked.resolvingSymlinksInPath() : picked
-        guard folder.standardizedFileURL.path != standard.standardizedFileURL.path else { return reset() }
-        choice = Choice(bookmark: try bookmarks.make(folder), path: folder.path)
+    func choose(_ picked: URL) async throws {
+        choices += 1
+        let number = choices
+        let (bookmarks, standard) = (bookmarks, standard)
+        // Away from the main thread, as the folder's disk can take its time.
+        let made: Choice? = try await withCheckedThrowingContinuation { continuation in
+            DispatchQueue.global(qos: .userInitiated).async {
+                // A link in the folder's place counts as missing later, so what it leads to
+                // is kept.
+                let isLink = SaveFolderBookmarks.kind(of: picked) == .typeSymbolicLink
+                let folder = isLink ? picked.resolvingSymlinksInPath() : picked
+                guard folder.standardizedFileURL.path != standard.standardizedFileURL.path else {
+                    return continuation.resume(returning: nil)
+                }
+                do {
+                    continuation.resume(
+                        returning: Choice(bookmark: try bookmarks.make(folder), path: folder.path))
+                } catch {
+                    continuation.resume(throwing: error)
+                }
+            }
+        }
+        // Reset, or another folder, came after this one.
+        guard number == choices else { return }
+        choice = made
         endUnusedAccess()
+    }
+
+    /// Whether the folder in the setting can be used now, as a recording would find it.
+    func isAvailable() async -> Bool {
+        guard let choice else { return true }
+        return await find(choice) != nil
     }
 
     /// Back to ~/Movies/ClipCut.
     func reset() {
+        choices += 1
         choice = nil
         endUnusedAccess()
     }
@@ -98,9 +127,11 @@ final class SaveFolder {
 
     /// The folder for a recording that starts now. One that is gone, can't be written to or
     /// takes too long to answer stays in the setting, so the next recording tries it again.
-    func place() async -> Place {
-        let prepared = prepared
-        self.prepared = nil
+    /// With `lookingAgain` what `prepare()` found is left for the recording it is for: that
+    /// look can be as old as the toolbar.
+    func place(lookingAgain: Bool = false) async -> Place {
+        let prepared = lookingAgain ? nil : prepared
+        if !lookingAgain { self.prepared = nil }
         guard let choice else { return Place(url: standard, skipped: nil) }
         var found =
             if let prepared {

@@ -31,8 +31,9 @@ final class MP4Saver {
     struct Exporting {
         /// About how many bytes the file will take.
         var estimate: (Project) async throws(ExportError) -> Int
-        /// Bytes free for the file in a folder, or nil if that can't be told.
-        var freeSpace: (URL) -> Int64?
+        /// Bytes free for the file in a folder, or nil if the disk doesn't say. A disk that
+        /// gives no answer in a few seconds counts as unavailable.
+        var freeSpace: (URL) async throws(ExportError) -> Int64?
         /// Removes what saves that crashed left in a folder, hidden and perhaps large. It
         /// takes a few seconds at most.
         var clearLeftovers: (URL) async -> Void = { _ in }
@@ -49,12 +50,24 @@ final class MP4Saver {
         }
     }
 
+    /// Where a save goes: the folder in Settings, or ~/Movies/ClipCut when it is not there.
+    struct Destination {
+        /// The folder in Settings, whether or not it is there now.
+        var name: SaveFolderName
+        /// ~/Movies/ClipCut.
+        var standard: URL
+        /// Looks for the folder. It takes a few seconds at most.
+        var find: @MainActor () async -> SaveFolder.Place
+    }
+
     private(set) var state = State.idle
     /// What the status line says about saving, until the next save or edit clears it.
     private(set) var status: EditorStatus?
     /// The last file saved from this window, for the file chip. Nil once it has been moved
     /// or deleted.
     private(set) var lastSaved: Saved?
+    /// The folder the last save went to, or tried to.
+    @ObservationIgnored private(set) var folder: URL?
     @ObservationIgnored private var isLooking = false
     /// The project as it was in that file.
     @ObservationIgnored private(set) var savedProject: Project?
@@ -91,49 +104,74 @@ final class MP4Saver {
         if case .saving = state { true } else { false }
     }
 
-    /// Starts saving `project` into `folder`, which the status line calls `folderName`.
-    /// The file is named after `recordingName`, the recording's name as the header shows it.
-    /// Does nothing while a save is running.
-    func save(_ project: Project, named recordingName: String, to folder: URL, folderName: String) {
+    /// Starts saving `project`. The file is named after `recordingName`, the recording's name
+    /// as the header shows it. Does nothing while a save is running.
+    func save(_ project: Project, named recordingName: String, to destination: Destination) {
         guard !isSaving else { return }
         saveNumber += 1
         let number = saveNumber
         let name = Self.fileName(recordingName: recordingName, recordedAt: project.createdAt, calendar: calendar)
         let file = name + ".mp4"
         state = .saving(file: file, fraction: 0)
-        status = .saving(file: file, folder: folderName)
-        task = Task { [exporting] in
-            let ended: EditorStatus
-            var estimate = 0
-            do throws(ExportError) {
-                estimate = try await exporting.estimate(project)
-                // Stop pressed while the movie was being read for the estimate.
-                guard !Task.isCancelled else { throw .cancelled }
-                var free = exporting.freeSpace(folder)
-                if !Self.hasRoom(estimate: estimate, free: free) {
-                    await exporting.clearLeftovers(folder)
-                    guard !Task.isCancelled else { throw .cancelled }
-                    free = exporting.freeSpace(folder)
-                }
-                guard Self.hasRoom(estimate: estimate, free: free) else {
-                    self.ended(
-                        number,
-                        status: .noSpace(needed: Self.size(Self.needed(estimate: estimate)), free: Self.size(free ?? 0))
-                    )
-                    return
-                }
-                let saved = try await exporting.export(project, folder, name) { [weak self] progress in
-                    Task { @MainActor in self?.progressed(progress, save: number, file: file) }
-                }
-                savedProject = project
-                lastSaved = saved
-                ended = .saved(
-                    length: EditorModel.length(saved.duration), width: saved.width, height: saved.height,
-                    size: Self.size(Int64(saved.bytes)))
-            } catch {
-                ended = Self.status(for: error, folderName: folderName, needed: Self.needed(estimate: estimate))
+        status = .saving(file: file, folder: destination.name)
+        task = Task {
+            let found = await destination.find()
+            var skipped = found.skipped.map { SaveFolderName($0) }
+            // A folder that was renamed or moved is found under its new name.
+            let folder = found.url == destination.standard ? destination.name : SaveFolderName(found.url)
+            var ended: EditorStatus?
+            if skipped == nil {
+                status = .saving(file: file, folder: folder)
+                ended = await write(project, as: name, to: found.url, called: folder)
+                // It looked fine a moment ago.
+                if ended == nil, found.url != destination.standard { skipped = folder }
             }
-            self.ended(number, status: ended)
+            let standard = SaveFolderName(destination.standard)
+            if let skipped {
+                status = .saving(file: file, folder: standard)
+                ended = await write(project, as: name, to: destination.standard, called: standard)
+                if case .saved = ended { ended = .savedElsewhere(skipped: skipped, folder: standard) }
+            }
+            // Without a skipped folder it was the standard one all along.
+            self.ended(number, status: ended ?? .cantWrite(folder: skipped == nil ? folder : standard))
+        }
+    }
+
+    /// Writes the file, and returns what to say about it. Nil when there is no such folder,
+    /// or it takes no files; nothing has been written then.
+    private func write(
+        _ project: Project, as name: String, to folder: URL, called folderName: SaveFolderName
+    ) async -> EditorStatus? {
+        self.folder = folder
+        let number = saveNumber
+        var estimate = 0
+        do throws(ExportError) {
+            // Stop pressed while the folder was looked for.
+            guard !Task.isCancelled else { throw .cancelled }
+            estimate = try await exporting.estimate(project)
+            // Or while the movie was being read for the estimate.
+            guard !Task.isCancelled else { throw .cancelled }
+            var free = try await exporting.freeSpace(folder)
+            if !Self.hasRoom(estimate: estimate, free: free) {
+                await exporting.clearLeftovers(folder)
+                guard !Task.isCancelled else { throw .cancelled }
+                free = try await exporting.freeSpace(folder)
+            }
+            guard Self.hasRoom(estimate: estimate, free: free) else {
+                return .noSpace(needed: Self.size(Self.needed(estimate: estimate)), free: Self.size(free ?? 0))
+            }
+            let saved = try await exporting.export(project, folder, name) { [weak self] progress in
+                Task { @MainActor in self?.progressed(progress, save: number, file: name + ".mp4") }
+            }
+            savedProject = project
+            lastSaved = saved
+            return .saved(
+                length: EditorModel.length(saved.duration), width: saved.width, height: saved.height,
+                size: Self.size(Int64(saved.bytes)))
+        } catch .destinationUnavailable {
+            return nil
+        } catch {
+            return Self.status(for: error, folderName: folderName, needed: Self.needed(estimate: estimate))
         }
     }
 
@@ -300,7 +338,7 @@ final class MP4Saver {
     }
 
     /// What the status line says after a save that did not finish.
-    static func status(for error: ExportError, folderName: String, needed: Int64) -> EditorStatus {
+    static func status(for error: ExportError, folderName: SaveFolderName, needed: Int64) -> EditorStatus {
         switch error {
         case .cancelled: .stopped
         case .diskFull: .diskFull(needed: size(needed))

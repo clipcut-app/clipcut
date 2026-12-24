@@ -10,8 +10,8 @@ import Testing
 @MainActor @Suite(.movieTurn) struct StatusLineTests {
     struct DiskFull: Error {}
 
-    static let folderName =
-        "~/Movies/" + Array(repeating: "Recordings of the new sign up flow", count: 3).joined(separator: ", ")
+    static let folderName = SaveFolderName(
+        full: "~/Movies/" + Array(repeating: "Recordings of the new sign up flow", count: 3).joined(separator: ", "))
     /// Where the preview's part of the window ends.
     static let stage = CGSize(width: 1120 - EditorView.inspectorWidth, height: 760 - EditorView.timelineHeight)
 
@@ -32,7 +32,7 @@ import Testing
         controller = EditorWindowController(
             model: EditorModel(
                 try EditorPackage.open(package), autosave: ProjectAutosave(write: { _ in throw DiskFull() }, wait: {}),
-                folderName: Self.folderName, exporting: fake.make(), saveFolder: (folder, Self.folderName)))
+                folderName: Self.folderName, exporting: fake.make(), savesTo: { .folder(folder, Self.folderName) }))
     }
 
     func settle() async {
@@ -99,7 +99,7 @@ import Testing
         try #require(model.recordingFramesPerSecond > 0)
         let alone = try draw()
         // The line wraps: with its margins it takes more than a row of 30 and 24 more.
-        #expect(Self.stage.height - alone.frame.maxY >= 60)
+        #expect(Self.stage.height - alone.frame.maxY > 54)
 
         model.saveMP4()
         #expect(controller.timeline.statusOfSave != nil)

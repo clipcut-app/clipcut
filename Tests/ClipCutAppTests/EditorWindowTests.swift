@@ -136,7 +136,7 @@ import Testing
         let fake = MP4SaverTests.FakeExport()
         let model = EditorModel(
             try EditorPackage.open(package), exporting: fake.make(),
-            saveFolder: (URL(fileURLWithPath: "/Users/someone/Movies/ClipCut"), "~/Movies/ClipCut"))
+            savesTo: { .folder(URL(fileURLWithPath: "/Users/someone/Movies/ClipCut"), "~/Movies/ClipCut") })
         let controller = EditorWindowController(model: model)
         let playback = try #require(model.playback)
         model.saveMP4()
@@ -158,7 +158,7 @@ import Testing
     func savingController(_ fake: MP4SaverTests.FakeExport) throws -> EditorWindowController {
         let model = EditorModel(
             try EditorPackage.open(package), exporting: fake.make(),
-            saveFolder: (URL(fileURLWithPath: "/Users/someone/Movies/ClipCut"), "~/Movies/ClipCut"))
+            savesTo: { .folder(URL(fileURLWithPath: "/Users/someone/Movies/ClipCut"), "~/Movies/ClipCut") })
         return EditorWindowController(model: model)
     }
 

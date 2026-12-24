@@ -71,7 +71,7 @@ extension ExportSession {
         pulse: ExportPulse, savesWithoutArrow: Bool
     ) async throws(ExportError) -> StillFrame {
         do throws(ExportError) {
-            let stage = try await makeStage(
+            var stage = try await makeStage(
                 project: project, package: package, movie: movie, plan: plan, pictures: ExportPictures(),
                 savesWithoutArrow: savesWithoutArrow)
             let buffer = try Self.makeBuffer(width: plan.width, height: plan.height)

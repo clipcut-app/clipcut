@@ -114,7 +114,8 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
     private let picker: AreaPickerController
     private let windowPicker = WindowPickerController()
     let displayPicker = DisplayPickerController()
-    /// The display picker was opened by key, so the bar takes the keyboard back when it closes.
+    /// The display picker was opened by key or with VoiceOver, so the bar takes the keyboard
+    /// back when it closes.
     private var displayPickerTookKeys = false
     /// A picker covers the screen: the area picker on the bar's display, the window and
     /// display pickers on every display.
@@ -141,7 +142,7 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
     private var displayGoneTimer: Task<Void, Never>?
     /// How long that sentence shows; tests shorten it.
     var displayGoneLasts = StatusMessage.displayGoneLasts
-    /// The SOURCE readout's frame in the bar, top-left origin, where the window list opens.
+    /// The SOURCE readout's frame in the bar, top-left origin, where its list opens.
     private var sourceFrame = CGRect.zero
 
     /// `notifications` is where macOS says that the displays changed. Tests that say so pass
@@ -156,7 +157,7 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
         model.onPickDisplay = { [weak self] byKeyboard in self?.openDisplayPicker(byKeyboard: byKeyboard) }
         model.onPickArea = { [weak self] in self?.openPicker() }
         model.onPickWindow = { [weak self] in self?.openWindowPicker() }
-        model.onListWindows = { [weak self] in self?.showWindowList() }
+        model.onListSource = { [weak self] in self?.showSourceList() }
         // Leaving Area mode closes the picker, so Record never confirms an area for another mode.
         model.onModeChanged = { [weak self] in self?.modeChanged() }
         // The readout and Record follow the area as it is drawn.
@@ -266,7 +267,7 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
         case .press(.close): hide()
         case .press(.record): onRecord()
         case .press(.modes): break
-        case .press(.source): showWindowList()
+        case .press(.source): showSourceList()
         case .press(.stop): apply { $0.stop() }
         case .press(.discard): apply { $0.askToDiscard() }
         case .press(.keep): apply { $0.keep() }
@@ -764,6 +765,8 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
     /// Window mode covers every display with the window picker. The bar stays above it,
     /// dimmed to 40%: choosing a window closes the picker.
     private func openWindowPicker() {
+        // Chosen from a list that was open as the countdown began.
+        guard flow.phase == .idle else { return }
         windowPicker.open()
         raiseBarOverPicker()
     }
@@ -772,7 +775,7 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
     /// stays above it at full strength: Record films the display in the readout throughout.
     private func openDisplayPicker(byKeyboard: Bool) {
         let displays = namedDisplays
-        guard displays.count > 1 else { return }
+        guard flow.phase == .idle, displays.count > 1 else { return }
         // It names a display that may not be the one chosen now.
         clearDisplayGone()
         displayPicker.open(displays, toolbarOn: barDisplay)
@@ -798,10 +801,53 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
         if let window = model.window, !WindowPickerController.exists(window) { model.window = nil }
     }
 
-    /// Window mode's list, under the SOURCE readout: the windows the picker could film,
-    /// grouped by app, read again each time it opens.
-    private func showWindowList() {
+    /// The list under the SOURCE readout, read again each time it opens.
+    private func showSourceList() {
         guard model.sourceIsMenu, flow.phase == .idle, let host = panel.contentView else { return }
+        let menu = model.mode == .display ? displayMenu(byKeyboard: model.keyFocus != nil) : windowMenu()
+        // Under the readout with the left edges aligned; macOS moves it if it would not fit.
+        let below = CGPoint(x: sourceFrame.minX, y: sourceFrame.maxY)
+        let location = host.isFlipped ? below : CGPoint(x: below.x, y: host.bounds.height - below.y)
+        menu.popUp(positioning: nil, at: location, in: host)
+    }
+
+    /// Display mode's list, in the order the picker's arrow keys go. Choosing one moves the bar
+    /// there, as a click in the picker does.
+    func displayMenu(byKeyboard: Bool) -> NSMenu {
+        displayPickerTookKeys = byKeyboard
+        let menu = NSMenu()
+        menu.autoenablesItems = false
+        for display in DisplayPick.inOrder(namedDisplays) {
+            let item = NSMenuItem(title: display.name, action: #selector(chooseListedDisplay(_:)), keyEquivalent: "")
+            item.target = self
+            item.representedObject = display.id
+            item.state = display.id == barDisplay ? .on : .off
+            menu.addItem(item)
+        }
+        menu.addItem(.separator())
+        let point = NSMenuItem(title: DisplayList.pointAt, action: #selector(pointAtDisplay), keyEquivalent: "")
+        point.target = self
+        menu.addItem(point)
+        return menu
+    }
+
+    @objc private func chooseListedDisplay(_ item: NSMenuItem) {
+        // It may have gone while the menu was open.
+        let display = namedDisplays.first { $0.id == item.representedObject as? String }
+        let takesKeys = displayPickerTookKeys
+        displayPicker.cancel()
+        guard let display, display.id != barDisplay, wantsVisible, flow.phase == .idle else { return }
+        // It names the display chosen before.
+        clearDisplayGone()
+        appear(on: display, takingFocus: takesKeys)
+    }
+
+    @objc private func pointAtDisplay() {
+        openDisplayPicker(byKeyboard: displayPickerTookKeys)
+    }
+
+    /// Window mode's list: the windows the picker could film, grouped by app.
+    private func windowMenu() -> NSMenu {
         let menu = NSMenu()
         menu.autoenablesItems = false
         let sections = WindowList.sections(
@@ -830,10 +876,7 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
             point.target = self
             menu.addItem(point)
         }
-        // Under the readout with the left edges aligned; macOS moves it if it would not fit.
-        let below = CGPoint(x: sourceFrame.minX, y: sourceFrame.maxY)
-        let location = host.isFlipped ? below : CGPoint(x: below.x, y: host.bounds.height - below.y)
-        menu.popUp(positioning: nil, at: location, in: host)
+        return menu
     }
 
     @objc private func chooseListedWindow(_ item: NSMenuItem) {
@@ -899,6 +942,7 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
         model.stopNotice = nil
         checkScreenAccess()
         appear(on: display, takingFocus: takingFocus)
+        readDisplays()
     }
 
     /// Brings the bar up on a display, at its saved spot there.
@@ -1208,6 +1252,15 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
 
     @objc private func displaysChanged() {
         leaveMissingDisplay()
+        readDisplays()
+    }
+
+    /// The readout opens the list of displays while there is more than one, and a name gains or
+    /// loses its number as a display of the same name comes or goes.
+    private func readDisplays() {
+        let displays = namedDisplays
+        model.hasOtherDisplays = displays.count > 1
+        if let display = displays.first(where: { $0.id == barDisplay }) { model.displayName = display.name }
     }
 
     /// When the display the bar was on is no longer connected, puts the bar on the main one

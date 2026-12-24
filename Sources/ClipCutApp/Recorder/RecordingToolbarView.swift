@@ -7,12 +7,11 @@ struct RecordingToolbarView: View {
     let model: RecorderToolbarModel
     let onClose: () -> Void
     let onRecord: () -> Void
-    /// Called when the person finishes dragging the bar by its grip.
+    /// Called when the person finishes dragging the bar.
     let onMoved: () -> Void
     /// Stop, Discard and the confirm row's buttons, while the bar is the recording strip.
     var stripActions = StripActions()
-    /// Where the SOURCE readout sits in the bar, top-left origin, so the window list opens
-    /// under it.
+    /// Where the SOURCE readout sits in the bar, top-left origin, so its list opens under it.
     var onSourceFrame: (CGRect) -> Void = { _ in }
 
     var body: some View {
@@ -33,10 +32,15 @@ struct RecordingToolbarView: View {
         // With no minimum the parts are held at the left edge, also when they are wider than
         // the panel; without it they would be centred in it and slide as it changes width.
         .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+        // Behind the parts, so a press on a button never moves the bar. Not while its grip is
+        // off, from the countdown until the strip.
+        .background {
+            MoveHandle(onMoved: onMoved).allowsHitTesting(model.showsStrip || model.phase == .idle)
+        }
         .background(alignment: .top) { Perforations().padding(.top, 5) }
         .background(alignment: .bottom) { Perforations().padding(.bottom, 5) }
         .background(Color(Palette.bench300))
-        .overlay(alignment: .top) { FloatTopEdge() }
+        .overlay(alignment: .top) { FloatTopEdge().allowsHitTesting(false) }
         .clipShape(RoundedRectangle(cornerRadius: Corners.hairline))
         .focusEffectDisabled()  // ToolbarButtonStyle draws the design's focus box instead.
     }
@@ -44,7 +48,7 @@ struct RecordingToolbarView: View {
     private var toolbarParts: some View {
         HStack(spacing: 0) {
             ZStack {
-                GripHandle(onMoved: onMoved)
+                MoveHandle(isGrip: true, onMoved: onMoved)
                 ToolbarIcon(glyph: .grip).allowsHitTesting(false)
             }
             .frame(width: 34, height: 60)
@@ -69,6 +73,7 @@ struct RecordingToolbarView: View {
                     onSourceFrame($0)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.trailing, 12)
 
             Button(action: onRecord) { RecordLabel() }
                 .toolbarButton(focused: model.keyFocus == .record)
@@ -80,13 +85,13 @@ struct RecordingToolbarView: View {
         .accessibilityLabel("ClipCut recording toolbar")
     }
 
-    /// The SOURCE readout. In Window mode the whole readout is a button with a chevron that
-    /// opens the window list.
+    /// The SOURCE readout. With other windows or displays to choose, the whole readout is a
+    /// button with a chevron that opens their list.
     @ViewBuilder private var source: some View {
         if model.sourceIsMenu {
             Button {
                 model.keyFocus = nil
-                model.onListWindows()
+                model.onListSource()
             } label: {
                 readout(chevron: true).contentShape(Rectangle())
             }
@@ -94,35 +99,52 @@ struct RecordingToolbarView: View {
             .help(model.sourceReadout)
             .accessibilityLabel("Source")
             .accessibilityValue(model.sourceReadout)
-            .accessibilityHint("Opens the list of windows")
+            .accessibilityHint(model.mode == .display ? "Opens the list of displays" : "Opens the list of windows")
             .accessibilityAddTraits(.isButton)
         } else {
             readout(chevron: false)
-                .help(model.sourceReadout)
                 .accessibilityElement(children: .combine)
+                // The bar can be dragged by it, and the pointer resting on it shows it whole.
+                .overlay { MoveHandle(toolTip: model.sourceReadout, onMoved: onMoved) }
         }
     }
 
     private func readout(chevron: Bool) -> some View {
-        VStack(alignment: .leading, spacing: 5) {
-            Text("Source").textStyle(Typography.edge).foregroundStyle(Color(Palette.textMuted))
-            HStack(spacing: 4) {
-                Text(model.sourceReadout)
-                    .textStyle(Self.readout)
-                    .foregroundStyle(Color(Palette.text))
-                    .lineLimit(1)
-                    .truncationMode(.tail)  // A long window title gives way; the app name stays.
-                if chevron { ToolbarIcon(glyph: .chevron, size: 16) }
-            }
-        }
+        SourceReadout(
+            source: model.sourceReadout,
+            // The end of a window's title gives way, so the app's name stays. A display's name
+            // can end in the number that tells it from another.
+            truncation: model.mode == .display ? .middle : .tail, chevron: chevron)
     }
 
     private func rule(margin: CGFloat) -> some View {
         GroupRule(height: 44).padding(.horizontal, margin)
     }
+}
+
+/// What Record will film, under its label: on two lines before anything is cut.
+struct SourceReadout: View {
+    let source: String
+    let truncation: Text.TruncationMode
+    let chevron: Bool
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Text("Source").textStyle(Typography.edge).foregroundStyle(Color(Palette.textMuted))
+            HStack(spacing: 4) {
+                Text(source)
+                    .textStyle(Self.style)
+                    .foregroundStyle(Color(Palette.text))
+                    .lineLimit(2)
+                    .truncationMode(truncation)
+                    .fixedSize(horizontal: false, vertical: true)
+                if chevron { ToolbarIcon(glyph: .chevron, size: 16) }
+            }
+        }
+    }
 
     // Size from the RecordingToolbar component; face and colour from the tokens.
-    static let readout = TypeStyle(family: .mono, size: 13, lineHeight: 16, weight: 600)
+    static let style = TypeStyle(family: .mono, size: 13, lineHeight: 16, weight: 600)
 }
 
 /// Record: splice fill with splice-ink label, diamond and shortcut at full strength. Off, it
@@ -152,7 +174,7 @@ private struct RecordLabel: View {
 
 /// Display, Window and Area, with the marker box around the chosen one.
 struct ModeSwitch: View {
-    @Bindable var model: RecorderToolbarModel
+    let model: RecorderToolbarModel
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// The mode whose label is bold. It follows the marker box, so it changes when the box
     /// arrives, or at once with Reduce Motion.
@@ -204,11 +226,16 @@ struct ModeSwitch: View {
             settledMode = target
         }
         .accessibilityRepresentation {
-            Picker("Mode", selection: $model.mode) {
+            Picker("Mode", selection: Self.spokenChoice(for: model)) {
                 ForEach(RecordingMode.allCases, id: \.self) { Text($0.title).tag($0) }
             }
             .pickerStyle(.radioGroup)
         }
+    }
+
+    /// A mode chosen with VoiceOver opens what the same choice by key opens.
+    static func spokenChoice(for model: RecorderToolbarModel) -> Binding<RecordingMode> {
+        Binding(get: { model.mode }, set: { model.choose($0, byKeyboard: true) })
     }
 
     /// The chosen mode's label is bold, so the choice never rests on colour alone.
@@ -259,51 +286,5 @@ struct ToolbarButtonStyle: ButtonStyle {
                     }
                 }
         }
-    }
-}
-
-/// Dragging the grip moves the toolbar. The drag is tracked here rather than by the window
-/// server, so only a move the person makes is reported.
-struct GripHandle: NSViewRepresentable {
-    let onMoved: () -> Void
-
-    func makeNSView(context: Context) -> GripView { GripView() }
-    func updateNSView(_ view: GripView, context: Context) { view.onMoved = onMoved }
-
-    final class GripView: NSView {
-        var onMoved: () -> Void = {}
-        private var start: (pointer: NSPoint, origin: NSPoint)?
-
-        override init(frame: NSRect) {
-            super.init(frame: frame)
-            setAccessibilityElement(true)
-            setAccessibilityRole(.handle)
-            setAccessibilityLabel("Move toolbar")
-        }
-
-        required init?(coder: NSCoder) { nil }
-
-        // The bar is rarely key when the person reaches for it; the first click drags.
-        override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-
-        override func mouseDown(with event: NSEvent) {
-            guard let window else { return }
-            start = (NSEvent.mouseLocation, window.frame.origin)
-        }
-
-        override func mouseDragged(with event: NSEvent) {
-            guard let window, let start else { return }
-            let pointer = NSEvent.mouseLocation
-            window.setFrameOrigin(
-                NSPoint(
-                    x: start.origin.x + pointer.x - start.pointer.x, y: start.origin.y + pointer.y - start.pointer.y))
-        }
-
-        override func mouseUp(with event: NSEvent) {
-            defer { start = nil }
-            if let start, let window, window.frame.origin != start.origin { onMoved() }
-        }
-
-        override func resetCursorRects() { addCursorRect(bounds, cursor: .openHand) }
     }
 }
