@@ -154,6 +154,8 @@ private struct HeaderSavePart: View {
         }
         .animation(.clamp(), value: part)
         .frame(width: room?.width, alignment: .trailing)
+        // Nothing fades over Undo as it slides past. The focus box reaches outside a button.
+        .clipShape(Rectangle().inset(by: -(Strokes.focus + Strokes.focusOffset)))
         // A part that comes back while it is still fading out is not laid out again.
         .onChange(of: part) {
             if room?.part != part, let width = widths[part] { makeRoom(width, for: part) }
