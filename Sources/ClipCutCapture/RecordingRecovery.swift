@@ -64,7 +64,7 @@ public enum RecordingRecovery {
     }
 
     /// Moves a recording that was cut short to the Trash instead, also one without a movie.
-    /// Returns where it is then, if macOS says. Nothing has moved when this throws.
+    /// Returns where it is then, if macOS says. The recording has not moved when this throws.
     @discardableResult
     public static func moveToTrash(_ package: URL) throws(RecoveryError) -> URL? {
         try openUnfinished(package).moveToTrash()

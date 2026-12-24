@@ -361,6 +361,19 @@ import Testing
         }
     }
 
+    @Test func aRecordingSaysWhereItsPackageIsNow() async throws {
+        try await withFolder { folder in
+            let recorded = RecordedPackage()
+            #expect(recorded.currentURL == nil)
+            let package = folder.appendingPathComponent("first.clipcut")
+            _ = try await Recorder.record(
+                try source(frames: 6), to: package, settings: patient, recorded: recorded)
+            #expect(recorded.currentURL?.lastPathComponent == "first.clipcut")
+            try files.moveItem(at: package, to: folder.appendingPathComponent("renamed.clipcut"))
+            #expect(recorded.currentURL?.lastPathComponent == "renamed.clipcut")
+        }
+    }
+
     @Test func aRecordingWithAProjectIsNotMovedToTheTrash() async throws {
         try await withFolder { folder in
             let package = folder.appendingPathComponent("whole.clipcut")

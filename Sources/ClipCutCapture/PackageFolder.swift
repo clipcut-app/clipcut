@@ -285,10 +285,20 @@ final class PackageFolder: Sendable {
         var info = stat()
         // The sandbox can keep ClipCut from looking there. That says nothing against it.
         if let moved = Identity(lstat(place.path, &info), info), moved != identity {
-            renamex_np(place.path, url.path, UInt32(RENAME_EXCL))
-            throw .trashFailed("something else was at its path")
+            let isBack = Self.putBack(place.path, to: url.path)
+            throw .trashFailed("something else was at its path\(isBack ? "" : ", and is in the Trash now")")
         }
         return place
+    }
+
+    /// Renames what is at `path`, unless something is at `original` by now.
+    private static func putBack(_ path: String, to original: String) -> Bool {
+        if renamex_np(path, original, UInt32(RENAME_EXCL)) == 0 { return true }
+        // As in `putInPlace`.
+        guard errno == ENOTSUP || errno == EINVAL else { return false }
+        var info = stat()
+        guard lstat(original, &info) != 0, errno == ENOENT else { return false }
+        return rename(path, original) == 0
     }
 
     /// Removes the files a recording writes and leaves the folders. `false` if the movie
