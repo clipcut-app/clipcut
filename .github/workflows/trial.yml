@@ -22,19 +22,12 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - run: swiftc -swift-version 5 -O trial/deaf2.swift -o "$RUNNER_TEMP/deaf2"
       - run: swift build --build-tests
-      - name: Beside the tests
+      - run: swift build -c release --package-path Benchmarks
+      - name: In the tests
         run: |
-          "$RUNNER_TEMP/deaf2" loop 960 > "$RUNNER_TEMP/deaf.log" 2>&1 &
-          probe=$!
-          end=$((SECONDS + 940))
-          python3 scripts/run-tests.py --limit 360 -- swift test --skip-build > "$RUNNER_TEMP/full.log" 2>&1 || true
-          echo "full run ended at $SECONDS"
-          while [ $SECONDS -lt $end ]; do
-            python3 scripts/run-tests.py --limit 200 -- swift test --skip-build --filter ClipCutCaptureTests >> "$RUNNER_TEMP/capture.log" 2>&1 || true
-            echo "capture run ended at $SECONDS"
+          for i in $(seq 1 11); do
+            python3 scripts/run-tests.py --limit 300 -- swift test --skip-build --filter ClipCutCaptureTests > "$RUNNER_TEMP/$i.log" 2>&1 || true
+            echo "run $i ended at $SECONDS"
+            grep -h "TRIAL\|^| \|Test run with\|recorded an issue" "$RUNNER_TEMP/$i.log" | cut -c1-900 || true
           done
-          wait $probe || true
-          cat "$RUNNER_TEMP/deaf.log"
-          grep -h "Test run with\|QA pointer, .*not all\|recorded an issue" "$RUNNER_TEMP/full.log" "$RUNNER_TEMP/capture.log" | cut -c1-300 || true
