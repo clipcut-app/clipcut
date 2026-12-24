@@ -17,6 +17,7 @@ extension GPUTests.CompositorTests {
         case shrunkRecording = "shrunk-recording"
         case cursor = "cursor"
         case largeCursorZoomed = "large-cursor-zoomed"
+        case smoothedCursor = "smoothed-cursor"
 
         /// The recording's size in pixels. Small, so every block of the chart is drawn large,
         /// but for `shrunkRecording`, which is drawn at under a third of its size as a
@@ -36,7 +37,8 @@ extension GPUTests.CompositorTests {
             let ink = RGBAColor(red: 0x1B, green: 0x2A, blue: 0x41)
             let clay = RGBAColor(red: 0xD9, green: 0x7B, blue: 0x4F)
             switch self {
-            case .defaultStyle, .zoomed, .zoomClosingIn, .shrunkRecording, .cursor, .largeCursorZoomed:
+            case .defaultStyle, .zoomed, .zoomClosingIn, .shrunkRecording, .cursor, .largeCursorZoomed,
+                .smoothedCursor:
                 return Style()
             case .gradientAndRoundCorners:
                 return Style(
@@ -60,10 +62,18 @@ extension GPUTests.CompositorTests {
             return project
         }
 
-        /// Where the pointer is. The cursor scenes have it over the lower left of the recording.
+        /// Where the pointer is. The cursor scenes have it over the lower left of the
+        /// recording, but for `smoothedCursor`: there it goes right, then turns down at
+        /// (60, 15), and is drawn at the turn.
         var events: [InputEvent] {
             switch self {
             case .cursor, .largeCursorZoomed: [InputEvent(time: .zero, kind: .move(x: 30.25, y: 34.5))]
+            case .smoothedCursor:
+                (0...24).map { step in
+                    let along = Double(step) * 4
+                    let place = along < 48 ? (12 + along, 15) : (60, along - 33)
+                    return InputEvent(time: .milliseconds(Int64(step) * 20), kind: .move(x: place.0, y: place.1))
+                }
             default: []
             }
         }
@@ -73,6 +83,7 @@ extension GPUTests.CompositorTests {
             switch self {
             case .zoomed, .largeCursorZoomed: .milliseconds(3000)
             case .zoomClosingIn: .milliseconds(1300)
+            case .smoothedCursor: .milliseconds(240)
             default: .zero
             }
         }

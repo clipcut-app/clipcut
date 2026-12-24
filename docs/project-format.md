@@ -125,7 +125,7 @@ cuts remove everything is invalid.
 | Key | Type | Range | Notes |
 | --- | --- | --- | --- |
 | `scale` | number | 0.5 to 4 | Size relative to the recorded cursor. |
-| `smoothing` | number | 0 to 1 | 0 draws the raw path. |
+| `smoothing` | number | 0 to 1 | 0 draws the raw path. 1 averages it over up to 160 ms to each side, 0.5 over up to 80 ms. |
 | `hideWhenIdle` | boolean | | Fade the cursor out when it stops moving. |
 
 ### `zoom`
