@@ -55,6 +55,12 @@ final class PreviewMovie {
     /// Runs when the player gives up. It plays nothing more: the movie has to be opened again.
     var gaveUp: @MainActor ((any Error)?) -> Void = { _ in }
     private var watch: PlayerWatch?
+    var trace: (String) -> Void = { _ in }
+    private func ms(_ t: CMTime) -> String { t.isNumeric ? String(format: "%.1f", t.seconds * 1000) : "none" }
+    private func ms(_ t: MediaTime?) -> String { t.map { String(format: "%.1f", Double($0.nanoseconds) / 1e6) } ?? "none" }
+    var state: String {
+        "frame \(ms(frame?.time)) given \(ms(given?.time)) passedOver \(passedOver.map { ms($0.shownAt) } ?? "none") taken \(taken) seeks \(seeks) sought \(ms(sought)) decodingAgain \(decodingAgain.map { "\($0.seek)@\(ms($0.at))" } ?? "none") kept \(isKeptFrame) player \(ms(player.currentTime())) rate \(player.rate) status \(player.status.rawValue)/\(player.currentItem?.status.rawValue ?? -1) error \(String(describing: player.currentItem?.error)) hasNew \(output.hasNewPixelBuffer(forItemTime: player.currentTime()))"
+    }
     /// What the player plays.
     var item: AVPlayerItem? { player.currentItem }
     /// Counts seeks, so a finished seek can tell whether a later one replaced it.
@@ -218,7 +224,9 @@ final class PreviewMovie {
         let number = seeks
         checkPlayedFrame()
         takeWaitingFrame()
+        trace("seek \(number) to \(ms(time)); \(state)")
         if keeping, let kept = recent.frame(at: time) {
+            trace("  kept")
             player.currentItem?.cancelPendingSeeks()
             frame = (kept.picture, kept.time)
             isKeptFrame = true
@@ -244,6 +252,7 @@ final class PreviewMovie {
         }
         let item = item
         sendSeek(player, Self.cmTime(time)) { finished in
+            Task { @MainActor [weak self] in self?.trace("seek \(number) ended, finished \(finished)") }
             guard finished else { return }
             Task { @MainActor [weak self] in
                 guard let self, self.item === item else { return }
@@ -301,7 +310,11 @@ final class PreviewMovie {
     private func takeFrame(for itemTime: CMTime) {
         guard output.hasNewPixelBuffer(forItemTime: itemTime) else { return }
         var shownAt = CMTime.invalid
-        guard let buffer = output.copyPixelBuffer(forItemTime: itemTime, itemTimeForDisplay: &shownAt) else { return }
+        guard let buffer = output.copyPixelBuffer(forItemTime: itemTime, itemTimeForDisplay: &shownAt) else {
+            trace("hasNew but no buffer at \(ms(itemTime))")
+            return
+        }
+        defer { trace("handed \(ms(shownAt)) asked for \(ms(itemTime)); now \(state)") }
         let handover = Handover(buffer: buffer, shownAt: shownAt)
         let playing = isPlaying
         guard playing || !isEmpty(buffer) else {
@@ -342,6 +355,7 @@ final class PreviewMovie {
         guard let empty = passedOver, let span = PreviewMovieRules.span(at: time, in: segments ?? []) else { return }
         if let now = decodingAgain, now.seek == seeks, now.at == empty.shownAt { return }
         decodingAgain = (seeks, empty.shownAt)
+        trace("decoding again for \(ms(time)), empty at \(ms(empty.shownAt))")
         let (seek, before) = (seeks, taken)
         let recording = Recorded(asset: asset, track: track)
         Task { @MainActor [weak self] in
@@ -349,6 +363,7 @@ final class PreviewMovie {
             for _ in 0..<2 {
                 let found = await Self.decode(
                     recording, showing: time, in: span, givenAt: Self.mediaTime(empty.shownAt))
+                self?.trace("decoded \(self?.ms(found?.shownAt) ?? ""), used \(self?.seeks == seek && self?.taken == before)")
                 guard let self, self.seeks == seek, self.taken == before, !self.isPlaying else { return }
                 guard let found else { continue }
                 last = (found.buffer, found.shownAt)
