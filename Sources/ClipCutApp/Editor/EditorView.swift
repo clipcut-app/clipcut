@@ -30,13 +30,13 @@ struct EditorView: View {
                 PreviewStage(
                     model: model, timeline: timeline, onShowInFinder: onShowInFinder, onShowFolder: onShowFolder)
                 InspectorView(inspector: inspector)
-                    .opacity(held ? contrast.heldOpacity : 1)
+                    .animation(Self.dimming) { $0.opacity(held ? contrast.heldOpacity : 1) }
                     .allowsHitTesting(!held)
                     .frame(width: Self.inspectorWidth)
                     .overlay(alignment: .leading) { rule(.vertical) }
             }
             EditorTimeline(model: model, timeline: timeline)
-                .opacity(held ? contrast.heldOpacity : 1)
+                .animation(Self.dimming) { $0.opacity(held ? contrast.heldOpacity : 1) }
                 .allowsHitTesting(!held)
                 .frame(height: Self.timelineHeight)
                 .overlay(alignment: .top) { rule(.horizontal) }
@@ -45,6 +45,9 @@ struct EditorView: View {
         .ignoresSafeArea()
         .focusEffectDisabled()  // EditorButtonStyle draws the design's focus box instead.
     }
+
+    /// Only the opacity: input is held from the first frame.
+    private static let dimming = Animation.linear(duration: Motion.fade)
 
     private func rule(_ axis: Axis) -> some View {
         Rectangle()
@@ -105,24 +108,7 @@ private struct EditorHeader: View {
             .disabled(!model.canUndo)
             .help("Undo (⌘Z)")
 
-            if let question = model.saver.closeQuestion {
-                CloseWhileSavingRow(saver: model.saver, question: question).id(question).fixedSize()
-            } else if model.saver.isSaving {
-                SaveRow(saver: model.saver, stop: model.stopSaving).fixedSize()
-            } else {
-                Button(action: model.saveMP4) {
-                    HStack(spacing: 10) {
-                        EditorIcon(glyph: .save)
-                        Text("Save MP4").textStyle(Typography.bodyStrong)
-                        Text("⌘S").textStyle(Self.shortcut)
-                    }
-                    .padding(.horizontal, Spacing.s4)
-                }
-                .buttonStyle(EditorButtonStyle(kind: .primary))
-                .fixedSize()
-                .disabled(!model.canSave)
-                .help("Save MP4 (⌘S)")
-            }
+            HeaderSavePart(model: model)
         }
         .padding(.leading, leadingInset)
         .padding(.trailing, Spacing.s5)
@@ -131,9 +117,77 @@ private struct EditorHeader: View {
         // mark and the text let the pointer through to it.
         .background { HeaderHandle() }
     }
+}
+
+/// The header's far end: Save MP4, the save row, or the question about closing. One fades
+/// into the next in place while the room for it goes from one width to the other.
+private struct HeaderSavePart: View {
+    let model: EditorModel
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private enum Part: Hashable {
+        case button
+        case row
+        case question(MP4Saver.CloseQuestion)
+    }
+
+    /// How wide the part on show is, once it has been laid out.
+    @State private var measured: (part: Part, width: Double)?
+
+    var body: some View {
+        let saver = model.saver
+        let part: Part = saver.closeQuestion.map { .question($0) } ?? (saver.isSaving ? .row : .button)
+        ZStack(alignment: .trailing) {
+            switch part {
+            case .button: placed(saveButton, as: part)
+            // What it shows is handed over, so a row on its way out stays as it was.
+            case .row:
+                placed(SaveRow(fraction: fraction, canStop: saver.canStop, stop: model.stopSaving), as: part)
+            case .question(let question):
+                placed(CloseWhileSavingRow(saver: saver, question: question), as: part)
+            }
+        }
+        .animation(.clamp(), value: part)
+        .frame(width: measured?.width, alignment: .trailing)
+    }
+
+    /// Each part takes no width of its own and reaches left from the header's end, so one that
+    /// fades out keeps its place there. Until the first has been measured it takes its width.
+    private func placed(_ view: some View, as part: Part) -> some View {
+        view
+            .fixedSize()
+            .onGeometryChange(for: Double.self) {
+                $0.size.width
+            } action: { width in
+                // The row gets narrower as Stop goes. Nothing fades then, so nothing slides.
+                let isNew = measured != nil && measured?.part != part
+                withAnimation(isNew && !reduceMotion ? .clamp() : nil) { measured = (part, width) }
+            }
+            .frame(width: measured == nil ? nil : 0, alignment: .trailing)
+            .id(part)
+            .transition(.opacity)
+    }
+
+    private var fraction: Double {
+        if case .saving(_, let fraction) = model.saver.state { fraction } else { 1 }
+    }
+
+    private var saveButton: some View {
+        Button(action: model.saveMP4) {
+            HStack(spacing: 10) {
+                EditorIcon(glyph: .save)
+                Text("Save MP4").textStyle(Typography.bodyStrong)
+                Text("⌘S").textStyle(Self.shortcut)
+            }
+            .padding(.horizontal, Spacing.s4)
+        }
+        .buttonStyle(EditorButtonStyle(kind: .primary))
+        .disabled(!model.canSave)
+        .help("Save MP4 (⌘S)")
+    }
 
     /// Shortcuts after a button's label: mono, 11 pt.
-    static let shortcut = TypeStyle(family: .mono, size: 11, lineHeight: 14, weight: 600)
+    private static let shortcut = TypeStyle(family: .mono, size: 11, lineHeight: 14, weight: 600)
 }
 
 /// The stage the finished frame sits on, with one line of readout under it. The frame
@@ -292,17 +346,12 @@ private struct StatusLine: View {
 /// Save MP4 while it saves: a ruler that fills as frames are written, the share done, and
 /// Stop. Once the file starts to move into place it can't be stopped, so Stop goes.
 private struct SaveRow: View {
-    let saver: MP4Saver
+    /// The share done, from 0 to 1.
+    let fraction: Double
+    let canStop: Bool
     let stop: () -> Void
     @State private var quarter = 0
     @Environment(\.colorSchemeContrast) private var contrast
-
-    private var fraction: Double {
-        switch saver.state {
-        case .saving(_, let fraction): fraction
-        case .finishing, .idle: 1
-        }
-    }
 
     var body: some View {
         let percent = Int((fraction * 100).rounded(.down))
@@ -328,7 +377,7 @@ private struct SaveRow: View {
                 .frame(width: 44, alignment: .trailing)
                 .allowsHitTesting(false)
                 .accessibilityHidden(true)
-            if saver.canStop {
+            if canStop {
                 Button(action: stop) {
                     Text("Stop").textStyle(Typography.label).padding(.horizontal, 14)
                 }

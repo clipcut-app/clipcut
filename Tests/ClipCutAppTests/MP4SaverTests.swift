@@ -495,6 +495,23 @@ extension ExportProgress {
         #expect(closed == 1)
     }
 
+    /// The question's row fades out once it is answered, and a second Return or Esc can still
+    /// reach it.
+    @Test func keepSavingAfterStopAndCloseIsTooLate() async throws {
+        let fake = FakeExport()
+        let saver = MP4Saver(exporting: fake.make(), calendar: Self.utc)
+        var closed = 0
+        saver.onClose = { closed += 1 }
+        saver.save(project, named: "Signup bug", to: folder, folderName: "~/Movies/ClipCut")
+        await settle()
+        #expect(saver.askToClose())
+        saver.confirmClose()
+        saver.keepSaving()
+        fake.end(.failure(.cancelled))
+        await settle()
+        #expect(closed == 1)
+    }
+
     @Test func aSecondSaveWhileOneRunsIsIgnored() async throws {
         let fake = FakeExport()
         let saver = MP4Saver(exporting: fake.make(), calendar: Self.utc)
