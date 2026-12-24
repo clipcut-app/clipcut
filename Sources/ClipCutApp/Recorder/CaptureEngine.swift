@@ -136,17 +136,8 @@ final class CaptureEngine: RecordingEngine {
     }
 
     /// The person's own home folder. In the sandbox `NSHomeDirectory()` is the container.
-    static var home: String {
+    nonisolated static var home: String {
         getpwuid(getuid()).flatMap { String(validatingCString: $0.pointee.pw_dir) } ?? NSHomeDirectory()
-    }
-
-    /// A folder as a sentence writes it: ~/Movies/ClipCut rather than the full path.
-    static func displayPath(_ folder: URL, home: String = CaptureEngine.home) -> String {
-        let path = folder.path(percentEncoded: false)
-        let trimmed = path.count > 1 && path.hasSuffix("/") ? String(path.dropLast()) : path
-        guard !home.isEmpty, home != "/" else { return trimmed }
-        if trimmed == home { return "~" }
-        return trimmed.hasPrefix(home + "/") ? "~" + trimmed.dropFirst(home.count) : trimmed
     }
 
     /// "ClipCut 2026-12-19 at 17.21.04.clipcut", as macOS names screenshots.

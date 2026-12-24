@@ -112,6 +112,8 @@ final class RecorderToolbarModel {
     /// Set while the disk recordings go to has less than 2 GB free: the strip's time turns
     /// marker and this sentence shows under it.
     var diskWarning: DiskWarning?
+    /// Says for a moment under the strip's time that the chosen folder is not available.
+    var folderNotice: FolderNotice?
     /// The strip's lamp lights once the toolbar has folded into it.
     var lampLit = false
     /// Whether Record starts a countdown first. On by default.

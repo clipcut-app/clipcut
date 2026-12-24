@@ -4,7 +4,7 @@ import Testing
 
 @testable import ClipCutApp
 
-/// What the toolbar does when writing a recording has failed. Runs on the macOS CI jobs, as
+/// What the toolbar says about where a recording goes, and when writing it has failed. Runs on the macOS CI jobs, as
 /// LaunchTests does: the toolbar goes on screen.
 @MainActor @Suite(.serialized, .timeLimit(.minutes(1)), .enabled(if: LaunchTests.isAskedFor))
 struct RecordingEndTests {
@@ -32,11 +32,14 @@ struct RecordingEndTests {
         var package: URL? = URL(filePath: "/Movies/ClipCut/Demo.clipcut")
         var folder = FileManager.default.temporaryDirectory
         var skippedFolder: URL?
-        func diskSpace() async -> (free: Int64, written: Int64)? { nil }
+        var free: Int64?
+        func diskSpace() async -> (free: Int64, written: Int64)? { free.map { ($0, 0) } }
     }
 
     @MainActor final class Opened {
         var editors: [[Bool]] = []
+        /// What VoiceOver was given to read.
+        var said: [String] = []
     }
 
     let engine = Engine()
@@ -52,6 +55,7 @@ struct RecordingEndTests {
         toolbar.engine = engine
         toolbar.readScreen = { .allowed }
         toolbar.onOpenEditor = { [opened] in opened.editors.append([$0, $1]) }
+        toolbar.postAnnouncement = { [opened] text, _ in opened.said.append(text) }
         toolbar.show(takingFocus: false)
     }
 
@@ -65,6 +69,65 @@ struct RecordingEndTests {
         toolbar.toggleRecording()
         toolbar.toggleRecording()
         try await wait { toolbar.model.phase == .recording }
+    }
+
+    @Test func theStripSaysForAWhileThatTheChosenFolderIsNotAvailable() async throws {
+        engine.skippedFolder = URL(filePath: "/Volumes/Archive/2026/Clips", directoryHint: .isDirectory)
+        engine.folder = CaptureEngine.moviesFolder
+        toolbar.folderNoticeLasts = .milliseconds(300)
+        try await record()
+        #expect(toolbar.model.folderNotice?.text == "Clips is not available. Saving to ~/Movies/ClipCut.")
+        #expect(toolbar.model.folderNotice?.skipped == nil)
+        try await wait { toolbar.model.folderNotice == nil }
+        #expect(toolbar.model.phase == .recording)
+
+        // And not again for one that goes to its folder.
+        engine.skippedFolder = nil
+        engine.stopsAs = .unsaved(.writeFailed)
+        toolbar.toggleRecording()
+        try await wait { toolbar.model.phase == .idle }
+        toolbar.toggleRecording()
+        try await wait { toolbar.model.phase == .recording }
+        #expect(toolbar.model.folderNotice == nil)
+        engine.onEnded?(.nothingFilmed)
+        toolbar.hide()
+    }
+
+    @Test func aLongFolderNameIsCutInTheMiddle() async throws {
+        let name = "Northwind onboarding recordings for the spring release"
+        engine.skippedFolder = URL(filePath: "/Volumes/Archive/" + name, directoryHint: .isDirectory)
+        engine.folder = CaptureEngine.moviesFolder
+        try await record()
+        let notice = try #require(toolbar.model.folderNotice)
+        #expect(notice.text.hasPrefix("North"))
+        #expect(notice.text.contains("…"))
+        #expect(notice.text.contains("ease is not available."))
+        // The tooltip and VoiceOver have the whole name.
+        let whole = "\(name) is not available. Saving to ~/Movies/ClipCut."
+        #expect(notice.skipped == name)
+        try await wait { opened.said.contains(whole) }
+        #expect(!opened.said.contains(notice.text))
+        #expect(RecordingStripView.spoken(.seconds(5), toolbar.model).contains(whole))
+        engine.onEnded?(.nothingFilmed)
+        #expect(toolbar.model.folderNotice == nil)
+        toolbar.hide()
+    }
+
+    /// The low disk line after the notice needs less room, and the strip gives it back.
+    @Test func theStripGetsNarrowerWhenTheNoticeGivesWayToTheLowDiskLine() async throws {
+        engine.skippedFolder = URL(
+            filePath: "/Volumes/Archive/Northwind onboarding recordings", directoryHint: .isDirectory)
+        engine.folder = CaptureEngine.moviesFolder
+        engine.free = 1_800_000_000
+        toolbar.folderNoticeLasts = .milliseconds(500)
+        try await record()
+        try await wait { toolbar.model.diskWarning != nil }
+        let wide = toolbar.barFrame.width
+        try await wait { toolbar.model.folderNotice == nil }
+        try await wait { toolbar.barFrame.width < wide - 20 }
+        #expect(opened.said.last == "1.8 GB free.")
+        engine.onEnded?(.nothingFilmed)
+        toolbar.hide()
     }
 
     @Test func oneThatEndsByItselfWithNothingToOpenSaysSoUnderTheToolbar() async throws {

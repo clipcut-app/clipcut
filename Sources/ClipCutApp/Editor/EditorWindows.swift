@@ -196,7 +196,7 @@ final class EditorWindows {
         // Stop, for one, has made its project meanwhile. The last thing to wait for before asking.
         if openedAgain[path] != nil, await CutShortRecording.hasProject(url) { return .openAgain }
         if let askAboutCutShort { return await askAboutCutShort(state, url) }
-        let folder = CaptureEngine.displayPath(url.deletingLastPathComponent())
+        let folder = SaveFolderName(url.deletingLastPathComponent()).full
         return switch await show(EditorAlert(state, folder: folder, isRecording: isRecording), about: url, path: path) {
         case .open: .recover
         case .moveToTrash: .moveToTrash
