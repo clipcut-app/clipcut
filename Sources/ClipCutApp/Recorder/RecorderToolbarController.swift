@@ -107,6 +107,8 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
     /// itself: nobody pressed anything, so the app in use keeps the keyboard. `wasCutShort`
     /// when its last seconds are missing and nothing has said so yet.
     var onOpenEditor: (_ wasPressed: Bool, _ wasCutShort: Bool) -> Void = { _, _ in }
+    /// Called when a recording is asked for, and again right before it counts down or starts.
+    var onWillRecord: () -> Void = {}
     /// Called as the countdown starts and ends, to hold Esc as a hot key while it runs.
     var onCountdown: (Bool) -> Void = { _ in }
     private let positions: ToolbarPositions
@@ -297,6 +299,7 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
         // ⇧⌘2 and the area picker start here too, not only the Record button.
         model.status.clearAfterPress()
         model.status.clearDisplayGone()
+        onWillRecord()
         engine?.prepare()
         guard model.mayReadScreen() else {
             updateSlip()
@@ -327,6 +330,8 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
         dropClosedWindow()
         guard model.canRecord, flow.phase == .idle, !isPicking, let screen = panel.screen else { return }
         recordingScreen = screen
+        // macOS's question can have been open for a while.
+        onWillRecord()
         let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         let refresh = Duration.seconds(screen.minimumRefreshInterval)
         apply { $0.record(countdown: model.countdownSeconds, reduceMotion: reduceMotion, refresh: refresh) }
