@@ -5,6 +5,10 @@ import CoreVideo
 import Foundation
 import ScreenCaptureKit
 import Synchronization
+import os
+
+/// Counts only, never what was recorded or where it is saved.
+let captureLog = Logger(subsystem: "io.github.clipcut-app.ClipCut", category: "capture")
 
 /// What the source needs of a stream, so its starting and stopping can be tested without a screen.
 protocol CaptureStream: AnyObject {
@@ -203,6 +207,7 @@ public final class DisplayCaptureSource: CaptureSource {
             return session
         }
         guard let session else { return }
+        captureLog.notice("\(session.output.channel.counts.description, privacy: .public)")
         Task.detached { try? await session.stream.stopCapture() }
     }
 

@@ -2,6 +2,23 @@ import ClipCutCore
 import CoreVideo
 import Synchronization
 
+/// How many frames of a recording got how far, to tell which stage left some out.
+struct FrameCounts: Equatable, CustomStringConvertible {
+    /// New pictures the system sent.
+    var sent = 0
+    /// Times the system said that the picture had not changed.
+    var unchanged = 0
+    /// Pictures sent that were not later than the one before.
+    var outOfOrder = 0
+    /// Pictures a newer one took the place of before they were read.
+    var replaced = 0
+
+    var description: String {
+        "\(sent) frames sent by the system, \(unchanged) times nothing new, "
+            + "\(outOfOrder) out of order, \(replaced) replaced before they were read"
+    }
+}
+
 /// Carries the samples of a live recording from the threads a source gets them on to the
 /// task that reads them, and keeps the rules written on `CaptureSource` for the source.
 ///
@@ -58,7 +75,7 @@ final class SampleChannel: Sendable {
         var firstEvent = 0
         var end: End?
         var reader: CheckedContinuation<Void, Never>?
-        var framesLeftOut = 0
+        var counts = FrameCounts()
 
         mutating func takeReader() -> CheckedContinuation<Void, Never>? {
             defer { reader = nil }
@@ -70,9 +87,13 @@ final class SampleChannel: Sendable {
         /// than a frame already on its way. Such a frame is delivered just after the repeat.
         mutating func take(_ offered: CaptureFrame, isRepeat: Bool = false) -> FrameOutcome {
             var frame = offered
-            guard end == nil, frame.time >= .zero else { return .leftOut }
+            guard end == nil else { return .leftOut }
+            if !isRepeat { counts.sent += 1 }
+            guard frame.time >= .zero, isRepeat || newestFrame == nil || frame.time > newestSourceTime else {
+                counts.outOfOrder += 1
+                return .leftOut
+            }
             if let newestFrame {
-                guard isRepeat || frame.time > newestSourceTime else { return .leftOut }
                 guard SampleChannel.haveOneShape(frame, newestFrame) else { return .reshaped }
                 if frame.time <= newestFrame.time { frame.time = newestFrame.time + MediaTime(nanoseconds: 1) }
             }
@@ -80,7 +101,7 @@ final class SampleChannel: Sendable {
             if newestFrame == nil {
                 firstFrame = frame
             } else {
-                if waitingFrame != nil { framesLeftOut += 1 }
+                if waitingFrame != nil { counts.replaced += 1 }
                 waitingFrame = frame
             }
             newestFrame = frame
@@ -124,7 +145,9 @@ final class SampleChannel: Sendable {
     }
 
     /// Frames a reader never saw because a newer one took their place.
-    var framesLeftOut: Int { state.withLock { $0.framesLeftOut } }
+    var framesLeftOut: Int { counts.replaced }
+    /// Up to now, or to the end of the samples.
+    var counts: FrameCounts { state.withLock { $0.counts } }
     /// Pointer events the gate left out.
     var eventsLeftOut: Int { state.withLock { $0.gate.leftOut } }
     /// Whether the source has offered a frame.
@@ -146,6 +169,8 @@ final class SampleChannel: Sendable {
     /// busy gets the same picture again this way, so it is never out of date for long.
     func repeatNewestFrame(at time: MediaTime) {
         let outcome = state.withLock { state -> FrameOutcome in
+            guard state.end == nil else { return .leftOut }
+            state.counts.unchanged += 1
             guard state.firstFrame == nil, state.waitingFrame == nil, let newest = state.newestFrame,
                 time > newest.time,
                 time - newest.time >= Self.repeatInterval
