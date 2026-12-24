@@ -106,10 +106,10 @@ final class EditorWindowController: NSObject, NSWindowDelegate {
         return timeline.press(key)
     }
 
-    /// Asks in the header whether to stop saving and close, while an MP4 saves. `then`
-    /// runs after the window closes, for quitting.
+    /// Asks in the header whether to close while an MP4 saves. `then` runs after the window
+    /// closes, for quitting.
     func askToClose(then: (@MainActor () -> Void)? = nil) -> Bool {
-        guard model.saver.askToClose() else { return false }
+        guard model.saver.askToClose(quitting: then != nil) else { return false }
         afterClose = then
         return true
     }

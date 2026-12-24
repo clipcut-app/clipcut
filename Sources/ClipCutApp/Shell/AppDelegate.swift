@@ -179,8 +179,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // Nothing was opened or recorded, and the file is the other copy's.
         if otherCopy != nil { return .terminateNow }
         // An MP4 being saved asks in its window first, and this quit (or logout or restart)
-        // is cancelled, as document apps do. Stop and close quits again once the save has
-        // ended, or after the save's close limit if it doesn't end; Keep saving stays open.
+        // is cancelled, as document apps do. Its window closes and quits again once the save
+        // has ended, or after the save's own limits if it doesn't end; Keep saving stays open.
         if editors.askToQuit(then: { NSApp.terminate(nil) }) { return .terminateCancel }
         onlyCopy?.willQuit()
         Task {
@@ -193,7 +193,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     static let quitWaitLimit = Duration.seconds(5)
 
     /// Writes the edits still waiting and ends a recording, side by side: a recorder that
-    /// takes longer than `limit` doesn't cost the edits, which take a moment.
+    /// takes longer than `limit` doesn't cost the edits, which take a moment. An MP4 that a
+    /// closed window left on its way into place gets what is left of the time.
     func finishWork(within limit: Duration) async {
         let (ended, end) = AsyncStream.makeStream(of: Void.self)
         let edits = Task { await editors.saveAll() }
@@ -204,6 +205,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             await edits.value
             // Any made since. With none it returns at once.
             await editors.saveAll()
+            await editors.finishMoves()
             end.finish()
         }
         Task {

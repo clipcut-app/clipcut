@@ -235,7 +235,7 @@ func onItsOwnThread<T: Sendable>(_ body: @escaping @Sendable () throws -> T) asy
                 let surface = CVPixelBufferGetIOSurface(frame.pixelBuffer)?.takeUnretainedValue()
                 return [
                     "size": frame.texture.width == 320 && frame.texture.height == 180,
-                    "format": frame.texture.pixelFormat == .bgra8Unorm_srgb,
+                    "format": frame.texture.pixelFormat == .bgra8Unorm,
                     "readable": frame.texture.usage.contains(.shaderRead),
                     "device": frame.texture.device === device,
                     // The texture and the decoded buffer are the same memory.

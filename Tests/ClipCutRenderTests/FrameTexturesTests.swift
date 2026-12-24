@@ -44,18 +44,18 @@ extension GPUTests.CompositorTests {
 
     /// Drawn at the recording's size, smaller by a whole and a broken ratio, and larger.
     @Test(arguments: [240, 120, 60, 100, 171, 331])
-    func aDecodedFrameLooksTheSameAsPlainPixels(target: Int) throws {
+    func aDecodedFrameLooksTheSameAsOneReadAsLight(target: Int) throws {
         let size = 240
         let pixels = makeRamps(size: size)
-        let plain = try makeFrame(width: size, height: size, pixels: pixels, format: .bgra8Unorm)
+        let light = try makeFrame(width: size, height: size, pixels: pixels, format: .bgra8Unorm_srgb)
         let buffer = try makeBuffer(width: size, height: size, pixels: pixels)
         let decoded = try FrameTextures(device: renderDevice.device).texture(for: buffer)
-        #expect(decoded.texture.pixelFormat == .bgra8Unorm_srgb)
+        #expect(decoded.texture.pixelFormat == .bgra8Unorm)
         #expect(decoded.texture.iosurface === CVPixelBufferGetIOSurface(buffer)?.takeUnretainedValue())
 
         let project = makeProject(
             recordingWidth: size, recordingHeight: size, style: Style(padding: 0, cornerRadius: 0, shadow: 0))
-        let expected = try render(project, frame: plain, width: target, height: target)
+        let expected = try render(project, frame: light, width: target, height: target)
         let image = try withExtendedLifetime(decoded) {
             try render(project, frame: decoded.texture, width: target, height: target)
         }

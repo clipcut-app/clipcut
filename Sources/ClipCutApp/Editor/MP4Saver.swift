@@ -12,7 +12,7 @@ final class MP4Saver {
         case idle
         /// Frames are being written. `fraction` is the share done, from 0 to 1.
         case saving(file: String, fraction: Double)
-        /// Every frame is written and the file is being moved into place. This can't be stopped.
+        /// The video is complete and the file is being moved into place. This can't be stopped.
         case finishing(file: String)
     }
 
@@ -60,6 +60,42 @@ final class MP4Saver {
         var find: @MainActor () async -> SaveFolder.Place
     }
 
+    /// What closing the window or quitting while saving asks first, in place of the save row.
+    enum CloseQuestion: Equatable {
+        /// Stop saving and close?
+        case stopSaving
+        /// Close before the MP4 is saved? Asked once the save can't be stopped any more, and
+        /// goes on without the window.
+        case closeBeforeSaved
+        /// Quit before the MP4 is saved? Then the file can be lost.
+        case quitBeforeSaved
+
+        var text: String {
+            switch self {
+            case .stopSaving: "Stop saving and close?"
+            case .closeBeforeSaved: "Close before the MP4 is saved?"
+            case .quitBeforeSaved: "Quit before the MP4 is saved?"
+            }
+        }
+
+        /// The button that closes, or quits.
+        var close: String {
+            switch self {
+            case .stopSaving: "Stop and close"
+            case .closeBeforeSaved: "Close"
+            case .quitBeforeSaved: "Quit"
+            }
+        }
+
+        /// The button that doesn't, which is the default.
+        var keep: String {
+            switch self {
+            case .stopSaving: "Keep saving"
+            case .closeBeforeSaved, .quitBeforeSaved: "Keep waiting"
+            }
+        }
+    }
+
     private(set) var state = State.idle
     /// What the status line says about saving, until the next save or edit clears it.
     private(set) var status: EditorStatus?
@@ -73,16 +109,24 @@ final class MP4Saver {
     @ObservationIgnored private(set) var savedProject: Project?
     /// Shows a saved file in Finder.
     @ObservationIgnored var onShowInFinder: ((URL) -> Void)?
-    /// Closing the window or quitting while saving asks first, in place of the save row:
-    /// Stop saving and close?
-    private(set) var isAskingToClose = false
-    /// Called once a save that was asked to stop and close has ended, saved or not.
+    /// The question that is up. Stop saving and close? keeps its words when the file starts
+    /// to move into place meanwhile.
+    private(set) var closeQuestion: CloseQuestion?
+    var isAskingToClose: Bool { closeQuestion != nil }
+    /// Called once a save that is closed on has ended, saved or not, or takes too long to.
     @ObservationIgnored var onClose: (() -> Void)?
     @ObservationIgnored private var closesWhenEnded = false
+    /// Closes a window whose save doesn't end.
+    @ObservationIgnored private var closing: Task<Void, Never>?
     /// How long Stop and close waits for the save to end before closing anyway, so a disk
     /// that stops answering can't hold up closing, quitting or logging out. The same as
     /// the wait for edits to be written when ClipCut quits.
     @ObservationIgnored var closeLimit = Duration.seconds(5)
+    /// How long the file may take to move into place before the status line says what the
+    /// save waits for, and Close stops waiting for it.
+    @ObservationIgnored var moveLimit = Duration.seconds(5)
+    /// When the file started to move into place.
+    @ObservationIgnored private var moveStart: ContinuousClock.Instant?
 
     @ObservationIgnored private let exporting: Exporting
     @ObservationIgnored private let calendar: Calendar
@@ -99,7 +143,7 @@ final class MP4Saver {
 
     var isSaving: Bool { state != .idle }
 
-    /// Stop is offered until every frame is written.
+    /// Stop is offered until the file starts to move into place.
     var canStop: Bool {
         if case .saving = state { true } else { false }
     }
@@ -175,38 +219,61 @@ final class MP4Saver {
         }
     }
 
-    /// Stops the save, unless every frame is written and the file is being moved into place.
+    /// Stops the save, unless the file is already being moved into place.
     func stop() {
         guard canStop else { return }
         task?.cancel()
     }
 
-    /// Asks whether to stop saving and close, while a save runs. Returns whether anything is
-    /// being saved, so the window knows to stay open.
-    func askToClose() -> Bool {
+    /// Asks before closing or quitting, while a save runs. Returns whether anything is being
+    /// saved, so the window knows to stay open.
+    func askToClose(quitting: Bool = false) -> Bool {
         guard isSaving else { return false }
-        isAskingToClose = true
+        takeBackClose()
+        if canStop {
+            closeQuestion = .stopSaving
+        } else if closeQuestion != .stopSaving {
+            closeQuestion = quitting ? .quitBeforeSaved : .closeBeforeSaved
+        }
         return true
     }
 
-    /// Keep saving: the save row comes back.
+    /// Keep saving, or Keep waiting: the save row comes back.
     func keepSaving() {
-        isAskingToClose = false
+        takeBackClose()
+        closeQuestion = nil
     }
 
-    /// Stop and close: stops the save, or lets the file finish moving into place, then
-    /// calls `onClose` once it has ended, or after `closeLimit`, whichever comes first.
-    func stopAndClose() {
-        guard isAskingToClose else { return }
-        isAskingToClose = false
+    /// The answer to a question before this one no longer counts: that one may have been about
+    /// closing, and this one is about quitting.
+    private func takeBackClose() {
+        closing?.cancel()
+        closesWhenEnded = false
+    }
+
+    /// Stop and close, Close or Quit: stops the save, or lets the file finish moving into
+    /// place, then calls `onClose` once it has ended. A save that doesn't end closes too: after
+    /// `closeLimit` for Stop and close, and `moveLimit` after the move began for the others,
+    /// so at once when it is known to be slow. The move goes on without the window.
+    func confirmClose() {
+        guard let question = closeQuestion else { return }
+        closeQuestion = nil
         closesWhenEnded = true
         stop()
+        let now = ContinuousClock.now
+        let deadline = question == .stopSaving ? now + closeLimit : (moveStart ?? now) + moveLimit
         let number = saveNumber
-        Task { [weak self, closeLimit] in
-            try? await Task.sleep(for: closeLimit)
-            guard let self, number == saveNumber else { return }
+        closing = Task { [weak self] in
+            try? await Task.sleep(until: deadline, clock: .continuous)
+            guard let self, !Task.isCancelled, number == saveNumber else { return }
             close()
         }
+    }
+
+    /// Waits until a file that is being moved into place is there, or could not be put there.
+    func finishMove() async {
+        guard case .finishing = state else { return }
+        await task?.value
     }
 
     private func close() {
@@ -242,10 +309,21 @@ final class MP4Saver {
     }
 
     private func progressed(_ progress: ExportProgress, save number: Int, file: String) {
-        guard number == saveNumber, isSaving, state != .finishing(file: file) else { return }
-        state =
-            progress.framesDone >= progress.frameCount
-            ? .finishing(file: file) : .saving(file: file, fraction: progress.fraction)
+        guard number == saveNumber, canStop else { return }
+        guard progress.isMovingIntoPlace else {
+            state = .saving(file: file, fraction: progress.fraction)
+            return
+        }
+        state = .finishing(file: file)
+        let start = ContinuousClock.now
+        moveStart = start
+        Task { [weak self, moveLimit] in
+            try? await Task.sleep(until: start + moveLimit, clock: .continuous)
+            guard let self, number == saveNumber, state == .finishing(file: file),
+                case .saving(_, let folder) = status
+            else { return }
+            status = .waiting(folder: folder)
+        }
     }
 
     private func ended(_ number: Int, status: EditorStatus) {
@@ -256,7 +334,7 @@ final class MP4Saver {
         // A save that ends while the question is up has nothing left to stop, so the close
         // or quit that was asked for goes ahead.
         if isAskingToClose {
-            isAskingToClose = false
+            closeQuestion = nil
             closesWhenEnded = true
         }
         close()

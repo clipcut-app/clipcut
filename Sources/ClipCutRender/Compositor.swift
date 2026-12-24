@@ -138,7 +138,7 @@ public final class Compositor {
         var uniforms = plan.uniforms(
             width: target.width, height: target.height,
             sourceWidth: frame.width, sourceHeight: frame.height,
-            decodeSource: Self.isEncodedSRGB(frame.pixelFormat),
+            sourceIsEncoded: Self.isEncodedSRGB(frame.pixelFormat),
             encodeOutput: Self.isEncodedSRGB(pixelFormat),
             view: plan.camera.view(at: sourceTime), cursor: cursorFrame,
             cursorTexels: (cursor?.texture.width ?? 1, cursor?.texture.height ?? 1))
