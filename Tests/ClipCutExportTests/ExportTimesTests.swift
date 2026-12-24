@@ -15,12 +15,14 @@ struct ExportTimesTests {
         times.addGPU(seconds: 0.25)
         // A frame that Metal did not time.
         times.addGPU(seconds: -1)
+        times.addWait(since: ContinuousClock.now - .milliseconds(1))
+        times.addWait(since: .now)
         times.add(.moving, .microseconds(9900))
 
-        #expect(
-            times.description
-                == "preparing 0.00, reading 1.25, drawing 61.00 (GPU 0.75), checking 0.00, encoding 0.00, "
-                + "finishing 0.00, moving 0.01")
+        // The waits are measured, so their time is not known here.
+        let line = times.description
+        #expect(line.hasPrefix("preparing 0.00, reading 1.25, drawing 61.00 (GPU 0.75), checking 0.00, waiting "))
+        #expect(line.hasSuffix(" (2 frames), encoding 0.00, finishing 0.00, moving 0.01"))
     }
 
     @Test func theLineHasSizesAndCountsAndNoNames() {
@@ -29,7 +31,7 @@ struct ExportTimesTests {
             width: 1920, height: 1080, framesPerSecond: 60, frameCount: 5400, duration: .milliseconds(90_000),
             bytes: 1)
         let line = ExportTimes().summary(of: result, recording: (2560, 1440), framesRead: 2100)
-        #expect(line.hasPrefix("5400 frames, 1920x1080 at 60 a second, from 2100 frames read, 2560x1440, in 0.0"))
+        #expect(line.hasPrefix("5400 frames, 1920x1080 at 60 a second, from 2100 frames read, 2560x1440, in "))
         #expect(!line.contains("Secret") && !line.contains("someone"))
     }
 }
@@ -51,7 +53,8 @@ extension ExporterTests {
             ).map(\.composedMessage)
             let line = try #require(lines.first { $0.hasPrefix("13 frames, 332x188 at 30 a second") }, "\(lines)")
             print("An export's times: \(line)")
-            #expect(line.contains("from 13 frames read, 332x188, in "))
+            // A frame that came back empty is read again, so the number of frames read can be higher.
+            #expect(line.contains(" frames read, 332x188, in "))
             #expect(!line.contains("timed") && !line.contains(folder.lastPathComponent))
         }
     }

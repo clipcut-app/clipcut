@@ -15,8 +15,9 @@ and is kept up to date as the code lands.
 - Whether ClipCut opens at login, if you turn it on. macOS keeps this, in its list of
   login items. At login ClipCut waits in the menu bar and doesn't read the screen until
   you press Record.
-- Short notes in the Mac's own log, such as how many frames a recording has, how many
-  were left out and how long saving a video took. Never what was recorded or typed.
+- Short notes in the Mac's own log, such as how many frames a recording has and how
+  many were left out, how large a video is and how long saving it took. Never what was
+  recorded or typed.
 
 Nothing else. No analytics, no usage statistics, no crash reports sent anywhere.
 Crash logs, if any, go to macOS's own reports, which you control.

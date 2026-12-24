@@ -214,9 +214,7 @@ actor ExportSession {
                         return .failure(error)
                     }
                 }
-                start = .now
-                try await append(drawn.get(), frame: index, to: started)
-                times.add(.encoding, since: start)
+                try await append(drawn.get(), frame: index, to: started, times: times)
                 guard pulse.beat() else { throw .stalled }
                 // One report for each whole percent, so a long export does not flood its listener.
                 let percent = (index + 1) * 100 / plan.frameCount
@@ -254,15 +252,25 @@ actor ExportSession {
     }
 
     /// Hands frame `index` to the encoder, waiting until it can take it.
-    private func append(_ buffer: CVPixelBuffer, frame index: Int, to encoder: Encoder) async throws(ExportError) {
+    private func append(
+        _ buffer: CVPixelBuffer, frame index: Int, to encoder: Encoder, times: ExportTimes
+    ) async throws(ExportError) {
+        var start = ContinuousClock.now
+        var hasWaited = false
         // The writer raises an exception for a frame it is not ready for, so this check
         // comes before every append.
         while !encoder.input.isReadyForMoreMediaData {
             guard encoder.writer.status == .writing else { throw .encoding(encoder.writer.error) }
             guard !Task.isCancelled else { throw .cancelled }
+            hasWaited = true
             try? await Task.sleep(for: .milliseconds(1))
         }
+        if hasWaited {
+            times.addWait(since: start)
+            start = .now
+        }
         try encoder.append(buffer, frame: index)
+        times.add(.encoding, since: start)
     }
 
     /// Reads the pointer events and the arrow and makes the stage from them. The events
