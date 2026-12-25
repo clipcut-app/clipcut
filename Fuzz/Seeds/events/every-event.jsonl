@@ -1,0 +1,8 @@
+{"format":"clipcut-events","version":1}
+{"t":0,"type":"move","x":1204.5,"y":388}
+{"t":16000000,"type":"press","button":"left","x":1204.5,"y":388}
+{"t":92000000,"type":"release","button":"left","x":1205,"y":388}
+
+{"t":400000000,"type":"scroll","dx":0,"dy":-3}
+{"t":512000000,"type":"cursor","shape":"iBeam"}
+{"t":512000000,"type":"press","button":"other","x":-1,"y":-1}

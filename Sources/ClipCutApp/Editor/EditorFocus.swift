@@ -1,0 +1,52 @@
+import Observation
+
+/// The editor the keyboard goes to, for menu commands such as Undo.
+@MainActor @Observable
+final class EditorFocus {
+    var model: EditorModel?
+    /// That editor's timeline, for the Edit menu's cut, put back, zoom and trims.
+    var timeline: TimelineModel?
+    /// That editor's inspector. While a value is typed there, Undo and Redo are the
+    /// field's own.
+    var inspector: InspectorModel?
+    /// Sends Undo, or Redo when true, to the field being typed in.
+    @ObservationIgnored var undoTyping: (_ redo: Bool) -> Void = { _ in }
+
+    private var isTyping: Bool { inspector?.typing != nil }
+
+    /// Off when no editor is in front: nothing else in ClipCut has edits to undo.
+    var canUndo: Bool { isTyping || model?.canUndo ?? false }
+    var canRedo: Bool { isTyping || model?.canRedo ?? false }
+
+    var canSave: Bool { model?.canSave ?? false }
+
+    func undo() {
+        if isTyping { undoTyping(false) } else { model?.undo() }
+    }
+
+    func redo() {
+        if isTyping { undoTyping(true) } else { model?.redo() }
+    }
+
+    func save() { model?.saveMP4() }
+
+    var canShowMP4: Bool { model?.saver.lastSaved != nil }
+    func showMP4() { model?.saver.showLastSaved() }
+
+    var canCut: Bool { timeline?.canCut ?? false }
+    var canPutBack: Bool { timeline?.canPutBack ?? false }
+    var canRemoveZoom: Bool { timeline?.canRemoveZoom ?? false }
+    var canTrim: Bool { timeline?.takesEdits ?? false }
+
+    func cut() { timeline?.cut() }
+    func putBack() { timeline?.putBack() }
+    func removeZoom() { timeline?.removeZoom() }
+    func trimToPlayhead(_ end: TimelineRules.End) { timeline?.trimToPlayhead(end) }
+
+    var canZoomIn: Bool { timeline?.canZoomIn ?? false }
+    var canZoomOut: Bool { timeline?.canZoomOut ?? false }
+
+    func zoomIn() { timeline?.zoomIn() }
+    func zoomOut() { timeline?.zoomOut() }
+    func fitTimeline() { timeline?.fitTimeline() }
+}

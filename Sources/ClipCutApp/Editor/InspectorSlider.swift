@@ -1,0 +1,129 @@
+import ClipCutCore
+import Foundation
+
+/// The inspector's sliders: what each shows for a project, and the edit that sets it.
+///
+/// A slider counts in the units people read. Padding and corners are whole pixels on a
+/// frame 450 px tall (`Style.referenceSize`), and the project keeps them as fractions.
+enum InspectorSlider: CaseIterable, Sendable {
+    case padding, corners, cursorSize
+
+    var range: ClosedRange<Double> {
+        switch self {
+        case .padding: 0...128
+        case .corners: 0...32
+        case .cursorSize: 1...3
+        }
+    }
+
+    var step: Double { self == .cursorSize ? 0.25 : 1 }
+
+    var standard: Double {
+        switch self {
+        case .padding: 56
+        case .corners: 10
+        case .cursorSize: 1
+        }
+    }
+
+    // MARK: The project
+
+    /// The project's own number.
+    func stored(in project: Project) -> Double {
+        switch self {
+        case .padding: project.style.padding
+        case .corners: project.style.cornerRadius
+        case .cursorSize: project.cursor.scale
+        }
+    }
+
+    /// `stored` as the slider shows it. A size set outside the app may be out of range.
+    func value(ofStored stored: Double) -> Double {
+        self == .cursorSize ? stored : (stored * Style.referenceSize).rounded()
+    }
+
+    func stored(ofValue value: Double) -> Double {
+        self == .cursorSize ? value : value / Style.referenceSize
+    }
+
+    func command(stored: Double) -> EditCommand {
+        switch self {
+        case .padding: .setPadding(stored)
+        case .corners: .setCornerRadius(stored)
+        case .cursorSize: .setCursorScale(stored)
+        }
+    }
+
+    // MARK: The ruler
+
+    /// How far along the ruler `value` is, from 0 to 1. Beyond the range it is at the
+    /// nearest end.
+    func fraction(of value: Double) -> Double {
+        let along = (value - range.lowerBound) / (range.upperBound - range.lowerBound)
+        return min(max(along, 0), 1)
+    }
+
+    /// The value at `x` on a ruler `width` points wide: the nearest step, or the default
+    /// within 3 pt of its tick.
+    func value(atX x: Double, width: Double) -> Double {
+        if abs(x - fraction(of: standard) * width) < 3 { return standard }
+        return nearestStep(toX: x, width: width)
+    }
+
+    func nearestStep(toX x: Double, width: Double) -> Double {
+        guard width > 0, x.isFinite else { return range.lowerBound }
+        return nearestStep(to: range.lowerBound + x / width * (range.upperBound - range.lowerBound))
+    }
+
+    /// The step nearest to `value`, inside the range.
+    func nearestStep(to value: Double) -> Double {
+        let inside = min(max(value, range.lowerBound), range.upperBound)
+        return range.lowerBound + ((inside - range.lowerBound) / step).rounded() * step
+    }
+
+    /// `steps` steps up or down from `value`, inside the range. From between two steps,
+    /// the first goes only as far as the next one: 1.1× goes up to 1.25×. From beyond an
+    /// end, the first goes to that end: 4× goes down to 3×. A value beyond the end it is
+    /// moved towards stays, so more never makes it less.
+    func value(_ value: Double, movedBy steps: Int) -> Double {
+        guard steps > 0 ? value < range.upperBound : value > range.lowerBound else { return value }
+        let near = min(max(value, range.lowerBound - step), range.upperBound + step)
+        let at = (near - range.lowerBound) / step
+        let from = steps > 0 ? (at + 1e-6).rounded(.down) : (at - 1e-6).rounded(.up)
+        return nearestStep(to: range.lowerBound + (from + Double(steps)) * step)
+    }
+
+    // MARK: Text
+
+    /// `56 px`, `1.25×`.
+    func text(_ value: Double) -> String {
+        self == .cursorSize ? "\(Self.number(value))×" : "\(Self.number(value)) px"
+    }
+
+    /// As VoiceOver reads it: `56 pixels`, `1.25 times`.
+    func spoken(_ value: Double) -> String {
+        guard self != .cursorSize else { return "\(Self.number(value)) times" }
+        return "\(Self.number(value)) pixel\(value == 1 ? "" : "s")"
+    }
+
+    /// The number alone, for typing over: `56`, `1.25`.
+    static func number(_ value: Double) -> String {
+        let hundredths = (value * 100).rounded() / 100
+        return hundredths == hundredths.rounded() ? String(Int(hundredths)) : String(hundredths)
+    }
+
+    /// The value typed as `text`, at the nearest step inside the range. The unit may be
+    /// typed too, and a comma stands for the point. Nil when it is not a number.
+    func value(typed text: String) -> Double? {
+        var digits = text.trimmingCharacters(in: .whitespaces).lowercased()
+        for unit in self == .cursorSize ? ["×", "x"] : ["px"] where digits.hasSuffix(unit) {
+            digits = String(digits.dropLast(unit.count)).trimmingCharacters(in: .whitespaces)
+            break
+        }
+        digits = digits.replacingOccurrences(of: ",", with: ".")
+        // `Double` also reads `inf`, `nan`, `0x10` and `1e3`, which nobody means here.
+        guard digits.allSatisfy({ $0.isASCII && ($0.isNumber || ".+-".contains($0)) }), let value = Double(digits)
+        else { return nil }
+        return nearestStep(to: value)
+    }
+}

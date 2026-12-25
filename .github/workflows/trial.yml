@@ -8,19 +8,33 @@ on:
 permissions: {}
 
 jobs:
-  probe:
-    name: Trial (probe)
-    runs-on: macos-15
-    timeout-minutes: 10
+  icons:
+    name: Trial (icons)
+    runs-on: macos-26-intel
+    timeout-minutes: 30
     permissions:
       contents: read
     env:
-      DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
+      DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
+      CLIPCUT_REAL_CAPTURE: "1"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - run: swift --version && sw_vers
-      - run: swiftc -O -swift-version 5 probe.swift -o probe
-      - run: ./probe 0 2
-      - run: ./probe 5
+      - run: swift build --build-tests
+      - name: Quiet
+        timeout-minutes: 4
+        run: ROUNDS=25 swift test --skip-build --filter IconTrial
+      - name: Busy processors
+        timeout-minutes: 5
+        run: |
+          for i in $(seq 1 16); do yes > /dev/null & done
+          ROUNDS=40 swift test --skip-build --filter IconTrial || true
+          killall yes
+      - name: Beside the whole suite
+        timeout-minutes: 9
+        run: |
+          (SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH=24 swift test --skip-build --skip IconTrial --skip DesktopIcon --skip desktopIcon --skip iconsIn > suite.log 2>&1 || true) &
+          sleep 3
+          ROUNDS=80 swift test --ignore-lock --skip-build --filter IconTrial || true
+          grep "Test run with" suite.log || tail -3 suite.log

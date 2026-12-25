@@ -1,0 +1,111 @@
+# Applied to pull requests by the Review gates workflow.
+# A requires:<kind> label blocks merge until a reviewer adds passed:<kind>.
+
+"requires:review":
+  - changed-files:
+      - any-glob-to-any-file: "**"
+
+"requires:security":
+  - any:
+      - changed-files:
+          - any-glob-to-any-file:
+              - "**/Package.swift"
+              - "**/Package.resolved"
+              - scripts/**
+              - Fuzz/**
+              - Sources/ClipCutCore/Project.swift
+              - Sources/ClipCutCore/ProjectFile.swift
+              - Sources/ClipCutCore/ProjectMigration.swift
+              - Sources/ClipCutCore/ProjectValidation.swift
+              - Sources/ClipCutCore/InputEvents.swift
+              - Sources/ClipCutCore/BoundedFile.swift
+              # They work through the pointer events and zooms of a file anyone could have made.
+              - Sources/ClipCutCore/ZoomCamera.swift
+              - Sources/ClipCutCore/ZoomPlanner.swift
+              - Sources/ClipCutRender/CursorPath.swift
+              - Sources/ClipCutRender/CompositionPlan.swift
+              - Sources/ClipCutCommandLine/**
+              - Sources/ClipCutCapture/**
+              - Sources/ClipCutExport/**
+              # The editor opens recording packages that anyone could have made, so all
+              # of it is reviewed, whatever a file is called.
+              - Sources/ClipCutApp/Editor/**
+              # The recorder reads the window list, with each window's app name and title,
+              # and the pointer's position, registers global hot keys and writes recordings,
+              # so all of it is reviewed too.
+              - Sources/ClipCutApp/Recorder/**
+              # Outside the editor: code that opens a package; the save folder setting,
+              # which keeps a security-scoped bookmark and picks where recordings are written;
+              # the app delegate, which decides which files from Finder are opened, and the
+              # code that hands them to the copy already running. Globs are case-sensitive, so
+              # each word is given with a small first letter too.
+              - Sources/ClipCutApp/Shell/AppDelegate.swift
+              - Sources/ClipCutApp/Shell/OnlyCopy.swift
+              - Sources/ClipCutApp/**/*[Pp]ackage*.swift
+              - Sources/ClipCutApp/**/*[Ss]ave[Ff]older*.swift
+              - Sources/ClipCutApp/**/*[Bb]ookmark*.swift
+              # App code that opens a recording's movie or its pointer events, or
+              # otherwise handles a recording, and the code that writes one.
+              - Sources/ClipCutApp/**/*[Mm]ovie*.swift
+              - Sources/ClipCutApp/**/*[Ee]vents*.swift
+              - Sources/ClipCutApp/**/*[Rr]ecording*.swift
+              - Sources/ClipCutApp/**/*[Cc]apture*.swift
+              - "**/*.entitlements"
+              - "**/Info.plist"
+              - SECURITY.md
+              - PRIVACY.md
+              # It says where to report a security problem.
+              - .github/ISSUE_TEMPLATE/config.yml
+          - all-globs-to-any-file:
+              - .github/**
+              - "!.github/ISSUE_TEMPLATE/**"
+              - "!.github/pull_request_template.md"
+
+# UI code only: the app's shell (launch, menus, app delegate) needs no design review.
+"requires:design":
+  - any:
+      - changed-files:
+          - any-glob-to-any-file: Sources/ClipCutDesign/**
+      - changed-files:
+          - all-globs-to-any-file:
+              - Sources/ClipCutApp/**
+              - "!Sources/ClipCutApp/Shell/**"
+
+"requires:perf":
+  - changed-files:
+      - any-glob-to-any-file:
+          - Sources/ClipCutCapture/**
+          - Sources/ClipCutRender/**
+          - Sources/ClipCutExport/**
+
+"lane:core":
+  - changed-files:
+      - any-glob-to-any-file: [Sources/ClipCutCore/**, Tests/ClipCutCoreTests/**]
+
+"lane:capture":
+  - changed-files:
+      - any-glob-to-any-file: [Sources/ClipCutCapture/**, Tests/ClipCutCaptureTests/**]
+
+"lane:render":
+  - changed-files:
+      - any-glob-to-any-file: [Sources/ClipCutRender/**, Tests/ClipCutRenderTests/**]
+
+"lane:export":
+  - changed-files:
+      - any-glob-to-any-file: [Sources/ClipCutExport/**, Tests/ClipCutExportTests/**]
+
+"lane:shell":
+  - changed-files:
+      - any-glob-to-any-file:
+          - Sources/ClipCutCommandLine/**
+          - Sources/clipcut/**
+          - Tests/ClipCutCommandLineTests/**
+          - Sources/ClipCutApp/Shell/**
+
+"lane:infra":
+  - changed-files:
+      - any-glob-to-any-file: [.github/**, scripts/**, Package.swift, Package.resolved]
+
+"lane:docs":
+  - changed-files:
+      - any-glob-to-any-file: ["*.md", docs/**]
