@@ -8,14 +8,14 @@ on:
 permissions: {}
 
 jobs:
-  icons:
-    name: Trial (${{ matrix.load }})
+  silent:
+    name: Trial (silent ${{ matrix.copy }})
+    runs-on: macos-26-intel
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
-        load: [suite, suite again]
-    runs-on: macos-26-intel
-    timeout-minutes: 30
+        copy: [1, 2, 3]
     permissions:
       contents: read
     env:
@@ -26,20 +26,30 @@ jobs:
         with:
           persist-credentials: false
       - run: swift build --build-tests
-      - name: Busy processors
-        if: matrix.load == 'processors'
-        timeout-minutes: 14
-        run: |
-          for i in $(seq 1 24); do yes > /dev/null & done
-          ROUNDS=300 python3 scripts/run-tests.py --limit 780 -- swift test --skip-build --filter IconTrial || true
-          killall yes
-      - name: The tests themselves
-        run: swift test --skip-build --filter "DesktopIcon|OwnWindowCaptureTests|DisplayCaptureSource|FirstPicture"
+      - run: swiftc blink.swift -o blink
       - name: Beside the whole suite
-        if: matrix.load != 'processors'
-        timeout-minutes: 17
+        timeout-minutes: 26
         run: |
-          (while true; do SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH=24 swift test --skip-build --skip IconTrial --skip DesktopIcon --skip desktopIcon --skip iconsIn >> suite.log 2>&1 || true; done) &
+          (./blink /tmp/clipcut-blink &)
+          sleep 2
+          ROUNDS=8 python3 scripts/run-tests.py --limit 120 -- swift test --skip-build --filter SilentTrial || true
+          (while true; do SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH=24 swift test --skip-build --skip SilentTrial --skip DesktopIcon --skip desktopIcon --skip iconsIn >> suite.log 2>&1 || true; done) &
           sleep 3
-          ROUNDS=300 python3 scripts/run-tests.py --limit 780 -- swift test --ignore-lock --skip-build --filter IconTrial || true
+          ROUNDS=600 python3 scripts/run-tests.py --limit 1260 -- swift test --ignore-lock --skip-build --filter SilentTrial > trial.log 2>&1 || true
+          grep TRIAL trial.log || tail -20 trial.log
           grep "Test run with" suite.log || tail -3 suite.log
+          grep -E " (failed|recorded an issue)" suite.log | cut -c1-200 | sort | uniq -c | head -20
+      - name: What the capture service says
+        if: always()
+        timeout-minutes: 6
+        run: |
+          at=$(grep -m1 DEAD trial.log | grep -oE "[0-9]{2}:[0-9]{2}:[0-9]{2}" | head -1)
+          echo "first dead round at $at (UTC)"
+          [ -n "$at" ] || exit 0
+          date; ps aux | grep -i replayd | head
+          day=$(date -u +%F)
+          start=$(TZ=UTC date -j -f "%F %T" "$day $at" +%s)
+          log show --start "$(date -r $((start - 40)) "+%F %T")" --end "$(date -r $((start + 8)) "+%F %T")" --predicate 'process == "replayd" OR (process == "WindowServer" AND eventMessage CONTAINS[c] "stream")' --style compact > replayd.log 2>&1 || true
+          wc -l replayd.log
+          grep -iE "error|fail|fault|limit|exceed|invalid|timeout|interrupt|denied| [EF]  " replayd.log | cut -c1-260 | sort | uniq -c | sort -rn | head -80
+          tail -60 replayd.log | cut -c1-260
