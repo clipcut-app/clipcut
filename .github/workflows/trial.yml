@@ -9,7 +9,11 @@ permissions: {}
 
 jobs:
   icons:
-    name: Trial (icons)
+    name: Trial (${{ matrix.load }})
+    strategy:
+      fail-fast: false
+      matrix:
+        load: [processors, suite]
     runs-on: macos-26-intel
     timeout-minutes: 30
     permissions:
@@ -22,19 +26,18 @@ jobs:
         with:
           persist-credentials: false
       - run: swift build --build-tests
-      - name: Quiet
-        timeout-minutes: 4
-        run: ROUNDS=25 swift test --skip-build --filter IconTrial
       - name: Busy processors
-        timeout-minutes: 5
+        if: matrix.load == 'processors'
+        timeout-minutes: 14
         run: |
-          for i in $(seq 1 16); do yes > /dev/null & done
-          ROUNDS=40 swift test --skip-build --filter IconTrial || true
+          for i in $(seq 1 24); do yes > /dev/null & done
+          ROUNDS=350 swift test --skip-build --filter IconTrial || true
           killall yes
       - name: Beside the whole suite
-        timeout-minutes: 9
+        if: matrix.load == 'suite'
+        timeout-minutes: 14
         run: |
-          (SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH=24 swift test --skip-build --skip IconTrial --skip DesktopIcon --skip desktopIcon --skip iconsIn > suite.log 2>&1 || true) &
+          (while true; do SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH=24 swift test --skip-build --skip IconTrial --skip DesktopIcon --skip desktopIcon --skip iconsIn >> suite.log 2>&1 || true; done) &
           sleep 3
-          ROUNDS=80 swift test --ignore-lock --skip-build --filter IconTrial || true
+          ROUNDS=250 swift test --ignore-lock --skip-build --filter IconTrial || true
           grep "Test run with" suite.log || tail -3 suite.log

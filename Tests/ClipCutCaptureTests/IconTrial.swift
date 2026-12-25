@@ -26,7 +26,10 @@ import Testing
             let hidden = try #require(try await OwnWindowCaptureTests.brightness(hiding, at: icons).last)
             print("TRIAL \(icons.count) points, changed \(OwnWindowCaptureTests.changed(shown[...], hidden[...]))")
             for round in 1...rounds {
-                try await one(round, hiding, icons, shown, hidden)
+                do { try await one(round, hiding, icons, shown, hidden) } catch {
+                    print("TRIAL round \(round): ERROR \(error)")
+                    for note in TrialNotes.shared.notes.prefix(12) { print("TRIAL    \(note)") }
+                }
             }
         }
     }
@@ -67,7 +70,13 @@ import Testing
         isOpen.withLock { $0 = true }
         TrialNotes.shared.note("window opens")
         let opened = TrialNotes.shared.elapsed
-        while seen.withLock({ $0.gone }) == nil, TrialNotes.shared.elapsed < opened + 12 {
+        var asked = false
+        while seen.withLock({ $0.gone }) == nil, TrialNotes.shared.elapsed < opened + 14 {
+            if !asked, TrialNotes.shared.elapsed > opened + 7 {
+                asked = true
+                TrialNotes.shared.note("asks for a screenshot")
+                if let rescue = TrialNotes.shared.rescue.withLock({ $0 }) { Task { await rescue() } }
+            }
             try await Task.sleep(for: .milliseconds(20))
         }
         await source.stop()

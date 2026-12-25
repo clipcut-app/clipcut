@@ -14,7 +14,12 @@ let captureLog = Logger(subsystem: "io.github.clipcut-app.ClipCut", category: "c
 final class TrialNotes: Sendable {
     static let shared = TrialNotes()
     private let state = Mutex((start: ContinuousClock.now, notes: [String]()))
-    func reset() { state.withLock { $0 = (.now, []) } }
+    /// Takes a screenshot with the newest filter.
+    let rescue = Mutex<(@Sendable () async -> Void)?>(nil)
+    func reset() {
+        state.withLock { $0 = (.now, []) }
+        rescue.withLock { $0 = nil }
+    }
     var elapsed: Double { state.withLock { Self.seconds($0.start) } }
     func note(_ text: String) {
         state.withLock { $0.notes.append(String(format: "%.3f ", Self.seconds($0.start)) + text) }
@@ -281,6 +286,7 @@ public final class DisplayCaptureSource: CaptureSource {
         iconWindows: @escaping @Sendable () -> Set<CGWindowID> = DesktopIconWatch.openWindows
     ) async throws(CaptureError) -> SCStream {
         let content = try await shareableContent()
+        TrialNotes.shared.note("content read for the start")
         if let window = configuration.window {
             return try makeWindowStream(window, in: content, configuration, output: output)
         }
@@ -328,6 +334,14 @@ public final class DisplayCaptureSource: CaptureSource {
                         throw error
                     }
                     TrialNotes.shared.note("filter updated")
+                    nonisolated(unsafe) let newest = filter
+                    TrialNotes.shared.rescue.withLock {
+                        $0 = {
+                            _ = try? await SCScreenshotManager.captureSampleBuffer(
+                                contentFilter: newest, configuration: settings)
+                            TrialNotes.shared.note("screenshot taken")
+                        }
+                    }
                 }
                 return leftOut
             }
