@@ -86,7 +86,7 @@ import Testing
         print(
             "TRIAL round \(round): first \(first.map { String(format: "%.2f", $0) } ?? "never") like icon \(firstShare),"
                 + " gone after \(took.map { String(format: "%.2f", $0) } ?? "NEVER"), \(frames) frames")
-        if (took ?? 99) > 1.5 || firstShare < 0.5 {
+        if (took ?? 99) > 0.9 || firstShare < 0.5 || round <= 12 {
             var last = ""
             var again = 0
             for note in TrialNotes.shared.notes {

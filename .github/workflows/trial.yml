@@ -13,7 +13,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        load: [processors, suite]
+        load: [suite, suite again]
     runs-on: macos-26-intel
     timeout-minutes: 30
     permissions:
@@ -33,11 +33,13 @@ jobs:
           for i in $(seq 1 24); do yes > /dev/null & done
           ROUNDS=350 swift test --skip-build --filter IconTrial || true
           killall yes
+      - name: The tests themselves
+        run: swift test --skip-build --filter "DesktopIcon|OwnWindowCaptureTests|DisplayCaptureSource|FirstPicture"
       - name: Beside the whole suite
-        if: matrix.load == 'suite'
+        if: matrix.load != 'processors'
         timeout-minutes: 14
         run: |
           (while true; do SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH=24 swift test --skip-build --skip IconTrial --skip DesktopIcon --skip desktopIcon --skip iconsIn >> suite.log 2>&1 || true; done) &
           sleep 3
-          ROUNDS=250 swift test --ignore-lock --skip-build --filter IconTrial || true
+          ROUNDS=280 swift test --ignore-lock --skip-build --filter IconTrial || true
           grep "Test run with" suite.log || tail -3 suite.log

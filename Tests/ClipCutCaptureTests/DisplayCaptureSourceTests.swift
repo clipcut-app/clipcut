@@ -346,6 +346,45 @@ final class ImpatientOnce: Sendable {
         #expect(output.channel.framesLeftOut == 0)
     }
 
+    /// The icons on the desktop are left out from two seconds on, and the stream says only
+    /// that nothing has changed. The picture that was taken shows them gone.
+    @Test func aChangeTheStreamSendsNoPictureOfIsAskedFor() async throws {
+        let pictures = [
+            CaptureFrame(time: .zero, pixelBuffer: try await picture()),
+            CaptureFrame(time: .zero, pixelBuffer: try await picture()),
+        ]
+        let output = DisplayCaptureSource.StreamOutput(channel: SampleChannel {})
+        var iterator = LiveSamples(output.channel).makeAsyncIterator()
+        output.receive(.complete, at: 1_000_000_000, picture: pictures[0].pixelBuffer)
+        guard case .frame(let before) = try await iterator.next() else { throw CaptureError.interrupted("no frame") }
+        output.first.prepare(pause: .milliseconds(1), canShow: { true }) { isCurrent in
+            output.receiveFirst(pictures[1].pixelBuffer, askedAt: 2_500_000_000, isCurrent: isCurrent)
+            // Another one, as if the first ask had been answered late.
+            output.receiveFirst(pictures[1].pixelBuffer, askedAt: 2_600_000_000, isCurrent: isCurrent)
+        }
+        output.awaitPicture(from: 2_000_000_000)
+        guard case .frame(let after) = try await iterator.next() else { throw CaptureError.interrupted("no frame") }
+        output.queue.sync {}
+        #expect(before.pixelBuffer === pictures[0].pixelBuffer)
+        #expect(after.pixelBuffer === pictures[1].pixelBuffer && after.time == .milliseconds(1500))
+        #expect(output.channel.counts.sent == 2)
+        output.first.end()
+    }
+
+    /// The stream sends the picture itself, as it nearly always does.
+    @Test func aChangeTheStreamSendsAPictureOfIsNotAskedFor() async throws {
+        let sent = CaptureFrame(time: .zero, pixelBuffer: try await picture())
+        let output = DisplayCaptureSource.StreamOutput(channel: SampleChannel {})
+        output.receive(.complete, at: 1_000_000_000, picture: sent.pixelBuffer)
+        output.receive(.complete, at: 2_100_000_000, picture: sent.pixelBuffer)
+        output.first.prepare(pause: .milliseconds(1), canShow: { true }) { _ in
+            Issue.record("asked for a picture that had come")
+        }
+        output.awaitPicture(from: 2_000_000_000)
+        try await Task.sleep(for: .milliseconds(200))
+        output.first.end()
+    }
+
     @Test func aRecordingThatNeverGetsAPictureEnds() async throws {
         let stream = FakeStream()
         let source = try makeSource(stream) { _ in }

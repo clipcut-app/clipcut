@@ -72,6 +72,27 @@ struct DesktopIconWatchTests {
         #expect(looks.withLock { $0 } == atTheEnd)
     }
 
+    /// The first update is never answered. The icons are left out by the next one.
+    @Test(.timeLimit(.minutes(1))) func anUpdateThatIsNeverAnsweredIsMadeAgain() async throws {
+        let updates = Mutex(0)
+        let (answered, answer) = AsyncStream.makeStream(of: Void.self)
+        let watch = DesktopIconWatch()
+        watch.start(leftOut: [], limit: .milliseconds(20)) {
+            [1]
+        } update: { open, _ in
+            let update = updates.withLock { count in
+                count += 1
+                return count
+            }
+            if update == 1 { await withUnsafeContinuation { (_: UnsafeContinuation<Void, Never>) in } }
+            answer.yield()
+            return open
+        }
+        for await _ in answered { break }
+        watch.end()
+        #expect(updates.withLock { $0 } == 2)
+    }
+
     @Test func nothingIsWatchedAfterTheEnd() async throws {
         let watch = DesktopIconWatch()
         watch.end()
@@ -136,16 +157,27 @@ extension OwnWindowCaptureTests {
         try await Self.withFileOnDesktop { icons in
             let isOpen = Mutex(false)
             let looks = Mutex(0)
+            let filtered = Mutex<DisplayCaptureSource.StreamOutput?>(nil)
+            let hiding = DisplayCaptureSource.Configuration(
+                displayID: CGMainDisplayID(), framesPerSecond: 30, hidesDesktopIcons: true)
+            let hidden = try #require(try await Self.brightness(hiding, at: icons).last)
             let recorded = try await Self.brightness(
-                .init(displayID: CGMainDisplayID(), framesPerSecond: 30, hidesDesktopIcons: true), at: icons,
+                hiding, at: icons,
                 iconWindows: {
                     looks.withLock { $0 += 1 }
                     return isOpen.withLock { $0 } ? DesktopIconWatch.openWindows() : []
                 },
-                during: { isOpen.withLock { $0 = true } })
-            let gone = try Self.changed(#require(recorded.first)[...], #require(recorded.last)[...])
+                made: { output in filtered.withLock { $0 = output } },
+                during: { isOpen.withLock { $0 = true } },
+                // A busy Mac can take a few seconds over it.
+                until: { Self.changed($0[...], $1[...]) > 0.5 })
+            let (first, last) = try (#require(recorded.first), #require(recorded.last))
+            let shown = Self.changed(hidden[...], first[...])
+            let gone = Self.changed(first[...], last[...])
+            let wasUpdated = filtered.withLock { $0?.changedAt.withLock { $0 } != nil }
             print("QA desktop icons: \(gone) of \(icons.count) points on icons changed while recording")
-            #expect(gone > 0.5)
+            #expect(shown > 0.5, "the icon was not in the first frame, so this test proves nothing")
+            #expect(gone > 0.5, "the icon is in the last frame; the stream's filter was changed: \(wasUpdated)")
             // Nothing goes on looking once the recording has stopped.
             try await Task.sleep(for: .milliseconds(100))
             let atTheEnd = looks.withLock { $0 }
@@ -204,24 +236,29 @@ extension OwnWindowCaptureTests {
         return places
     }
 
-    /// The brightness at `places` in each frame of a recording of about three seconds.
-    /// `during` is called once the first frame is in.
+    /// The brightness at `places` in each frame of a recording of about three seconds, or
+    /// longer, up to twenty, `until` its first and newest frame are as wanted. `made` gets the
+    /// stream's output before the start, and `during` is called once the first frame is in.
     static func brightness(
         _ configuration: DisplayCaptureSource.Configuration, at places: [CGPoint],
         iconWindows: @escaping @Sendable () -> Set<CGWindowID> = DesktopIconWatch.openWindows,
-        during: @Sendable () -> Void = {}
+        made: @escaping @Sendable (DisplayCaptureSource.StreamOutput) -> Void = { _ in },
+        during: @Sendable () -> Void = {}, until: @escaping @Sendable ([UInt8], [UInt8]) -> Bool = { _, _ in true }
     ) async throws -> [[UInt8]] {
         let source = try DisplayCaptureSource(configuration) { configuration, output async throws(CaptureError) in
-            try await DisplayCaptureSource.makeScreenStream(configuration, output: output, iconWindows: iconWindows)
+            made(output)
+            return try await DisplayCaptureSource.makeScreenStream(configuration, output: output, iconWindows: iconWindows)
         }
         let samples = try await source.start()
         let (first, seen) = AsyncStream.makeStream(of: Void.self)
+        let isAsWanted = Mutex(false)
         let watching = Task { () -> [[UInt8]] in
             defer { seen.finish() }
             var frames: [[UInt8]] = []
             for try await sample in samples {
                 guard case .frame(let frame) = sample else { continue }
                 frames.append(brightness(of: frame.pixelBuffer, at: places))
+                if until(frames[0], frames[frames.count - 1]) { isAsWanted.withLock { $0 = true } }
                 seen.finish()
             }
             return frames
@@ -229,6 +266,8 @@ extension OwnWindowCaptureTests {
         for await _ in first {}
         during()
         try await Task.sleep(for: .seconds(3))
+        let end = ContinuousClock.now + .seconds(17)
+        while !isAsWanted.withLock({ $0 }), ContinuousClock.now < end { try await Task.sleep(for: .milliseconds(50)) }
         await source.stop()
         return try await watching.value
     }

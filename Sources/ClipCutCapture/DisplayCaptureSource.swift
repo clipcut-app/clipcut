@@ -234,10 +234,7 @@ public final class DisplayCaptureSource: CaptureSource {
             try? await stream.stopCapture()
             return
         }
-        output.first.start(hasPicture: { [channel = output.channel] in channel.hasPicture }) {
-            [channel = output.channel] in
-            channel.failWithNoPicture(.interrupted("the system sent no picture"))
-        }
+        output.awaitPicture()
     }
 
     /// The system did not answer in time, and the source is free again. The stream is asked to
@@ -286,7 +283,6 @@ public final class DisplayCaptureSource: CaptureSource {
         iconWindows: @escaping @Sendable () -> Set<CGWindowID> = DesktopIconWatch.openWindows
     ) async throws(CaptureError) -> SCStream {
         let content = try await shareableContent()
-        TrialNotes.shared.note("content read for the start")
         if let window = configuration.window {
             return try makeWindowStream(window, in: content, configuration, output: output)
         }
@@ -322,26 +318,18 @@ public final class DisplayCaptureSource: CaptureSource {
             output.icons.start(leftOut: leftOut, open: iconWindows) { icons, before in
                 TrialNotes.shared.note("update begins")
                 let content = try await shareableContent()
-                TrialNotes.shared.note("content read")
+                // One that took too long has been given up, and must not undo a later one.
+                try Task.checkCancellation()
                 let (filter, leftOut) = try displayFilter(wanted, leavingOut: icons, in: content)
-                TrialNotes.shared.note("leaves out \(leftOut.count) of \(icons.count)")
                 if leftOut != before {
                     // A first picture that is still asked for leaves the same icons out, and one
                     // taken with the old filter no longer counts.
                     output.first.prepare(canShow: isAwake, ask: screenshot(filter, settings, for: output))
-                    do { try await running.updateContentFilter(filter) } catch {
-                        TrialNotes.shared.note("filter refused \((error as NSError).domain) \((error as NSError).code)")
-                        throw error
-                    }
+                    try await running.updateContentFilter(filter)
+                    // The icons are in the recording until the stream's next picture. On a busy
+                    // Mac the system can lose the one it owes for the change.
+                    output.awaitPicture(from: StreamOutput.now())
                     TrialNotes.shared.note("filter updated")
-                    nonisolated(unsafe) let newest = filter
-                    TrialNotes.shared.rescue.withLock {
-                        $0 = {
-                            _ = try? await SCScreenshotManager.captureSampleBuffer(
-                                contentFilter: newest, configuration: settings)
-                            TrialNotes.shared.note("screenshot taken")
-                        }
-                    }
                 }
                 return leftOut
             }
@@ -490,6 +478,7 @@ public final class DisplayCaptureSource: CaptureSource {
         nonisolated(unsafe) let settings = settings
         return { isCurrent in
             let asked = StreamOutput.now()
+            TrialNotes.shared.note("ASKED")
             let shot = try? await SCScreenshotManager.captureSampleBuffer(
                 contentFilter: filter, configuration: settings)
             // A picture of another size or format would end the recording at the stream's next one.
@@ -538,6 +527,8 @@ public final class DisplayCaptureSource: CaptureSource {
         /// Set once, before the stream starts. It stays as it was if a display's resolution
         /// changes or a window moves to another display.
         let pixelsPerPoint = Mutex<Double?>(nil)
+        /// When what is filmed last changed. The first picture from then on shows the change.
+        let changedAt = Mutex<Int64?>(nil)
         let queue = DispatchQueue(label: "io.github.clipcut-app.display-capture", qos: .userInteractive)
 
         init(
@@ -596,11 +587,9 @@ public final class DisplayCaptureSource: CaptureSource {
         /// A frame timed well ahead of the present is left out: every later frame would
         /// count as earlier than it, and be left out in its place.
         func receive(_ status: SCFrameStatus?, at nanoseconds: Int64, picture: CVPixelBuffer?) {
-            guard nanoseconds <= Self.now().addingReportingOverflow(Self.longestLead).partialValue else {
-                TrialNotes.shared.note("ahead of time")
-                return
-            }
-            TrialNotes.shared.note("got \(status.map { "\($0.rawValue)" } ?? "none") aged \((Self.now() - nanoseconds) / 1_000_000)")
+            guard nanoseconds <= Self.now().addingReportingOverflow(Self.longestLead).partialValue else { return }
+            let late = changedAt.withLock { $0 }.map { (nanoseconds - $0) / 1_000_000 }
+            TrialNotes.shared.note("got \(status.map { "\($0.rawValue)" } ?? "none") aged \((Self.now() - nanoseconds) / 1_000_000) after change \(late.map { "\($0)" } ?? "-")")
             switch status {
             case .complete:
                 guard let picture else { return }
@@ -616,16 +605,32 @@ public final class DisplayCaptureSource: CaptureSource {
             }
         }
 
-        /// Takes a picture that was asked for at `nanoseconds`, unless the stream has sent one
-        /// since or it is no longer wanted. It shows that moment or a later one, so whatever the
+        /// Has a picture asked for if the stream doesn't send one by itself: its first, or, if
+        /// what it films changed at `nanoseconds`, the first from then on.
+        func awaitPicture(from nanoseconds: Int64? = nil) {
+            if let nanoseconds { changedAt.withLock { $0 = nanoseconds } }
+            first.start(hasPicture: { [self] in hasPicture }) { [channel] in
+                channel.failWithNoPicture(.interrupted("the system sent no picture"))
+            }
+        }
+
+        /// Whether the picture `awaitPicture` waits for has come.
+        private var hasPicture: Bool {
+            guard let changed = changedAt.withLock({ $0 }) else { return channel.hasPicture }
+            return clock.time(at: changed).map { channel.hasPicture(from: $0) } ?? false
+        }
+
+        /// Takes a picture that was asked for at `nanoseconds`, unless the one that is waited
+        /// for has come or it is no longer wanted. It shows that moment or a later one, so whatever the
         /// stream sends for a later change comes after it. On the stream's queue, so the two
         /// never cross.
         func receiveFirst(
             _ picture: CVPixelBuffer, askedAt nanoseconds: Int64, isCurrent: @escaping @Sendable () -> Bool
         ) {
             let frame = CaptureFrame(time: .zero, pixelBuffer: picture)
+            TrialNotes.shared.note("ANSWERED")
             queue.async { [self] in
-                guard isCurrent(), !channel.hasPicture else { return }
+                guard isCurrent(), !hasPicture else { return }
                 receive(.complete, at: nanoseconds, picture: frame.pixelBuffer)
             }
         }
