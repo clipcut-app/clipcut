@@ -347,7 +347,8 @@ final class ImpatientOnce: Sendable {
     }
 
     /// The icons on the desktop are left out from two seconds on, and the stream says only
-    /// that nothing has changed. The picture that was taken shows them gone.
+    /// that nothing has changed. The picture that was taken shows them gone, though it took
+    /// more asks than a recording with no picture at all gets.
     @Test func aChangeTheStreamSendsNoPictureOfIsAskedFor() async throws {
         let pictures = [
             CaptureFrame(time: .zero, pixelBuffer: try await picture()),
@@ -357,7 +358,10 @@ final class ImpatientOnce: Sendable {
         var iterator = LiveSamples(output.channel).makeAsyncIterator()
         output.receive(.complete, at: 1_000_000_000, picture: pictures[0].pixelBuffer)
         guard case .frame(let before) = try await iterator.next() else { throw CaptureError.interrupted("no frame") }
+        let asks = Atomic(0)
         output.first.prepare(pause: .milliseconds(1), canShow: { true }) { isCurrent in
+            guard asks.add(1, ordering: .relaxed).newValue > FirstPictureWatch.looks / FirstPictureWatch.looksPerAsk
+            else { return }
             output.receiveFirst(pictures[1].pixelBuffer, askedAt: 2_500_000_000, isCurrent: isCurrent)
             // Another one, as if the first ask had been answered late.
             output.receiveFirst(pictures[1].pixelBuffer, askedAt: 2_600_000_000, isCurrent: isCurrent)

@@ -316,8 +316,10 @@ public final class DisplayCaptureSource: CaptureSource {
             nonisolated(unsafe) let running = stream
             nonisolated(unsafe) let settings = settings
             output.icons.start(leftOut: leftOut, open: iconWindows) { icons, before in
+                TrialNotes.shared.note("update begins")
                 let content = try await shareableContent()
-                // One that took too long has been given up, and must not undo a later one.
+                TrialNotes.shared.note("content read")
+                // Given up if this took too long, so that it doesn't undo a later update.
                 try Task.checkCancellation()
                 let (filter, leftOut) = try displayFilter(wanted, leavingOut: icons, in: content)
                 if leftOut != before {
@@ -578,8 +580,7 @@ public final class DisplayCaptureSource: CaptureSource {
 
         func stream(_ stream: SCStream, didOutputSampleBuffer buffer: CMSampleBuffer, of type: SCStreamOutputType) {
             guard type == .screen, buffer.isValid, buffer.presentationTimeStamp.isNumeric else { return }
-            // As if the system lost every picture from the change on.
-            if ProcessInfo.processInfo.environment["LOSE"] != nil, changedAt.withLock({ $0 }) != nil { return }
+            TrialNotes.shared.note("got \(Self.status(of: buffer).map { "\($0.rawValue)" } ?? "none")")
             receive(
                 Self.status(of: buffer), at: Self.nanoseconds(buffer.presentationTimeStamp),
                 picture: buffer.imageBuffer)
@@ -608,11 +609,13 @@ public final class DisplayCaptureSource: CaptureSource {
         }
 
         /// Has a picture asked for if the stream doesn't send one by itself: its first, or the
-        /// first from `nanoseconds` on.
+        /// first from `nanoseconds` on. A recording that has none at all by the last look ends;
+        /// one that has goes on, and so do the looks.
         func awaitPicture(from nanoseconds: Int64? = nil) {
             if let nanoseconds { changedAt.withLock { $0 = nanoseconds } }
-            first.start(hasPicture: { [self] in hasPicture }) { [channel] in
+            first.start(hasPicture: { [self] in hasPicture }) { [self] in
                 channel.failWithNoPicture(.interrupted("the system sent no picture"))
+                awaitPicture()
             }
         }
 
