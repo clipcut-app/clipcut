@@ -15,6 +15,9 @@ final class DesktopIconWatch: Sendable {
     static let pause = Duration.milliseconds(500)
     /// The most looks from one update that did not help to the next: four seconds.
     static let longestGap = 8
+    /// How long the system has to answer an update. It takes a fraction of a second, but on a
+    /// busy Mac an answer can fail to come at all.
+    static let updateLimit = Duration.seconds(10)
 
     /// The windows Finder draws the desktop's icons in, on every display and Space. The
     /// desktop picture is not in them, and Finder's ordinary windows are at another level.
@@ -34,15 +37,20 @@ final class DesktopIconWatch: Sendable {
             })
     }
 
-    /// Does nothing once the recording has ended. `update` is as for `follow`.
+    /// Does nothing once the recording has ended. `update` is as for `follow`. One that is
+    /// not over within `limit` is cancelled and counts as failed.
     func start(
-        leftOut: Set<CGWindowID>, open: @escaping @Sendable () -> Set<CGWindowID>,
+        leftOut: Set<CGWindowID>, limit: Duration = updateLimit, open: @escaping @Sendable () -> Set<CGWindowID>,
         update: @escaping @Sendable (Set<CGWindowID>, Set<CGWindowID>) async throws -> Set<CGWindowID>
     ) {
         state.withLock { state in
             guard !state.hasEnded else { return }
             state.task = Task.detached {
-                await Self.follow(leftOut: leftOut, open: open, update: update) {
+                await Self.follow(leftOut: leftOut, open: open) { windows, before in
+                    let updated = await Limited.run(for: limit) { try? await update(windows, before) }
+                    guard case .some(.some(let updated)) = updated else { throw CancellationError() }
+                    return updated
+                } wait: {
                     try await Task.sleep(for: Self.pause)
                 }
             }

@@ -10,6 +10,8 @@ import Synchronization
 /// The first picture normally comes within a few hundredths of a second. This looks for it a
 /// quarter of a second after the start, asks only while there is none, and is over once there
 /// is one, so it costs a recording that has its picture one look.
+///
+/// The same goes for the picture after a change to what is filmed, such as icons left out.
 final class FirstPictureWatch: Sendable {
     /// Asks for a picture. `isCurrent` says whether a picture that comes is still wanted: not
     /// after the end, nor once `prepare` was called again.
@@ -47,11 +49,13 @@ final class FirstPictureWatch: Sendable {
         }
     }
 
-    /// Call this once the stream runs. `failed` is called if there is still no picture after
-    /// the last look. Does nothing once the recording has ended.
+    /// Call this once the stream runs, and again when what it films has changed, which ends the
+    /// looks for an earlier picture. `failed` is called if there is still no picture after the
+    /// last look. Does nothing once the recording has ended.
     func start(hasPicture: @escaping @Sendable () -> Bool, failed: @escaping @Sendable () -> Void) {
         state.withLock { state in
             guard !state.hasEnded, let canShow = state.canShow, state.ask != nil else { return }
+            state.task?.cancel()
             state.task = Task.detached { [self, pause = state.pause] in
                 // The end of the recording cancels this task, and the asks with it.
                 await withTaskGroup(of: Void.self) { group in
