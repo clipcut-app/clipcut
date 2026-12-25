@@ -141,7 +141,12 @@ import Testing
     /// Monitors only hear events in a running app, and running one here would end the test
     /// process when it stops. So this test runs itself again in a process of its own, which
     /// is the app and leaves what it heard in a file.
-    @Test(.enabled(if: RealCapture.isAskedFor && CGPreflightPostEventAccess()), .timeLimit(.minutes(1)))
+    ///
+    /// Once in a while macOS hands that process nothing from other apps, though it counts the
+    /// scroll. Monitors of the test's own, beside the listener's, tell that from a scroll the
+    /// listener lost. Only then is it all done once more, in a new process. The clicks must be
+    /// recorded even so.
+    @Test(.enabled(if: RealCapture.isAskedFor && CGPreflightPostEventAccess()), .timeLimit(.minutes(2)))
     func postedClicksAndScrollsAreHeard() async throws {
         if let path = RealCapture.environment[PostedInput.fileKey] {
             try await PostedInput.run(savingTo: URL(fileURLWithPath: path))
@@ -149,33 +154,40 @@ import Testing
         // Another app's window for the click beside it to land on. A click on the bare desktop
         // makes macOS sweep every window aside, under the tests that look for one meanwhile.
         let other = await PostedInput.otherWindow()
-        let takes: [PostedInput.Take]
+        var takes: [PostedInput.Take]
         do {
             takes = try await PostedInput.runInItsOwnProcess()
+            if takes.contains(where: \.scrollWasNeverHandedOver) {
+                print("QA pointer, macOS did not hand over a scroll at first:")
+                for take in takes { Self.check(take, forTheScroll: !take.scrollWasNeverHandedOver) }
+                takes = try await PostedInput.runInItsOwnProcess()
+            }
         } catch {
             await other.close()
             throw error
         }
         await other.close()
-        for take in takes {
-            print("QA pointer, \(take.place): \(take.events.map { "\($0.time.nanoseconds / 1_000) us \($0.kind)" })")
-            if let missed = take.missed { print("QA pointer, \(take.place), not all heard: \(missed)") }
-            var (presses, releases, scrolled) = (0, 0, 0.0)
-            for event in take.events {
-                switch event.kind {
-                case .press(.left, let x, let y):
-                    presses += 1
-                    #expect(abs(x - take.x) <= 1 && abs(y - take.y) <= 1, "\(take.place)")
-                case .release(.left, _, _): releases += 1
-                case .scroll(_, let dy): scrolled += dy
-                default: break
-                }
+        for take in takes { Self.check(take) }
+    }
+
+    private static func check(_ take: PostedInput.Take, forTheScroll: Bool = true) {
+        print("QA pointer, \(take.place): \(take.events.map { "\($0.time.nanoseconds / 1_000) us \($0.kind)" })")
+        if let missed = take.missed { print("QA pointer, \(take.place), not all heard: \(missed)") }
+        var (presses, releases, scrolled) = (0, 0, 0.0)
+        for event in take.events {
+            switch event.kind {
+            case .press(.left, let x, let y):
+                presses += 1
+                #expect(abs(x - take.x) <= 1 && abs(y - take.y) <= 1, "\(take.place)")
+            case .release(.left, _, _): releases += 1
+            case .scroll(_, let dy): scrolled += dy
+            default: break
             }
-            #expect(presses == 2, "\(take.place)")
-            #expect(releases == 2, "\(take.place)")
-            #expect(scrolled == (take.hasMonitors ? -7 : 0), "\(take.place)")
-            #expect(zip(take.events, take.events.dropFirst()).allSatisfy { $0.time <= $1.time })
         }
+        #expect(presses == 2, "\(take.place)")
+        #expect(releases == 2, "\(take.place)")
+        if forTheScroll { #expect(scrolled == (take.hasMonitors ? -7 : 0), "\(take.place)") }
+        #expect(zip(take.events, take.events.dropFirst()).allSatisfy { $0.time <= $1.time })
     }
 
     /// Stops land at random points of a listener's life, some from two places at once.
@@ -218,6 +230,8 @@ private enum PostedInput {
         var events: [InputEvent]
         /// What is known of a click or scroll that never came.
         var missed: String?
+        /// Whether the test's own monitors didn't hear the scroll either.
+        var scrollWasNeverHandedOver = false
     }
 
     /// Names the file the takes go to, in the process that posts.
@@ -249,9 +263,10 @@ private enum PostedInput {
         process.standardOutput = output
         process.standardError = output
         try process.run()
-        // It takes about two seconds. The test's own time limit is a minute.
-        for _ in 0..<800 where process.isRunning { try await Task.sleep(for: .milliseconds(50)) }
-        if process.isRunning { kill(process.processIdentifier, SIGKILL) }
+        // Also when the test's time is up: it would go on clicking under the tests after this one.
+        defer { if process.isRunning { kill(process.processIdentifier, SIGKILL) } }
+        // It takes about two seconds. The test's own time limit has room for two of these.
+        for _ in 0..<900 where process.isRunning { try await Task.sleep(for: .milliseconds(50)) }
         if !FileManager.default.fileExists(atPath: file.path) {
             let lines = try String(contentsOf: log, encoding: .utf8).split(separator: "\n").suffix(30)
             Issue.record("nothing was heard: \(lines.map { "| \($0)" }.joined(separator: "\n"))")
@@ -299,6 +314,8 @@ private enum PostedInput {
         // The listener adds its monitors on the main queue, which stands still once the app
         // runs. This comes after them in it.
         await Task { @MainActor in }.value
+        let witness = Witness()
+        witness.listen()
 
         // On the system's global grid, from the main display's top left.
         let y = NSScreen.screens[0].frame.height - window.frame.midY
@@ -309,6 +326,7 @@ private enum PostedInput {
         ]
         Thread.detachNewThread {
             Thread.sleep(forTimeInterval: 0.3)
+            var hasLookedCloser = false
             let takes = places.map { place, hasMonitors, point in
                 var unheard: PointerListener?
                 if !hasMonitors {
@@ -317,22 +335,29 @@ private enum PostedInput {
                     Thread.sleep(forTimeInterval: 0.3)
                 }
                 heard.events.withLock { $0 = [] }
+                witness.forget()
                 let scrolls = scrollCount()
                 post(at: point)
                 // The main thread hands events over late on a busy machine, and what is heard
-                // here must not count for the next place. This process is given 40 s, so 8 at
+                // here must not count for the next place. This process is given 45 s, so 8 at
                 // most here leaves time to report what was heard if some of it never comes.
                 let end = ContinuousClock.now + .seconds(8)
                 while !heard.hasBothClicks(andTheScroll: hasMonitors), ContinuousClock.now < end {
                     Thread.sleep(forTimeInterval: 0.02)
                 }
-                let missed = heard.hasBothClicks(andTheScroll: hasMonitors) ? nil : whatIsKnown(since: scrolls)
+                var missed = heard.hasBothClicks(andTheScroll: hasMonitors) ? nil : whatIsKnown(since: scrolls)
                 // Time for a click that is heard twice.
                 Thread.sleep(forTimeInterval: 0.3)
+                let events = heard.events.withLock { $0 }
+                let wasNeverHandedOver = hasMonitors && HeardEvents.scrolls(in: events) == 0 && witness.scrolls == 0
+                if wasNeverHandedOver, !hasLookedCloser {
+                    hasLookedCloser = true
+                    missed? += ", \(whatIsHeardNow(by: heard))"
+                }
                 unheard?.stop()
                 return Take(
-                    place: place, hasMonitors: hasMonitors, x: point.x, y: point.y,
-                    events: heard.events.withLock { $0 }, missed: missed)
+                    place: place, hasMonitors: hasMonitors, x: point.x, y: point.y, events: events, missed: missed,
+                    scrollWasNeverHandedOver: wasNeverHandedOver)
             }
             try? JSONEncoder().encode(takes).write(to: file)
             exit(0)
@@ -341,14 +366,44 @@ private enum PostedInput {
         exit(1)
     }
 
+    /// Counts the scrolls macOS hands over, with monitors like the listener's and nothing after them.
+    private final class Witness: Sendable {
+        private let count = Atomic(0)
+        @MainActor private var tokens: [Any?] = []
+
+        init() {}
+
+        /// Listens until the process ends.
+        @MainActor func listen() {
+            tokens = [
+                NSEvent.addGlobalMonitorForEvents(matching: PointerListener.eventsOfInterest) { self.hear($0) },
+                NSEvent.addLocalMonitorForEvents(matching: PointerListener.eventsOfInterest) {
+                    self.hear($0)
+                    return $0
+                },
+            ]
+        }
+
+        private func hear(_ event: NSEvent) {
+            if event.type == .scrollWheel { count.add(1, ordering: .relaxed) }
+        }
+
+        var scrolls: Int { count.load(ordering: .relaxed) }
+
+        func forget() { count.store(0, ordering: .relaxed) }
+    }
+
     private final class HeardEvents: Sendable {
         let events = Mutex<[InputEvent]>([])
+
+        static func scrolls(in events: [InputEvent]) -> Int {
+            events.count { if case .scroll = $0.kind { true } else { false } }
+        }
 
         func hasBothClicks(andTheScroll: Bool) -> Bool {
             events.withLock { events in
                 let releases = events.count { if case .release = $0.kind { true } else { false } }
-                let hasScroll = events.contains { if case .scroll = $0.kind { true } else { false } }
-                return releases >= 2 && (hasScroll || !andTheScroll)
+                return releases >= 2 && (Self.scrolls(in: events) > 0 || !andTheScroll)
             }
         }
     }
@@ -369,6 +424,30 @@ private enum PostedInput {
         return "macOS counted \(scrollCount() &- scrolls) scrolls, the main thread \(main)"
     }
 
+    /// Whether later scrolls are heard, by the listener and then also by monitors added only now.
+    private static func whatIsHeardNow(by heard: HeardEvents) -> String {
+        func postThree() {
+            for _ in 0..<3 {
+                postScroll()
+                Thread.sleep(forTimeInterval: 0.2)
+            }
+            Thread.sleep(forTimeInterval: 0.4)
+        }
+        heard.events.withLock { $0 = [] }
+        postThree()
+        let later = heard.events.withLock { HeardEvents.scrolls(in: $0) }
+        let new = Witness()
+        CFRunLoopPerformBlock(CFRunLoopGetMain(), CFRunLoopMode.commonModes.rawValue) {
+            MainActor.assumeIsolated { new.listen() }
+        }
+        CFRunLoopWakeUp(CFRunLoopGetMain())
+        Thread.sleep(forTimeInterval: 0.3)
+        heard.events.withLock { $0 = [] }
+        postThree()
+        let last = heard.events.withLock { HeardEvents.scrolls(in: $0) }
+        return "of 3 later scrolls the listener heard \(later), of 3 more \(last), and a new monitor \(new.scrolls)"
+    }
+
     /// A click held long enough to be read, one too short to be, and a scroll.
     private static func post(at point: CGPoint) {
         func mouse(_ type: CGEventType) {
@@ -383,6 +462,10 @@ private enum PostedInput {
             mouse(.leftMouseUp)
             Thread.sleep(forTimeInterval: 0.2)
         }
+        postScroll()
+    }
+
+    private static func postScroll() {
         CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: -7, wheel2: 0, wheel3: 0)?
             .post(tap: .cghidEventTap)
     }
