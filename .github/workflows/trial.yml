@@ -33,3 +33,4 @@ jobs:
           run "macOS never hands it over: fails" "FAKE=macos FAKE_ALWAYS=1"
           run "nor at the other place: fails, in time" "FAKE=both FAKE_ALWAYS=1"
           run "the listener loses it: fails" "FAKE=listener FAKE_ALWAYS=1"
+          run "macOS hands over nothing once, and a click is lost too: fails" FAKE=click
