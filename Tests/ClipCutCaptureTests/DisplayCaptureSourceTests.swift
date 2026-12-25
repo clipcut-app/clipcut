@@ -346,6 +346,19 @@ final class ImpatientOnce: Sendable {
         #expect(output.channel.framesLeftOut == 0)
     }
 
+    /// A slow stream says that nothing has changed only after the picture was taken.
+    @Test func aPictureTakenBeforeTheStreamSentAnythingIsUsedOnceItDoes() async throws {
+        let taken = CaptureFrame(time: .zero, pixelBuffer: try await picture())
+        let output = DisplayCaptureSource.StreamOutput(channel: SampleChannel {})
+        var iterator = LiveSamples(output.channel).makeAsyncIterator()
+        output.receiveFirst(taken.pixelBuffer, askedAt: 1_000_000_000) { true }
+        output.queue.sync {}
+        #expect(!output.channel.hasPicture)
+        output.receive(.idle, at: 1_200_000_000, picture: nil)
+        guard case .frame(let first) = try await iterator.next() else { throw CaptureError.interrupted("no frame") }
+        #expect(first.time == .zero && first.pixelBuffer === taken.pixelBuffer)
+    }
+
     /// The icons on the desktop are left out from two seconds on, and the stream says only
     /// that nothing has changed. The picture that was taken shows them gone, though it took
     /// more asks than a recording with no picture at all gets.
@@ -395,6 +408,21 @@ final class ImpatientOnce: Sendable {
         let samples = try await source.start()
         await #expect(throws: CaptureError.interrupted("the system sent no picture")) {
             for try await _ in samples { Issue.record("a recording with no picture delivered a sample") }
+        }
+        #expect(await stream.waitForStops(1))
+    }
+
+    /// The stream started but sends nothing at all. A screenshot can still be taken, but as the
+    /// first picture it would be the only one, however much moves on the screen.
+    @Test func aStreamThatSendsNothingEndsTheRecording() async throws {
+        let stream = FakeStream()
+        let taken = CaptureFrame(time: .zero, pixelBuffer: try await picture())
+        let source = try makeSource(stream) { output in
+            output.receiveFirst(taken.pixelBuffer, askedAt: 1_000_000_000) { true }
+        }
+        let samples = try await source.start()
+        await #expect(throws: CaptureError.interrupted("the system sent no picture")) {
+            for try await _ in samples { Issue.record("a recording of a silent stream delivered a sample") }
         }
         #expect(await stream.waitForStops(1))
     }

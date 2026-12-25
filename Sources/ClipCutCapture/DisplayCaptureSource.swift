@@ -10,16 +10,10 @@ import os
 /// Counts only, never what was recorded or where it is saved.
 let captureLog = Logger(subsystem: "io.github.clipcut-app.ClipCut", category: "capture")
 
-/// Trial only.
 final class TrialNotes: Sendable {
     static let shared = TrialNotes()
     private let state = Mutex((start: ContinuousClock.now, notes: [String]()))
-    /// Takes a screenshot with the newest filter.
-    let rescue = Mutex<(@Sendable () async -> Void)?>(nil)
-    func reset() {
-        state.withLock { $0 = (.now, []) }
-        rescue.withLock { $0 = nil }
-    }
+    func reset() { state.withLock { $0 = (.now, []) } }
     var elapsed: Double { state.withLock { Self.seconds($0.start) } }
     func note(_ text: String) {
         state.withLock { $0.notes.append(String(format: "%.3f ", Self.seconds($0.start)) + text) }
@@ -316,9 +310,7 @@ public final class DisplayCaptureSource: CaptureSource {
             nonisolated(unsafe) let running = stream
             nonisolated(unsafe) let settings = settings
             output.icons.start(leftOut: leftOut, open: iconWindows) { icons, before in
-                TrialNotes.shared.note("update begins")
                 let content = try await shareableContent()
-                TrialNotes.shared.note("content read")
                 // Given up if this took too long, so that it doesn't undo a later update.
                 try Task.checkCancellation()
                 let (filter, leftOut) = try displayFilter(wanted, leavingOut: icons, in: content)
@@ -330,7 +322,6 @@ public final class DisplayCaptureSource: CaptureSource {
                     // The icons are in the recording until the stream's next picture. On a busy
                     // Mac the system can lose the one it owes for the change.
                     output.awaitPicture(from: StreamOutput.now() + StreamOutput.settling)
-                    TrialNotes.shared.note("filter updated")
                 }
                 return leftOut
             }
@@ -479,7 +470,6 @@ public final class DisplayCaptureSource: CaptureSource {
         nonisolated(unsafe) let settings = settings
         return { isCurrent in
             let asked = StreamOutput.now()
-            TrialNotes.shared.note("ASKED")
             let shot = try? await SCScreenshotManager.captureSampleBuffer(
                 contentFilter: filter, configuration: settings)
             // A picture of another size or format would end the recording at the stream's next one.
@@ -528,6 +518,16 @@ public final class DisplayCaptureSource: CaptureSource {
         /// Set once, before the stream starts. It stays as it was if a display's resolution
         /// changes or a window moves to another display.
         let pixelsPerPoint = Mutex<Double?>(nil)
+        /// Whether the stream has sent anything, if only that nothing has changed. On a very
+        /// busy Mac one can start and then never send a thing, not even once the screen moves.
+        /// Until then, the newest picture that was asked for is kept here.
+        private let silence = Mutex<(isOver: Bool, taken: Taken?)>((false, nil))
+
+        private struct Taken {
+            let frame: CaptureFrame
+            let nanoseconds: Int64
+            let isCurrent: @Sendable () -> Bool
+        }
         /// From when on every picture shows the last change to what is filmed.
         let changedAt = Mutex<Int64?>(nil)
         /// Pictures from before a change can still arrive after it, timed about 30 ms ahead. On a
@@ -579,8 +579,8 @@ public final class DisplayCaptureSource: CaptureSource {
         }
 
         func stream(_ stream: SCStream, didOutputSampleBuffer buffer: CMSampleBuffer, of type: SCStreamOutputType) {
-            guard type == .screen, buffer.isValid, buffer.presentationTimeStamp.isNumeric else { return }
             TrialNotes.shared.note("got \(Self.status(of: buffer).map { "\($0.rawValue)" } ?? "none")")
+            guard type == .screen, buffer.isValid, buffer.presentationTimeStamp.isNumeric else { return }
             receive(
                 Self.status(of: buffer), at: Self.nanoseconds(buffer.presentationTimeStamp),
                 picture: buffer.imageBuffer)
@@ -592,6 +592,14 @@ public final class DisplayCaptureSource: CaptureSource {
         /// A frame timed well ahead of the present is left out: every later frame would
         /// count as earlier than it, and be left out in its place.
         func receive(_ status: SCFrameStatus?, at nanoseconds: Int64, picture: CVPixelBuffer?) {
+            let taken = silence.withLock { silence in
+                defer { silence = (true, nil) }
+                return silence.taken
+            }
+            if status != .complete, let taken {
+                TrialNotes.shared.note("USED THE KEPT ONE")
+                use(taken)
+            }
             guard nanoseconds <= Self.now().addingReportingOverflow(Self.longestLead).partialValue else { return }
             switch status {
             case .complete:
@@ -610,12 +618,15 @@ public final class DisplayCaptureSource: CaptureSource {
 
         /// Has a picture asked for if the stream doesn't send one by itself: its first, or the
         /// first from `nanoseconds` on. A recording that has none at all by the last look ends;
-        /// one that has goes on, and so do the looks.
-        func awaitPicture(from nanoseconds: Int64? = nil) {
+        /// one that has goes on, and so do the looks, ten times slower.
+        func awaitPicture(from nanoseconds: Int64? = nil, pace: Int = 1) {
             if let nanoseconds { changedAt.withLock { $0 = nanoseconds } }
-            first.start(hasPicture: { [self] in hasPicture }) { [self] in
-                channel.failWithNoPicture(.interrupted("the system sent no picture"))
-                awaitPicture()
+            first.start(pace: pace, hasPicture: { [self] in hasPicture }) { [self] in
+                TrialNotes.shared.note("LAST LOOK \(hasPicture ? "picture" : "no picture")")
+                if ProcessInfo.processInfo.environment["KEEP_GOING"] == nil {
+                    channel.failWithNoPicture(.interrupted("the system sent no picture"))
+                }
+                awaitPicture(pace: 10)
             }
         }
 
@@ -629,15 +640,29 @@ public final class DisplayCaptureSource: CaptureSource {
         /// for has come or it is no longer wanted. It shows that moment or a later one, so
         /// whatever the stream sends for a later change comes after it. On the stream's queue,
         /// so the two never cross.
+        ///
+        /// While the stream has sent nothing at all the picture is only kept. If the stream stays
+        /// silent, the recording would be that one picture for good, with no error; so it ends as
+        /// one with no picture.
         func receiveFirst(
             _ picture: CVPixelBuffer, askedAt nanoseconds: Int64, isCurrent: @escaping @Sendable () -> Bool
         ) {
-            let frame = CaptureFrame(time: .zero, pixelBuffer: picture)
-            TrialNotes.shared.note("ANSWERED")
+            let taken = Taken(
+                frame: CaptureFrame(time: .zero, pixelBuffer: picture), nanoseconds: nanoseconds,
+                isCurrent: isCurrent)
             queue.async { [self] in
-                guard isCurrent(), !hasPicture else { return }
-                receive(.complete, at: nanoseconds, picture: frame.pixelBuffer)
+                let isSilent = silence.withLock { silence in
+                    if !silence.isOver, isCurrent() { silence.taken = taken }
+                    return !silence.isOver
+                }
+                TrialNotes.shared.note(isSilent ? "KEPT" : "TAKEN")
+                if !isSilent { use(taken) }
             }
+        }
+
+        private func use(_ taken: Taken) {
+            guard taken.isCurrent(), !hasPicture else { return }
+            receive(.complete, at: taken.nanoseconds, picture: taken.frame.pixelBuffer)
         }
 
         func stream(_ stream: SCStream, didStopWithError error: any Error) {

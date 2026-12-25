@@ -8,8 +8,8 @@ on:
 permissions: {}
 
 jobs:
-  silent:
-    name: Trial (silent ${{ matrix.copy }})
+  still:
+    name: Trial (still ${{ matrix.copy }})
     runs-on: macos-26-intel
     timeout-minutes: 45
     strategy:
@@ -27,29 +27,22 @@ jobs:
           persist-credentials: false
       - run: swift build --build-tests
       - run: swiftc blink.swift -o blink
+      - name: The changed tests
+        timeout-minutes: 5
+        run: python3 scripts/run-tests.py --limit 240 -- swift test --skip-build --filter "DisplayCaptureSource|FirstPicture|OwnWindowCapture"
       - name: Beside the whole suite
-        timeout-minutes: 26
+        if: always()
+        timeout-minutes: 28
         run: |
           (./blink /tmp/clipcut-blink &)
           sleep 2
-          ROUNDS=8 python3 scripts/run-tests.py --limit 120 -- swift test --skip-build --filter SilentTrial || true
-          (while true; do SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH=24 swift test --skip-build --skip SilentTrial --skip DesktopIcon --skip desktopIcon --skip iconsIn >> suite.log 2>&1 || true; done) &
+          ROUNDS=60 KEEP_GOING=1 python3 scripts/run-tests.py --limit 240 -- swift test --skip-build --filter StillTrial > calm.log 2>&1 || true
+          grep TRIAL calm.log | sed 's/^/CALM /' || tail -20 calm.log
+          (while true; do SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH=24 swift test --skip-build --skip StillTrial --skip DesktopIcon --skip desktopIcon --skip iconsIn >> suite.log 2>&1 || true; done) &
           sleep 3
-          ROUNDS=600 python3 scripts/run-tests.py --limit 1260 -- swift test --ignore-lock --skip-build --filter SilentTrial > trial.log 2>&1 || true
-          grep TRIAL trial.log || tail -20 trial.log
+          ROUNDS=2000 KEEP_GOING=1 python3 scripts/run-tests.py --limit 960 -- swift test --ignore-lock --skip-build --filter StillTrial > busy.log 2>&1 || true
+          grep TRIAL busy.log | sed 's/^/BUSY /' || tail -20 busy.log
+          ROUNDS=600 python3 scripts/run-tests.py --limit 300 -- swift test --ignore-lock --skip-build --filter StillTrial > real.log 2>&1 || true
+          grep TRIAL real.log | sed 's/^/REAL /' || tail -20 real.log
           grep "Test run with" suite.log || tail -3 suite.log
           grep -E " (failed|recorded an issue)" suite.log | cut -c1-200 | sort | uniq -c | head -20
-      - name: What the capture service says
-        if: always()
-        timeout-minutes: 6
-        run: |
-          at=$(grep -m1 DEAD trial.log | grep -oE "[0-9]{2}:[0-9]{2}:[0-9]{2}" | head -1)
-          echo "first dead round at $at (UTC)"
-          [ -n "$at" ] || exit 0
-          date; ps aux | grep -i replayd | head
-          day=$(date -u +%F)
-          start=$(TZ=UTC date -j -f "%F %T" "$day $at" +%s)
-          log show --start "$(date -r $((start - 40)) "+%F %T")" --end "$(date -r $((start + 8)) "+%F %T")" --predicate 'process == "replayd" OR (process == "WindowServer" AND eventMessage CONTAINS[c] "stream")' --style compact > replayd.log 2>&1 || true
-          wc -l replayd.log
-          grep -iE "error|fail|fault|limit|exceed|invalid|timeout|interrupt|denied| [EF]  " replayd.log | cut -c1-260 | sort | uniq -c | sort -rn | head -80
-          tail -60 replayd.log | cut -c1-260
