@@ -260,6 +260,24 @@ import Testing
         #expect(abs(Self.centre(of: shown.buffer) - Self.grey(ofFrame: 10)) <= 5)
     }
 
+    /// A movie can end a little before its project does.
+    @Test func aSeekPastTheEndOfTheMovieStillEnds() async throws {
+        let movie = try await PreviewMovie(url: movieURL)
+        try show(Timeline(sourceDuration: .milliseconds(2_500)), in: movie)
+        #expect(movie.duration == .milliseconds(2_000))
+        _ = try await frame(of: movie, at: .milliseconds(100))
+        movie.sendSeek = { player, time, _ in
+            player.seek(to: time, toleranceBefore: .zero, toleranceAfter: .zero, completionHandler: { _ in })
+        }
+        let ended = Flag()
+        movie.seek(to: .milliseconds(2_300)) { ended.isSet = true }
+        try await wait {
+            _ = movie.frame(forHostTime: CACurrentMediaTime())
+            return ended.isSet
+        }
+        #expect(movie.frame?.time == .milliseconds(1_900))
+    }
+
     /// The player says it is at the place while it still decodes the picture for it. In a large
     /// recording that can take long, and what is on show is not for that place yet.
     @Test func aSeekWhosePictureHasNotComeDoesNotEnd() async throws {

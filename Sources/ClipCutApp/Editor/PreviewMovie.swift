@@ -77,8 +77,9 @@ final class PreviewMovie {
         /// When the player was first seen at `time`. It says it is there before it has the
         /// picture, which in a large recording can take over half a second more.
         var arrived: ContinuousClock.Instant?
-        /// When the picture for `time` starts, looked up once it is late.
+        /// When the picture for `time` starts, looked up once the answer is late.
         var starts: [MediaTime]?
+        var isLookingUp = false
         /// Ends it. Takes whether the player said so.
         let end: @MainActor (Bool) -> Void
     }
@@ -292,7 +293,12 @@ final class PreviewMovie {
     /// it ends. Without this the preview would wait until the next seek, and play would not start.
     private func endUnansweredSeek() {
         guard let seek = unanswered else { return }
-        guard abs((player.currentTime() - Self.cmTime(seek.time)).seconds) < 0.001 else {
+        // The movie can end before the project does, and the player may go no further.
+        let place = player.currentTime()
+        let isThere = [seek.time, min(seek.time, duration)].contains {
+            abs((place - Self.cmTime($0)).seconds) < 0.001
+        }
+        guard isThere else {
             unanswered?.arrived = nil
             return
         }
@@ -303,19 +309,35 @@ final class PreviewMovie {
         }
         guard now - arrived >= answerLimit, let last = passedOver.map({ Self.mediaTime($0.shownAt) }) ?? given?.time
         else { return }
-        let starts = seek.starts ?? pictureStarts(at: seek.time)
-        unanswered?.starts = starts
+        guard let starts = seek.starts else {
+            if !seek.isLookingUp { lookUpPictureStarts(at: seek.time) }
+            return
+        }
         if starts.contains(where: { max($0, last) - min($0, last) <= Self.clockTolerance }) { seek.end(false) }
+    }
+
+    /// Looks up when the picture for the last seek starts, for a later refresh to use. In the
+    /// background, since a disk that has stopped answering can be why the picture is late.
+    private func lookUpPictureStarts(at time: MediaTime) {
+        guard let span = PreviewMovieRules.span(at: time, in: segments ?? []) else { return }
+        unanswered?.isLookingUp = true
+        let (number, recording) = (seeks, Recorded(asset: asset, track: track))
+        Task { @MainActor [weak self] in
+            let starts = await Self.inBackground { Self.pictureStarts(recording, at: time, in: span) }
+            guard let self, seeks == number else { return }
+            unanswered?.starts = starts
+        }
     }
 
     /// When the picture for `time` starts, as the player can give it: rounded to the movie's
     /// clock, and before the splice if a cut left only its end.
-    private func pictureStarts(at time: MediaTime) -> [MediaTime] {
-        guard let span = PreviewMovieRules.span(at: time, in: segments ?? []) else { return [] }
+    nonisolated private static func pictureStarts(
+        _ recording: Recorded, at time: MediaTime, in span: PlacedSpan
+    ) -> [MediaTime] {
         let source = PreviewMovieRules.sourceTime(at: time, in: span)
-        return [source, source + Self.clockTolerance].flatMap { place -> [MediaTime] in
-            guard let start = Self.frameStart(in: track, at: place) else { return [] }
-            let recorded = Self.roundedUp(start)
+        return [source, source + clockTolerance].flatMap { place -> [MediaTime] in
+            guard let start = frameStart(in: recording.track, at: place) else { return [] }
+            let recorded = roundedUp(start)
             return [PreviewMovieRules.shownAt(recorded, in: span), span.at + (recorded - span.source.start)]
         }
     }
@@ -431,15 +453,17 @@ final class PreviewMovie {
     }
 
     /// The frame the finished video shows at `time`, which is in `span`, from a decoder of
-    /// its own. The player said the frame starts at `givenAt`. The wait is on a queue, not on
-    /// a thread that Swift tasks share.
+    /// its own. The player said the frame starts at `givenAt`.
     private static func decode(
         _ recording: Recorded, showing time: MediaTime, in span: PlacedSpan, givenAt: MediaTime
     ) async -> Decoded? {
+        await inBackground { read(recording, showing: time, in: span, givenAt: givenAt) }
+    }
+
+    /// Reads the recording's file. The wait is on a queue, not on a thread that Swift tasks share.
+    private static func inBackground<Found: Sendable>(_ read: @escaping @Sendable () -> Found) async -> Found {
         await withCheckedContinuation { continuation in
-            DispatchQueue.global(qos: .userInitiated).async {
-                continuation.resume(returning: read(recording, showing: time, in: span, givenAt: givenAt))
-            }
+            DispatchQueue.global(qos: .userInitiated).async { continuation.resume(returning: read()) }
         }
     }
 
