@@ -51,12 +51,13 @@ final class FirstPictureWatch: Sendable {
 
     /// Call this once the stream runs, and again when what it films has changed, which ends the
     /// looks for an earlier picture. `failed` is called if there is still no picture after the
-    /// last look. Does nothing once the recording has ended.
-    func start(hasPicture: @escaping @Sendable () -> Bool, failed: @escaping @Sendable () -> Void) {
+    /// last look. The looks are `pace` times further apart than usual. Does nothing once the
+    /// recording has ended.
+    func start(pace: Int = 1, hasPicture: @escaping @Sendable () -> Bool, failed: @escaping @Sendable () -> Void) {
         state.withLock { state in
             guard !state.hasEnded, let canShow = state.canShow, state.ask != nil else { return }
             state.task?.cancel()
-            state.task = Task.detached { [self, pause = state.pause] in
+            state.task = Task.detached { [self, pause = state.pause * pace] in
                 // The end of the recording cancels this task, and the asks with it.
                 await withTaskGroup(of: Void.self) { group in
                     let came = await Self.follow(hasPicture: hasPicture, canShow: canShow) {

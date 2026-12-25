@@ -346,6 +346,42 @@ final class ImpatientOnce: Sendable {
         #expect(output.channel.framesLeftOut == 0)
     }
 
+    /// A slow stream sends its first sample only after pictures were asked for. The recording
+    /// starts with the first of them that is still wanted.
+    @Test(arguments: [SCFrameStatus.idle, .complete])
+    func aPictureFromBeforeTheStreamSentAnythingIsUsedOnceItDoes(_ status: SCFrameStatus) async throws {
+        let outdated = CaptureFrame(time: .zero, pixelBuffer: try await picture())
+        let taken = CaptureFrame(time: .zero, pixelBuffer: try await picture())
+        let later = CaptureFrame(time: .zero, pixelBuffer: try await picture())
+        let output = DisplayCaptureSource.StreamOutput(channel: SampleChannel {})
+        var iterator = LiveSamples(output.channel).makeAsyncIterator()
+        output.receiveFirst(outdated.pixelBuffer, askedAt: 500_000_000) { false }
+        output.receiveFirst(taken.pixelBuffer, askedAt: 1_000_000_000) { true }
+        output.receiveFirst(later.pixelBuffer, askedAt: 2_000_000_000) { true }
+        output.queue.sync {}
+        #expect(!output.channel.hasPicture)
+        output.receive(status, at: 2_500_000_000, picture: status == .complete ? later.pixelBuffer : nil)
+        guard case .frame(let first) = try await iterator.next() else { throw CaptureError.interrupted("no frame") }
+        #expect(first.time == .zero && first.pixelBuffer === taken.pixelBuffer)
+        guard status == .complete else { return }
+        guard case .frame(let second) = try await iterator.next() else { throw CaptureError.interrupted("no frame") }
+        #expect(second.time == .milliseconds(1500) && second.pixelBuffer === later.pixelBuffer)
+    }
+
+    /// The stream's own first picture is from before the one that was asked for.
+    @Test func anEarlierPictureOfTheStreamIsTheFirst() async throws {
+        let sent = CaptureFrame(time: .zero, pixelBuffer: try await picture())
+        let taken = CaptureFrame(time: .zero, pixelBuffer: try await picture())
+        let output = DisplayCaptureSource.StreamOutput(channel: SampleChannel {})
+        var iterator = LiveSamples(output.channel).makeAsyncIterator()
+        output.receiveFirst(taken.pixelBuffer, askedAt: 1_000_000_000) { true }
+        output.queue.sync {}
+        output.receive(.complete, at: 900_000_000, picture: sent.pixelBuffer)
+        guard case .frame(let first) = try await iterator.next() else { throw CaptureError.interrupted("no frame") }
+        #expect(first.time == .zero && first.pixelBuffer === sent.pixelBuffer)
+        #expect(output.channel.counts.sent == 1 && output.channel.framesLeftOut == 0)
+    }
+
     /// The icons on the desktop are left out from two seconds on, and the stream says only
     /// that nothing has changed. The picture that was taken shows them gone, though it took
     /// more asks than a recording with no picture at all gets.
@@ -395,6 +431,21 @@ final class ImpatientOnce: Sendable {
         let samples = try await source.start()
         await #expect(throws: CaptureError.interrupted("the system sent no picture")) {
             for try await _ in samples { Issue.record("a recording with no picture delivered a sample") }
+        }
+        #expect(await stream.waitForStops(1))
+    }
+
+    /// The stream started but sends nothing at all. A screenshot can still be taken, but as the
+    /// first picture it would be the only one, however much moves on the screen.
+    @Test func aStreamThatSendsNothingEndsTheRecording() async throws {
+        let stream = FakeStream()
+        let taken = CaptureFrame(time: .zero, pixelBuffer: try await picture())
+        let source = try makeSource(stream) { output in
+            output.receiveFirst(taken.pixelBuffer, askedAt: 1_000_000_000) { true }
+        }
+        let samples = try await source.start()
+        await #expect(throws: CaptureError.interrupted("the system sent no picture")) {
+            for try await _ in samples { Issue.record("a recording of a silent stream delivered a sample") }
         }
         #expect(await stream.waitForStops(1))
     }

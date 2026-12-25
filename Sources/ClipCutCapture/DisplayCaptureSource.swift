@@ -504,6 +504,16 @@ public final class DisplayCaptureSource: CaptureSource {
         /// Set once, before the stream starts. It stays as it was if a display's resolution
         /// changes or a window moves to another display.
         let pixelsPerPoint = Mutex<Double?>(nil)
+        /// Whether the stream has sent anything, if only that nothing has changed. On a very
+        /// busy Mac one can start and then never send a thing, not even once the screen moves.
+        /// Until then, the first picture that was asked for is kept here.
+        private let silence = Mutex<(isOver: Bool, taken: Taken?)>((false, nil))
+
+        private struct Taken {
+            let frame: CaptureFrame
+            let nanoseconds: Int64
+            let isCurrent: @Sendable () -> Bool
+        }
         /// From when on every picture shows the last change to what is filmed.
         let changedAt = Mutex<Int64?>(nil)
         /// Pictures from before a change can still arrive after it, timed about 30 ms ahead. On a
@@ -567,6 +577,12 @@ public final class DisplayCaptureSource: CaptureSource {
         /// A frame timed well ahead of the present is left out: every later frame would
         /// count as earlier than it, and be left out in its place.
         func receive(_ status: SCFrameStatus?, at nanoseconds: Int64, picture: CVPixelBuffer?) {
+            let taken = silence.withLock { silence in
+                defer { silence = (true, nil) }
+                return silence.taken
+            }
+            // It is the start of the recording, unless the stream has an earlier picture.
+            if let taken, status != .complete || picture == nil || taken.nanoseconds < nanoseconds { use(taken) }
             guard nanoseconds <= Self.now().addingReportingOverflow(Self.longestLead).partialValue else { return }
             switch status {
             case .complete:
@@ -585,12 +601,12 @@ public final class DisplayCaptureSource: CaptureSource {
 
         /// Has a picture asked for if the stream doesn't send one by itself: its first, or the
         /// first from `nanoseconds` on. A recording that has none at all by the last look ends;
-        /// one that has goes on, and so do the looks.
-        func awaitPicture(from nanoseconds: Int64? = nil) {
+        /// one that has goes on, and so do the looks, ten times slower.
+        func awaitPicture(from nanoseconds: Int64? = nil, pace: Int = 1) {
             if let nanoseconds { changedAt.withLock { $0 = nanoseconds } }
-            first.start(hasPicture: { [self] in hasPicture }) { [self] in
+            first.start(pace: pace, hasPicture: { [self] in hasPicture }) { [self] in
                 channel.failWithNoPicture(.interrupted("the system sent no picture"))
-                awaitPicture()
+                awaitPicture(pace: 10)
             }
         }
 
@@ -604,14 +620,28 @@ public final class DisplayCaptureSource: CaptureSource {
         /// for has come or it is no longer wanted. It shows that moment or a later one, so
         /// whatever the stream sends for a later change comes after it. On the stream's queue,
         /// so the two never cross.
+        ///
+        /// While the stream has sent nothing at all the picture is only kept. If the stream stays
+        /// silent, the recording would be that one picture for good, with no error; so it ends as
+        /// one with no picture.
         func receiveFirst(
             _ picture: CVPixelBuffer, askedAt nanoseconds: Int64, isCurrent: @escaping @Sendable () -> Bool
         ) {
-            let frame = CaptureFrame(time: .zero, pixelBuffer: picture)
+            let taken = Taken(
+                frame: CaptureFrame(time: .zero, pixelBuffer: picture), nanoseconds: nanoseconds,
+                isCurrent: isCurrent)
             queue.async { [self] in
-                guard isCurrent(), !hasPicture else { return }
-                receive(.complete, at: nanoseconds, picture: frame.pixelBuffer)
+                let isSilent = silence.withLock { silence in
+                    if !silence.isOver, isCurrent(), silence.taken?.isCurrent() != true { silence.taken = taken }
+                    return !silence.isOver
+                }
+                if !isSilent { use(taken) }
             }
+        }
+
+        private func use(_ taken: Taken) {
+            guard taken.isCurrent(), !hasPicture else { return }
+            receive(.complete, at: taken.nanoseconds, picture: taken.frame.pixelBuffer)
         }
 
         func stream(_ stream: SCStream, didStopWithError error: any Error) {
