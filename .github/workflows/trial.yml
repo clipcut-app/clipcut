@@ -9,52 +9,26 @@ permissions: {}
 
 jobs:
   scrolls:
-    name: Trial (scrolls ${{ matrix.kind }} ${{ matrix.copy }})
+    name: Trial (scroll test)
     runs-on: macos-26-intel
-    timeout-minutes: 45
-    strategy:
-      fail-fast: false
-      matrix:
-        kind: [alone, capture]
-        copy: [1, 2]
+    timeout-minutes: 25
     permissions:
       contents: read
     env:
       DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
       CLIPCUT_REAL_CAPTURE: "1"
-      SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH: "24"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - run: swift build --build-tests
-      - name: A new test process for every round
-        timeout-minutes: 34
-        env:
-          KIND: ${{ matrix.kind }}
+      - name: As it is, and with each kind of miss
         run: |
-          if [ "$KIND" = alone ]; then
-            filter=postedClicksAndScrollsAreHeard
-            (while true; do swift test --skip-build --skip postedClicksAndScrollsAreHeard >> suite.log 2>&1 || true; done) &
-            sleep 2
-          else
-            filter=ClipCutCaptureTests
-          fi
-          i=0; shown=0
-          while [ $SECONDS -lt 1680 ]; do
-            i=$((i + 1))
-            python3 scripts/run-tests.py --limit 240 -- swift test --ignore-lock --skip-build --filter $filter > one.log 2>&1 || true
-            grep -h "TRIAL [0-9]* rounds" one.log >> rounds.txt || echo "no round in $i: $(tail -1 one.log | cut -c1-200)"
-            grep -h "TRIAL error" one.log | cut -c1-300 || true
-            if grep -q "TRIAL missed" one.log; then
-              echo "=== miss in $i at $(date -u +%T)"
-              grep -h "TRIAL missed\|^TRIAL macOS\|^| " one.log | cut -c1-1500
-              shown=$((shown + 1))
-              if [ $shown -le 3 ]; then
-                grep -hE "Test .* (started|passed|failed)" one.log | tail -60 | cut -c1-160
-                log show --last 45s --style compact --predicate 'process == "WindowServer" OR process == "swiftpm-testing-helper"' 2>/dev/null | grep -iE "monitor|event|scroll|tap|unresponsive|hang|connection" | cut -c1-240 | tail -80 || true
-              fi
-            fi
-          done
-          echo "runs $i"; sort rounds.txt | uniq -c
-          grep "Test run with" suite.log || true
+          run() {
+            echo "=== $1"
+            env $2 python3 scripts/run-tests.py --limit 120 -- swift test --skip-build --filter postedClicksAndScrollsAreHeard 2>&1 | grep -E "QA pointer|recorded|Test run with|Test posted" | cut -c1-700 || true
+          }
+          for i in 1 2 3; do run "nothing missed" A=1; done
+          for i in 1 2 3; do run "macOS hands over nothing once: passes" FAKE=macos; done
+          for i in 1 2; do run "macOS never hands it over: fails" "FAKE=macos FAKE_ALWAYS=1"; done
+          for i in 1 2; do run "the listener loses it: fails" "FAKE=listener FAKE_ALWAYS=1"; done

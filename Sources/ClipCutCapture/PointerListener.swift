@@ -15,12 +15,6 @@ import Synchronization
 /// counted. No key event reaches ClipCut from here, not even as a count, and a monitor cannot
 /// change or hold back another app's events.
 final class PointerListener: Sendable {
-    /// Trial only: what each monitor heard, and which monitors macOS gave.
-    static let raw = Mutex<[String]>([])
-    static func log(_ line: String) {
-        raw.withLock { $0.append("\(line)@\(DispatchTime.now().uptimeNanoseconds / 1_000_000 % 1_000_000)") }
-    }
-
     /// Buttons and scrolls only. Key and modifier events are not in it, and must never be.
     static let eventsOfInterest: NSEvent.EventTypeMask = [
         .leftMouseDown, .leftMouseUp, .rightMouseDown, .rightMouseUp, .otherMouseDown, .otherMouseUp, .scrollWheel,
@@ -149,15 +143,9 @@ final class PointerListener: Sendable {
     @MainActor private func addMonitors() {
         guard !isStopped.load(ordering: .sequentiallyConsistent) else { return }
         // Other apps' events, then those of ClipCut's own windows.
-        let token = NSEvent.addGlobalMonitorForEvents(matching: Self.eventsOfInterest) { [self] in
-            Self.log("global \($0.type.rawValue)")
-            hear($0)
-        }
-        Self.log("added \(token != nil)")
-        monitors.add(token)
+        monitors.add(NSEvent.addGlobalMonitorForEvents(matching: Self.eventsOfInterest) { [self] in hear($0) })
         monitors.add(
             NSEvent.addLocalMonitorForEvents(matching: Self.eventsOfInterest) { [self] event in
-                Self.log("own \(event.type.rawValue)")
                 hear(event)
                 return event
             })
