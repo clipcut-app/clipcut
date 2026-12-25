@@ -252,6 +252,7 @@ public final class DisplayCaptureSource: CaptureSource {
             return session
         }
         guard let session else { return }
+        session.output.forgetKeptPicture()
         captureLog.notice("\(session.output.channel.counts.description, privacy: .public)")
         Task.detached { try? await session.stream.stopCapture() }
     }
@@ -565,7 +566,12 @@ public final class DisplayCaptureSource: CaptureSource {
         }
 
         func stream(_ stream: SCStream, didOutputSampleBuffer buffer: CMSampleBuffer, of type: SCStreamOutputType) {
-            guard type == .screen, buffer.isValid, buffer.presentationTimeStamp.isNumeric else { return }
+            if type == .screen { receive(buffer) }
+        }
+
+        /// A sample that can't be used still shows that the stream is alive.
+        func receive(_ buffer: CMSampleBuffer) {
+            guard buffer.isValid, buffer.presentationTimeStamp.isNumeric else { return endSilence() }
             receive(
                 Self.status(of: buffer), at: Self.nanoseconds(buffer.presentationTimeStamp),
                 picture: buffer.imageBuffer)
@@ -577,12 +583,7 @@ public final class DisplayCaptureSource: CaptureSource {
         /// A frame timed well ahead of the present is left out: every later frame would
         /// count as earlier than it, and be left out in its place.
         func receive(_ status: SCFrameStatus?, at nanoseconds: Int64, picture: CVPixelBuffer?) {
-            let taken = silence.withLock { silence in
-                defer { silence = (true, nil) }
-                return silence.taken
-            }
-            // It is the start of the recording, unless the stream has an earlier picture.
-            if let taken, status != .complete || picture == nil || taken.nanoseconds < nanoseconds { use(taken) }
+            endSilence(withPictureAt: status == .complete && picture != nil ? nanoseconds : nil)
             guard nanoseconds <= Self.now().addingReportingOverflow(Self.longestLead).partialValue else { return }
             switch status {
             case .complete:
@@ -597,6 +598,26 @@ public final class DisplayCaptureSource: CaptureSource {
             default:
                 break
             }
+        }
+
+        /// The stream has sent something. The picture that was kept until then is the start of the
+        /// recording, unless the stream has an earlier one.
+        private func endSilence(withPictureAt nanoseconds: Int64? = nil) {
+            let taken = silence.withLock { silence in
+                defer { silence = (true, nil) }
+                return silence.taken
+            }
+            guard let taken else { return }
+            if let nanoseconds, nanoseconds <= taken.nanoseconds { return }
+            use(taken)
+        }
+
+        var isKeepingPicture: Bool { silence.withLock { $0.taken != nil } }
+
+        /// Once the recording is over. A silent stream may never answer that it has stopped, and
+        /// it would hold a picture of the screen until then.
+        func forgetKeptPicture() {
+            silence.withLock { $0.taken = nil }
         }
 
         /// Has a picture asked for if the stream doesn't send one by itself: its first, or the

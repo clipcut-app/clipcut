@@ -240,7 +240,7 @@ final class ImpatientOnce: Sendable {
     func makeSource(
         _ stream: FakeStream, makeError: CaptureError? = nil, gate: AsyncStream<Void>? = nil,
         entered: AsyncStream<Void>.Continuation? = nil, endsWhileMaking: Bool = false,
-        asking ask: (@Sendable (DisplayCaptureSource.StreamOutput) -> Void)? = nil
+        asking ask: (@Sendable (DisplayCaptureSource.StreamOutput, @escaping @Sendable () -> Bool) -> Void)? = nil
     ) throws -> DisplayCaptureSource {
         // However busy the Mac is, these starts are waited for.
         try DisplayCaptureSource(.init(), waitForStart: { await $0() }) { _, output async throws(CaptureError) in
@@ -250,7 +250,7 @@ final class ImpatientOnce: Sendable {
             stream.output.withLock { $0 = output }
             // As if the system ended the stream's samples before the start had stored it.
             if endsWhileMaking { output.stop() }
-            if let ask { output.first.prepare(pause: .milliseconds(5), canShow: { true }) { _ in ask(output) } }
+            if let ask { output.first.prepare(pause: .milliseconds(5), canShow: { true }) { ask(output, $0) } }
             return stream
         }
     }
@@ -301,7 +301,7 @@ final class ImpatientOnce: Sendable {
         // A frame can be handed to another task, a bare picture can't.
         let first = CaptureFrame(time: .zero, pixelBuffer: try await picture())
         let asked = Atomic(0)
-        let source = try makeSource(stream) { output in
+        let source = try makeSource(stream) { output, _ in
             output.receive(.idle, at: 1_000_000_000, picture: nil)
             if asked.add(1, ordering: .relaxed).newValue == 3 {
                 output.receive(.complete, at: 2_000_000_000, picture: first.pixelBuffer)
@@ -355,7 +355,11 @@ final class ImpatientOnce: Sendable {
         let later = CaptureFrame(time: .zero, pixelBuffer: try await picture())
         let output = DisplayCaptureSource.StreamOutput(channel: SampleChannel {})
         var iterator = LiveSamples(output.channel).makeAsyncIterator()
-        output.receiveFirst(outdated.pixelBuffer, askedAt: 500_000_000) { false }
+        let isWanted = Atomic(true)
+        output.receiveFirst(outdated.pixelBuffer, askedAt: 500_000_000) { isWanted.load(ordering: .relaxed) }
+        output.queue.sync {}
+        // The desktop's icons changed, for one.
+        isWanted.store(false, ordering: .relaxed)
         output.receiveFirst(taken.pixelBuffer, askedAt: 1_000_000_000) { true }
         output.receiveFirst(later.pixelBuffer, askedAt: 2_000_000_000) { true }
         output.queue.sync {}
@@ -366,6 +370,39 @@ final class ImpatientOnce: Sendable {
         guard status == .complete else { return }
         guard case .frame(let second) = try await iterator.next() else { throw CaptureError.interrupted("no frame") }
         #expect(second.time == .milliseconds(1500) && second.pixelBuffer === later.pixelBuffer)
+    }
+
+    /// A kept picture that is no longer wanted is not used, and the next one is.
+    @Test func aKeptPictureThatIsOutOfDateIsLeftOut() async throws {
+        let outdated = CaptureFrame(time: .zero, pixelBuffer: try await picture())
+        let taken = CaptureFrame(time: .zero, pixelBuffer: try await picture())
+        let output = DisplayCaptureSource.StreamOutput(channel: SampleChannel {})
+        var iterator = LiveSamples(output.channel).makeAsyncIterator()
+        let isWanted = Atomic(true)
+        output.receiveFirst(outdated.pixelBuffer, askedAt: 500_000_000) { isWanted.load(ordering: .relaxed) }
+        output.queue.sync {}
+        isWanted.store(false, ordering: .relaxed)
+        output.receive(.idle, at: 900_000_000, picture: nil)
+        #expect(!output.channel.hasPicture)
+        output.receiveFirst(taken.pixelBuffer, askedAt: 1_000_000_000) { true }
+        guard case .frame(let first) = try await iterator.next() else { throw CaptureError.interrupted("no frame") }
+        #expect(first.time == .zero && first.pixelBuffer === taken.pixelBuffer)
+    }
+
+    /// A sample with no time can't be used, but the stream that sent it isn't silent.
+    @Test func aSampleWithNoTimeEndsTheSilence() async throws {
+        let taken = CaptureFrame(time: .zero, pixelBuffer: try await picture())
+        let output = DisplayCaptureSource.StreamOutput(channel: SampleChannel {})
+        var iterator = LiveSamples(output.channel).makeAsyncIterator()
+        output.receiveFirst(taken.pixelBuffer, askedAt: 1_000_000_000) { true }
+        output.queue.sync {}
+        #expect(!output.channel.hasPicture)
+        let sample = try CMSampleBuffer(
+            dataBuffer: nil, formatDescription: nil, numSamples: 0, sampleTimings: [], sampleSizes: [])
+        #expect(!sample.presentationTimeStamp.isNumeric)
+        output.receive(sample)
+        guard case .frame(let first) = try await iterator.next() else { throw CaptureError.interrupted("no frame") }
+        #expect(first.time == .zero && first.pixelBuffer === taken.pixelBuffer)
     }
 
     /// The stream's own first picture is from before the one that was asked for.
@@ -427,7 +464,7 @@ final class ImpatientOnce: Sendable {
 
     @Test func aRecordingThatNeverGetsAPictureEnds() async throws {
         let stream = FakeStream()
-        let source = try makeSource(stream) { _ in }
+        let source = try makeSource(stream) { _, _ in }
         let samples = try await source.start()
         await #expect(throws: CaptureError.interrupted("the system sent no picture")) {
             for try await _ in samples { Issue.record("a recording with no picture delivered a sample") }
@@ -440,14 +477,21 @@ final class ImpatientOnce: Sendable {
     @Test func aStreamThatSendsNothingEndsTheRecording() async throws {
         let stream = FakeStream()
         let taken = CaptureFrame(time: .zero, pixelBuffer: try await picture())
-        let source = try makeSource(stream) { output in
-            output.receiveFirst(taken.pixelBuffer, askedAt: 1_000_000_000) { true }
+        let wasKept = Atomic(false)
+        let source = try makeSource(stream) { output, isCurrent in
+            output.receiveFirst(taken.pixelBuffer, askedAt: 1_000_000_000, isCurrent: isCurrent)
+            output.queue.sync {}
+            if output.isKeepingPicture { wasKept.store(true, ordering: .relaxed) }
         }
         let samples = try await source.start()
         await #expect(throws: CaptureError.interrupted("the system sent no picture")) {
             for try await _ in samples { Issue.record("a recording of a silent stream delivered a sample") }
         }
         #expect(await stream.waitForStops(1))
+        // The screenshot is gone too, though the output is still there.
+        let output = try #require(stream.output.withLock { $0 })
+        output.queue.sync {}
+        #expect(wasKept.load(ordering: .relaxed) && !output.isKeepingPicture)
     }
 
     @Test func releasingTheSamplesStopsTheStream() async throws {
