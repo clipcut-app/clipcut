@@ -61,6 +61,7 @@ import Testing
         let bar = Bar(try Self.model())
         for (x, y) in Self.gaps { #expect(bar.handle(x, y)?.isGrip == false, "at \(x), \(y)") }
         #expect(bar.handle(17)?.isGrip == true)
+        #expect(bar.handle(17)?.accessibilityLabel() == "Move toolbar")
         for x in Self.buttons { #expect(bar.handle(x) == nil, "at \(x)") }
         #expect(bar.handle(450, 44)?.toolTip == "Built-in Retina Display")
     }
@@ -89,6 +90,7 @@ import Testing
     func theStripMovesByItsLampAndWords(look: RecordingStripLayoutTests.Look) throws {
         let bar = Bar(RecordingStripLayoutTests.model(look))
         #expect(bar.handle(17)?.isGrip == true)
+        #expect(bar.handle(17)?.accessibilityLabel() == "Move strip")
         // The lamp, the time or the sentence, and the space after the last button.
         for x in [56, 110, bar.width - 8] { #expect(bar.handle(x)?.isGrip == false, "at \(x) of \(bar.width)") }
         // The last button, also while it is off.

@@ -12,7 +12,7 @@ struct RecordingStripView: View {
     var body: some View {
         HStack(spacing: Self.groupGap) {
             ZStack {
-                MoveHandle(isGrip: true, onMoved: onMoved)
+                MoveHandle(grip: "Move strip", onMoved: onMoved)
                 ToolbarIcon(glyph: .grip).allowsHitTesting(false)
             }
             .frame(width: 34, height: 60)
