@@ -75,21 +75,41 @@ import Testing
         return Int(base[(height / 2) * row + (width / 2) * 4 + 1])
     }
 
-    /// Seeks the paused movie to `time` and waits up to 10 s for it to hand over that frame.
+    /// Seeks the paused movie to `time` and waits 10 s or more for it to hand over that frame.
     /// The one from before can still be there for a moment after the seek has finished. A
     /// frame of the recording lasts 100 ms.
+    ///
+    /// Without one it fails, and looks on for twice as long, so the failure says whether the frame
+    /// was slow to come or never came.
     func frame(of movie: PreviewMovie, at time: MediaTime) async throws -> (buffer: CVPixelBuffer, time: MediaTime) {
         let sought = Flag()
         movie.seek(to: time) { sought.isSet = true }
-        for _ in 0..<10_000 {
-            if sought.isSet, let frame = movie.frame(forHostTime: CACurrentMediaTime()), frame.time <= time,
-                time - frame.time < .milliseconds(100)
-            {
-                return frame
+        let began = ContinuousClock.now
+        var seekEnded: Duration?
+        func look(times: Int) async throws -> (buffer: CVPixelBuffer, time: MediaTime)? {
+            for _ in 0..<times {
+                // Asked for all the while, as the preview does at each refresh.
+                let frame = movie.frame(forHostTime: CACurrentMediaTime())
+                if sought.isSet {
+                    seekEnded = seekEnded ?? ContinuousClock.now - began
+                    if let frame, frame.time <= time, time - frame.time < .milliseconds(100) { return frame }
+                }
+                try await Task.sleep(for: .milliseconds(1))
             }
-            try await Task.sleep(for: .milliseconds(1))
+            return nil
         }
-        Issue.record("no frame after 10 s")
+        if let frame = try await look(times: 10_000) { return frame }
+        let waited = ContinuousClock.now - began
+        let state = """
+            the seek \(seekEnded.map { "ended after \($0)" } ?? "had not ended"); \
+            on show: \(movie.frame.map { "the frame at \($0.time)" } ?? "nothing"); \
+            the player is at \(movie.item?.currentTime().seconds ?? -1) s, status \(movie.item?.status.rawValue ?? -1), \
+            error \(movie.item?.error.map { "\($0)" } ?? "none")
+            """
+        let late = try await look(times: 20_000) != nil
+        let end = ContinuousClock.now - began
+        let outcome = late ? "it came after \(end)" : "it had not come after \(end)"
+        Issue.record("no frame for \(time) after \(waited): \(state); \(outcome)")
         throw CancellationError()
     }
 
@@ -192,6 +212,94 @@ import Testing
         movie.sendSeek = sendSeek
         #expect(!movie.seek(to: .milliseconds(1_590)) {})
         #expect(movie.frame?.time == last.time)
+    }
+
+    /// Now and then the player goes where it is sent and never says so.
+    @Test func aSeekThePlayerSaysNothingAboutStillEnds() async throws {
+        let movie = try await PreviewMovie(url: movieURL)
+        try show(Timeline(sourceDuration: .milliseconds(2_000)), in: movie)
+        _ = try await frame(of: movie, at: .milliseconds(100))
+        var answer: (@Sendable (Bool) -> Void)?
+        movie.sendSeek = { player, time, ended in
+            answer = ended
+            player.seek(to: time, toleranceBefore: .zero, toleranceAfter: .zero, completionHandler: { _ in })
+        }
+        let shown = try await frame(of: movie, at: .milliseconds(1_220))
+        #expect(shown.time == .milliseconds(1_200))
+        #expect(abs(Self.centre(of: shown.buffer) - Self.grey(ofFrame: 12)) <= 5)
+        #expect(movie.shownFor == .milliseconds(1_220))
+        // Inside the same frame, which the player does not give again.
+        #expect(try await frame(of: movie, at: .milliseconds(1_270)).time == .milliseconds(1_200))
+        #expect(movie.shownFor == .milliseconds(1_270))
+
+        var starts = 0
+        movie.play(from: .milliseconds(300)) { starts += 1 }
+        try await wait {
+            _ = movie.frame(forHostTime: CACurrentMediaTime())
+            return starts > 0
+        }
+        #expect(movie.isPlaying)
+        // An answer that comes late after all does not play on.
+        movie.pause()
+        let late = try #require(answer)
+        late(true)
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(starts == 1)
+        #expect(!movie.isPlaying)
+    }
+
+    /// The cut ends in the middle of frame 10, so the player can say it starts before the splice.
+    @Test func aSeekToAFrameWithItsStartCutOffStillEnds() async throws {
+        let movie = try await PreviewMovie(url: movieURL)
+        try show(timeline(cutting: 500, 1_050), in: movie)
+        _ = try await frame(of: movie, at: .milliseconds(100))
+        movie.sendSeek = { player, time, _ in
+            player.seek(to: time, toleranceBefore: .zero, toleranceAfter: .zero, completionHandler: { _ in })
+        }
+        let shown = try await frame(of: movie, at: .milliseconds(520))
+        #expect(abs(Self.centre(of: shown.buffer) - Self.grey(ofFrame: 10)) <= 5)
+    }
+
+    /// A movie can end a little before its project does.
+    @Test func aSeekPastTheEndOfTheMovieStillEnds() async throws {
+        let movie = try await PreviewMovie(url: movieURL)
+        try show(Timeline(sourceDuration: .milliseconds(2_500)), in: movie)
+        #expect(movie.duration == .milliseconds(2_000))
+        _ = try await frame(of: movie, at: .milliseconds(100))
+        movie.sendSeek = { player, time, _ in
+            player.seek(to: time, toleranceBefore: .zero, toleranceAfter: .zero, completionHandler: { _ in })
+        }
+        let ended = Flag()
+        movie.seek(to: .milliseconds(2_300)) { ended.isSet = true }
+        try await wait {
+            _ = movie.frame(forHostTime: CACurrentMediaTime())
+            return ended.isSet
+        }
+        #expect(movie.frame?.time == .milliseconds(1_900))
+    }
+
+    /// The player says it is at the place while it still decodes the picture for it. In a large
+    /// recording that can take long, and what is on show is not for that place yet.
+    @Test func aSeekWhosePictureHasNotComeDoesNotEnd() async throws {
+        let movie = try await PreviewMovie(url: movieURL)
+        try show(Timeline(sourceDuration: .milliseconds(2_000)), in: movie)
+        _ = try await frame(of: movie, at: .milliseconds(100))
+        // Without an output the player gives no picture.
+        let item = try #require(movie.item)
+        for output in item.outputs { item.remove(output) }
+        movie.sendSeek = { player, time, _ in
+            player.seek(to: time, toleranceBefore: .zero, toleranceAfter: .zero, completionHandler: { _ in })
+        }
+        let ended = Flag()
+        movie.seek(to: .milliseconds(1_220)) { ended.isSet = true }
+        try await wait { item.currentTime() == PreviewMovie.cmTime(.milliseconds(1_220)) }
+        let end = ContinuousClock.now + movie.answerLimit * 2
+        while ContinuousClock.now < end {
+            _ = movie.frame(forHostTime: CACurrentMediaTime())
+            try await Task.sleep(for: .milliseconds(1))
+        }
+        #expect(!ended.isSet)
+        #expect(movie.shownFor == .milliseconds(100))
     }
 
     @Test func aFrameDecodedWithoutItsPictureIsDecodedAgain() async throws {
@@ -627,6 +735,7 @@ import Testing
 
         var sent: (player: AVPlayer, time: CMTime, ended: @Sendable (Bool) -> Void)?
         movie.sendSeek = { sent = ($0, $1, $2) }
+        movie.answerLimit = .seconds(60)
         playback.togglePlay(clock: 0)
         for _ in 0..<3 { still.refresh() }
         #expect(playback.playhead == .zero)

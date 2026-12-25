@@ -57,6 +57,11 @@ final class PreviewMovie {
     private var watch: PlayerWatch?
     /// What the player plays.
     var item: AVPlayerItem? { player.currentItem }
+    /// The last seek, until the player says that it has ended.
+    private var unanswered: UnansweredSeek?
+    /// How long the player can be at the place of a seek, with its picture there, without saying
+    /// that it has ended. Tests that hold an answer back give it longer.
+    var answerLimit = Duration.milliseconds(500)
     /// Counts seeks, so a finished seek can tell whether a later one replaced it.
     private var seeks = 0
     /// The place the paused movie's picture on show was asked for. In a drag, which sends a
@@ -66,6 +71,18 @@ final class PreviewMovie {
     private var shownSeek: SentSeek?
     /// The last seek sent to the player, and the one before it.
     private var sent: (last: SentSeek?, before: SentSeek?)
+
+    private struct UnansweredSeek {
+        let time: MediaTime
+        /// When the player was first seen at `time`. It says it is there before it has the
+        /// picture, which in a large recording can take over half a second more.
+        var arrived: ContinuousClock.Instant?
+        /// When the picture for `time` starts, looked up once the answer is late.
+        var starts: [MediaTime]?
+        var isLookingUp = false
+        /// Ends it. Takes whether the player said so.
+        let end: @MainActor (Bool) -> Void
+    }
 
     private struct SentSeek {
         let number: Int
@@ -220,6 +237,7 @@ final class PreviewMovie {
         takeWaitingFrame()
         if keeping, let kept = recent.frame(at: time) {
             player.currentItem?.cancelPendingSeeks()
+            unanswered = nil
             frame = (kept.picture, kept.time)
             isKeptFrame = true
             shownSeek = SentSeek(number: number, time: time)
@@ -243,24 +261,85 @@ final class PreviewMovie {
             (shownSeek, sent) = (nil, (nil, nil))
         }
         let item = item
+        let end: @MainActor (Bool) -> Void = { [weak self] isAnswer in
+            guard let self, self.item === item else { return }
+            // It may have ended after a later one was sent.
+            if keeping { shows(seek) }
+            guard seeks == number else { return }
+            let hadEnded = unanswered == nil
+            unanswered = nil
+            if keeping {
+                if isAnswer { asked.finished() }
+                sought = time
+                // Take the sought frame now if it is waiting, rather than at the next refresh.
+                takeFrame(for: Self.cmTime(time))
+                decodePassedOver(for: time)
+            } else if hadEnded {
+                // It plays already, or was paused since.
+                return
+            }
+            done()
+        }
+        unanswered = UnansweredSeek(time: time, end: end)
         sendSeek(player, Self.cmTime(time)) { finished in
             guard finished else { return }
-            Task { @MainActor [weak self] in
-                guard let self, self.item === item else { return }
-                // It may have ended after a later one was sent.
-                if keeping { self.shows(seek) }
-                guard self.seeks == number else { return }
-                if keeping {
-                    self.asked.finished()
-                    self.sought = time
-                    // Take the sought frame now if it is waiting, rather than at the next refresh.
-                    self.takeFrame(for: Self.cmTime(time))
-                    self.decodePassedOver(for: time)
-                }
-                done()
-            }
+            Task { @MainActor in end(true) }
         }
         return false
+    }
+
+    /// Ends a seek that the player has made, picture and all, but says nothing about. That
+    /// happens about once in a thousand seeks, when one is sent just as the one before
+    /// it ends. Without this the preview would wait until the next seek, and play would not start.
+    private func endUnansweredSeek() {
+        guard let seek = unanswered else { return }
+        // The movie can end before the project does, and the player may go no further.
+        let place = player.currentTime()
+        let isThere = [seek.time, min(seek.time, duration)].contains {
+            abs((place - Self.cmTime($0)).seconds) < 0.001
+        }
+        guard isThere else {
+            unanswered?.arrived = nil
+            return
+        }
+        let now = ContinuousClock.now
+        guard let arrived = seek.arrived else {
+            unanswered?.arrived = now
+            return
+        }
+        guard now - arrived >= answerLimit, let last = passedOver.map({ Self.mediaTime($0.shownAt) }) ?? given?.time
+        else { return }
+        guard let starts = seek.starts else {
+            if !seek.isLookingUp { lookUpPictureStarts(at: seek.time) }
+            return
+        }
+        if starts.contains(where: { max($0, last) - min($0, last) <= Self.clockTolerance }) { seek.end(false) }
+    }
+
+    /// Looks up when the picture for the last seek starts, for a later refresh to use. In the
+    /// background, since a disk that has stopped answering can be why the picture is late.
+    private func lookUpPictureStarts(at time: MediaTime) {
+        guard let span = PreviewMovieRules.span(at: time, in: segments ?? []) else { return }
+        unanswered?.isLookingUp = true
+        let (number, recording) = (seeks, Recorded(asset: asset, track: track))
+        Task { @MainActor [weak self] in
+            let starts = await Self.inBackground { Self.pictureStarts(recording, at: time, in: span) }
+            guard let self, seeks == number else { return }
+            unanswered?.starts = starts
+        }
+    }
+
+    /// When the picture for `time` starts, as the player can give it: rounded to the movie's
+    /// clock, and before the splice if a cut left only its end.
+    nonisolated private static func pictureStarts(
+        _ recording: Recorded, at time: MediaTime, in span: PlacedSpan
+    ) -> [MediaTime] {
+        let source = PreviewMovieRules.sourceTime(at: time, in: span)
+        return [source, source + clockTolerance].flatMap { place -> [MediaTime] in
+            guard let start = frameStart(in: recording.track, at: place) else { return [] }
+            let recorded = roundedUp(start)
+            return [PreviewMovieRules.shownAt(recorded, in: span), span.at + (recorded - span.source.start)]
+        }
     }
 
     /// A frame still waiting in the output is shown before a new seek, so a steady drag shows
@@ -318,9 +397,7 @@ final class PreviewMovie {
         let time = Self.mediaTime(shownAt.isNumeric ? shownAt : itemTime)
         (frame, given) = ((buffer, time), (buffer, time))
         // Up to a whole nanosecond: the one a frame starts within still shows the frame before.
-        let start = MediaTime(
-            nanoseconds: CMTimeConvertScale(shownAt, timescale: 1_000_000_000, method: .roundTowardPositiveInfinity)
-                .value)
+        let start = Self.roundedUp(shownAt)
         if let asked = asked.times, shownAt.isNumeric,
             let last = PreviewMovieRules.lastKnownTime(
                 shownAt: start, asked: asked, spans: segments?.map(\.at) ?? [])
@@ -376,16 +453,36 @@ final class PreviewMovie {
     }
 
     /// The frame the finished video shows at `time`, which is in `span`, from a decoder of
-    /// its own. The player said the frame starts at `givenAt`. The wait is on a queue, not on
-    /// a thread that Swift tasks share.
+    /// its own. The player said the frame starts at `givenAt`.
     private static func decode(
         _ recording: Recorded, showing time: MediaTime, in span: PlacedSpan, givenAt: MediaTime
     ) async -> Decoded? {
+        await inBackground { read(recording, showing: time, in: span, givenAt: givenAt) }
+    }
+
+    /// Reads the recording's file. The wait is on a queue, not on a thread that Swift tasks share.
+    private static func inBackground<Found: Sendable>(_ read: @escaping @Sendable () -> Found) async -> Found {
         await withCheckedContinuation { continuation in
-            DispatchQueue.global(qos: .userInitiated).async {
-                continuation.resume(returning: read(recording, showing: time, in: span, givenAt: givenAt))
-            }
+            DispatchQueue.global(qos: .userInitiated).async { continuation.resume(returning: read()) }
         }
+    }
+
+    /// A movie's clock rounds the times of its frames, so the player can already give one that
+    /// the index has starting this much after the time asked for.
+    nonisolated private static let clockTolerance = MediaTime(nanoseconds: 20_000)
+
+    /// When the frame showing at a time in the recording starts, from the movie's index.
+    nonisolated private static func frameStart(in track: AVAssetTrack, at source: MediaTime) -> CMTime? {
+        let cursor = track.makeSampleCursor(presentationTimeStamp: cmTime(source))
+        guard let start = cursor?.presentationTimeStamp, start.isNumeric, start >= .zero else { return nil }
+        return start
+    }
+
+    /// In whole nanoseconds. Up: a frame that starts within one is not on show at its start.
+    nonisolated private static func roundedUp(_ start: CMTime) -> MediaTime {
+        MediaTime(
+            nanoseconds: CMTimeConvertScale(start, timescale: 1_000_000_000, method: .roundTowardPositiveInfinity)
+                .value)
     }
 
     /// Reads the recording itself, not the joined video: there, a frame that a cut left only
@@ -395,15 +492,10 @@ final class PreviewMovie {
     ) -> Decoded? {
         /// The frame showing at a time in the recording, from the movie's index of frames.
         func frame(at source: MediaTime) -> (start: CMTime, shownAt: MediaTime)? {
-            let cursor = recording.track.makeSampleCursor(presentationTimeStamp: cmTime(source))
-            guard let start = cursor?.presentationTimeStamp, start.isNumeric, start >= .zero else { return nil }
-            // Up: a frame that starts within a nanosecond is not on show at its start.
-            let recorded = CMTimeConvertScale(start, timescale: 1_000_000_000, method: .roundTowardPositiveInfinity)
-            return (start, PreviewMovieRules.shownAt(MediaTime(nanoseconds: recorded.value), in: span))
+            guard let start = frameStart(in: recording.track, at: source) else { return nil }
+            return (start, PreviewMovieRules.shownAt(roundedUp(start), in: span))
         }
-        // A movie's clock rounds the times of its frames, so the player can already give one
-        // that the index has starting a moment after `time`.
-        let tolerance = MediaTime(nanoseconds: 20_000)
+        let tolerance = clockTolerance
         let source = PreviewMovieRules.sourceTime(at: time, in: span)
         var showing = frame(at: source)
         if let next = frame(at: source + tolerance), next.shownAt > time,
@@ -478,6 +570,7 @@ final class PreviewMovie {
         // Nothing says which seek a picture is from. Until the last one ends, it is taken to be
         // from the one before, so what is drawn over it is never ahead of it.
         if taken > before, !isPlaying { shows(sent.before) }
+        endUnansweredSeek()
         if let sought, !isPlaying { decodePassedOver(for: sought) }
         return frame
     }
