@@ -59,9 +59,9 @@ jobs:
         run: scripts/in-swift-image.sh scripts/fuzz.sh 600
 
   macos:
-    name: macOS build and tests
-    # A skipped job counts as passing for a required check. A failed or cancelled filter job
-    # leaves the output empty, which is not 'false', so the build and tests still run.
+    name: Build and test on a Mac
+    # A failed or cancelled filter job leaves the output empty, which is not 'false', so the
+    # build and tests still run.
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
     # Temporary (#290): pull requests and the merge queue use Intel, because GitHub is often
@@ -69,15 +69,15 @@ jobs:
     # runs the same tests. ClipCut ships for Apple silicon, so nightly runs and those started
     # by hand stay on it. Go back to macos-26 for all of them, here and in the ThreadSanitizer
     # job, once those runners start promptly again. GitHub ends Intel Macs in fall 2027.
-    runs-on: ${{ (github.event_name == 'pull_request' || github.event_name == 'merge_group') && 'macos-26-intel' || 'macos-26' }}
+    runs-on: &mac-runner ${{ (github.event_name == 'pull_request' || github.event_name == 'merge_group') && 'macos-26-intel' || 'macos-26' }}
     timeout-minutes: 30
-    permissions:
+    permissions: &mac-permissions
       contents: read
-    env:
+    env: &mac-env
       DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
       # Runs the real-screen capture tests. Only this job and the ThreadSanitizer job set it.
       CLIPCUT_REAL_CAPTURE: "1"
-    steps:
+    steps: &mac-steps
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -88,6 +88,7 @@ jobs:
           system_profiler SPDisplaysDataType | sed -n '/Chipset Model/,/Metal/p'
       - name: Build
         run: swift build --build-tests -Xswiftc -warnings-as-errors
+      # scripts/mac-stopped.py knows this step by its name.
       - name: Mark the start of the tests
         run: touch "$RUNNER_TEMP/tests-started"
       - name: Test, including the Metal render probe
@@ -156,6 +157,75 @@ jobs:
           path: ${{ runner.temp }}/crash-reports
           if-no-files-found: ignore
           retention-days: 7
+
+  macos-stopped:
+    name: Did the Mac stop answering
+    # Now and then a Mac stops answering, or none takes the job, and GitHub cancels it. A job
+    # that worked until its limit is cancelled too, so this looks at how far it came. A build
+    # or test that failed never gets here.
+    needs: macos
+    if: ${{ !cancelled() && needs.macos.result == 'cancelled' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      again: ${{ steps.look.outputs.again }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Look at the steps it reported
+        id: look
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          JOBS: repos/${{ github.repository }}/actions/runs/${{ github.run_id }}/attempts/${{ github.run_attempt }}/jobs
+        run: |
+          gh api "$JOBS?per_page=100" > "$RUNNER_TEMP/jobs.json"
+          if python3 scripts/mac-stopped.py "$RUNNER_TEMP/jobs.json" "Build and test on a Mac"; then
+            echo "again=true" >> "$GITHUB_OUTPUT"
+          fi
+
+  macos-again:
+    name: Build and test on a Mac, second try
+    needs: macos-stopped
+    if: ${{ !cancelled() && needs.macos-stopped.outputs.again == 'true' }}
+    runs-on: *mac-runner
+    timeout-minutes: 30
+    permissions: *mac-permissions
+    env: *mac-env
+    steps: *mac-steps
+
+  macos-passed:
+    # The check that main requires. It always runs, because a skipped job counts as passing, and
+    # it passes only for a Mac job that did or a change with nothing to build.
+    name: macOS build and tests
+    needs: [changes, macos, macos-again]
+    if: ${{ always() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: The build and tests passed, or there was nothing to build
+        shell: bash
+        env:
+          CHANGES: ${{ needs.changes.result }}
+          CODE: ${{ needs.changes.outputs.code }}
+          FIRST: ${{ needs.macos.result }}
+          SECOND: ${{ needs.macos-again.result }}
+        run: |
+          if [ "$FIRST" = "success" ]; then
+            echo "The build and tests passed."
+          elif [ "$FIRST" = "cancelled" ] && [ "$SECOND" = "success" ]; then
+            echo "The first Mac stopped answering, or none came. The build and tests passed on the second."
+          elif [ "$FIRST" = "skipped" ] && [ "$CHANGES" = "success" ] && [ "$CODE" = "false" ]; then
+            echo "Only docs and change notes changed, so there was nothing to build."
+          else
+            echo "::error::The build and tests did not pass. First try: $FIRST, second try: $SECOND."
+            exit 1
+          fi
 
   changes:
     name: Changed paths
@@ -388,7 +458,7 @@ jobs:
     name: Report a failed nightly run
     # Nothing else runs CI on main, so a failed nightly run opens an issue instead of only
     # sending a notification email.
-    needs: [core-linux, fuzz, macos, changes, capture-tsan, licenses, dependency-review, hygiene]
+    needs: [core-linux, fuzz, macos-passed, changes, capture-tsan, licenses, dependency-review, hygiene]
     if: ${{ github.event_name == 'schedule' && (failure() || cancelled()) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5

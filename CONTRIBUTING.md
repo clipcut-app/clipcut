@@ -133,7 +133,7 @@ on any branch under Actions, CI, Run workflow.
 | Check | What it does |
 | --- | --- |
 | Core (Linux) | Formatting, build with warnings as errors, tests |
-| macOS build and tests | Full package build and tests, including a Metal render check, and the app's signature and launch. Skipped when a pull request only changes docs, change notes or top-level Markdown |
+| macOS build and tests | Full package build and tests, including a Metal render check, and the app's signature and launch. The log is in the job Build and test on a Mac. If that Mac stops answering before the tests begin, a second try starts by itself; a failed build or test never gets one. Nothing is built when a pull request only changes docs, change notes or top-level Markdown |
 | Capture tests under ThreadSanitizer | The capture tests built with ThreadSanitizer. Runs when capture code, Core, the package, `scripts/run-tests.py` or `ci.yml` changes. Like the other macOS tests, a run of no tests fails |
 | Dependency licenses, Dependency review | License allowlist and known vulnerabilities |
 | Repository hygiene | Title format, change note, size warning, files that must not be committed |
