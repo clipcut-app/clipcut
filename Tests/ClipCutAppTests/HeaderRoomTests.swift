@@ -12,17 +12,21 @@ struct HeaderRoomTests {
     /// A window that has just opened.
     private func opened() -> HeaderRoom {
         var room = HeaderRoom()
-        #expect(!room.measured(150, for: Self.button, shown: .button))
+        let slides = room.measured(150, for: Self.button, shown: .button)
+        #expect(!slides)
         return room
     }
 
     @Test func theRowSlidesInAndSaveMP4GetsItsRoomAtOnce() {
         var room = opened()
-        #expect(!room.show(Self.row))
+        var slides = room.show(Self.row)
+        #expect(!slides)
         #expect(room.width == 150)
-        #expect(room.measured(285, for: Self.row, shown: .row))
+        slides = room.measured(285, for: Self.row, shown: .row)
+        #expect(slides)
         #expect(room.width == 285)
-        #expect(!room.show(Self.button))
+        slides = room.show(Self.button)
+        #expect(!slides)
         #expect(room.width == 150)
     }
 
@@ -31,13 +35,16 @@ struct HeaderRoomTests {
         var room = opened()
         _ = room.show(Self.row)
         _ = room.measured(285, for: Self.row, shown: .row)
-        #expect(!room.measured(216, for: Self.rowWithoutStop, shown: .row))
+        var slides = room.measured(216, for: Self.rowWithoutStop, shown: .row)
+        #expect(!slides)
         #expect(room.width == 216)
         _ = room.show(Self.button)
 
-        #expect(room.show(Self.row))
+        slides = room.show(Self.row)
+        #expect(slides)
         #expect(room.width == 285)
-        #expect(!room.measured(285, for: Self.row, shown: .row))
+        slides = room.measured(285, for: Self.row, shown: .row)
+        #expect(!slides)
         #expect(room.width == 285)
     }
 
@@ -47,11 +54,14 @@ struct HeaderRoomTests {
         _ = room.show(Self.row)
         _ = room.measured(285, for: Self.row, shown: .row)
         _ = room.show(Self.question)
-        #expect(room.measured(403, for: Self.question, shown: .question(.stopSaving)))
+        var slides = room.measured(403, for: Self.question, shown: .question(.stopSaving))
+        #expect(slides)
 
-        #expect(!room.show(Self.rowWithoutStop))
+        slides = room.show(Self.rowWithoutStop)
+        #expect(!slides)
         #expect(room.width == 403)
-        #expect(room.measured(216, for: Self.rowWithoutStop, shown: .row))
+        slides = room.measured(216, for: Self.rowWithoutStop, shown: .row)
+        #expect(slides)
         #expect(room.width == 216)
     }
 
@@ -60,7 +70,8 @@ struct HeaderRoomTests {
         var room = opened()
         _ = room.show(Self.row)
         _ = room.show(Self.button)
-        #expect(!room.measured(285, for: Self.row, shown: .button))
+        let slides = room.measured(285, for: Self.row, shown: .button)
+        #expect(!slides)
         #expect(room.width == 150)
     }
 }
