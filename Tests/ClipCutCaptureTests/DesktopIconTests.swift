@@ -247,7 +247,8 @@ extension OwnWindowCaptureTests {
     ) async throws -> [[UInt8]] {
         let source = try DisplayCaptureSource(configuration) { configuration, output async throws(CaptureError) in
             made(output)
-            return try await DisplayCaptureSource.makeScreenStream(configuration, output: output, iconWindows: iconWindows)
+            return try await DisplayCaptureSource.makeScreenStream(
+                configuration, output: output, iconWindows: iconWindows)
         }
         let samples = try await source.start()
         let (first, seen) = AsyncStream.makeStream(of: Void.self)

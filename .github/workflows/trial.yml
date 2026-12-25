@@ -41,5 +41,6 @@ jobs:
         run: |
           (while true; do SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH=24 swift test --skip-build --skip IconTrial --skip DesktopIcon --skip desktopIcon --skip iconsIn >> suite.log 2>&1 || true; done) &
           sleep 3
-          ROUNDS=280 swift test --ignore-lock --skip-build --filter IconTrial || true
+          LOSE=1 ROUNDS=120 swift test --ignore-lock --skip-build --filter IconTrial || true
+          ROUNDS=350 swift test --ignore-lock --skip-build --filter IconTrial || true
           grep "Test run with" suite.log || tail -3 suite.log

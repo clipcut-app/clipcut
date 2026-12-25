@@ -316,7 +316,6 @@ public final class DisplayCaptureSource: CaptureSource {
             nonisolated(unsafe) let running = stream
             nonisolated(unsafe) let settings = settings
             output.icons.start(leftOut: leftOut, open: iconWindows) { icons, before in
-                TrialNotes.shared.note("update begins")
                 let content = try await shareableContent()
                 // One that took too long has been given up, and must not undo a later one.
                 try Task.checkCancellation()
@@ -328,7 +327,7 @@ public final class DisplayCaptureSource: CaptureSource {
                     try await running.updateContentFilter(filter)
                     // The icons are in the recording until the stream's next picture. On a busy
                     // Mac the system can lose the one it owes for the change.
-                    output.awaitPicture(from: StreamOutput.now())
+                    output.awaitPicture(from: StreamOutput.now() + StreamOutput.settling)
                     TrialNotes.shared.note("filter updated")
                 }
                 return leftOut
@@ -527,8 +526,11 @@ public final class DisplayCaptureSource: CaptureSource {
         /// Set once, before the stream starts. It stays as it was if a display's resolution
         /// changes or a window moves to another display.
         let pixelsPerPoint = Mutex<Double?>(nil)
-        /// When what is filmed last changed. The first picture from then on shows the change.
+        /// From when on every picture shows the last change to what is filmed.
         let changedAt = Mutex<Int64?>(nil)
+        /// Pictures from before a change can still arrive after it, timed about 30 ms ahead. On a
+        /// still screen the one that shows it is too early to count too, so one is asked for.
+        static let settling: Int64 = 100_000_000
         let queue = DispatchQueue(label: "io.github.clipcut-app.display-capture", qos: .userInteractive)
 
         init(
@@ -576,6 +578,8 @@ public final class DisplayCaptureSource: CaptureSource {
 
         func stream(_ stream: SCStream, didOutputSampleBuffer buffer: CMSampleBuffer, of type: SCStreamOutputType) {
             guard type == .screen, buffer.isValid, buffer.presentationTimeStamp.isNumeric else { return }
+            // As if the system lost every picture from the change on.
+            if ProcessInfo.processInfo.environment["LOSE"] != nil, changedAt.withLock({ $0 }) != nil { return }
             receive(
                 Self.status(of: buffer), at: Self.nanoseconds(buffer.presentationTimeStamp),
                 picture: buffer.imageBuffer)
@@ -588,8 +592,6 @@ public final class DisplayCaptureSource: CaptureSource {
         /// count as earlier than it, and be left out in its place.
         func receive(_ status: SCFrameStatus?, at nanoseconds: Int64, picture: CVPixelBuffer?) {
             guard nanoseconds <= Self.now().addingReportingOverflow(Self.longestLead).partialValue else { return }
-            let late = changedAt.withLock { $0 }.map { (nanoseconds - $0) / 1_000_000 }
-            TrialNotes.shared.note("got \(status.map { "\($0.rawValue)" } ?? "none") aged \((Self.now() - nanoseconds) / 1_000_000) after change \(late.map { "\($0)" } ?? "-")")
             switch status {
             case .complete:
                 guard let picture else { return }
@@ -605,8 +607,8 @@ public final class DisplayCaptureSource: CaptureSource {
             }
         }
 
-        /// Has a picture asked for if the stream doesn't send one by itself: its first, or, if
-        /// what it films changed at `nanoseconds`, the first from then on.
+        /// Has a picture asked for if the stream doesn't send one by itself: its first, or the
+        /// first from `nanoseconds` on.
         func awaitPicture(from nanoseconds: Int64? = nil) {
             if let nanoseconds { changedAt.withLock { $0 = nanoseconds } }
             first.start(hasPicture: { [self] in hasPicture }) { [channel] in
@@ -621,9 +623,9 @@ public final class DisplayCaptureSource: CaptureSource {
         }
 
         /// Takes a picture that was asked for at `nanoseconds`, unless the one that is waited
-        /// for has come or it is no longer wanted. It shows that moment or a later one, so whatever the
-        /// stream sends for a later change comes after it. On the stream's queue, so the two
-        /// never cross.
+        /// for has come or it is no longer wanted. It shows that moment or a later one, so
+        /// whatever the stream sends for a later change comes after it. On the stream's queue,
+        /// so the two never cross.
         func receiveFirst(
             _ picture: CVPixelBuffer, askedAt nanoseconds: Int64, isCurrent: @escaping @Sendable () -> Bool
         ) {

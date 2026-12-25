@@ -1,4 +1,4 @@
 ---
 kind: fixed
 ---
-With Hide Desktop Icons on, icons no longer stay in a recording of a still screen after Finder restarts or a display is connected on a busy Mac.
+With Hide Desktop Icons on, icons no longer stay in the recording when Finder restarts, or a display is connected, while the Mac is busy and the screen is still.
