@@ -183,7 +183,8 @@ private struct HeaderSavePart: View {
     private func makeRoom(_ width: CGFloat, for part: Part) {
         // The row gets narrower as Stop goes. Nothing fades then, so nothing slides.
         // The file chip comes back with Save MP4 and only fades in, so it gets its room at once.
-        let slides = room != nil && room?.part != part && part != .button && !reduceMotion
+        let slides = room != nil && room?.part != part && part != .button
+        print("TRIAL room \(part) \(width) slides \(slides)")
         withAnimation(slides ? .clamp() : nil) { room = (part, width) }
     }
 

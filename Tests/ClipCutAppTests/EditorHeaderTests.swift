@@ -146,6 +146,43 @@ import Testing
         #expect(try undoEdges(width: 1120) == edges)
     }
 
+    @Test func theRoomForASecondSave() async throws {
+        controller.window.setContentSize(NSSize(width: 1120, height: 760))
+        let view = try #require(controller.window.contentView)
+        controller.window.orderFrontRegardless()
+        turnRunLoop(3.5)
+        func shoot(_ name: String) throws {
+            let start = Date()
+            for step in 0..<8 {
+                turnRunLoop(step == 0 ? 0.001 : 0.25)
+                let height = EditorView.headerHeight
+                let header = NSRect(
+                    x: 0, y: view.isFlipped ? 0 : view.bounds.height - height, width: 1120, height: height)
+                let bitmap = try #require(view.bitmapImageRepForCachingDisplay(in: header))
+                view.cacheDisplay(in: header, to: bitmap)
+                let ms = Int(Date().timeIntervalSince(start) * 1000)
+                print("TRIAL \(name) \(ms) ms: \(try sides(bitmap, width: 1120).filter { $0 > 300 }.prefix(12))")
+            }
+            turnRunLoop(3.5)
+        }
+        for name in ["first", "second", "third"] {
+            print("TRIAL \(name) save")
+            controller.model.saveMP4()
+            await settle()
+            try shoot(name)
+            if name != "second" {
+                // The file moves into place, so Stop goes.
+                fake.progress?(.moving)
+                await settle()
+                #expect(!controller.model.saver.canStop)
+                try shoot(name + " finishing")
+            }
+            fake.end(.success(MP4SaverTests().saved("recording-2026-12-19-14-12.mp4")))
+            await settle()
+            turnRunLoop(3.5)
+        }
+    }
+
     /// The length follows the name, however short the name is.
     @Test func theLengthComesRightAfterTheName() throws {
         let picture = try picture(width: 1440)
