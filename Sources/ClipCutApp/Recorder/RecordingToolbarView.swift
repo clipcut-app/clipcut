@@ -48,7 +48,7 @@ struct RecordingToolbarView: View {
     private var toolbarParts: some View {
         HStack(spacing: 0) {
             ZStack {
-                MoveHandle(isGrip: true, onMoved: onMoved)
+                MoveHandle(grip: "Move toolbar", onMoved: onMoved)
                 ToolbarIcon(glyph: .grip).allowsHitTesting(false)
             }
             .frame(width: 34, height: 60)

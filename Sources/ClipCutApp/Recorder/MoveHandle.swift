@@ -5,12 +5,13 @@ import SwiftUI
 /// between the buttons. The drag is tracked here rather than by the window server, so only a
 /// move the person makes is reported.
 struct MoveHandle: NSViewRepresentable {
-    /// The grip shows the open hand, and is the one handle VoiceOver finds.
-    var isGrip = false
+    /// What VoiceOver calls the grip, the one handle it finds. The grip shows the open hand.
+    /// Nil for the space between the buttons.
+    var grip: String?
     var toolTip: String?
     let onMoved: () -> Void
 
-    func makeNSView(context: Context) -> HandleView { HandleView(isGrip: isGrip) }
+    func makeNSView(context: Context) -> HandleView { HandleView(grip: grip) }
 
     func updateNSView(_ view: HandleView, context: Context) {
         view.onMoved = onMoved
@@ -24,13 +25,13 @@ struct MoveHandle: NSViewRepresentable {
         var pointer: @MainActor () -> NSPoint = { NSEvent.mouseLocation }
         private var start: (pointer: NSPoint, origin: NSPoint)?
 
-        init(isGrip: Bool) {
-            self.isGrip = isGrip
+        init(grip: String?) {
+            isGrip = grip != nil
             super.init(frame: .zero)
             setAccessibilityElement(isGrip)
             if isGrip {
                 setAccessibilityRole(.handle)
-                setAccessibilityLabel("Move toolbar")
+                setAccessibilityLabel(grip)
             }
         }
 
