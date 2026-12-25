@@ -16,7 +16,7 @@ jobs:
         with:
           persist-credentials: false
       - run: swift build --build-tests
-      - run: swift test --skip-build --filter HeaderRoomTests
+      - run: swift test --skip-build --filter "HeaderRoomTests|HeaderHandleTests"
       - name: Pictures with motion
         timeout-minutes: 5
         env:

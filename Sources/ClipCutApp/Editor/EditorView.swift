@@ -145,6 +145,9 @@ private struct HeaderSavePart: View {
         }
         .animation(.clamp(), value: part)
         .frame(width: room.width, alignment: .trailing)
+        // As tall as the header, so that only the sides cut off what fades: the row without Stop
+        // is lower than the question it follows.
+        .frame(maxHeight: .infinity)
         // Nothing fades over Undo as it slides past. The focus box reaches outside a button.
         .clipShape(Rectangle().inset(by: -(Strokes.focus + Strokes.focusOffset)))
         // A part that comes back while it is still fading out is not laid out again.
