@@ -97,9 +97,9 @@ jobs:
             echo "code=false" >> "$GITHUB_OUTPUT"
           fi
 
-  codeql:
-    name: CodeQL (Swift)
-    # A full traced build takes 20 to 30 minutes of a Mac, so a change is scanned once: in the
+  scan:
+    name: Swift scan
+    # A full traced build takes about 20 minutes of a Mac, so a change is scanned once: in the
     # merge queue, as the exact commit that lands. Main and the weekly run scan too. A skipped
     # job counts as passing for a required check, so a pull request doesn't wait for one. In the
     # queue it runs unless the filter succeeded and found only docs and tests, so a failed filter
@@ -111,15 +111,16 @@ jobs:
     # Intel, because GitHub is often short of Apple silicon runners and this is the longest macOS
     # job. It has the same Xcode and CodeQL, and the scan does not depend on the processor.
     runs-on: macos-26-intel
-    # The slowest good run took 26 minutes. A runner that stops answering during the build is
-    # only taken back once this has passed.
-    timeout-minutes: 35
-    permissions:
+    # Now and then one of these Macs stops answering, in any step. A limit on a step doesn't end
+    # that, because the Mac itself keeps it. GitHub ends the job 5 minutes after this limit.
+    # Of 261 good runs, 2 took longer than this.
+    timeout-minutes: 25
+    permissions: &scan-permissions
       contents: read
       security-events: write
-    env:
+    env: &scan-env
       DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
-    steps:
+    steps: &scan-steps
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -143,3 +144,45 @@ jobs:
           RESULTS: ${{ steps.analyze.outputs.sarif-output }}
           SARIF_ID: ${{ steps.analyze.outputs.sarif-id }}
         run: python3 scripts/check-scan-results.py "$RESULTS"
+
+  scan-again:
+    name: Swift scan, second try
+    # A job that passed its limit counts as cancelled. So does one that never got a Mac. One
+    # that failed, on a finding for example, isn't tried again.
+    needs: scan
+    if: ${{ !cancelled() && needs.scan.result == 'cancelled' }}
+    runs-on: macos-26-intel
+    # No third try follows, so this leaves more room for a slow Mac.
+    timeout-minutes: 35
+    permissions: *scan-permissions
+    env: *scan-env
+    steps: *scan-steps
+
+  codeql:
+    # The check that main requires. It always runs outside pull requests, because a skipped job
+    # counts as passing, and it passes only for a scan that did or a change with nothing to scan.
+    name: CodeQL (Swift)
+    needs: [changes, scan, scan-again]
+    if: ${{ always() && github.event_name != 'pull_request' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: A scan passed, or there was nothing to scan
+        shell: bash
+        env:
+          CHANGES: ${{ needs.changes.result }}
+          CODE: ${{ needs.changes.outputs.code }}
+          FIRST: ${{ needs.scan.result }}
+          SECOND: ${{ needs.scan-again.result }}
+        run: |
+          if [ "$FIRST" = "success" ]; then
+            echo "The scan passed."
+          elif [ "$FIRST" = "cancelled" ] && [ "$SECOND" = "success" ]; then
+            echo "The first try did not finish. The second passed."
+          elif [ "$FIRST" = "skipped" ] && [ "$CHANGES" = "success" ] && [ "$CODE" = "false" ]; then
+            echo "Only docs and tests changed, so there was nothing to scan."
+          else
+            echo "::error::No scan passed. First try: $FIRST, second try: $SECOND."
+            exit 1
+          fi

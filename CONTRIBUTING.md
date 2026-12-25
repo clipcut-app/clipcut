@@ -138,7 +138,7 @@ on any branch under Actions, CI, Run workflow.
 | Dependency licenses, Dependency review | License allowlist and known vulnerabilities |
 | Repository hygiene | Title format, change note, size warning, files that must not be committed |
 | Secret scan, Workflow lint | Security checks |
-| CodeQL (Swift) | Static analysis. Runs in the merge queue, on main and weekly, not on the pull request itself. A finding fails it. Skipped when only docs or tests change |
+| CodeQL (Swift) | Static analysis. Runs in the merge queue, on main and weekly, not on the pull request itself. A finding fails it. The scan is the job Swift scan. If its Mac stops answering, a second try starts by itself. Nothing is scanned when only docs or tests change |
 | gates | Every `requires:` label has a matching `passed:` label |
 
 A CodeQL finding takes the pull request out of the merge queue. The log is public, so it
