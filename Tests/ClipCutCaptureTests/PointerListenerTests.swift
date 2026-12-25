@@ -145,7 +145,7 @@ import Testing
     /// Once in a while macOS hands that process nothing from other apps, though it counts the
     /// scroll. Monitors of the test's own, beside the listener's, tell that from a scroll the
     /// listener lost. Only then is it all done once more, in a new process.
-    @Test(.enabled(if: RealCapture.isAskedFor && CGPreflightPostEventAccess()), .timeLimit(.minutes(1)))
+    @Test(.enabled(if: RealCapture.isAskedFor && CGPreflightPostEventAccess()), .timeLimit(.minutes(2)))
     func postedClicksAndScrollsAreHeard() async throws {
         if let path = RealCapture.environment[PostedInput.fileKey] {
             try await PostedInput.run(savingTo: URL(fileURLWithPath: path))
@@ -157,7 +157,10 @@ import Testing
         do {
             takes = try await PostedInput.runInItsOwnProcess()
             if takes.contains(where: \.wasNeverHandedOver) {
-                for take in takes { print("QA pointer, \(take.place), first try: \(take.missed ?? "all heard")") }
+                print("QA pointer, macOS handed over nothing at first:")
+                for take in takes {
+                    if take.wasNeverHandedOver { Self.show(take) } else { Self.check(take) }
+                }
                 takes = try await PostedInput.runInItsOwnProcess()
             }
         } catch {
@@ -165,25 +168,31 @@ import Testing
             throw error
         }
         await other.close()
-        for take in takes {
-            print("QA pointer, \(take.place): \(take.events.map { "\($0.time.nanoseconds / 1_000) us \($0.kind)" })")
-            if let missed = take.missed { print("QA pointer, \(take.place), not all heard: \(missed)") }
-            var (presses, releases, scrolled) = (0, 0, 0.0)
-            for event in take.events {
-                switch event.kind {
-                case .press(.left, let x, let y):
-                    presses += 1
-                    #expect(abs(x - take.x) <= 1 && abs(y - take.y) <= 1, "\(take.place)")
-                case .release(.left, _, _): releases += 1
-                case .scroll(_, let dy): scrolled += dy
-                default: break
-                }
+        for take in takes { Self.check(take) }
+    }
+
+    private static func show(_ take: PostedInput.Take) {
+        print("QA pointer, \(take.place): \(take.events.map { "\($0.time.nanoseconds / 1_000) us \($0.kind)" })")
+        if let missed = take.missed { print("QA pointer, \(take.place), not all heard: \(missed)") }
+    }
+
+    private static func check(_ take: PostedInput.Take) {
+        show(take)
+        var (presses, releases, scrolled) = (0, 0, 0.0)
+        for event in take.events {
+            switch event.kind {
+            case .press(.left, let x, let y):
+                presses += 1
+                #expect(abs(x - take.x) <= 1 && abs(y - take.y) <= 1, "\(take.place)")
+            case .release(.left, _, _): releases += 1
+            case .scroll(_, let dy): scrolled += dy
+            default: break
             }
-            #expect(presses == 2, "\(take.place)")
-            #expect(releases == 2, "\(take.place)")
-            #expect(scrolled == (take.hasMonitors ? -7 : 0), "\(take.place)")
-            #expect(zip(take.events, take.events.dropFirst()).allSatisfy { $0.time <= $1.time })
         }
+        #expect(presses == 2, "\(take.place)")
+        #expect(releases == 2, "\(take.place)")
+        #expect(scrolled == (take.hasMonitors ? -7 : 0), "\(take.place)")
+        #expect(zip(take.events, take.events.dropFirst()).allSatisfy { $0.time <= $1.time })
     }
 
     /// Stops land at random points of a listener's life, some from two places at once.
@@ -259,9 +268,10 @@ private enum PostedInput {
         process.standardOutput = output
         process.standardError = output
         try process.run()
-        // It takes about two seconds. The test's own time limit is a minute.
-        for _ in 0..<800 where process.isRunning { try await Task.sleep(for: .milliseconds(50)) }
-        if process.isRunning { kill(process.processIdentifier, SIGKILL) }
+        // Also when the test's time is up: it would go on clicking under the tests after this one.
+        defer { if process.isRunning { kill(process.processIdentifier, SIGKILL) } }
+        // It takes about two seconds. The test's own time limit has room for two of these.
+        for _ in 0..<900 where process.isRunning { try await Task.sleep(for: .milliseconds(50)) }
         if !FileManager.default.fileExists(atPath: file.path) {
             let lines = try String(contentsOf: log, encoding: .utf8).split(separator: "\n").suffix(30)
             Issue.record("nothing was heard: \(lines.map { "| \($0)" }.joined(separator: "\n"))")
@@ -304,7 +314,7 @@ private enum PostedInput {
                 mapping: PointerListenerTests.everywhere, interval: MediaTime(nanoseconds: 16_666_666),
                 addsMonitors: addsMonitors, clock: clock
             ) { event in
-                if case .scroll = event.kind, Fake.isDeaf("macos") || Fake.isDeaf("listener") { return }
+                if case .scroll = event.kind, Fake.isDeaf("macos") || Fake.isDeaf("listener") || Fake.isDeaf("both") { return }
                 heard.events.withLock { $0.append(event) }
             }
         }
@@ -324,6 +334,7 @@ private enum PostedInput {
         ]
         Thread.detachNewThread {
             Thread.sleep(forTimeInterval: 0.3)
+            var hasLookedCloser = false
             let takes = places.map { place, hasMonitors, point in
                 var unheard: PointerListener?
                 if !hasMonitors {
@@ -337,7 +348,7 @@ private enum PostedInput {
                 let scrolls = scrollCount()
                 post(at: point)
                 // The main thread hands events over late on a busy machine, and what is heard
-                // here must not count for the next place. This process is given 40 s, so 8 at
+                // here must not count for the next place. This process is given 45 s, so 8 at
                 // most here leaves time to report what was heard if some of it never comes.
                 let end = ContinuousClock.now + .seconds(8)
                 while !heard.hasBothClicks(andTheScroll: hasMonitors), ContinuousClock.now < end {
@@ -348,8 +359,12 @@ private enum PostedInput {
                 // Time for a click that is heard twice.
                 Thread.sleep(forTimeInterval: 0.3)
                 let events = heard.events.withLock { $0 }
-                let wasNeverHandedOver = missed != nil && hasMonitors && !witness.heardMore(than: events)
-                if wasNeverHandedOver { missed? += ", \(whatIsHeardNow(by: heard))" }
+                let wasNeverHandedOver =
+                    hasMonitors && !HeardEvents.hasBothClicksAndTheScroll(events) && !witness.heardMore(than: events)
+                if wasNeverHandedOver, !hasLookedCloser {
+                    hasLookedCloser = true
+                    missed? += ", \(whatIsHeardNow(by: heard))"
+                }
                 unheard?.stop()
                 return Take(
                     place: place, hasMonitors: hasMonitors, x: point.x, y: point.y, events: events, missed: missed,
@@ -381,7 +396,7 @@ private enum PostedInput {
         }
 
         private func count(_ event: NSEvent) {
-            if Fake.isDeaf("macos") { return }
+            if Fake.isDeaf("macos") || Fake.isDeaf("both") { return }
             counts.withLock { counts in
                 switch event.type {
                 case .leftMouseUp: counts.releases += 1
@@ -397,22 +412,30 @@ private enum PostedInput {
 
         /// Whether a click or the scroll came that isn't in `events`: the listener lost it.
         func heardMore(than events: [InputEvent]) -> Bool {
-            let releases = events.count { if case .release = $0.kind { true } else { false } }
-            return counts.withLock { $0.releases > releases || $0.scrolls > HeardEvents.scrolls(in: events) }
+            counts.withLock {
+                $0.releases > HeardEvents.releases(in: events) || $0.scrolls > HeardEvents.scrolls(in: events)
+            }
         }
     }
 
     private final class HeardEvents: Sendable {
         let events = Mutex<[InputEvent]>([])
 
+        static func releases(in events: [InputEvent]) -> Int {
+            events.count { if case .release = $0.kind { true } else { false } }
+        }
+
         static func scrolls(in events: [InputEvent]) -> Int {
             events.count { if case .scroll = $0.kind { true } else { false } }
         }
 
+        static func hasBothClicksAndTheScroll(_ events: [InputEvent]) -> Bool {
+            releases(in: events) >= 2 && scrolls(in: events) > 0
+        }
+
         func hasBothClicks(andTheScroll: Bool) -> Bool {
             events.withLock { events in
-                let releases = events.count { if case .release = $0.kind { true } else { false } }
-                return releases >= 2 && (Self.scrolls(in: events) > 0 || !andTheScroll)
+                Self.releases(in: events) >= 2 && (Self.scrolls(in: events) > 0 || !andTheScroll)
             }
         }
     }
@@ -485,7 +508,8 @@ private enum Fake {
     static let place = Mutex("")
     static func isDeaf(_ kind: String) -> Bool {
         let environment = ProcessInfo.processInfo.environment
-        guard environment["FAKE"] == kind, place.withLock({ $0 }) == "beside it" else { return false }
+        let place = place.withLock { $0 }
+        guard environment["FAKE"] == kind, place == "beside it" || kind == "both" && place == "own window" else { return false }
         // Only the first process of a test run, or all of them.
         if environment["FAKE_ALWAYS"] != nil { return true }
         let file = "/tmp/fake-\(getppid())"

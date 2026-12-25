@@ -28,7 +28,8 @@ jobs:
             echo "=== $1"
             env $2 python3 scripts/run-tests.py --limit 120 -- swift test --skip-build --filter postedClicksAndScrollsAreHeard 2>&1 | grep -E "QA pointer|recorded|Test run with|Test posted" | cut -c1-700 || true
           }
-          for i in 1 2 3; do run "nothing missed" A=1; done
-          for i in 1 2 3; do run "macOS hands over nothing once: passes" FAKE=macos; done
-          for i in 1 2; do run "macOS never hands it over: fails" "FAKE=macos FAKE_ALWAYS=1"; done
-          for i in 1 2; do run "the listener loses it: fails" "FAKE=listener FAKE_ALWAYS=1"; done
+          run "nothing missed" A=1
+          run "macOS hands over nothing once: passes" FAKE=macos
+          run "macOS never hands it over: fails" "FAKE=macos FAKE_ALWAYS=1"
+          run "nor at the other place: fails, in time" "FAKE=both FAKE_ALWAYS=1"
+          run "the listener loses it: fails" "FAKE=listener FAKE_ALWAYS=1"
