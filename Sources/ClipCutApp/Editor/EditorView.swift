@@ -124,18 +124,9 @@ private struct EditorHeader: View {
 private struct HeaderSavePart: View {
     let model: EditorModel
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var room = HeaderRoom()
 
-    private enum Part: Hashable {
-        case button
-        case row
-        case question(MP4Saver.CloseQuestion)
-    }
-
-    /// How wide each part was when it was last laid out, and the room there is.
-    @State private var widths: [Part: CGFloat] = [:]
-    @State private var room: (part: Part, width: CGFloat)?
-
-    private var part: Part {
+    private var part: HeaderRoom.Part {
         model.saver.closeQuestion.map { .question($0) } ?? (model.saver.isSaving ? .row : .button)
     }
 
@@ -153,38 +144,38 @@ private struct HeaderSavePart: View {
             }
         }
         .animation(.clamp(), value: part)
-        .frame(width: room?.width, alignment: .trailing)
+        .frame(width: room.width, alignment: .trailing)
         // Nothing fades over Undo as it slides past. The focus box reaches outside a button.
         .clipShape(Rectangle().inset(by: -(Strokes.focus + Strokes.focusOffset)))
         // A part that comes back while it is still fading out is not laid out again.
-        .onChange(of: part) {
-            if room?.part != part, let width = widths[part] { makeRoom(width, for: part) }
-        }
+        .onChange(of: part) { changeRoom { $0.show(layout(of: part)) } }
     }
 
     /// Each part takes no width of its own and reaches left from the header's end, so one that
     /// fades out keeps its place there. Until the first has been measured it takes its width.
-    private func placed(_ view: some View, as part: Part) -> some View {
+    private func placed(_ view: some View, as part: HeaderRoom.Part) -> some View {
         view
             .fixedSize()
             .onGeometryChange(for: CGFloat.self) {
                 $0.size.width
-            } action: { width in
-                widths[part] = width
-                if self.part == part { makeRoom(width, for: part) }
+            } action: { [layout = layout(of: part)] width in
+                changeRoom { $0.measured(width, for: layout, shown: self.part) }
             }
-            .frame(width: room == nil ? nil : 0, alignment: .trailing)
+            .frame(width: room.width == nil ? nil : 0, alignment: .trailing)
             .id(part)
             // Only the fade is animated. The part itself would slide as the room for it changes.
             .transaction { $0.animation = nil }
             .transition(FadeInPlace())
     }
 
-    private func makeRoom(_ width: CGFloat, for part: Part) {
-        // The row gets narrower as Stop goes. Nothing fades then, so nothing slides.
-        // The file chip comes back with Save MP4 and only fades in, so it gets its room at once.
-        let slides = room != nil && room?.part != part && part != .button && !reduceMotion
-        withAnimation(slides ? .clamp() : nil) { room = (part, width) }
+    private func layout(of part: HeaderRoom.Part) -> HeaderRoom.Layout {
+        HeaderRoom.Layout(part: part, hasStop: part == .row && model.saver.canStop)
+    }
+
+    private func changeRoom(_ change: (inout HeaderRoom) -> Bool) {
+        var next = room
+        let slides = change(&next)
+        withAnimation(slides && !reduceMotion ? .clamp() : nil) { room = next }
     }
 
     private var fraction: Double {
