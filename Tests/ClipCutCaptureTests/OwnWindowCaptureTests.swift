@@ -127,6 +127,8 @@ struct OwnWindowCaptureTests {
             output.pointer.end()
             output.first.end()
         }
+        // As if the stream had said that nothing has changed. From a silent one no picture is taken.
+        output.receive(.idle, at: DisplayCaptureSource.StreamOutput.now(), picture: nil)
         await output.first.askNow()
         withExtendedLifetime(stream) {}
         output.queue.sync {}
