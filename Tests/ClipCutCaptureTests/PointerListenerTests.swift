@@ -146,7 +146,7 @@ import Testing
         if let path = RealCapture.environment[PostedInput.fileKey] {
             try await PostedInput.run(savingTo: URL(fileURLWithPath: path))
         }
-        let end = ContinuousClock.now + .seconds(170)
+        let end = ContinuousClock.now + .seconds(0.01)
         var (rounds, missed) = (0, 0)
         while ContinuousClock.now < end {
             let other = await PostedInput.otherWindow()

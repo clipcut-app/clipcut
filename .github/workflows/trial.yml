@@ -9,13 +9,14 @@ permissions: {}
 
 jobs:
   scrolls:
-    name: Trial (scrolls ${{ matrix.copy }})
+    name: Trial (scrolls ${{ matrix.kind }} ${{ matrix.copy }})
     runs-on: macos-26-intel
     timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
-        copy: [1, 2, 3]
+        kind: [alone, capture]
+        copy: [1, 2]
     permissions:
       contents: read
     env:
@@ -27,13 +28,33 @@ jobs:
         with:
           persist-credentials: false
       - run: swift build --build-tests
-      - name: In the whole suite
+      - name: A new test process for every round
         timeout-minutes: 34
+        env:
+          KIND: ${{ matrix.kind }}
         run: |
-          i=0
-          while [ $SECONDS -lt 1560 ]; do
+          if [ "$KIND" = alone ]; then
+            filter=postedClicksAndScrollsAreHeard
+            (while true; do swift test --skip-build --skip postedClicksAndScrollsAreHeard >> suite.log 2>&1 || true; done) &
+            sleep 2
+          else
+            filter=ClipCutCaptureTests
+          fi
+          i=0; shown=0
+          while [ $SECONDS -lt 1680 ]; do
             i=$((i + 1))
-            python3 scripts/run-tests.py --limit 420 -- swift test --skip-build > "$RUNNER_TEMP/$i.log" 2>&1 || true
-            echo "run $i ended at $SECONDS"
-            grep -h "TRIAL\|^| \|Test run with\|recorded an issue" "$RUNNER_TEMP/$i.log" | cut -c1-1500 || true
+            python3 scripts/run-tests.py --limit 240 -- swift test --ignore-lock --skip-build --filter $filter > one.log 2>&1 || true
+            grep -h "TRIAL [0-9]* rounds" one.log >> rounds.txt || echo "no round in $i: $(tail -1 one.log | cut -c1-200)"
+            grep -h "TRIAL error" one.log | cut -c1-300 || true
+            if grep -q "TRIAL missed" one.log; then
+              echo "=== miss in $i at $(date -u +%T)"
+              grep -h "TRIAL missed\|^TRIAL macOS\|^| " one.log | cut -c1-1500
+              shown=$((shown + 1))
+              if [ $shown -le 3 ]; then
+                grep -hE "Test .* (started|passed|failed)" one.log | tail -60 | cut -c1-160
+                log show --last 45s --style compact --predicate 'process == "WindowServer" OR process == "swiftpm-testing-helper"' 2>/dev/null | grep -iE "monitor|event|scroll|tap|unresponsive|hang|connection" | cut -c1-240 | tail -80 || true
+              fi
+            fi
           done
+          echo "runs $i"; sort rounds.txt | uniq -c
+          grep "Test run with" suite.log || true
