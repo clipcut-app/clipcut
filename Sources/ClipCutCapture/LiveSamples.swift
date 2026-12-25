@@ -152,6 +152,10 @@ final class SampleChannel: Sendable {
     var eventsLeftOut: Int { state.withLock { $0.gate.leftOut } }
     /// Whether the source has offered a frame.
     var hasPicture: Bool { state.withLock { $0.newestFrame != nil } }
+    /// Whether the source has offered a frame timed at `time` or later. Repeats don't count.
+    func hasPicture(from time: MediaTime) -> Bool {
+        state.withLock { $0.newestFrame != nil && $0.newestSourceTime >= time }
+    }
     var hasWaitingReader: Bool { state.withLock { $0.reader != nil } }
     /// Events held in memory, read or not.
     var eventsHeld: Int { state.withLock { $0.events.count } }
