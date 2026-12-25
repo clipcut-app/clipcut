@@ -131,7 +131,7 @@ extension GPUTests {
                 return image[rect.x + 1, rect.y + 1]
             }
             let square = try corner(radius: 0)
-            let rounded = try corner(radius: 0.2)
+            let rounded = try corner(radius: Style.cornerRadiusRange.upperBound)
             #expect(isClose(square, bytes(amber)), "square corner \(square)")
             #expect(isClose(rounded, bytes(teal)), "rounded corner \(rounded)")
         }
@@ -173,8 +173,8 @@ extension GPUTests {
         @Test(arguments: [0.0, 90.0])
         func gradientRunsFromStartToEnd(angle: Double) throws {
             let style = Style(
-                background: .linearGradient(from: teal, to: amber, angle: angle), padding: 0.4, cornerRadius: 0,
-                shadow: 0)
+                background: .linearGradient(from: teal, to: amber, angle: angle),
+                padding: Style.paddingRange.upperBound, cornerRadius: 0, shadow: 0)
             let size = 256
             let image = try render(
                 makeProject(recordingWidth: 4, recordingHeight: 4, style: style), frame: makeFrame(filledWith: teal),
@@ -187,8 +187,8 @@ extension GPUTests {
 
         @Test func sameInputsGiveIdenticalPixels() throws {
             let style = Style(
-                background: .linearGradient(from: teal, to: amber, angle: 135), padding: 0.1, cornerRadius: 0.1,
-                shadow: 0.8)
+                background: .linearGradient(from: teal, to: amber, angle: 135), padding: 0.1,
+                cornerRadius: Style.cornerRadiusRange.upperBound, shadow: 0.8)
             let project = makeProject(style: style)
             let frame = try makeFrame(filledWith: RGBAColor(red: 0x40, green: 0x80, blue: 0xC0))
             let first = try render(project, frame: frame, width: 192, height: 108)
@@ -198,8 +198,8 @@ extension GPUTests {
 
         @Test func lookIsTheSameAtEveryOutputSize() throws {
             let style = Style(
-                background: .linearGradient(from: teal, to: amber, angle: 30), padding: 0.15, cornerRadius: 0.1,
-                shadow: 0.8)
+                background: .linearGradient(from: teal, to: amber, angle: 30), padding: 0.15,
+                cornerRadius: Style.cornerRadiusRange.upperBound, shadow: 0.8)
             let project = makeProject(style: style)
             let frame = try makeFrame(filledWith: RGBAColor(red: 0x40, green: 0x80, blue: 0xC0))
             let small = try render(project, frame: frame, width: 320, height: 180)
@@ -448,8 +448,8 @@ extension GPUTests {
             // Dark to light, so every part of the curve is used, with a shadow and round corners.
             let black = RGBAColor(red: 0, green: 0, blue: 0)
             let style = Style(
-                background: .linearGradient(from: black, to: amber, angle: 30), padding: 0.2, cornerRadius: 12,
-                shadow: 1)
+                background: .linearGradient(from: black, to: amber, angle: 30), padding: 0.2,
+                cornerRadius: Style.cornerRadiusRange.upperBound, shadow: 1)
             let plan = CompositionPlan(project: makeProject(style: style))
             let frame = try makeFrame(filledWith: teal)
             let (width, height) = (160, 90)

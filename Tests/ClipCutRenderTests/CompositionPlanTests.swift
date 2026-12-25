@@ -65,6 +65,8 @@ func makeProject(
         #expect(plan.style.cornerRadius == 0)
         #expect(plan.style.shadow == 0)
         #expect(plan.layout(width: 100, height: 100).shadowOpacity == 0)
+        let round = CompositionPlan(project: makeProject(style: Style(cornerRadius: 0.5)))
+        #expect(round.style.cornerRadius == Style.cornerRadiusRange.upperBound)
     }
 
     @Test func uniformsMatchTheShaderLayout() {
