@@ -128,12 +128,22 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
     var displays: @MainActor () -> [BarDisplay] = { NSScreen.screens.compactMap { BarDisplay($0) } }
     /// The same, with a number where two share a name.
     private var namedDisplays: [BarDisplay] { DisplayPick.numbered(displays()) }
-    private let countdown = CountdownPanel()
+    let countdown = CountdownPanel()
     private let slip = StatusSlipPanel()
+    /// The dark around the area being recorded.
+    let surround = AreaSurroundController()
+    /// The picker's dark stays up between a confirmed area and the countdown, while the screen
+    /// is read.
+    private var keepsPickerDark = false
+    /// How long it stays without an answer. macOS may be asking about the screen by then, and
+    /// its question must not be in the dark. Tests change it.
+    var pickerDarkLasts = Duration.milliseconds(400)
     private var slipShown: StatusMessage?
     private var flow = RecordingFlow()
     /// The display the recording is on, from Record until the toolbar comes back.
     private var recordingScreen: NSScreen?
+    /// The size of that display at Record. At another one the area is no longer where it was.
+    private var recordingScreenSize: CGSize?
     /// Ends the splice flash on its display's frames.
     private var frameWaiter: FrameWaiter?
     /// Checks free space while recording.
@@ -170,6 +180,11 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
             self?.model.area = area
             self?.fitBarToPicker()
         }
+        picker.onConfirm = { [weak self] in
+            self?.keepsPickerDark = true
+            self?.updateSurround(fades: false)
+        }
+        surround.onGone = { [weak self] in self?.setBarLevel() }
         picker.onClose = { [weak self] confirmed in self?.pickerClosed(confirmed: confirmed) }
         windowPicker.onChoose = { [weak self] choice in
             self?.model.window = choice
@@ -315,9 +330,12 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
 
     /// The screen is read before the countdown, so if macOS asks about it, it asks before
     /// anything is counted or filmed. Once allowed, recording starts without another press.
-    private func startRecording() {
+    /// Returns whether it began to read the screen.
+    @discardableResult private func startRecording() -> Bool {
         dropClosedWindow()
-        guard engine != nil, model.canRecord, flow.phase == .idle, screenRead == nil || readIsOverdue else { return }
+        guard engine != nil, model.canRecord, flow.phase == .idle, screenRead == nil || readIsOverdue else {
+            return false
+        }
         // ⇧⌘2 and the area picker start here too, not only the Record button.
         model.status.clearAfterPress()
         model.status.clearDisplayGone()
@@ -325,7 +343,7 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
         engine?.prepare()
         guard model.mayReadScreen() else {
             updateSlip()
-            return
+            return false
         }
         read { [weak self] answer in
             switch answer {
@@ -336,6 +354,7 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
                 self?.checkScreenAccess()
             }
         }
+        return true
     }
 
     private func screenRefused() {
@@ -352,6 +371,8 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
         dropClosedWindow()
         guard model.canRecord, flow.phase == .idle, !isPicking, let screen = panel.screen else { return }
         recordingScreen = screen
+        recordingScreenSize = screen.frame.size
+        keepsPickerDark = false
         // macOS's question can have been open for a while.
         onWillRecord()
         let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
@@ -527,6 +548,7 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
             endFolderNotice()
             widestWarningStrip = 0
             recordingScreen = nil
+            recordingScreenSize = nil
             frameWaiter?.cancel()
             frameWaiter = nil
         default:
@@ -538,6 +560,7 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
             diskWatch = nil
         }
         model.phase = phase
+        updateSurround()
         if model.showsStrip, wasConfirming != (phase == .confirmingDiscard) {
             // The confirm row is wider or narrower than the strip; it cross-fades in place.
             let animate = !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
@@ -545,6 +568,33 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
         }
         // A slow save is said on the strip, also when it was put away.
         if phase == .stopping(showsSaving: true) { bringStripBack() }
+    }
+
+    /// Keeps what is outside a recorded area dark from Record until the recording stops. The
+    /// brackets are red while it films.
+    private func updateSurround(fades: Bool = true) {
+        let color: DesignColor? =
+            switch flow.phase {
+            case .countdown, .flash, .starting: Palette.marker
+            case .recording, .confirmingDiscard: Palette.splice
+            case .idle: keepsPickerDark ? Palette.marker : nil
+            case .stopping, .discarding, .stopNotice: nil
+            }
+        guard let color, model.mode == .area, let screen = recordingScreen ?? panel.screen,
+            let id = screen.displayIdentifier, let display = displays().first(where: { $0.id == id }),
+            display.frame.size == recordingScreenSize ?? screen.frame.size,
+            let area = picker.savedFrame(on: screen, displayID: id)
+        else { return surround.hide() }
+        surround.show(AreaSurround(display: display.frame, area: area), color: color, fades: fades)
+        setBarLevel()
+    }
+
+    /// The bar and its slip are above a picker, and above the dark around a recorded area.
+    private func setBarLevel() {
+        let isRaised = isPicking || surround.isOnScreen
+        let level = isRaised ? NSWindow.Level(rawValue: NSWindow.Level.statusBar.rawValue + 1) : .floating
+        panel.level = level
+        slip.level = level
     }
 
     private static func isCounting(_ phase: RecordingFlow.Phase) -> Bool {
@@ -856,9 +906,7 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
     /// The bar and its StatusSlip go above the picker. The slip stays at full strength, so
     /// the reason Record is off can always be read.
     private func raiseBarOverPicker() {
-        let level = NSWindow.Level(rawValue: NSWindow.Level.statusBar.rawValue + 1)
-        panel.level = level
-        slip.level = level
+        setBarLevel()
         panel.orderFrontRegardless()
         updateSlip()
         fitBarToPicker()
@@ -1006,8 +1054,7 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
     }
 
     private func pickerClosed(confirmed: Bool) {
-        panel.level = .floating
-        slip.level = .floating
+        setBarLevel()
         // Through the animator, so a dim or brighten still running from the picker ends here
         // instead of finishing after it and leaving the bar at 40%.
         if wantsVisible {
@@ -1018,7 +1065,18 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
         }
         updateArea()
         updateSlip()
-        if confirmed { startRecording() }
+        guard confirmed else { return }
+        // Only while this press reads the screen, and not when macOS is about to ask.
+        guard startRecording(), !model.status.all.contains(.screenAsking) else { return dropPickerDark() }
+        Task { [weak self, pickerDarkLasts] in
+            try? await Task.sleep(for: pickerDarkLasts)
+            self?.dropPickerDark()
+        }
+    }
+
+    private func dropPickerDark() {
+        keepsPickerDark = false
+        updateSurround()
     }
 
     /// Area mode reads the last area confirmed on the bar's display, so Record is ready
@@ -1238,6 +1296,8 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
             let wasAsking = model.status.all.contains(.screenAsking)
             model.status.dropScreenAsk()
             answered(wasAsking && answer == .failed ? .refused : answer)
+            // Gone unless a recording began.
+            dropPickerDark()
             updateSlip()
         }
     }
@@ -1268,6 +1328,7 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
         if hiding || !onlyChecksAccess { endRead() }
         model.status.dropScreenAsk()
         if !model.hasScreenAccess { model.status.set(accessNeeded) }
+        dropPickerDark()
     }
 
     /// Goes on to what the sentence was shown for: a recording, or, with access still off,
@@ -1416,6 +1477,7 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
 
     @objc func displaysChanged() {
         keepStripOnADisplay()
+        updateSurround()
         leaveMissingDisplay()
         readDisplays()
     }

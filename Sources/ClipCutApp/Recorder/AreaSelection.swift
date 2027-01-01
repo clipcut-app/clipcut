@@ -372,6 +372,32 @@ struct AreaSelection {
 }
 
 extension AreaSelection {
+    /// The two arms of the bracket at each corner, in the band just outside the area, or just
+    /// inside on the sides named.
+    static func bracketArms(around area: CGRect, inside: BracketSides = .none) -> [CGRect] {
+        // Each corner with the direction pointing into the area.
+        let corners: [(CGPoint, CGFloat, CGFloat)] = [
+            (CGPoint(x: area.minX, y: area.minY), 1, 1), (CGPoint(x: area.maxX, y: area.minY), -1, 1),
+            (CGPoint(x: area.minX, y: area.maxY), 1, -1), (CGPoint(x: area.maxX, y: area.maxY), -1, -1),
+        ]
+        return corners.flatMap { corner, inwardX, inwardY in
+            let xInside = inwardX > 0 ? inside.left : inside.right
+            let yInside = inwardY > 0 ? inside.bottom : inside.top
+            // Where each band starts: at the edge when inside, a band's width out when outside.
+            let x0 = xInside ? corner.x : corner.x - inwardX * bracketBand
+            let y0 = yInside ? corner.y : corner.y - inwardY * bracketBand
+            return [
+                rect(x0, corner.x + inwardX * bracketLength, y0, y0 + inwardY * bracketBand),
+                rect(x0, x0 + inwardX * bracketBand, y0, corner.y + inwardY * bracketLength),
+            ]
+        }
+    }
+
+    /// The rectangle between two x and two y values, in either order.
+    private static func rect(_ x0: CGFloat, _ x1: CGFloat, _ y0: CGFloat, _ y1: CGFloat) -> CGRect {
+        CGRect(x: min(x0, x1), y: min(y0, y1), width: abs(x1 - x0), height: abs(y1 - y0))
+    }
+
     /// A window's frame relative to a display, for snapping. The window list gives bounds
     /// with the origin at the top left of the main display, y down; AppKit and the picker
     /// put it at the bottom left, y up.
@@ -384,6 +410,7 @@ extension AreaSelection {
 
 struct BracketSides: Equatable, Sendable {
     var left, right, bottom, top: Bool
+    static let none = BracketSides(left: false, right: false, bottom: false, top: false)
 }
 
 /// A size in pixels, as the recording is encoded. The toolbar never shows it: it shows

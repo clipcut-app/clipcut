@@ -6,6 +6,8 @@ import ClipCutDesign
 final class AreaPickerController {
     /// Called when the picker closes: true when an area was confirmed, false on Esc.
     var onClose: (Bool) -> Void = { _ in }
+    /// Called as an area is confirmed, with the picker still up.
+    var onConfirm: () -> Void = {}
     /// Called as the area is drawn, with its size as the toolbar shows it.
     var onAreaChange: (AreaSize?) -> Void = { _ in }
 
@@ -91,6 +93,7 @@ final class AreaPickerController {
     func confirm() {
         guard let area = view?.selection.area else { return }
         if let displayID { memory.save(area, forDisplay: displayID) }
+        onConfirm()
         close()
         onClose(true)
     }
