@@ -13,7 +13,7 @@ import Testing
         #expect(style.cornerRadius == 10 / Style.referenceSize)
         #expect(Style.cornerRadiusRange.upperBound == 32 / Style.referenceSize)
         #expect(Style.cornerRadiusRange.lowerBound == 0)
-        #expect(style.padding == 56 / Style.referenceSize)
+        #expect(style.padding == 12 / Style.referenceSize)
         #expect(Style.paddingRange == 0...(128 / Style.referenceSize))
         #expect(project.validate().isEmpty)
     }

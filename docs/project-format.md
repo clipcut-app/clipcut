@@ -116,7 +116,7 @@ cuts remove everything is invalid.
 | Key | Type | Range | Notes |
 | --- | --- | --- | --- |
 | `background` | object | | `{ "kind": "solid", "color": "#…" }` or `{ "kind": "linearGradient", "from": "#…", "to": "#…", "angle": degrees }`. Angle 0 runs left to right, 90 runs top to bottom. |
-| `padding` | number | 0 to 128/450 (about 0.284) | Space around the recording, as a fraction of the frame's shorter side. |
+| `padding` | number | 0 to 128/450 (about 0.284) | Space around the recording, as a fraction of the frame's shorter side. A new recording has 12/450. The editor's slider stops at 64/450, and shows a larger value as it is. |
 | `cornerRadius` | number | 0 to 32/450 (about 0.071) | Corner radius of the recording, as a fraction of the frame's shorter side. |
 | `shadow` | number | 0 to 1 | Shadow strength. |
 

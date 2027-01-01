@@ -58,7 +58,7 @@ final class InspectorModel {
     @ObservationIgnored private var lastEdit: Int?
 
     /// One step for Undo. A key held down repeats, and its repeats join the first press:
-    /// Padding from end to end would else push out every other step Undo keeps.
+    /// Padding from end to end would else take 64 of the 100 steps Undo keeps.
     private func apply(_ command: EditCommand, isRepeat: Bool) {
         let before = editor.edits
         try? editor.apply(command, mergingWithLast: isRepeat && lastEdit == before)
@@ -133,7 +133,7 @@ final class InspectorModel {
     }
 
     /// Whether the thumb, held at `place`, is still nearer to the value it was taken at than
-    /// to any step. A hand that shakes then doesn't move it: not off 55 to the default's
+    /// to any step. A hand that shakes then doesn't move it: not off 11 to the default's
     /// tick beside it, nor off a 1.9× set outside the app.
     private func isWhereItBegan(_ held: Drag, at place: Double, width: Double) -> Bool {
         let slider = held.slider

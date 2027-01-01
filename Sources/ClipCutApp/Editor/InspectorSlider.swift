@@ -8,9 +8,11 @@ import Foundation
 enum InspectorSlider: CaseIterable, Sendable {
     case padding, corners, cursorSize
 
+    /// What the slider can set. A project may hold more: up to 128 px of padding, and a cursor
+    /// from 0.5× to 4×.
     var range: ClosedRange<Double> {
         switch self {
-        case .padding: 0...128
+        case .padding: 0...64
         case .corners: 0...32
         case .cursorSize: 1...3
         }
@@ -20,7 +22,7 @@ enum InspectorSlider: CaseIterable, Sendable {
 
     var standard: Double {
         switch self {
-        case .padding: 56
+        case .padding: 12
         case .corners: 10
         case .cursorSize: 1
         }
@@ -37,7 +39,8 @@ enum InspectorSlider: CaseIterable, Sendable {
         }
     }
 
-    /// `stored` as the slider shows it. A size set outside the app may be out of range.
+    /// `stored` as the slider shows it. A size set outside the app, or by an older version of
+    /// it, may be out of range.
     func value(ofStored stored: Double) -> Double {
         self == .cursorSize ? stored : (stored * Style.referenceSize).rounded()
     }
@@ -95,18 +98,18 @@ enum InspectorSlider: CaseIterable, Sendable {
 
     // MARK: Text
 
-    /// `56 px`, `1.25×`.
+    /// `12 px`, `1.25×`.
     func text(_ value: Double) -> String {
         self == .cursorSize ? "\(Self.number(value))×" : "\(Self.number(value)) px"
     }
 
-    /// As VoiceOver reads it: `56 pixels`, `1.25 times`.
+    /// As VoiceOver reads it: `12 pixels`, `1.25 times`.
     func spoken(_ value: Double) -> String {
         guard self != .cursorSize else { return "\(Self.number(value)) times" }
         return "\(Self.number(value)) pixel\(value == 1 ? "" : "s")"
     }
 
-    /// The number alone, for typing over: `56`, `1.25`.
+    /// The number alone, for typing over: `12`, `1.25`.
     static func number(_ value: Double) -> String {
         let hundredths = (value * 100).rounded() / 100
         return hundredths == hundredths.rounded() ? String(Int(hundredths)) : String(hundredths)

@@ -73,33 +73,33 @@ import Testing
     @Test func aWholeDragIsOneStepForUndo() throws {
         let inspector = try makeInspector()
         inspector.step(.corners, by: 1)
-        for pixels in [60.0, 70, 90] { inspector.drag(.padding, toX: x(.padding, pixels), width: width) }
+        for pixels in [20.0, 30, 50] { inspector.drag(.padding, toX: x(.padding, pixels), width: width) }
         inspector.endDrag()
-        #expect(inspector.value(of: .padding) == 90)
+        #expect(inspector.value(of: .padding) == 50)
         inspector.editor.undo()
-        #expect(inspector.value(of: .padding) == 56)
+        #expect(inspector.value(of: .padding) == 12)
         #expect(inspector.value(of: .corners) == 11)
         inspector.editor.redo()
-        #expect(inspector.value(of: .padding) == 90)
+        #expect(inspector.value(of: .padding) == 50)
     }
 
     @Test func twoDragsAreTwoSteps() throws {
         let inspector = try makeInspector()
-        inspector.drag(.padding, toX: x(.padding, 80), width: width)
+        inspector.drag(.padding, toX: x(.padding, 40), width: width)
         inspector.endDrag()
         inspector.drag(.padding, toX: x(.padding, 20), width: width)
         inspector.endDrag()
         inspector.editor.undo()
-        #expect(inspector.value(of: .padding) == 80)
+        #expect(inspector.value(of: .padding) == 40)
     }
 
     @Test func aPressOnTheThumbHoldsItWhereItWasTaken() throws {
         let inspector = try makeInspector()
-        inspector.drag(.padding, toX: x(.padding, 56) + 4, width: width)
-        #expect(inspector.value(of: .padding) == 56)
+        inspector.drag(.padding, toX: x(.padding, 12) + 4, width: width)
+        #expect(inspector.value(of: .padding) == 12)
         #expect(!inspector.editor.canUndo)
-        inspector.drag(.padding, toX: x(.padding, 80) + 4, width: width)
-        #expect(inspector.value(of: .padding) == 80)
+        inspector.drag(.padding, toX: x(.padding, 40) + 4, width: width)
+        #expect(inspector.value(of: .padding) == 40)
     }
 
     @Test func aDragBackToWhereItBeganLeavesTheProjectAsItWas() throws {
@@ -123,20 +123,40 @@ import Testing
         #expect(inspector.value(of: .cursorSize) == 1)
     }
 
+    /// The slider once went to 128 px. A recording that has more than it allows now keeps it
+    /// until the slider is moved, and Undo brings it back.
+    @Test func morePaddingThanTheSliderAllowsStaysUntilItIsChanged() throws {
+        let stored = 90 / Style.referenceSize
+        let inspector = try makeInspector(style: Style(padding: stored))
+        #expect(inspector.value(of: .padding) == 90)
+        inspector.step(.padding, by: 1)
+        for _ in 0..<3 { inspector.drag(.padding, toX: width - 1, width: width) }
+        inspector.endDrag()
+        inspector.beginTyping(.padding)
+        #expect(inspector.typed == "90")
+        inspector.endTyping()
+        inspector.choose(.rust)
+        #expect(inspector.editor.project.style.padding == stored)
+        inspector.step(.padding, by: -1)
+        #expect(inspector.value(of: .padding) == 64)
+        inspector.editor.undo()
+        #expect(inspector.editor.project.style.padding == stored)
+    }
+
     @Test func keysAndTypingAreOneStepEach() throws {
         let inspector = try makeInspector()
         inspector.step(.padding, by: 10)
-        #expect(inspector.value(of: .padding) == 66)
+        #expect(inspector.value(of: .padding) == 22)
         inspector.jump(.padding, toEnd: true)
-        #expect(inspector.value(of: .padding) == 128)
+        #expect(inspector.value(of: .padding) == 64)
         inspector.step(.padding, by: 1)
         inspector.beginTyping(.padding)
         #expect(inspector.typing == .padding)
-        #expect(inspector.typed == "128")
-        inspector.typed = "12"
+        #expect(inspector.typed == "64")
+        inspector.typed = "30"
         inspector.endTyping()
         #expect(inspector.typing == nil)
-        #expect(inspector.value(of: .padding) == 12)
+        #expect(inspector.value(of: .padding) == 30)
         inspector.beginTyping(.padding)
         inspector.typed = "soon"
         inspector.endTyping()
@@ -145,27 +165,27 @@ import Testing
         inspector.typed = "90"
         inspector.cancelTyping()
         inspector.endTyping()
-        #expect(inspector.value(of: .padding) == 12)
+        #expect(inspector.value(of: .padding) == 30)
         inspector.editor.undo()
         inspector.editor.undo()
-        #expect(inspector.value(of: .padding) == 66)
+        #expect(inspector.value(of: .padding) == 22)
     }
 
     @Test func aKeyHeldDownIsOneStep() throws {
         let inspector = try makeInspector()
         inspector.choose(.rust)
         for press in 0..<100 { inspector.step(.padding, by: 1, isRepeat: press > 0) }
-        #expect(inspector.value(of: .padding) == 128)
+        #expect(inspector.value(of: .padding) == 64)
         // Pressed again, and held: a step of its own.
         for press in 0..<5 { inspector.step(.padding, by: -1, isRepeat: press > 0) }
         inspector.editor.undo()
-        #expect(inspector.value(of: .padding) == 128)
+        #expect(inspector.value(of: .padding) == 64)
         // Repeats after an Undo don't join what is left.
         inspector.step(.padding, by: -1, isRepeat: true)
         inspector.editor.undo()
-        #expect(inspector.value(of: .padding) == 128)
+        #expect(inspector.value(of: .padding) == 64)
         inspector.editor.undo()
-        #expect(inspector.value(of: .padding) == 56)
+        #expect(inspector.value(of: .padding) == 12)
         #expect(inspector.swatch == .rust)
         for press in 0..<8 { inspector.chooseNextSwatch(forward: true, isRepeat: press > 0) }
         inspector.editor.undo()
@@ -191,11 +211,11 @@ import Testing
 
     @Test func aPressOnTheThumbThatStaysPutChangesNothing() throws {
         // Next to the default, whose tick would pull it, and beyond the slider's range.
-        let near = try makeInspector(style: Style(padding: 55 / Style.referenceSize))
-        for x in [x(.padding, 55), x(.padding, 55), x(.padding, 55) + 0.5] {
+        let near = try makeInspector(style: Style(padding: 11 / Style.referenceSize))
+        for x in [x(.padding, 11), x(.padding, 11), x(.padding, 11) + 1.5] {
             near.drag(.padding, toX: x, width: width)
         }
-        #expect(near.value(of: .padding) == 55)
+        #expect(near.value(of: .padding) == 11)
         #expect(!near.editor.canUndo)
         // A size that is no whole pixel is not rounded by a press, nor by a pointer that shakes.
         let between = try makeInspector(style: Style(cornerRadius: 7.56 / Style.referenceSize))
@@ -223,17 +243,17 @@ import Testing
 
     @Test func anEditDuringADragIsItsOwnStep() throws {
         let inspector = try makeInspector()
-        inspector.drag(.padding, toX: x(.padding, 80), width: width)
+        inspector.drag(.padding, toX: x(.padding, 40), width: width)
         inspector.choose(.rust)
-        inspector.drag(.padding, toX: x(.padding, 100), width: width)
-        inspector.drag(.padding, toX: x(.padding, 110), width: width)
+        inspector.drag(.padding, toX: x(.padding, 50), width: width)
+        inspector.drag(.padding, toX: x(.padding, 60), width: width)
         inspector.endDrag()
         inspector.editor.undo()
-        #expect(inspector.value(of: .padding) == 80)
+        #expect(inspector.value(of: .padding) == 40)
         #expect(inspector.swatch == .rust)
         inspector.editor.undo()
         #expect(inspector.swatch == .leader)
-        #expect(inspector.value(of: .padding) == 80)
+        #expect(inspector.value(of: .padding) == 40)
     }
 
     @Test func aPointerThatNeverCameOverTheRecordingIsNoPointer() {
@@ -262,7 +282,7 @@ import Testing
         // The header's Undo, pressed through VoiceOver, leaves the field open.
         inspector.editor.undo()
         inspector.endTyping()
-        #expect(inspector.value(of: .padding) == 56)
+        #expect(inspector.value(of: .padding) == 12)
         #expect(inspector.editor.canRedo)
     }
 
@@ -271,11 +291,11 @@ import Testing
         let editor = try TimelineModelTests().makeTimeline(exporting: fake.make()).editor
         let inspector = InspectorModel(editor: editor)
         inspector.beginTyping(.padding)
-        inspector.typed = "80"
+        inspector.typed = "40"
         editor.saveMP4()
         #expect(editor.saver.isSaving)
         #expect(inspector.typing == nil)
-        #expect(inspector.value(of: .padding) == 80)
+        #expect(inspector.value(of: .padding) == 40)
         while !fake.isRunning { await Task.yield() }
         #expect(fake.projects == [editor.project])
 
@@ -284,7 +304,7 @@ import Testing
         fake.end(.failure(.cancelled))
         while editor.saver.isSaving { await Task.yield() }
         editor.undo()
-        #expect(inspector.value(of: .padding) == 56)
+        #expect(inspector.value(of: .padding) == 12)
         #expect(!editor.canUndo)
     }
 

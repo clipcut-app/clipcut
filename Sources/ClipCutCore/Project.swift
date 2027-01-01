@@ -94,7 +94,7 @@ public struct Recording: Hashable, Sendable, Codable {
 public struct Style: Hashable, Sendable, Codable {
     public var background: Background
     /// Space around the recording, as a fraction of the frame's shorter side.
-    /// 0 to 128 px at `referenceSize`.
+    /// 0 to 128 px at `referenceSize`. The editor's slider stops at 64.
     public var padding: Double
     /// Corner radius of the recording, as a fraction of the frame's shorter side.
     /// 0 to 32 px at `referenceSize`.
@@ -112,7 +112,7 @@ public struct Style: Hashable, Sendable, Codable {
 
     public init(
         background: Background = .solid(RGBAColor(red: 0x4A, green: 0x52, blue: 0x33)),
-        padding: Double = 56 / Style.referenceSize,
+        padding: Double = 12 / Style.referenceSize,
         cornerRadius: Double = 10 / Style.referenceSize,
         shadow: Double = 0.5
     ) {

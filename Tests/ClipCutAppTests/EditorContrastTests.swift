@@ -46,12 +46,14 @@ import Testing
         func view(_ inspector: InspectorModel) -> some View {
             InspectorView(inspector: inspector).frame(width: EditorView.inspectorWidth)
         }
-        let on = try pictures(of: view(InspectorModelTests().makeInspector()))
+        // Enough padding for a fill of some length.
+        let style = Style(padding: 28 / Style.referenceSize)
+        let on = try pictures(of: view(InspectorModelTests().makeInspector(style: style)))
         #expect(lines(on.usual, Palette.acetate400) == 0)
         #expect(lines(on.increased, Palette.acetate400) >= 6)
         #expect(on.increased.count(Palette.acetate800) > on.usual.count(Palette.acetate800) + 40)
         // Without pointer data the cursor's slider is off: its track keeps to its label's colour.
-        let off = try pictures(of: view(InspectorModelTests().makeInspector(events: nil)))
+        let off = try pictures(of: view(InspectorModelTests().makeInspector(style: style, events: nil)))
         #expect(lines(off.increased, Palette.acetate400) == lines(on.increased, Palette.acetate400) - 2)
         #expect(lines(off.increased, Palette.bench700) == 2)
     }

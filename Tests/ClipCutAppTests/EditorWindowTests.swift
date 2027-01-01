@@ -229,14 +229,14 @@ import Testing
         inspector.beginTyping(.padding)
         // The whole value is selected, so typing replaces it.
         let first = try field()
-        #expect(first.string == "56")
+        #expect(first.string == "12")
         #expect(first.selectedRange().length == 2)
         try press(29, "0")
         #expect(first.string == "0")
-        #expect(inspector.value(of: .padding) == 56)
+        #expect(inspector.value(of: .padding) == 12)
         // The Edit menu's Undo and Redo are the field's own. What they leave there is what
         // Return applies, also when the window is drawn again in between.
-        for (redo, text) in [(false, "56"), (true, "0"), (false, "56")] {
+        for (redo, text) in [(false, "12"), (true, "0"), (false, "12")] {
             controller.undoTyping(redo: redo)
             turnRunLoop()
             #expect(first.string == text)
@@ -267,7 +267,7 @@ import Testing
         #expect(inspector.typing == nil)
         #expect(inspector.value(of: .padding) == 0)
         controller.model.undo()
-        #expect(inspector.value(of: .padding) == 56)
+        #expect(inspector.value(of: .padding) == 12)
 
         // A press in the empty foot of the inspector, which takes no keyboard focus.
         inspector.beginTyping(.padding)
@@ -296,7 +296,7 @@ import Testing
         controller.model.undo()
         #expect(inspector.value(of: .corners) == 10)
         controller.model.undo()
-        #expect(inspector.value(of: .padding) == 56)
+        #expect(inspector.value(of: .padding) == 12)
 
         inspector.beginTyping(.padding)
         _ = try field()
@@ -305,7 +305,7 @@ import Testing
         #expect(inspector.value(of: .padding) == 8)
         turnRunLoop()
         controller.model.undo()
-        #expect(inspector.value(of: .padding) == 56)
+        #expect(inspector.value(of: .padding) == 12)
     }
 
     @Test func stopAndCloseClosesTheWindowOnceTheSaveHasEnded() async throws {
