@@ -680,6 +680,8 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
     /// back by itself, because it has something to say: the app in use keeps the keyboard.
     private func bringStripBack(takingFocus: Bool = false) {
         guard model.stripIsHidden else { return }
+        // It may have gone before it was done resizing, as from the Discard question.
+        if model.showsStrip { fitStrip() }
         model.stripIsHidden = false
         panel.orderFrontRegardless()
         if takingFocus { takeKeyboard() }
@@ -704,11 +706,13 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
     lazy var takeKeyboard: @MainActor () -> Void = { [weak self] in self?.panel.makeKey() }
 
     /// macOS moves the windows on screen when a display goes or gets smaller, but may leave a
-    /// strip that was put away where it was.
-    private func keepHiddenStripOnADisplay() {
+    /// strip that was put away where it was. One that came back by itself, because its display
+    /// went, may have done so before macOS says that the displays changed.
+    private func keepStripOnADisplay() {
         let displays = displays()
         let under = DisplayPick.display(under: panel.frame, in: displays)
-        guard model.stripIsHidden, let display = under ?? displays.first else { return }
+        guard model.stripIsHidden || (model.showsStrip && under == nil), let display = under ?? displays.first
+        else { return }
         var frame = panel.frame
         if under == nil { frame.origin = spot(on: display).origin }
         frame.origin.x = max(display.visible.minX, min(frame.minX, display.visible.maxX - frame.width))
@@ -726,9 +730,11 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
         }
     }
 
-    /// The display the bar is on, also while it is off screen, where AppKit may give none.
+    /// The display most of the bar is on, also while it is off screen, where AppKit may give none.
     private var barScreen: NSScreen? {
-        panel.screen ?? NSScreen.screens.first { $0.frame.intersects(panel.frame) }
+        if let screen = panel.screen { return screen }
+        let display = DisplayPick.display(under: panel.frame, in: displays())
+        return NSScreen.screens.first { $0.displayIdentifier == display?.id }
     }
 
     /// Sizes the strip to what it shows now, left edge fixed but kept inside the display, as
@@ -1362,7 +1368,7 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
     // MARK: Displays
 
     @objc func displaysChanged() {
-        keepHiddenStripOnADisplay()
+        keepStripOnADisplay()
         leaveMissingDisplay()
         readDisplays()
     }
