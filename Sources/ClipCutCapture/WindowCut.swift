@@ -95,13 +95,15 @@ final class WindowCut: Sendable {
         var isResizing = false
         /// Frames from before this show what was asked for earlier.
         var changedAt: Int64 = .min
-        /// What a frame showed that was held back because the stream had only just answered. It can
-        /// be the last one a still window sends.
+        /// What a frame showed that was held back because the stream had only just answered, or
+        /// taken without a look. It can be the last one a still window sends.
         var unsettled: CGSize?
         /// The size the last good frame showed, and one that nothing accounts for.
         var good: CGSize?
         var unexplained: CGSize?
         var lookedAt: Int64 = .min
+        /// The last look after a change of size that found nothing attached.
+        var resizedAt: Int64 = .min
         /// The window's size when it was last seen on screen.
         var window: CGSize?
         var odd = 0
@@ -191,19 +193,30 @@ final class WindowCut: Sendable {
         if isSettled, hasJustLooked, let size = state.unexplained, isAbout(size, filmed) {
             return (true, nil)
         }
+        // While a window is resized every frame has another size.
+        if state.cut.part == nil {
+            guard isSettled else { return (state.takesAnyway(at: now), nil) }
+            if now < state.resizedAt.addingReportingOverflow(lookEvery).partialValue {
+                state.unsettled = filmed
+                return (true, nil)
+            }
+        } else if !isSettled, state.isResizing {
+            return (true, nil)
+        }
         let seen = see()
         state.lookedAt = now
         if let seen { state.window = seen.window.size }
-        return state.cut.part == nil
-            ? whole(filmed, at: now, isSettled: isSettled, seen, &state)
-            : part(filmed, at: now, isSettled: isSettled, seen, &state)
+        guard state.cut.part == nil else { return part(filmed, at: now, isSettled: isSettled, seen, &state) }
+        let isFirst = state.good == nil && state.unexplained == nil
+        let answer = whole(filmed, at: now, seen, &state)
+        if !isFirst, answer.1 == nil { state.resizedAt = now }
+        return answer
     }
 
     /// Whether to take a frame that shows all that is filmed, and what to ask for.
     private static func whole(
-        _ filmed: CGSize, at now: Int64, isSettled: Bool, _ seen: Seen?, _ state: inout State
+        _ filmed: CGSize, at now: Int64, _ seen: Seen?, _ state: inout State
     ) -> (Bool, (() -> Void)?) {
-        guard isSettled else { return (state.takesAnyway(at: now), nil) }
         if let seen {
             if isAbout(filmed, seen.window.size) { return (state.take(filmed), nil) }
             if let cut = part(of: filmed, seen) {
@@ -234,7 +247,7 @@ final class WindowCut: Sendable {
         if isCurrent, isAbout(filmed, size), isSettled || state.before.part == nil {
             return (state.take(filmed), nil)
         }
-        guard isSettled else { return (state.isResizing || state.takesAnyway(at: now), nil) }
+        guard isSettled else { return (state.takesAnyway(at: now), nil) }
         if !isCurrent, let seen, let next = state.cut.following(seen) {
             let isResizing = !isAbout(size, state.cut.part?.size ?? .zero)
             return (isResizing || state.takesAnyway(at: now), state.ask(for: next, isResizing: isResizing))
@@ -257,7 +270,7 @@ final class WindowCut: Sendable {
             state.lookedAt = now
             if state.cut.part == nil, let filmed = state.unsettled {
                 state.unsettled = nil
-                return Self.whole(filmed, at: now, isSettled: true, seen, &state).1
+                return Self.whole(filmed, at: now, seen, &state).1
             }
             guard let seen else { return nil }
             if !state.cut.isCurrent(seen) { return state.ask(for: state.cut.following(seen) ?? Cut()) }

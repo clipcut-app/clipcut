@@ -236,6 +236,20 @@ import Testing
         }
         #expect(screen.takes(CGSize(width: 595, height: 240), at: 1_000))
         #expect(screen.asks.isEmpty)
+        // At most 20 times a second.
+        #expect(screen.looks <= 22)
+    }
+
+    /// The frame with the sheet is the last, and comes too soon after one of another size.
+    @Test func aSheetThatOpensRightAfterAResizeIsCutOff() {
+        let screen = Screen()
+        #expect(screen.takes(CGSize(width: 330, height: 240), at: 0))
+        #expect(screen.takes(Self.window.size, at: 100))
+        screen.others = [Self.sheet]
+        #expect(screen.takes(Self.withSheet, at: 116))
+        #expect(!screen.idles(at: 132))
+        #expect(screen.idles(at: 160))
+        #expect(screen.asks == [Self.sheetPart])
     }
 
     /// A stream that never answers or refuses leaves the picture as the system sends it.
