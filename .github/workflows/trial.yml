@@ -1,0 +1,30 @@
+name: Trial
+on:
+  push:
+    branches: [claude/project-thread-hep0op-trial]
+permissions: {}
+jobs:
+  ways:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-26, macos-15-intel]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: |
+          cd trial
+          for name in subject newcomer; do swiftc -O -swift-version 5 $name.swift -o $name; done
+          swiftc -swift-version 5 -parse-as-library film2.swift -o film
+          ./film "$PWD/subject" "$PWD/newcomer"
+      - if: ${{ !cancelled() && matrix.os == 'macos-26' }}
+        run: |
+          cd trial
+          swiftc -swift-version 5 -parse-as-library panel.swift -o panel
+          screencapture -x picture.png
+          ./panel "$PWD/picture.png"
