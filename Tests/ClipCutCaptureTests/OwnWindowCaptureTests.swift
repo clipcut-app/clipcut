@@ -294,6 +294,64 @@ struct OwnWindowCaptureTests {
         #expect(last.showsWindow(at: bounds), "\(last), expected \(expected), \(waited) after the resize")
     }
 
+    /// A window attached to the recorded one, as a sheet is, reaches past its left edge and its
+    /// top, and a part of it is inside. The window keeps its size and place, which is also where
+    /// pointer positions put it, and what is inside is recorded.
+    @Test(.enabled(if: RealCapture.isAllowed)) func whatReachesOutOfAWindowIsCutOff() async throws {
+        let marker = await MarkerWindow(on: CGMainDisplayID())
+        let window = DisplayCaptureSource.Window(id: CGWindowID(await marker.window.windowNumber), processID: getpid())
+        try await Self.waitUntilListed(window)
+        try await Task.sleep(for: .milliseconds(300))
+        let source = try DisplayCaptureSource(Self.ownWindow(window))
+        let samples = try await source.start()
+        let pictures = Mutex<[(picture: MarkerPicture, marked: Int)]>([])
+        let watching = Task {
+            for try await sample in samples {
+                guard case .frame(let frame) = sample else { continue }
+                let picture = (MarkerPicture(frame.pixelBuffer), Self.markerSamples(in: frame.pixelBuffer))
+                pictures.withLock { $0.append(picture) }
+            }
+        }
+        try await Self.wait { pictures.withLock { $0.last?.picture.marker } != nil }
+        let whole = pictures.withLock { $0.last?.marked } ?? 0
+        let attached = await MainActor.run {
+            let frame = marker.window.frame
+            let attached = NSWindow(
+                contentRect: NSRect(x: frame.minX - 60, y: frame.maxY - 50, width: 120, height: 90),
+                styleMask: .borderless, backing: .buffered, defer: false)
+            attached.isReleasedWhenClosed = false
+            attached.backgroundColor = .red
+            attached.level = marker.window.level
+            marker.window.addChildWindow(attached, ordered: .above)
+            CATransaction.flush()
+            return attached
+        }
+        // The corner that is inside covers some of the green.
+        try await Self.wait { pictures.withLock { ($0.last?.marked ?? whole) < whole * 99 / 100 } }
+        try await Task.sleep(for: .milliseconds(500))
+        let bounds = try #require(DisplayCaptureSource.windowBounds(window))
+        let during = pictures.withLock { $0 }
+        await MainActor.run {
+            marker.window.removeChildWindow(attached)
+            attached.close()
+            CATransaction.flush()
+        }
+        try await Self.wait { pictures.withLock { ($0.last?.marked ?? 0) >= whole * 999 / 1000 } }
+        try await Task.sleep(for: .milliseconds(500))
+        await source.stop()
+        await marker.close()
+        try await watching.value
+        // From when the window was first in a frame.
+        let all = pictures.withLock { Array($0.drop { $0.picture.marker == nil }) }
+        let wrong = all.filter { !$0.picture.showsWindow(at: bounds) }
+        print(
+            "QA attached window: \(during.count) then \(all.count) frames, \(wrong.count) with the window elsewhere, "
+                + "last \(all.last as Any)")
+        #expect((during.last?.marked ?? whole) < whole * 99 / 100, "the attached window is not in the recording")
+        #expect((all.last?.marked ?? 0) >= whole * 999 / 1000, "the attached window is still in the recording")
+        #expect(wrong.isEmpty, "\(wrong.first as Any)")
+    }
+
     /// Whether a window has the size it was given, to a point: the system can round it.
     static func isAbout(_ size: CGSize?, _ asked: CGSize) -> Bool {
         size.map { abs($0.width - asked.width) <= 1 && abs($0.height - asked.height) <= 1 } ?? false
