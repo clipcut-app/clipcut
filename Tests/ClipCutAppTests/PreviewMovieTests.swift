@@ -556,6 +556,35 @@ import Testing
         window.contentView = nil
     }
 
+    /// The movie is opened by its path, which a rename changes under it.
+    @Test func aRecordingRenamedWhileItsMovieOpensIsShown() async throws {
+        let (view, model, _) = try makePreview(events: [InputEvent(time: .zero, kind: .move(x: 40, y: 48))])
+        let window = makeWindow(for: view)
+        for name in ["one", "two", "three"] {
+            #expect(await model.rename(to: name).value == .renamed(name: name, savedFile: .none))
+        }
+        try await wait { (view.movie != nil || !model.canEdit) && view.renderer != nil && model.hasClicks != nil }
+        #expect(model.canEdit)
+        #expect(model.hasPointerData)
+        window.contentView = nil
+    }
+
+    @Test func aRecordingRenamedWhileItIsOpenPlaysOn() async throws {
+        let (view, model, _) = try makePreview()
+        let window = makeWindow(for: view)
+        try await wait { view.movie != nil && view.renderer != nil }
+        let movie = try #require(view.movie)
+        #expect(await model.rename(to: "Signup bug").value == .renamed(name: "Signup bug", savedFile: .none))
+        // A cut joins the movie's spans again, from the file at its new place.
+        try model.apply(.cut(TimeRange(start: .milliseconds(500), end: .milliseconds(1_000))))
+        view.changed()
+        let frame = try await frame(of: movie, at: .milliseconds(750))
+        #expect(abs(Self.centre(of: frame.buffer) - Self.grey(ofFrame: 12)) <= 5)
+        #expect(view.movie === movie)
+        #expect(!model.hasPreviewFailed)
+        window.contentView = nil
+    }
+
     @Test func aMovieThatCannotBeOpenedAgainIsSaidToBeUnplayable() async throws {
         let (view, model, movie) = try makePreview()
         let window = makeWindow(for: view)

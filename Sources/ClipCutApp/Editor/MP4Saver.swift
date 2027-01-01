@@ -48,6 +48,10 @@ final class MP4Saver {
             return found?[.type] as? FileAttributeType == .typeRegular
                 && (found?[.size] as? NSNumber)?.intValue == file.bytes
         }
+        /// Renames a saved file. Nil when it is no longer where it was put.
+        var rename: @Sendable (Saved, String) throws(FileRename.Failure) -> Saved? = {
+            (file, name) throws(FileRename.Failure) in try file.renamed(to: name)
+        }
     }
 
     /// Where a save goes: the folder in Settings, or ~/Movies/ClipCut when it is not there.
@@ -105,6 +109,7 @@ final class MP4Saver {
     /// The folder the last save went to, or tried to.
     @ObservationIgnored private(set) var folder: URL?
     @ObservationIgnored private var isLooking = false
+    @ObservationIgnored private var isRenaming = false
     /// The project as it was in that file.
     @ObservationIgnored private(set) var savedProject: Project?
     /// Shows a saved file in Finder.
@@ -153,16 +158,27 @@ final class MP4Saver {
     }
 
     /// Starts saving `project`. The file is named after `recordingName`, the recording's name
-    /// as the header shows it. Does nothing while a save is running.
-    func save(_ project: Project, named recordingName: String, to destination: Destination) {
+    /// as the header shows it. While that is still being changed, `renamed` waits for it and
+    /// says what it came to. Does nothing while a save is running.
+    func save(
+        _ project: Project, named recordingName: String, once renamed: (@MainActor () async -> String)? = nil,
+        to destination: Destination
+    ) {
         guard !isSaving else { return }
         saveNumber += 1
         let number = saveNumber
-        let name = Self.fileName(recordingName: recordingName, recordedAt: project.createdAt, calendar: calendar)
+        let name = RecordingName.forMP4(of: recordingName, recordedAt: project.createdAt, calendar: calendar)
         let file = name + ".mp4"
         state = .saving(file: file, fraction: 0)
         status = .saving(file: file, folder: destination.name)
         task = Task {
+            var (name, file) = (name, file)
+            if let renamed {
+                name = RecordingName.forMP4(of: await renamed(), recordedAt: project.createdAt, calendar: calendar)
+                file = name + ".mp4"
+                state = .saving(file: file, fraction: 0)
+                status = .saving(file: file, folder: destination.name)
+            }
             let found = await destination.find()
             var skipped = found.skipped.map { SaveFolderName($0) }
             // A folder that was renamed or moved is found under its new name.
@@ -301,14 +317,43 @@ final class MP4Saver {
 
     /// Lets go of the last saved file if it has been moved or deleted. Looks for it off the
     /// main thread, since the disk may be slow to answer, and once at a time, so a disk that
-    /// has stopped answering holds one thread and no more.
+    /// has stopped answering holds one thread and no more. A file that is being renamed is not
+    /// at its old place, which doesn't count: the rename says itself when it is gone.
     func checkLastSaved() async {
-        guard let file = lastSaved, !isLooking else { return }
+        guard let file = lastSaved, !isLooking, !isRenaming else { return }
         isLooking = true
         let isInPlace = await Task.detached { [look = exporting.isInPlace] in look(file) }.value
         isLooking = false
         // Another save may have ended in the meantime.
-        if !isInPlace, lastSaved == file { lastSaved = nil }
+        if !isInPlace, !isRenaming, lastSaved == file { lastSaved = nil }
+    }
+
+    /// What became of the last saved file when its recording was renamed.
+    enum RenamedFile: Equatable, Sendable {
+        /// There is none, or it has been moved since.
+        case none
+        case renamed
+        /// It could not be renamed.
+        case kept
+    }
+
+    /// Gives the last saved file the name a save would use now that the recording is called
+    /// `recordingName`.
+    func renameLastSaved(to recordingName: String, recordedAt date: Date) async -> RenamedFile {
+        guard let file = lastSaved else { return .none }
+        let name = RecordingName.forMP4(of: recordingName, recordedAt: date, calendar: calendar)
+        isRenaming = true
+        defer { isRenaming = false }
+        do {
+            // For as long as it takes: a slow disk may still do it.
+            let moved = try await Exporting.askDisk(limit: nil) { [rename = exporting.rename] in
+                Result { () throws(FileRename.Failure) in try rename(file, name) }
+            }.get()
+            if lastSaved == file { lastSaved = moved }
+            return moved == nil ? .none : .renamed
+        } catch {
+            return .kept
+        }
     }
 
     /// An edit makes the last line about saving out of date. One with Show in Finder stays
@@ -360,54 +405,6 @@ final class MP4Saver {
             }
         }
         close()
-    }
-
-    /// The recording's name in lower case with hyphens: `Signup bug` saves as `signup-bug`.
-    /// Letters and digits are kept; every run of anything else, such as spaces, dots,
-    /// slashes, symbols, and control or format characters, becomes one hyphen, with none at
-    /// either end. Cut to `maxNameBytes`. A name with no letters or digits saves under
-    /// when the recording was made.
-    static func fileName(recordingName: String, recordedAt date: Date, calendar: Calendar) -> String {
-        var name = ""
-        var pendingHyphen = false
-        var afterLetter = false
-        for scalar in recordingName.lowercased().precomposedStringWithCanonicalMapping.unicodeScalars {
-            let kept: Bool
-            switch scalar.properties.generalCategory {
-            case .uppercaseLetter, .lowercaseLetter, .titlecaseLetter, .modifierLetter, .otherLetter:
-                kept = true
-                afterLetter = true
-            case .decimalNumber:
-                kept = true
-                afterLetter = false
-            // An accent stays only on the letter it belongs to.
-            case .nonspacingMark, .spacingMark: kept = afterLetter
-            default:
-                kept = false
-                afterLetter = false
-            }
-            guard kept else {
-                pendingHyphen = !name.isEmpty
-                continue
-            }
-            let next = (pendingHyphen ? "-" : "") + String(scalar)
-            guard name.utf8.count + next.utf8.count <= maxNameBytes else { break }
-            name += next
-            pendingHyphen = false
-        }
-        return name.isEmpty ? fileName(recordedAt: date, calendar: calendar) : name
-    }
-
-    /// The longest name, in UTF-8 bytes, leaving room for `-99.mp4` and the exporter's
-    /// hidden temporary name inside a file name's limit.
-    static let maxNameBytes = 100
-
-    /// `recording-2026-12-19-14-12`, from when the recording was made.
-    static func fileName(recordedAt date: Date, calendar: Calendar) -> String {
-        let c = calendar.dateComponents([.year, .month, .day, .hour, .minute], from: date)
-        func two(_ n: Int?) -> String { String(format: "%02d", n ?? 0) }
-        return
-            "recording-\(String(format: "%04d", c.year ?? 0))-\(two(c.month))-\(two(c.day))-\(two(c.hour))-\(two(c.minute))"
     }
 
     /// Bytes as Finder counts them, in thousands: `820 KB`, `9.8 MB`, `14 MB`, `1.2 GB`.

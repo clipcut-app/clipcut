@@ -106,6 +106,19 @@ import Testing
         }
     }
 
+    @Test func framesAreReadOnAfterTheRecordingIsRenamed() async throws {
+        let frames = FilmFrames()
+        await show([place(0)], in: frames)
+        let folder = movieURL.deletingLastPathComponent()
+        let renamed = folder.deletingLastPathComponent().appendingPathComponent("FilmFramesTests-\(UUID().uuidString)")
+        try FileManager.default.moveItem(at: folder, to: renamed)
+        await show([place(0), place(700), place(1500)], in: frames, file: renamed.appendingPathComponent("screen.mov"))
+        for (moment, index) in [(700, 7), (1500, 15)] {
+            let grey = try grey(of: try #require(frames.pictures[time(moment)]?.image))
+            #expect(abs(grey - PreviewMovieTests.grey(ofFrame: index)) <= 6, "frame \(index) read as \(grey)")
+        }
+    }
+
     @Test func aMomentBetweenTwoFramesShowsTheOneBeforeIt() async throws {
         let frames = FilmFrames()
         await show([place(1250)], in: frames)

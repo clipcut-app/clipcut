@@ -79,7 +79,7 @@ extension ExportProgress {
         }
     }
 
-    func saved(_ name: String = "recording-2026-12-19-14-12.mp4") -> MP4Saver.Saved {
+    func saved(_ name: String = "Recording 2026-12-19 14.12.mp4") -> MP4Saver.Saved {
         MP4Saver.Saved(
             url: folder.appendingPathComponent(name), width: 1920, height: 1080, duration: .milliseconds(31_000),
             bytes: 9_800_000)
@@ -90,55 +90,13 @@ extension ExportProgress {
         for _ in 0..<20 { await Task.yield() }
     }
 
-    func fileName(_ recordingName: String) -> String {
-        MP4Saver.fileName(recordingName: recordingName, recordedAt: project.createdAt, calendar: Self.utc)
-    }
-
-    @Test func namesTheFileAfterTheRecordingInLowerCaseWithHyphens() {
-        #expect(fileName("Signup bug") == "signup-bug")
-        #expect(fileName("Recording 2026-12-19 14.12") == "recording-2026-12-19-14-12")
-        #expect(fileName("ClipCut 2026-12-19 at 17.21.04") == "clipcut-2026-12-19-at-17-21-04")
-        #expect(fileName("  --Bug #12!! ") == "bug-12")
-        #expect(fileName("Café crème") == "café-crème")
-        // The same letters typed with separate accents save under the same name.
-        #expect(fileName("Cafe\u{301} cre\u{300}me") == "café-crème")
-        #expect(fileName("日本語 デモ") == "日本語-デモ")
-    }
-
-    @Test func aNameCanNeverLeaveTheFolderOrHideTheFile() {
-        #expect(fileName("../.hidden/evil") == "hidden-evil")
-        #expect(fileName(".mp4") == "mp4")
-        #expect(fileName("a\\b:c") == "a-b-c")
-        // Control and format characters, including ones that reverse text or hide in a letter.
-        #expect(fileName("a\u{0}b\nc\u{202E}d\u{200D}e\u{FEFF}f") == "a-b-c-d-e-f")
-        // An accent with no letter before it is dropped.
-        #expect(fileName("\u{301}x") == "x")
-    }
-
-    @Test func aLongNameIsCutShort() {
-        let name = fileName(String(repeating: "word ", count: 60))
-        #expect(name.utf8.count <= MP4Saver.maxNameBytes)
-        #expect(name.hasPrefix("word-word"))
-        #expect(!name.hasSuffix("-"))
-        let wide = fileName(String(repeating: "語", count: 60))
-        #expect(wide.utf8.count <= MP4Saver.maxNameBytes)
-        #expect(wide == String(repeating: "語", count: 33))
-    }
-
-    @Test func aNameWithNoLettersOrDigitsSavesUnderWhenItWasRecorded() {
-        #expect(fileName("!!! ...") == "recording-2026-12-19-14-12")
-        #expect(fileName("") == "recording-2026-12-19-14-12")
-        let morning = Date(timeIntervalSince1970: 1_797_656_640)  // 2026-12-19 05:04 UTC
-        #expect(MP4Saver.fileName(recordedAt: morning, calendar: Self.utc) == "recording-2026-12-19-05-04")
-    }
-
     @Test func savesUnderTheNameTheRecordingHasNow() async throws {
         let fake = FakeExport()
         let saver = MP4Saver(exporting: fake.make(), calendar: Self.utc)
         saver.save(project, named: "Signup bug", to: folder, folderName: "~/Movies/ClipCut")
         await settle()
-        #expect(fake.asked.map(\.name) == ["signup-bug"])
-        #expect(saver.status?.text == "Saving signup-bug.mp4 to ~/Movies/ClipCut")
+        #expect(fake.asked.map(\.name) == ["Signup bug"])
+        #expect(saver.status?.text == "Saving Signup bug.mp4 to ~/Movies/ClipCut")
         fake.end(.success(saved("signup-bug.mp4")))
         await settle()
     }
@@ -167,10 +125,10 @@ extension ExportProgress {
         let fake = FakeExport()
         let saver = MP4Saver(exporting: fake.make(), calendar: Self.utc)
         saver.save(project, named: "Recording 2026-12-19 14.12", to: folder, folderName: "~/Movies/ClipCut")
-        #expect(saver.state == .saving(file: "recording-2026-12-19-14-12.mp4", fraction: 0))
-        #expect(saver.status == .saving(file: "recording-2026-12-19-14-12.mp4", folder: "~/Movies/ClipCut"))
+        #expect(saver.state == .saving(file: "Recording 2026-12-19 14.12.mp4", fraction: 0))
+        #expect(saver.status == .saving(file: "Recording 2026-12-19 14.12.mp4", folder: "~/Movies/ClipCut"))
         await settle()
-        #expect(fake.asked.map(\.name) == ["recording-2026-12-19-14-12"])
+        #expect(fake.asked.map(\.name) == ["Recording 2026-12-19 14.12"])
         #expect(fake.asked.map(\.folder) == [folder])
 
         fake.end(.success(saved()))
@@ -189,16 +147,16 @@ extension ExportProgress {
         let progress = try #require(fake.progress)
         progress(ExportProgress(framesDone: 420, frameCount: 1_000))
         await settle()
-        #expect(saver.state == .saving(file: "recording-2026-12-19-14-12.mp4", fraction: 0.42))
+        #expect(saver.state == .saving(file: "Recording 2026-12-19 14.12.mp4", fraction: 0.42))
         // Every frame written, but the file is not complete yet, so Stop still ends the save.
         progress(ExportProgress(framesDone: 1_000, frameCount: 1_000))
         await settle()
-        #expect(saver.state == .saving(file: "recording-2026-12-19-14-12.mp4", fraction: 1))
+        #expect(saver.state == .saving(file: "Recording 2026-12-19 14.12.mp4", fraction: 1))
         #expect(saver.canStop)
         // The file is being moved into place, which can't be stopped.
         progress(.moving)
         await settle()
-        #expect(saver.state == .finishing(file: "recording-2026-12-19-14-12.mp4"))
+        #expect(saver.state == .finishing(file: "Recording 2026-12-19 14.12.mp4"))
         #expect(!saver.canStop)
         saver.stop()
         await settle()
@@ -408,7 +366,7 @@ extension ExportProgress {
     @Test func aFileThatMovesInTimeIsNotWaitedForInWords() async throws {
         let fake = FakeExport()
         var saver = try await moving(fake, within: .seconds(600))
-        #expect(saver.status?.text == "Saving signup-bug.mp4 to ~/Movies/ClipCut")
+        #expect(saver.status?.text == "Saving Signup bug.mp4 to ~/Movies/ClipCut")
         fake.end(.success(saved("signup-bug.mp4")))
         await settle()
 
@@ -659,7 +617,7 @@ extension ExportProgress {
         saver.save(project, named: "Recording 2026-12-19 14.12", to: folder, folderName: "~/Movies/ClipCut")
         await settle()
         #expect(fake.asked.count == 2)
-        #expect(saver.status == .saving(file: "recording-2026-12-19-14-12.mp4", folder: "~/Movies/ClipCut"))
+        #expect(saver.status == .saving(file: "Recording 2026-12-19 14.12.mp4", folder: "~/Movies/ClipCut"))
         fake.end(.success(saved()))
         await settle()
         #expect(saver.status?.text == "Saved. 0:31, 1920 × 1080, 9.8 MB.")
@@ -682,7 +640,7 @@ extension ExportProgress {
         let saver = MP4Saver(exporting: fake.make(), calendar: Self.utc)
         let (folder, destination) = chosen(found: true)
         saver.save(project, named: "Signup bug", to: destination)
-        #expect(saver.status?.text == "Saving signup-bug.mp4 to Archive/Clips")
+        #expect(saver.status?.text == "Saving Signup bug.mp4 to Archive/Clips")
         await settle()
         #expect(fake.asked.map(\.folder) == [folder])
         fake.end(.success(saved("signup-bug.mp4")))
@@ -697,9 +655,9 @@ extension ExportProgress {
         let renamed = URL(fileURLWithPath: "/Volumes/Archive/Films")
         destination.find = { .init(url: renamed, skipped: nil) }
         saver.save(project, named: "Signup bug", to: destination)
-        #expect(saver.status?.text == "Saving signup-bug.mp4 to Archive/Clips")
+        #expect(saver.status?.text == "Saving Signup bug.mp4 to Archive/Clips")
         await settle()
-        #expect(saver.status?.text == "Saving signup-bug.mp4 to Archive/Films")
+        #expect(saver.status?.text == "Saving Signup bug.mp4 to Archive/Films")
         fake.end(.failure(.writeFailed("gone")))
         await settle()
         #expect(saver.status?.text == "Could not write to Archive/Films. Nothing was saved.")
@@ -712,7 +670,7 @@ extension ExportProgress {
         saver.save(project, named: "Signup bug", to: destination)
         await settle()
         #expect(fake.asked.map(\.folder) == [destination.standard])
-        #expect(saver.status?.text == "Saving signup-bug.mp4 to ~/Movies/ClipCut")
+        #expect(saver.status?.text == "Saving Signup bug.mp4 to ~/Movies/ClipCut")
         fake.end(.success(saved("signup-bug.mp4")))
         await settle()
         #expect(saver.status?.text == "Archive/Clips is not available. Saved to ~/Movies/ClipCut instead.")

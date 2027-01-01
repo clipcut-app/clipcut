@@ -154,6 +154,15 @@ final class EditorModel {
     /// planned at the highest rate allowed.
     private(set) var recordingFramesPerSecond = 0.0
 
+    /// The recording's name, which is its package's.
+    private(set) var name: String
+    /// The newest rename, until it has ended.
+    @ObservationIgnored private var renaming: Task<RenameEnding, Never>?
+    @ObservationIgnored private var renames = 0
+    /// How long a save waits for the rename before it, so a disk that has stopped answering
+    /// can't hold it up. The same as for other questions to the disk.
+    @ObservationIgnored var renameLimit = Duration.seconds(3)
+
     @ObservationIgnored private let autosave: ProjectAutosave
     /// Kept in memory only: closing the window ends it.
     private var history: EditHistory
@@ -168,6 +177,7 @@ final class EditorModel {
         savesTo: @escaping @MainActor () -> MP4Saver.Destination = { .standard }, wasCutShort: Bool = false
     ) {
         package = opened.package
+        name = opened.package.name
         project = opened.project
         history = EditHistory(project: opened.project)
         playback = (try? ExportPlan(project: opened.project, recordingFramesPerSecond: 0)).map {
@@ -187,8 +197,62 @@ final class EditorModel {
         self.autosave.onFailingChange = { [weak self] failing in self?.savingFailed(failing) }
     }
 
-    /// The recording's name, read-only in v1.
-    var name: String { package.name }
+    /// What a rename came to.
+    enum RenameEnding: Equatable {
+        /// It has that name already.
+        case unchanged
+        /// It is called `name` now, which can have a number that wasn't typed.
+        case renamed(name: String, savedFile: MP4Saver.RenamedFile)
+        /// The recording keeps the name it had.
+        case failed
+    }
+
+    /// The MP4 being saved has the recording's name, and the movie is read by its path.
+    var canRename: Bool { !saver.isSaving }
+
+    /// Renames the recording to what was typed, and the MP4 saved last with it. An emptied
+    /// name goes back to the one from when it was recorded. Not a step for Undo, which is for
+    /// the video. Renames run one at a time, and a save or a close waits for them.
+    @discardableResult
+    func rename(to typed: String) -> Task<RenameEnding, Never> {
+        guard canRename else { return Task { .unchanged } }
+        let earlier = renaming
+        renames += 1
+        let number = renames
+        let task = Task { () -> RenameEnding in
+            _ = await earlier?.value
+            let ending = await renameNow(to: typed)
+            if number == renames { renaming = nil }
+            return ending
+        }
+        renaming = task
+        return task
+    }
+
+    private func renameNow(to typed: String) async -> RenameEnding {
+        // A name set in Finder can hold what can't be typed here. It stays until it is edited.
+        guard typed != name, typed != RecordingName.typed(name) else { return .unchanged }
+        let wanted = RecordingName.finished(typed) ?? RecordingName.dated(project.createdAt)
+        let old = name
+        do {
+            // For as long as it takes: a slow disk may still do it, and then the name is the new one.
+            name = try await MP4Saver.Exporting.askDisk(limit: nil) { [package] in
+                Result { () throws(FileRename.Failure) in try package.rename(to: wanted) }
+            }.get()
+        } catch {
+            return .failed
+        }
+        guard name != old else { return .unchanged }
+        return .renamed(
+            name: name, savedFile: await saver.renameLastSaved(to: name, recordedAt: project.createdAt))
+    }
+
+    /// Follows a rename made in Finder, for when the window comes forward.
+    func checkName() async {
+        let number = renames
+        let found = await Task.detached { [package] in package.name }.value
+        if renaming == nil, number == renames, found != name { name = found }
+    }
 
     var canEdit: Bool { !isMediaMissing && !isMovieUnreadable }
 
@@ -257,7 +321,29 @@ final class EditorModel {
         applyTyping?()
         playback?.pause()
         cutShort = nil
-        saver.save(project, named: name, to: savesTo())
+        var renamed: (@MainActor () async -> String)?
+        if let renaming {
+            renamed = { [self] in
+                await Self.wait(for: renaming, atMost: renameLimit)
+                return name
+            }
+        }
+        saver.save(project, named: name, once: renamed, to: savesTo())
+    }
+
+    /// Waits for a rename to end, and no longer once the save it holds up is stopped.
+    private static func wait(for renaming: Task<RenameEnding, Never>, atMost limit: Duration) async {
+        let (ended, end) = AsyncStream.makeStream(of: Void.self)
+        Task {
+            _ = await renaming.value
+            end.finish()
+        }
+        let waiting = Task {
+            try? await Task.sleep(for: limit)
+            end.finish()
+        }
+        for await _ in ended {}
+        waiting.cancel()
     }
 
     /// The last MP4 saved, for the header. An edit marks it as out of date, and undoing
@@ -374,6 +460,7 @@ final class EditorModel {
     func close() async {
         applyTyping?()
         await autosave.saveNow()
+        _ = await renaming?.value
     }
 
     /// Waits until every pending save has finished.

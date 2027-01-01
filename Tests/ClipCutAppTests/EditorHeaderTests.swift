@@ -36,7 +36,7 @@ import Testing
         RunLoop.main.run(until: Date(timeIntervalSinceNow: seconds))
     }
 
-    func saveMP4(as name: String = "recording-2026-12-19-14-12.mp4") async {
+    func saveMP4(as name: String = "Recording 2026-12-19 14.12.mp4") async {
         controller.model.saveMP4()
         await settle()
         fake.end(.success(MP4SaverTests().saved(name)))

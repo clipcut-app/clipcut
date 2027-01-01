@@ -157,8 +157,7 @@ final class PreviewLayerView: NSView {
     private func openMovie() async {
         let movie: PreviewMovie
         do {
-            let url = try PreviewMovie.file(model.project.recording.video, in: model.package.currentURL)
-            movie = try await PreviewMovie(url: url)
+            movie = try await findMovie()
         } catch {
             Self.log.error("Could not open the recording for the preview: \(Self.brief(error), privacy: .public)")
             giveUp()
@@ -176,6 +175,21 @@ final class PreviewLayerView: NSView {
             openAgain()
         }
         join()
+    }
+
+    /// Opens the movie. A package that is renamed meanwhile takes it along, so it is then
+    /// looked for where the package is now.
+    private func findMovie() async throws -> PreviewMovie {
+        var package = model.package.currentURL
+        while true {
+            do {
+                return try await PreviewMovie(url: PreviewMovie.file(model.project.recording.video, in: package))
+            } catch {
+                let now = model.package.currentURL
+                guard now != package else { throw error }
+                package = now
+            }
+        }
     }
 
     /// The movie can't go on as it is: its player gave up, or its frames can't be joined or
@@ -217,7 +231,7 @@ final class PreviewLayerView: NSView {
     private func loadPointer() {
         guard model.project.recording.events != nil else { return }
         let project = model.project
-        let package = model.package.currentURL
+        let package = model.package
         Task { [weak self] in
             // AppKit is read here, on the main actor. Without the arrow no cursor is drawn.
             var read: CursorBitmap?
@@ -231,7 +245,12 @@ final class PreviewLayerView: NSView {
             // first, so never on the main actor.
             let loaded = await Task.detached(priority: .userInitiated) { () -> PreviewPointer? in
                 guard let device = try? RenderDevice() else { return nil }
-                return PreviewPointer.load(project: project, package: package, arrow: arrow, device: device)
+                while true {
+                    let url = package.currentURL
+                    let loaded = PreviewPointer.load(project: project, package: url, arrow: arrow, device: device)
+                    // None are found either when the package is renamed meanwhile.
+                    guard loaded.isEmpty, package.currentURL != url else { return loaded }
+                }
             }.value
             guard let self, let loaded else { return }
             pointer = loaded
