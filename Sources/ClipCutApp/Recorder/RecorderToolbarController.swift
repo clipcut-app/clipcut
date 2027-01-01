@@ -1140,11 +1140,12 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
         // Answering its prompt can bring ClipCut back here, and a new read could bring the
         // prompt straight back.
         guard screenRead == nil else { return }
-        let granted = access.isOn()
-        // That can stay false in a running app after access is turned on, so once the person
-        // has asked for access and been to System Settings, ScreenCaptureKit is asked too. Not
-        // before: while macOS doesn't know this build, every read brings up its prompt, also
-        // right after the person turned it down.
+        // `isOn` can stay false in a running app after access is turned on. What a read found
+        // holds until the person is in System Settings again, the only place to turn it off.
+        let granted = access.isOn() || (wasLetIn && !mayHaveChanged)
+        // Once the person has asked for access and been to System Settings, ScreenCaptureKit is
+        // asked too. Not before: while macOS doesn't know this build, every read brings up its
+        // prompt, also right after the person turned it down.
         guard !granted, askedForAccess, mayHaveChanged else {
             setScreenAccess(granted)
             return
@@ -1163,11 +1164,11 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
     /// Whether System Settings has been in front since macOS was asked, or since the last read
     /// that checked access.
     private var beenToSettings = false
-    /// Whether macOS let the last read through. Then the next one brings up no prompt.
+    /// Whether macOS let the last read through.
     private var wasLetIn = false
     /// Whether a read can find access that an earlier one didn't. The toolbar can be clicked
     /// without leaving System Settings, before and after access is turned on there.
-    private var mayHaveChanged: Bool { beenToSettings || wasLetIn || access.settingsInFront() }
+    private var mayHaveChanged: Bool { beenToSettings || access.settingsInFront() }
 
     @objc private func frontAppChanged(_ notification: Notification) {
         let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
@@ -1186,8 +1187,14 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
     private var accessNeeded: StatusMessage { access.hasAsked ? .permissionNeeded : .accessAsk }
 
     private func readForAccess() {
-        beenToSettings = false
-        read(checkingAccess: true) { [weak self] answer in self?.setScreenAccess(answer == .allowed) }
+        // A visit that isn't over can still change the answer.
+        beenToSettings = access.settingsInFront()
+        read(checkingAccess: true) { [weak self] answer in
+            guard let self else { return }
+            // A failed read says nothing about the visit, so access that was on is checked again.
+            if answer == .failed, wasLetIn { beenToSettings = true }
+            setScreenAccess(answer == .allowed)
+        }
     }
 
     /// What came of reading the screen, which can bring up macOS's prompt.

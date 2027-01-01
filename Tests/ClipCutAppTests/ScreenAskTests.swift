@@ -438,6 +438,13 @@ struct ScreenAskTests {
         toolbar.checkScreenAccess()
         try await wait { toolbar.model.hasScreenAccess }
         #expect(reads.count == 2)
+        // Turned off again before leaving.
+        reads.answer = .refused
+        toolbar.access.settingsInFront = { false }
+        toolbar.checkScreenAccess()
+        try await wait { reads.count == 3 }
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(!toolbar.model.hasScreenAccess)
         toolbar.hide()
     }
 
@@ -446,10 +453,37 @@ struct ScreenAskTests {
         toolbar.cameToFront(ScreenRecordingAccess.systemSettings)
         toolbar.checkScreenAccess()
         try await wait { toolbar.model.hasScreenAccess }
-        // Shown again, or back from another app, without a visit in between.
+        // Shown again, or back from another app, without a visit in between. Record works at
+        // once: ⇧⌘2 shows a hidden toolbar and starts in the same press.
         toolbar.checkScreenAccess()
-        try await wait { reads.count == 2 && toolbar.model.hasScreenAccess }
+        #expect(toolbar.model.hasScreenAccess)
+        #expect(reads.count == 1)
         #expect(toolbar.model.status.shown == nil)
+        // After another visit it is checked again.
+        reads.answer = .refused
+        toolbar.cameToFront(ScreenRecordingAccess.systemSettings)
+        toolbar.checkScreenAccess()
+        try await wait { reads.count == 2 }
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(!toolbar.model.hasScreenAccess)
+        toolbar.hide()
+    }
+
+    @Test func aFailedCheckAfterAVisitIsMadeAgain() async throws {
+        try askMacOS()
+        toolbar.cameToFront(ScreenRecordingAccess.systemSettings)
+        toolbar.checkScreenAccess()
+        try await wait { toolbar.model.hasScreenAccess }
+        reads.answer = .failed
+        toolbar.cameToFront(ScreenRecordingAccess.systemSettings)
+        toolbar.checkScreenAccess()
+        try await wait { reads.count == 2 }
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(!toolbar.model.hasScreenAccess)
+        reads.answer = .allowed
+        toolbar.checkScreenAccess()
+        try await wait { toolbar.model.hasScreenAccess }
+        #expect(reads.count == 3)
         toolbar.hide()
     }
 
