@@ -372,8 +372,8 @@ struct WindowSurroundTests {
     /// Another app's window that moves, with a palette of that app and the windows of a third
     /// app in front of it: the dark follows it and covers the third app's windows, and every frame
     /// of its recording holds nothing but the window's own colour. A sheet on it is recorded, so
-    /// it isn't dark.
-    @Test(.enabled(if: CGPreflightScreenCaptureAccess())) func noneOfItIsInTheRecordingButASheetIs() async throws {
+    /// it isn't dark. Run by `EditorInFrontTests`.
+    func noneOfItIsInTheRecordingButASheetIs() async throws {
         let folder = FileManager.default.temporaryDirectory.appending(path: "clipcut-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: folder) }
@@ -466,6 +466,14 @@ struct WindowSurroundTests {
     }
 }
 
+extension EditorInFrontTests {
+    /// Here too because of its windows: the capture tests would film them as they move.
+    @MainActor @Test(.enabled(if: isAskedFor && CGPreflightScreenCaptureAccess()), .timeLimit(.minutes(2)))
+    func theDarkAroundAWindowIsNotInItsRecording() async throws {
+        try await WindowSurroundTests().noneOfItIsInTheRecordingButASheetIs()
+    }
+}
+
 /// The other app, in a process that runs only this.
 @Suite struct OtherAppProcess {
     @MainActor @Test(.enabled(if: OtherApp.isThisProcess)) func anotherAppsWindow() { OtherApp.run() }
@@ -521,7 +529,7 @@ struct WindowSurroundTests {
                 srgbRed: CGFloat(blueGreenRed[2]) / 255, green: CGFloat(blueGreenRed[1]) / 255,
                 blue: CGFloat(blueGreenRed[0]) / 255, alpha: 1))
         let sheet = plain(NSRect(origin: .zero, size: sheetSize), .red)
-        let palette = plain(NSRect(origin: NSPoint(x: home.x + 90, y: home.y + 20), size: paletteSize), .green)
+        let palette = plain(NSRect(origin: NSPoint(x: home.x + 90, y: home.y + 20), size: paletteSize), .yellow)
         palette.level = .floating
         window.orderFrontRegardless()
         let timer = Timer(timeInterval: 1 / 60, repeats: true) { _ in
