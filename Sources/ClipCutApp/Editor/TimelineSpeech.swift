@@ -19,12 +19,8 @@ enum TimelineSpeech: Equatable, Sendable {
     @MainActor var text: String {
         switch self {
         case .marked(let length, let from, let to, let canCut):
-            // Under a minute the two places are plain numbers: "from 12.4 to 16.6".
-            let places =
-                to < .milliseconds(59_950)
-                ? "from \(Self.number(from)) to \(Self.number(to))"
-                : "from \(PreviewPlayback.spoken(from)) to \(PreviewPlayback.spoken(to))"
-            return "Marked \(PreviewPlayback.spoken(length)), \(places)." + (canCut ? " Press C to cut." : "")
+            return "Marked \(PreviewPlayback.spoken(length)), from \(Self.places(from: from, to: to))."
+                + (canCut ? " Press C to cut." : "")
         case .cut(let length, let left):
             return "Cut \(PreviewPlayback.spoken(length)). \(PreviewPlayback.spoken(left)) left."
         case .split(let place, let selected, let canDelete):
@@ -43,6 +39,17 @@ enum TimelineSpeech: Equatable, Sendable {
         case .zoomRemoved(let left):
             return TimelineReadout.zoomRemoved(left: left).text
         }
+    }
+
+    /// Two places in the finished video. Under a minute they are plain numbers: `12.4 to 16.6`.
+    @MainActor static func places(from: MediaTime, to: MediaTime) -> String {
+        to < .milliseconds(59_950)
+            ? "\(number(from)) to \(number(to))" : "\(PreviewPlayback.spoken(from)) to \(PreviewPlayback.spoken(to))"
+    }
+
+    /// The same where no length says the unit: `12.4 to 16.6 seconds`.
+    @MainActor static func span(from: MediaTime, to: MediaTime) -> String {
+        to < .milliseconds(59_950) ? "\(number(from)) to \(PreviewPlayback.spoken(to))" : places(from: from, to: to)
     }
 
     /// Seconds to one decimal, dropping `.0`: `12.4`, `16`.
@@ -88,12 +95,6 @@ extension TimelineModel {
     func remove(zoom id: String) {
         if selection != .zoom(id) { selectZoom(id) }
         if selection == .zoom(id) { removeZoom() }
-    }
-
-    /// ⌫ on a focused splice puts it back, chosen or not.
-    func putBack(splice id: String) {
-        if selection != .splice(id) { selectSplice(id) }
-        if selection == .splice(id) { putBack() }
     }
 
     /// VoiceOver's step for the playhead, which it reads as a slider.

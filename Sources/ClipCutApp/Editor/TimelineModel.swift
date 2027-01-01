@@ -479,7 +479,7 @@ final class TimelineModel {
         chosen = nil
     }
 
-    /// The keyboard is on a splice or a zoom, where ⌫ is for that one. Anything else that
+    /// The keyboard is on a part of the film or a zoom, where ⌫ is for that one. Anything else that
     /// is selected is let go, so the bar never names one thing while ⌫ takes another.
     func keyboardReached(_ part: Selection) {
         if let selection, selection != part { clearSelection() }
@@ -548,6 +548,17 @@ final class TimelineModel {
         guard selection != .split(id) else { return clearSelection() }
         select(.split(id))
         movePlayhead(to: split.position)
+    }
+
+    /// Selects a piece with the keyboard or VoiceOver. The playhead goes to its first frame,
+    /// unless it is in the piece already. Again lets go.
+    func selectPiece(_ piece: TimelineMark) {
+        guard takesEdits else { return }
+        guard selection != .piece(piece) else { return clearSelection() }
+        select(.piece(piece))
+        guard playhead < piece.start || playhead >= piece.end else { return }
+        editor.playback?.seek(atOrAfter: film.outputTime(at: piece.start))
+        revealPlayhead()
     }
 
     /// The Join button: the film is whole again at the selected split.
