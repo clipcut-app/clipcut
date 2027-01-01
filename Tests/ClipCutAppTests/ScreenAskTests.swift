@@ -376,12 +376,57 @@ struct ScreenAskTests {
 
     @MainActor final class Steps { var steps: [String] = [] }
 
-    /// Notes what would be asked and opened, and does neither.
+    /// macOS's prompt, turned down, brings ClipCut back to the front. Reading the screen then
+    /// could bring the prompt straight back.
+    @Test func comingBackReadsOnlyAfterSystemSettings() async throws {
+        try seeTheSentence()
+        reads.answer = .refused
+        _ = replaceAccess(identity: "a new build")
+        turnAccessOff()
+        toolbar.pressStatusButton()
+        toolbar.checkScreenAccess()
+        toolbar.cameToFront("com.apple.accessibility.universalAccessAuthWarn")
+        toolbar.checkScreenAccess()
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(reads.count == 0)
+        #expect(toolbar.model.status.shown == .permissionNeeded)
+
+        toolbar.cameToFront(ScreenRecordingAccess.systemSettings)
+        toolbar.checkScreenAccess()
+        try await wait { reads.count == 1 }
+        // Refused: clicks on the toolbar don't read again until the next visit.
+        try await Task.sleep(for: .milliseconds(100))
+        toolbar.checkScreenAccess()
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(reads.count == 1)
+
+        reads.answer = .allowed
+        toolbar.cameToFront(ScreenRecordingAccess.systemSettings)
+        toolbar.checkScreenAccess()
+        try await wait { toolbar.model.hasScreenAccess }
+        #expect(reads.count == 2)
+        #expect(toolbar.model.status.shown == nil)
+        toolbar.hide()
+    }
+
+    /// System Settings is often open for something else.
+    @Test func systemSettingsAloneReadsNothing() async throws {
+        try seeTheSentence()
+        _ = replaceAccess(identity: "a new build")
+        toolbar.cameToFront(ScreenRecordingAccess.systemSettings)
+        toolbar.checkScreenAccess()
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(reads.count == 0)
+        #expect(toolbar.model.status.shown == .accessAsk)
+        toolbar.hide()
+    }
+
+    /// Notes what would be asked and opened, and does neither. Access is off.
     private func replaceAccess(identity: String) -> Steps {
         let did = Steps()
         toolbar.access = ScreenRecordingAccess(
-            defaults: toolbar.access.defaults, identity: identity, askMacOS: { did.steps.append("ask") },
-            openList: { did.steps.append("open") })
+            defaults: toolbar.access.defaults, identity: identity, isOn: { false },
+            askMacOS: { did.steps.append("ask") }, openList: { did.steps.append("open") })
         return did
     }
 

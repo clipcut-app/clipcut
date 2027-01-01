@@ -19,6 +19,8 @@ swift build --configuration "$configuration" --product ClipCutApp
 bin_dir="$(swift build --configuration "$configuration" --show-bin-path)"
 
 app=".build/app/ClipCut.app"
+code_hash() { codesign --display --verbose=2 "$1" 2>&1 | sed -n 's/^CDHash=//p'; }
+last_hash="$(code_hash "$app" || true)"
 rm -rf "$app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp App/Info.plist "$app/Contents/Info.plist"
@@ -45,5 +47,13 @@ if [ "$identity" = "-" ]; then timestamp=--timestamp=none; fi
 codesign --force --sign "$identity" "$timestamp" --options runtime \
     --entitlements App/ClipCut.entitlements "$app"
 codesign --verify --strict "$app"
+
+# macOS gives Screen Recording access to one ad hoc build only. Left alone, the switch in
+# System Settings stays on for the last build, this one gets no access, and macOS asks again
+# each time it looks. Forgetting that access lets macOS ask about this build once.
+if [ "$identity" = "-" ] && [ "$(code_hash "$app")" != "$last_hash" ]; then
+    # Fails when macOS has never seen ClipCut, and then there is nothing to forget.
+    tccutil reset ScreenCapture "$(plutil -extract CFBundleIdentifier raw App/Info.plist)" > /dev/null 2>&1 || true
+fi
 
 echo "Built $app"

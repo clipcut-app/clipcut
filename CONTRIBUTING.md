@@ -57,6 +57,10 @@ truth for targets, plain-text files to review, and no project file to merge. You
 can still open `Package.swift` in Xcode to edit and debug; run the bundle from the
 script when you need the sandbox and entitlements to apply.
 
+macOS takes each new ad hoc build for another app, so you turn on Screen Recording for
+ClipCut again after a build that changed it. The script removes the last build's entry
+from that list, because its switch would stay on and do nothing.
+
 Only one copy of ClipCut runs at a time, wherever it is on the disk. Quit the one you
 use before you open your build, or your build hands over to it and quits.
 
