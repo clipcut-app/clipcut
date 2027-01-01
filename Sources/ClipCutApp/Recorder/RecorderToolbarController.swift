@@ -154,6 +154,7 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
     ) {
         self.model = model
         positions = ToolbarPositions(defaults: defaults)
+        access = ScreenRecordingAccess(defaults: defaults)
         picker = AreaPickerController(defaults: defaults)
         super.init()
         model.onPickDisplay = { [weak self] byKeyboard in self?.openDisplayPicker(byKeyboard: byKeyboard) }
@@ -1054,6 +1055,10 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
     }
 
     private var askedForAccess = false
+    /// Asks macOS for access and opens its list. Tests replace it.
+    var access: ScreenRecordingAccess
+    /// Says that access is off, with the button that helps now.
+    private var accessNeeded: StatusMessage { access.hasAsked ? .permissionNeeded : .accessAsk }
 
     private func readForAccess() {
         read(checkingAccess: true) { [weak self] answer in self?.setScreenAccess(answer == .allowed) }
@@ -1126,7 +1131,7 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
     private func dropScreenAsk(hiding: Bool = false) {
         if hiding || !onlyChecksAccess { endRead() }
         model.status.dropScreenAsk()
-        if !model.hasScreenAccess { model.status.set(.permissionNeeded) }
+        if !model.hasScreenAccess { model.status.set(accessNeeded) }
     }
 
     /// Goes on to what the sentence was shown for: a recording, or, with access still off,
@@ -1145,18 +1150,19 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
         if granted, !model.hasScreenAccess { model.status.dropScreenAsk() }
         model.hasScreenAccess = granted
         if granted {
-            model.status.clear { $0 == .permissionNeeded }
+            access.noteAsked()
+            model.status.clear { $0 == .permissionNeeded || $0 == .accessAsk }
         } else {
-            model.status.set(.permissionNeeded)
+            model.status.set(accessNeeded)
         }
         updateSlip()
     }
 
-    /// The first time, macOS asks and adds ClipCut to the Screen Recording list; then the
-    /// list opens so the person can turn it on.
+    /// Does what the button in the slip says.
     func pressStatusButton() {
         switch model.status.shown {
         case .permissionNeeded: openScreenRecordingSettings()
+        case .accessAsk: askForAccess()
         case .screenRefused:
             openScreenRecordingSettings()
             model.status.clear { $0 == .screenRefused }
@@ -1171,14 +1177,20 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
         }
     }
 
+    /// Leaves the person with macOS's prompt. The button then opens System Settings, for
+    /// when the prompt was turned down or macOS had its answer already and showed none.
+    private func askForAccess() {
+        askedForAccess = true
+        access.ask()
+        model.status.set(.permissionNeeded)
+        updateSlip()
+    }
+
     private func openScreenRecordingSettings() {
         askedForAccess = true
         // A check macOS has not answered gives way to the one on coming back.
         if onlyChecksAccess { endRead() }
-        _ = CGRequestScreenCaptureAccess()
-        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture") {
-            NSWorkspace.shared.open(url)
-        }
+        access.openList()
     }
 
     /// Shows, changes or hides the slip under the bar. Never two at once: a new message

@@ -330,6 +330,63 @@ struct ScreenAskTests {
         toolbar.hide()
     }
 
+    /// macOS's prompt has its own way to System Settings, and stays up until one of its
+    /// buttons is pressed.
+    @Test func systemSettingsOpensOnlyOnceMacOSHasAsked() {
+        let did = replaceAccess(identity: "a new build")
+        turnAccessOff()
+        #expect(toolbar.model.status.shown == .accessAsk)
+        toolbar.pressStatusButton()
+        #expect(did.steps == ["ask"])
+        #expect(toolbar.model.status.shown == .permissionNeeded)
+        toolbar.pressStatusButton()
+        #expect(did.steps == ["ask", "open"])
+        toolbar.hide()
+    }
+
+    @Test func aBuildMacOSDoesNotKnowIsAskedAboutAgain() {
+        _ = replaceAccess(identity: "one build")
+        turnAccessOff()
+        toolbar.pressStatusButton()
+        turnAccessOff()
+        #expect(toolbar.model.status.shown == .permissionNeeded)
+        _ = replaceAccess(identity: "the next build")
+        turnAccessOff()
+        #expect(toolbar.model.status.shown == .accessAsk)
+        toolbar.hide()
+    }
+
+    /// Turned off later: macOS has its answer already and would show no prompt.
+    @Test func systemSettingsOpensAtOnceWhenAccessWasOnBefore() async throws {
+        let did = replaceAccess(identity: "a build that was let in")
+        toolbar.toggleRecording()
+        toolbar.model.hasScreenAccess = false
+        toolbar.pressStatusButton()
+        try await wait { toolbar.model.hasScreenAccess }
+        turnAccessOff()
+        #expect(toolbar.model.status.shown == .permissionNeeded)
+        toolbar.pressStatusButton()
+        #expect(did.steps == ["open"])
+        toolbar.hide()
+    }
+
+    @MainActor final class Steps { var steps: [String] = [] }
+
+    /// Notes what would be asked and opened, and does neither.
+    private func replaceAccess(identity: String) -> Steps {
+        let did = Steps()
+        toolbar.access = ScreenRecordingAccess(
+            defaults: toolbar.access.defaults, identity: identity, askMacOS: { did.steps.append("ask") },
+            openList: { did.steps.append("open") })
+        return did
+    }
+
+    /// A mode change says again what is needed.
+    private func turnAccessOff() {
+        toolbar.model.hasScreenAccess = false
+        toolbar.model.stepMode(by: 1)
+    }
+
     @Test func aModeChangeDropsTheSentence() async throws {
         toolbar.toggleRecording()
         toolbar.model.stepMode(by: 1)
