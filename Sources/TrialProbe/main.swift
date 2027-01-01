@@ -184,12 +184,19 @@ let app = NSApplication.shared
 app.setActivationPolicy(.regular)
 Task { @MainActor in
     do {
+        setenv("QUIET", "1", 1)
         try await time()
         for round in 1...3 {
             setenv("NOCUT", "1", 1)
             try await resize("without, \(round)")
             unsetenv("NOCUT")
             try await resize("with, \(round)")
+        }
+        unsetenv("QUIET")
+        for round in 1...2 {
+            try await record("child, still, \(round)", sheet: false, busy: false)
+            try await record("child, busy, \(round)", sheet: false, busy: true)
+            try await record("sheet, still, \(round)", sheet: true, busy: false)
         }
     } catch { print("FAILED \(error)") }
     exit(0)

@@ -302,7 +302,9 @@ struct OwnWindowCaptureTests {
         let window = DisplayCaptureSource.Window(id: CGWindowID(await marker.window.windowNumber), processID: getpid())
         try await Self.waitUntilListed(window)
         try await Task.sleep(for: .milliseconds(300))
-        let source = try DisplayCaptureSource(Self.ownWindow(window))
+        var configuration = Self.ownWindow(window)
+        configuration.longestHold = 20_000_000_000
+        let source = try DisplayCaptureSource(configuration)
         let samples = try await source.start()
         let pictures = Mutex<[(picture: MarkerPicture, marked: Int)]>([])
         let watching = Task {

@@ -256,7 +256,11 @@ import Testing
     @Test func framesAreNotHeldForLong() {
         let silent = Screen([Self.sheet])
         #expect(!silent.takes(Self.withSheet, at: 0) && !silent.takes(Self.withSheet, at: 490))
-        #expect(silent.takes(Self.withSheet, at: 510) && silent.takes(Self.withSheet, at: 1_400))
+        // Given up once, until there is an answer.
+        for time in stride(from: 510, to: 10_000, by: 16) { #expect(silent.takes(Self.withSheet, at: Int64(time))) }
+        #expect(silent.asks.count == 1)
+        silent.answers(at: 10_000)
+        #expect(silent.takes(Self.withSheet, at: 10_010) && silent.takes(Self.window.size, at: 10_060))
 
         let refusing = Screen([Self.sheet])
         #expect(!refusing.takes(Self.withSheet, at: 0))
@@ -266,7 +270,7 @@ import Testing
         #expect(!refusing.takes(Self.withSheet, at: 1_100))
         #expect(refusing.asks.count == 2)
         // They are counted, also once the recording is over.
-        #expect(silent.cut.oddFrames == 2 && refusing.cut.oddFrames == 2)
+        #expect(silent.cut.oddFrames == 595 && refusing.cut.oddFrames == 2)
         refusing.cut.end()
         #expect(refusing.cut.oddFrames == 2)
     }
@@ -287,6 +291,43 @@ import Testing
         #expect(WindowCut.part(of: size, .init(window: Self.window, others: [right, left])) == nil)
         // These two put the window in the same place.
         #expect(WindowCut.part(of: size, .init(window: Self.window, others: [inside, left]))?.part?.minX == 60)
+    }
+
+    /// A sheet that grew while it was cut off, and after which as much is filmed as before.
+    @Test func theSizeThatStaysIsTheNewestOne() {
+        let screen = Screen([Self.sheet])
+        #expect(!screen.takes(Self.withSheet, at: 0))
+        screen.answers(at: 30)
+        #expect(screen.takes(Self.window.size, at: 40))
+        var sheet = Self.sheet
+        sheet.bounds.size.height += 100
+        screen.others = [sheet]
+        #expect(!screen.takes(Self.window.size, at: 200))
+        screen.answers(at: 220)
+        #expect(screen.takes(Self.window.size, at: 280))
+        screen.others = []
+        #expect(screen.idles(at: 400))
+        screen.answers(at: 420)
+        #expect(!screen.takes(CGSize(width: 800, height: 432), at: 480))
+        #expect(screen.asks == [Self.sheetPart, Self.sheetPart, nil, Self.sheetPart])
+    }
+
+    /// Frames that never have the window's size, whatever is asked for.
+    @Test func aPartThatNeverShowsTheWindowIsNotAskedForAgainAndAgain() {
+        let screen = Screen([Self.sheet])
+        var held = 0
+        var asked = 0
+        for time in stride(from: 0, to: 20_000, by: 16) {
+            let isCut = screen.asks.last.flatMap { $0 } != nil
+            let size = isCut ? CGSize(width: 303, height: 243) : Self.withSheet
+            if !screen.takes(size, at: Int64(time)) { held += 1 }
+            if screen.asks.count > asked {
+                asked = screen.asks.count
+                screen.answers(at: Int64(time) + 8)
+            }
+        }
+        // After 1, 2, 4, 8 and 16 seconds.
+        #expect(asked <= 10 && held <= 30, "\(asked) changes, \(held) held")
     }
 
     /// Only the window is filmed then, and the part reaches past it.
@@ -324,8 +365,12 @@ import Testing
         let screen = Screen([Self.sheet])
         #expect(!screen.takes(Self.withSheet, at: 0))
         screen.answers(at: 30)
-        #expect(!screen.takes(Self.withSheet, at: 10_000))
-        #expect(screen.asks == [Self.sheetPart, nil])
+        // The sheet moves, much later.
+        var sheet = Self.sheet
+        sheet.bounds.origin.x -= 30
+        screen.others = [sheet]
+        #expect(!screen.takes(Self.window.size, at: 10_000))
+        #expect(screen.asks == [Self.sheetPart, Self.sheetPart.offsetBy(dx: 30, dy: 0)])
     }
 
     @Test func nothingIsHeldBackAfterTheEnd() {

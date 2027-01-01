@@ -48,6 +48,8 @@ final class WindowCut: Sendable {
     struct Cut {
         /// In points from the top left of all that is filmed, or `nil` for all of it.
         var part: CGRect?
+        /// The size of all that is filmed then.
+        var all: CGSize?
         /// The attached windows that reached out then, and every other window of the app.
         var attached: [Other] = []
         var known: Set<CGWindowID> = []
@@ -75,7 +77,20 @@ final class WindowCut: Sendable {
             guard part != nil, !attached.isEmpty, now.count == attached.count,
                 out.allSatisfy({ known.contains($0.id) })
             else { return nil }
-            return Cut(part: WindowCut.part(seen.window.size, in: now), attached: now, known: seen.known)
+            return Cut(seen, attached: now)
+        }
+
+        /// All of it.
+        init() {}
+
+        /// The window alone, out of itself and `attached`.
+        init(_ seen: Seen, attached: [Other]) {
+            let window = CGRect(origin: .zero, size: seen.window.size)
+            let all = attached.reduce(window) { $0.union($1.bounds) }
+            part = window.offsetBy(dx: -all.minX, dy: -all.minY)
+            self.all = all.size
+            self.attached = attached
+            known = seen.known
         }
     }
 
@@ -86,8 +101,8 @@ final class WindowCut: Sendable {
         /// What the stream was last asked for, and what it filmed before that.
         var cut = Cut()
         var before = Cut()
-        /// The newest part that was asked for and the size of all that was filmed then.
-        var newest: (part: CGRect, filmed: CGSize)?
+        /// The newest that was for a part.
+        var newest: Cut?
         /// Whether the stream has still to answer.
         var isChanging = false
         /// Whether it was asked because the window is being resized. Its frames are only a
@@ -113,9 +128,15 @@ final class WindowCut: Sendable {
         var takesAllUntil: Int64 = .min
         /// Until then the stream isn't asked for anything either.
         var refusedUntil: Int64 = .min
+        /// Changes in a row that were refused or didn't help. Each makes the next wait longer.
+        var failures = 0
+        var longestHold = WindowCut.longestHold
 
-        mutating func ask(for cut: Cut, isResizing: Bool = false) -> () -> Void {
+        mutating func ask(for cut: Cut, at now: Int64, isResizing: Bool = false) -> () -> Void {
             (before, self.cut) = (self.cut, cut)
+            if cut.part != nil { newest = cut }
+            // Given up once is enough until the stream has answered.
+            if now < takesAllUntil { takesAllUntil = .max }
             self.isResizing = isResizing
             isChanging = true
             (good, unexplained, unsettled) = (nil, nil, nil)
@@ -136,12 +157,20 @@ final class WindowCut: Sendable {
             held = (since, now)
             guard now - since > longestHold else { return false }
             held = nil
-            takesAllUntil = now + pauseAfterGivingUp
+            takesAllUntil = isChanging ? .max : now + pauseAfterGivingUp
             return true
+        }
+
+        mutating func fail(at now: Int64) {
+            held = nil
+            refusedUntil = now + pauseAfterGivingUp << min(failures, 6)
+            failures += 1
         }
     }
 
-    private let state = Mutex(State())
+    private let state: Mutex<State>
+
+    init(longestHold: Int64 = WindowCut.longestHold) { state = Mutex(State(longestHold: longestHold)) }
 
     /// Sizes and places this close are the same, in points.
     static let slack: CGFloat = 1
@@ -220,14 +249,14 @@ final class WindowCut: Sendable {
         if let seen {
             if isAbout(filmed, seen.window.size) { return (state.take(filmed), nil) }
             if let cut = part(of: filmed, seen) {
-                state.newest = cut.part.map { ($0, filmed) }
-                return (state.takesAnyway(at: now), state.ask(for: cut))
+                return (state.takesAnyway(at: now), state.ask(for: cut, at: now))
             }
             // After a sheet, all that is filmed can stay as large as it was.
-            if let newest = state.newest, isAbout(newest.filmed, filmed),
-                isAbout(newest.part.size, seen.window.size)
+            if var newest = state.newest, let part = newest.part, let all = newest.all,
+                isAbout(all, filmed), isAbout(part.size, seen.window.size)
             {
-                return (state.takesAnyway(at: now), state.ask(for: Cut(part: newest.part, known: seen.known)))
+                (newest.attached, newest.known) = ([], seen.known)
+                return (state.takesAnyway(at: now), state.ask(for: newest, at: now))
             }
         }
         // Something else, such as a window that is being resized or one that isn't on screen.
@@ -245,15 +274,21 @@ final class WindowCut: Sendable {
         let isCurrent = seen.map(state.cut.isCurrent) ?? true
         // Until the change has settled, a frame of the part before is the same size.
         if isCurrent, isAbout(filmed, size), isSettled || state.before.part == nil {
+            if isSettled { state.failures = 0 }
             return (state.take(filmed), nil)
         }
         guard isSettled else { return (state.takesAnyway(at: now), nil) }
         if !isCurrent, let seen, let next = state.cut.following(seen) {
             let isResizing = !isAbout(size, state.cut.part?.size ?? .zero)
-            return (isResizing || state.takesAnyway(at: now), state.ask(for: next, isResizing: isResizing))
+            return (isResizing || state.takesAnyway(at: now), state.ask(for: next, at: now, isResizing: isResizing))
         }
-        // All of it again, to see how large that is now.
-        return (state.takesAnyway(at: now), state.ask(for: Cut()))
+        // All of it again, to see how large that is now. A part that never showed just the window
+        // was the wrong one, and asking for it again at once would go on for good.
+        if isCurrent, state.good == nil, !state.isResizing {
+            state.fail(at: now)
+            return (true, state.ask(for: Cut(), at: now))
+        }
+        return (state.takesAnyway(at: now), state.ask(for: Cut(), at: now))
     }
 
     /// The stream says at `now` that nothing has changed. While a part is filmed it can say so
@@ -273,23 +308,23 @@ final class WindowCut: Sendable {
                 return Self.whole(filmed, at: now, seen, &state).1
             }
             guard let seen else { return nil }
-            if !state.cut.isCurrent(seen) { return state.ask(for: state.cut.following(seen) ?? Cut()) }
-            return !state.cut.attached.isEmpty && state.cut.hasLostAll(seen) ? state.ask(for: Cut()) : nil
+            if !state.cut.isCurrent(seen) { return state.ask(for: state.cut.following(seen) ?? Cut(), at: now) }
+            return !state.cut.attached.isEmpty && state.cut.hasLostAll(seen) ? state.ask(for: Cut(), at: now) : nil
         }
         change?()
         return change != nil
     }
 
-    /// The stream has answered at `now`. If it has refused it films what it did before, and is
-    /// not asked again for a while. Returns what it films.
+    /// The stream has answered at `now`. If it has refused, or hasn't answered in time, it films
+    /// what it did before, and is not asked again for a while. Returns what it films.
     func answered(at now: Int64, refused: Bool) -> CGRect? {
         state.withLock { state in
             state.isChanging = false
             state.changedAt = now + Self.settling
+            if state.takesAllUntil == .max { state.takesAllUntil = state.changedAt }
             if refused {
                 state.cut = state.before
-                state.held = nil
-                state.refusedUntil = now + Self.pauseAfterGivingUp
+                state.fail(at: now)
             }
             return state.cut.part
         }
@@ -303,26 +338,15 @@ final class WindowCut: Sendable {
         let pairs = out.indices.flatMap { first in out[(first + 1)...].map { [out[first], $0] } }
         var found: Cut?
         for attached in out.map({ [$0] }) + pairs + [out] where !attached.isEmpty {
-            guard isAbout(all(seen.window.size, with: attached).size, filmed) else { continue }
-            let part = part(seen.window.size, in: attached)
+            let cut = Cut(seen, attached: attached)
+            guard let part = cut.part, let all = cut.all, isAbout(all, filmed) else { continue }
             if let other = found?.part {
                 guard abs(other.minX - part.minX) <= slack, abs(other.minY - part.minY) <= slack else { return nil }
             } else {
-                found = Cut(part: part, attached: attached, known: seen.known)
+                found = cut
             }
         }
         return found
-    }
-
-    /// Where a window of `size` is in what is filmed of it and those attached to it.
-    private static func part(_ size: CGSize, in attached: [Other]) -> CGRect {
-        let all = all(size, with: attached)
-        return CGRect(origin: CGPoint(x: -all.minX, y: -all.minY), size: size)
-    }
-
-    /// All that is filmed, placed from the window's top left.
-    private static func all(_ size: CGSize, with attached: [Other]) -> CGRect {
-        attached.reduce(CGRect(origin: .zero, size: size)) { $0.union($1.bounds) }
     }
 
     static func isAbout(_ size: CGSize, _ other: CGSize) -> Bool {
