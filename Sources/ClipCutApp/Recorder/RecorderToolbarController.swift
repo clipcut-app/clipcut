@@ -142,6 +142,8 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
     private var flow = RecordingFlow()
     /// The display the recording is on, from Record until the toolbar comes back.
     private var recordingScreen: NSScreen?
+    /// The size of that display at Record. At another one the area is no longer where it was.
+    private var recordingScreenSize: CGSize?
     /// Ends the splice flash on its display's frames.
     private var frameWaiter: FrameWaiter?
     /// Checks free space while recording.
@@ -328,9 +330,12 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
 
     /// The screen is read before the countdown, so if macOS asks about it, it asks before
     /// anything is counted or filmed. Once allowed, recording starts without another press.
-    private func startRecording() {
+    /// Returns whether it began to read the screen.
+    @discardableResult private func startRecording() -> Bool {
         dropClosedWindow()
-        guard engine != nil, model.canRecord, flow.phase == .idle, screenRead == nil || readIsOverdue else { return }
+        guard engine != nil, model.canRecord, flow.phase == .idle, screenRead == nil || readIsOverdue else {
+            return false
+        }
         // ⇧⌘2 and the area picker start here too, not only the Record button.
         model.status.clearAfterPress()
         model.status.clearDisplayGone()
@@ -338,7 +343,7 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
         engine?.prepare()
         guard model.mayReadScreen() else {
             updateSlip()
-            return
+            return false
         }
         read { [weak self] answer in
             switch answer {
@@ -349,6 +354,7 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
                 self?.checkScreenAccess()
             }
         }
+        return true
     }
 
     private func screenRefused() {
@@ -365,6 +371,7 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
         dropClosedWindow()
         guard model.canRecord, flow.phase == .idle, !isPicking, let screen = panel.screen else { return }
         recordingScreen = screen
+        recordingScreenSize = screen.frame.size
         keepsPickerDark = false
         // macOS's question can have been open for a while.
         onWillRecord()
@@ -541,6 +548,7 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
             endFolderNotice()
             widestWarningStrip = 0
             recordingScreen = nil
+            recordingScreenSize = nil
             frameWaiter?.cancel()
             frameWaiter = nil
         default:
@@ -574,7 +582,8 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
             }
         guard let color, model.mode == .area, let screen = recordingScreen ?? panel.screen,
             let id = screen.displayIdentifier, let display = displays().first(where: { $0.id == id }),
-            display.frame.size == screen.frame.size, let area = picker.savedFrame(on: screen, displayID: id)
+            display.frame.size == recordingScreenSize ?? screen.frame.size,
+            let area = picker.savedFrame(on: screen, displayID: id)
         else { return surround.hide() }
         surround.show(AreaSurround(display: display.frame, area: area), color: color, fades: fades)
         setBarLevel()
@@ -1056,10 +1065,9 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
         }
         updateArea()
         updateSlip()
-        if confirmed { startRecording() }
-        guard keepsPickerDark else { return }
-        // Nothing is counting down, or macOS is about to ask.
-        guard screenRead != nil, !model.status.all.contains(.screenAsking) else { return dropPickerDark() }
+        guard confirmed else { return }
+        // Only while this press reads the screen, and not when macOS is about to ask.
+        guard startRecording(), !model.status.all.contains(.screenAsking) else { return dropPickerDark() }
         Task { [weak self, pickerDarkLasts] in
             try? await Task.sleep(for: pickerDarkLasts)
             self?.dropPickerDark()

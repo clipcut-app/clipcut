@@ -205,17 +205,25 @@ struct AreaSurroundTests {
         toolbar.hide()
     }
 
+    /// Reads of the screen that macOS has not answered yet.
+    @MainActor final class Reads {
+        var waiting: [CheckedContinuation<RecorderToolbarController.ScreenAnswer, Never>] = []
+    }
+
+    func holdReads() -> Reads {
+        let reads = Reads()
+        toolbar.readScreen = { await withCheckedContinuation { reads.waiting.append($0) } }
+        return reads
+    }
+
     @Test func nothingIsDarkWhileMacOSMayBeAsking() async throws {
-        let (answers, answer) = AsyncStream.makeStream(of: Void.self)
-        toolbar.readScreen = {
-            for await _ in answers { break }
-            return .refused
-        }
+        let reads = holdReads()
         // Without the picker, not before the answer.
         toolbar.toggleRecording()
+        try await wait { reads.waiting.count == 1 }
         #expect(!surround.isOnScreen)
-        toolbar.model.mode = .display
-        toolbar.model.mode = .area
+        model.mode = .display
+        model.mode = .area
         // From the picker, not for long.
         toolbar.pickerDarkLasts = .milliseconds(50)
         model.choose(.area)
@@ -223,9 +231,31 @@ struct AreaSurroundTests {
         #expect(surround.isOnScreen)
         try await wait { surround.shown == nil }
         try await isGone()
-        answer.finish()
-        try await wait { !model.status.all.isEmpty }
-        #expect(!surround.isOnScreen)
+        // The read still waits, and its answer still counts.
+        try await wait { reads.waiting.count == 2 }
+        #expect(model.phase == .idle)
+        reads.waiting[1].resume(returning: .allowed)
+        try await wait { model.phase == .recording }
+        #expect(color == Palette.splice)
+        reads.waiting[0].resume(returning: .refused)
+        engine.onEnded?(.nothingFilmed)
+        try await isGone()
+        toolbar.hide()
+    }
+
+    /// The area is confirmed while macOS has yet to answer an earlier press, so nothing new begins.
+    @Test func aReadFromBeforeDoesNotKeepThePickersDark() async throws {
+        let reads = holdReads()
+        toolbar.pickerDarkLasts = .seconds(30)
+        toolbar.toggleRecording()
+        try await wait { reads.waiting.count == 1 }
+        model.choose(.area)
+        #expect(toolbar.isPicking)
+        toolbar.toggleRecording()
+        #expect(!toolbar.isPicking)
+        try await isGone()
+        #expect(reads.waiting.count == 1)
+        reads.waiting[0].resume(returning: .refused)
         toolbar.hide()
     }
 
@@ -263,10 +293,12 @@ struct AreaSurroundTests {
         toolbar.hide()
     }
 
-    @Test func itGoesWithItsDisplay() async throws {
+    @Test(arguments: [false, true]) func itGoesWithItsDisplayOrAtAnotherResolution(staysConnected: Bool) async throws {
         try await record()
         #expect(surround.isOnScreen)
-        toolbar.displays = { [] }
+        var display = try #require(toolbar.displays().first { $0.id == screen.displayIdentifier })
+        display.frame.size.height -= 100
+        toolbar.displays = { [display] in staysConnected ? [display] : [] }
         notifications.post(name: NSApplication.didChangeScreenParametersNotification, object: nil)
         try await isGone()
         engine.onEnded?(.nothingFilmed)
