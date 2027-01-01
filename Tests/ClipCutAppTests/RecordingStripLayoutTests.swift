@@ -71,21 +71,22 @@ import Testing
         }
     }
 
+    /// The strip with the time standing still, with the word or without.
+    private static func draw(_ look: Look, saysRecording: Bool) throws -> Picture {
+        let model = Self.model(look)
+        model.recordingStartedAt = Date(timeIntervalSinceReferenceDate: 0)
+        model.recordingStoppedAt = Date(timeIntervalSinceReferenceDate: 3725)
+        model.saysRecording = saysRecording
+        return try Picture(
+            of: RecordingStripView(model: model, actions: StripActions(), onMoved: {})
+                .background(Color(Palette.bench300)))
+    }
+
     /// RECORDING is red, over the time or the Discard question and flush with it. When it goes
     /// nothing else moves.
     @Test(arguments: [Look.recording, .lowDisk, .confirming])
     func theWordSitsOverTheTimeAndGoesAtStop(look: Look) throws {
-        func draw(saysRecording: Bool) throws -> Picture {
-            let model = Self.model(look)
-            // Stopped, so the time is the same in both.
-            model.recordingStartedAt = Date(timeIntervalSinceReferenceDate: 0)
-            model.recordingStoppedAt = Date(timeIntervalSinceReferenceDate: 3725)
-            model.saysRecording = saysRecording
-            return try Picture(
-                of: RecordingStripView(model: model, actions: StripActions(), onMoved: {})
-                    .background(Color(Palette.bench300)))
-        }
-        let (on, off) = (try draw(saysRecording: true), try draw(saysRecording: false))
+        let (on, off) = (try Self.draw(look, saysRecording: true), try Self.draw(look, saysRecording: false))
         #expect((on.width, on.height) == (off.width, off.height))
         let word = on.box(whereItDiffersFrom: off)
         #expect(on.count(Palette.splice) - off.count(Palette.splice) > 20)
@@ -94,6 +95,15 @@ import Testing
         #expect(abs(word.minX - time.minX) <= 2, "\(word) over \(time)")
         #expect(word.minX >= 34 && word.maxX < 130, "\(word)")
         #expect(word.maxY < time.minY && time.minY - word.maxY < 14, "\(word) over \(time)")
+    }
+
+    /// The Discard question takes the time's place and height, so the word over it stays put.
+    @Test func theWordStaysPutWhenTheDiscardQuestionComesIn() throws {
+        func word(_ look: Look) throws -> CGRect {
+            try Self.draw(look, saysRecording: true)
+                .box(whereItDiffersFrom: Self.draw(look, saysRecording: false))
+        }
+        #expect(try word(.confirming) == word(.recording))
     }
 }
 

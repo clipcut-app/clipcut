@@ -27,6 +27,7 @@ import Testing
         let seen: RecordingApp.Seen = try await RecordingApp.runInItsOwnProcess()
         print("QA editor in front: \(seen)")
         #expect(seen.toolbarAtLaunch)
+        #expect(seen.stripAfterDockClick, "a strip that was hidden comes back")
         #expect(seen.recorded)
         #expect(seen.isActive)
         #expect(seen.editorHasTheKeyboard)
@@ -66,6 +67,12 @@ import Testing
         #expect(seen.askedByClose == 1)
         #expect(seen.askedByCloseAll == 1)
         #expect(seen.staysOpenWhenItSaysNo)
+        // ClipCut's menu in the menu bar, by what the recorder is doing.
+        let idle = "Show Recording Toolbar ⇧⌘1"
+        #expect(seen.recorderMenus["Idle"]?.prefix(1) == [idle])
+        #expect(seen.recorderMenus["Recording"]?.prefix(2) == ["Stop Recording ⇧⌘2", "Hide Recording Strip ⇧⌘1"])
+        #expect(seen.recorderMenus["Strip hidden"]?.prefix(2) == ["Stop Recording ⇧⌘2", "Show Recording Strip ⇧⌘1"])
+        #expect(seen.recorderMenus["Recording"]?.contains(idle) == false)
     }
 
     /// Stop and close quits again from the task in which the save ends, not from a menu.
@@ -84,6 +91,7 @@ import Testing
 private struct MenusApp: App {
     struct Seen: Codable, Sendable {
         var items: [String] = []
+        var recorderMenus: [String: [String]] = [:]
         var askedByClose = 0
         var askedByCloseAll = 0
         var staysOpenWhenItSaysNo = false
@@ -117,6 +125,13 @@ private struct MenusApp: App {
             file?.update()
             let items = (file?.items ?? []).filter { !$0.isSeparatorItem }
             seen.items = items.map { "\($0.title) \(Self.keys(of: $0))" }
+            for title in ["Idle", "Recording", "Strip hidden"] {
+                let menu = NSApp.mainMenu?.items.first { $0.title == title }?.submenu
+                menu?.update()
+                seen.recorderMenus[title] = menu?.items.filter { !$0.isSeparatorItem }.map {
+                    "\($0.title) \(Self.keys(of: $0))"
+                }
+            }
             func press(_ title: String) -> Int {
                 asked = 0
                 if let index = file?.indexOfItem(withTitle: title), index >= 0 { file?.performActionForItem(at: index) }
@@ -146,7 +161,21 @@ private struct MenusApp: App {
 
     var body: some Scene {
         MenuBarExtra("Menus") { EmptyView() }
-            .commands { EditorCommands(focus: focus) }
+            .commands {
+                EditorCommands(focus: focus)
+                CommandMenu("Idle") { menu(.idle) }
+                CommandMenu("Recording") { menu(.recording) }
+                CommandMenu("Strip hidden") { menu(.recording, stripIsHidden: true) }
+            }
+    }
+
+    private func menu(_ phase: RecordingFlow.Phase, stripIsHidden: Bool = false) -> RecorderMenu {
+        let model = RecorderToolbarModel()
+        model.phase = phase
+        model.stripIsHidden = stripIsHidden
+        return RecorderMenu(
+            model: model, loginItem: LoginItem(), showToolbar: {}, toggleStrip: {}, stopRecording: {},
+            showSettings: {})
     }
 
     @MainActor static func run(savingTo file: URL) async throws -> Never {
@@ -162,6 +191,7 @@ private struct MenusApp: App {
 private enum RecordingApp {
     struct Seen: Codable, Sendable {
         var toolbarAtLaunch = false
+        var stripAfterDockClick = false
         var recorded = false
         var isActive = false
         var editorHasTheKeyboard = false
@@ -262,6 +292,11 @@ private enum RecordingApp {
         toolbar.toggleRecording()
         await wait { app.toolbarModel.phase == .recording }
         try await Task.sleep(for: .milliseconds(300))
+        toolbar.hide()
+        await wait { !toolbarIsOnScreen }
+        let wasPutAway = !toolbarIsOnScreen
+        _ = app.applicationShouldHandleReopen(NSApp, hasVisibleWindows: false)
+        seen.stripAfterDockClick = wasPutAway && toolbarIsOnScreen
         note("stopping from \(app.toolbarModel.phase)")
         toolbar.toggleRecording()
 
