@@ -247,6 +247,7 @@ struct AreaSurroundTests {
     @Test func aReadFromBeforeDoesNotKeepThePickersDark() async throws {
         let reads = holdReads()
         toolbar.pickerDarkLasts = .seconds(30)
+        toolbar.answerWait = .seconds(30)
         toolbar.toggleRecording()
         try await wait { reads.waiting.count == 1 }
         model.choose(.area)
@@ -269,9 +270,10 @@ struct AreaSurroundTests {
         controller.hide()
         controller.show(place, color: Palette.splice, fades: true)
         #expect(controller.panels == panels)
-        try await Task.sleep(for: .milliseconds(400))
+        // A fade begins only when the main thread is next free, which on a busy Mac takes a while.
+        try await wait { !panels.contains { $0.isFading } }
         #expect(controller.panels == panels && panels.allSatisfy { $0.isVisible })
-        #expect(panels.allSatisfy { !$0.isFading && $0.bracketColor == Palette.splice })
+        #expect(panels.allSatisfy { $0.bracketColor == Palette.splice })
         controller.hide()
         #expect(panels.allSatisfy { $0.isVisible && $0.isFading })
         try await wait { !controller.isOnScreen }
