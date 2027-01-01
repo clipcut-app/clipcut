@@ -540,6 +540,12 @@ extension EditorInFrontTests {
         let home = NSPoint(x: screen.maxX - 360, y: screen.maxY - 220)
         let window = plain(NSRect(origin: home, size: size), blue())
         let sheet = plain(NSRect(origin: .zero, size: sheetSize), .red)
+        // macOS 26 gives a sheet a background of its own.
+        let red = NSBox(frame: NSRect(origin: .zero, size: sheetSize))
+        red.boxType = .custom
+        red.borderWidth = 0
+        red.fillColor = .red
+        sheet.contentView = red
         let palette = plain(NSRect(origin: NSPoint(x: home.x + 90, y: home.y + 20), size: paletteSize), .yellow)
         palette.level = .floating
         window.orderFrontRegardless()

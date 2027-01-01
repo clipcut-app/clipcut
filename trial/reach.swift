@@ -11,6 +11,7 @@ func bounds(_ id: CGWindowID) -> CGRect {
 @main struct Reach {
     static func main() async throws {
         setvbuf(stdout, nil, _IOLBF, 0)
+        await MainActor.run { _ = NSApplication.shared }
         let subject = Process(); subject.executableURL = URL(filePath: CommandLine.arguments[1])
         let (input, out) = (Pipe(), Pipe()); subject.standardInput = input; subject.standardOutput = out
         try subject.run()
