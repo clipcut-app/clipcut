@@ -79,8 +79,8 @@ public struct CompositionPlan: Sendable {
         }
     }
 
-    /// The part of the recording shown at an output time. It is ``CameraView/whole`` with
-    /// zoom off, between zooms and outside the edited video.
+    /// The part of the recording shown at an output time. It is ``CameraView/whole``
+    /// where no zoom plays and outside the edited video.
     ///
     /// The camera is asked for the source time of the output time, and a zoom whose whole
     /// range was cut or trimmed away is left out, so a zoom in removed footage is never

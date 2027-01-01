@@ -82,7 +82,8 @@ struct TimelineStrip: View {
                     width: geometry.size.width, mark: timeline.mark, piece: timeline.selectedPiece,
                     selectedSplice: timeline.selectedSplice?.id, selectedSplit: timeline.selectedSplit?.id,
                     newSplit: timeline.lastSplit?.id,
-                    zooms: timeline.zoomSettings, selectedZoom: timeline.selectedZoom?.id, focusedZoom: focusedZoom,
+                    zooms: (timeline.zoomSettings, timeline.playingZooms), hasZoomLane: timeline.hasZoomLane,
+                    selectedZoom: timeline.selectedZoom?.id, focusedZoom: focusedZoom,
                     frameAspect: timeline.frameAspect, editor: timeline.editor, frames: frames
                 )
                 // After a cut the film closes up, and after a put back it opens, over the
@@ -147,7 +148,7 @@ struct TimelineStrip: View {
                 handle(.end, at: scale.x(of: film.end), scale: scale)
                     .zIndex(1)
 
-                if timeline.zoomSettings.isEnabled { zoomLane(scale: scale, width: geometry.size.width) }
+                if timeline.hasZoomLane { zoomLane(scale: scale, width: geometry.size.width) }
 
                 TimelinePlayhead(timeline: timeline, scale: scale)
                     .allowsHitTesting(false)
@@ -568,7 +569,9 @@ private struct FilmInMotion: View, Animatable {
     let selectedSplice: String?
     let selectedSplit: String?
     let newSplit: String?
-    let zooms: ZoomSettings
+    /// The project's zooms, and those that play once the film has landed.
+    let zooms: (settings: ZoomSettings, playing: [ZoomRegion])
+    let hasZoomLane: Bool
     let selectedZoom: String?
     let focusedZoom: String?
     let frameAspect: Double
@@ -588,7 +591,10 @@ private struct FilmInMotion: View, Animatable {
             on: film, scale: scale, frameWidth: FilmFrameLayout.height * frameAspect, from: -TimelineDrawing.bleed,
             to: width + TimelineDrawing.bleed, isPlaying: editor.playback?.isPlaying ?? false)
         let motion = progress < 1 ? motion : nil
-        let shown = motion.map { TimelineFilm($0.timeline(at: progress)) } ?? film
+        let moving = motion?.timeline(at: progress)
+        let shown = moving.map(TimelineFilm.init) ?? film
+        // A zoom whose footage goes gets narrower with it.
+        let playing = moving.map { zooms.settings.playing(in: $0.keptSegments) } ?? zooms.playing
         let shownScale = motion == nil ? scale : viewport.scale(for: shown, in: width)
         TimelineDrawing(
             film: shown, scale: shownScale, mark: mark, piece: piece, selectedSplice: selectedSplice,
@@ -598,15 +604,15 @@ private struct FilmInMotion: View, Animatable {
         .overlay {
             // The lane fades in and out in its place. Its row is there either way.
             ZStack {
-                if zooms.isEnabled {
+                if hasZoomLane {
                     ZoomLaneDrawing(
-                        zooms: shown.zooms(zooms), scale: shownScale, selected: selectedZoom, focused: focusedZoom,
+                        zooms: shown.zooms(playing), scale: shownScale, selected: selectedZoom, focused: focusedZoom,
                         isMoving: motion != nil
                     )
                     .transition(.opacity)
                 }
             }
-            .animation(.clamp(), value: zooms.isEnabled)
+            .animation(.clamp(), value: hasZoomLane)
         }
         // Also when only the earliest moment allowed changes (a splice or a trim moved within
         // a grid step), so a frame from footage now cut is read again. So is one from a while

@@ -29,7 +29,8 @@ final class InspectorModel {
     /// The text the field opened with.
     @ObservationIgnored private var typedFrom = ""
 
-    @ObservationIgnored private var film: (change: Int, film: TimelineFilm)?
+    /// The scales of the click zooms that play, kept until the timeline or the zooms change.
+    @ObservationIgnored private var scales: (change: [Int], scales: [Double])?
 
     static let thumbWidth = 10.0
 
@@ -79,17 +80,16 @@ final class InspectorModel {
         try? editor.apply(.setZoomEnabled(isOn))
     }
 
-    /// What it found, while it is on: `6 zooms · 1.6×`. Zooms in footage that is cut or
-    /// trimmed away are not counted. Nil until it is known whether there were clicks.
+    /// What it found, while it is on: `6 zooms · 1.6×`. Only zooms made from clicks are
+    /// counted, and of those the ones that play. Nil until it is known whether there were clicks.
     var zoomLine: String? {
         guard editor.hasPointerData, isZoomOn, let hasClicks = editor.hasClicks else { return nil }
         guard hasClicks else { return "No clicks in this recording, so nothing zooms." }
-        let change = editor.timelineChanges
-        if film?.change != change { film = (change, TimelineFilm(editor.project.timeline)) }
-        guard let film = film?.film else { return nil }
-        let scales = editor.project.zoom.regions.filter { film.stretch(ofSource: $0.range) != nil }.map(\.scale)
-        guard let least = scales.min(), let most = scales.max() else { return "No zooms" }
-        // The app makes them all one scale. A project edited elsewhere may mix them.
+        let change = [editor.timelineChanges, editor.zoomChanges]
+        if scales?.change != change {
+            scales = (change, editor.project.playingZooms.filter { !$0.isAdded }.map(\.scale))
+        }
+        guard let scales = scales?.scales, let least = scales.min(), let most = scales.max() else { return "No zooms" }
         let ends = [least, most].map { "\(InspectorSlider.number($0))×" }
         let scale = ends[0] == ends[1] ? ends[0] : "\(ends[0]) to \(ends[1])"
         return "\(scales.count) zoom\(scales.count == 1 ? "" : "s") · \(scale)"

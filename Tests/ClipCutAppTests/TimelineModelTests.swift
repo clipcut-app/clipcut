@@ -837,10 +837,14 @@ import Testing
         #expect(timeline.selection == nil)
     }
 
-    @Test func ofTwoZoomsThatStartTogetherTheShorterIsLast() throws {
+    @Test func ofTwoZoomsTooCloseOnlyTheLaterOneInTheListShows() throws {
         let spans = [("zoom-1", 5.0, 7.0), ("zoom-2", 5, 15), ("zoom-3", 2, 3)]
         let zooms = spans.map { ZoomRegion(id: $0.0, range: range($0.1, $0.2), scale: 1.6) }
-        #expect(try makeTimeline(zooms: zooms).zooms.map(\.id) == ["zoom-3", "zoom-2", "zoom-1"])
+        let timeline = try makeTimeline(zooms: zooms)
+        #expect(timeline.zooms.map(\.id) == ["zoom-3", "zoom-2"])
+        // The other is kept, and shows again once there is room.
+        try timeline.editor.apply(.removeZoom(id: "zoom-2"))
+        #expect(timeline.zooms.map(\.id) == ["zoom-3", "zoom-1"])
     }
 
     @Test func zoomsShowWhereTheirFootageIsOnTheFilm() throws {
@@ -865,7 +869,8 @@ import Testing
         #expect(timeline.selectedZoom?.span == range(20, 22))
         #expect(timeline.readout.text == "Zoom, 00:18.00 to 00:20.00")
         #expect(timeline.canRemoveZoom)
-        #expect(try playhead(timeline) == seconds(18))
+        // Where it is fully close.
+        #expect(try playhead(timeline) == seconds(18.6))
         timeline.selectZoom("zoom-2")
         #expect(timeline.selection == nil)
         timeline.selectZoom("zoom-2")
@@ -875,15 +880,15 @@ import Testing
         #expect(timeline.selection == nil)
     }
 
-    @Test func selectingAZoomThatStartsOutOfViewBringsItsStartIn() throws {
+    @Test func selectingAZoomThatStartsOutOfViewBringsItsClosePartIn() throws {
         let timeline = try makeTimeline(zooms: zooms)
         timeline.stripResized(to: 420)
         #expect(timeline.scrolled(.zoom(by: 40), atX: 0))
         // 21 s, the middle of the second zoom, is at the strip's left edge.
         #expect(timeline.scrolled(.move(by: -21 * 400), atX: 0))
-        #expect(timeline.scale.x(of: seconds(20)) < 0)
+        #expect(timeline.scale.x(of: seconds(20.6)) < 0)
         timeline.selectZoom("zoom-2")
-        #expect((0...420).contains(timeline.scale.x(of: seconds(20))))
+        #expect((0...420).contains(timeline.scale.x(of: seconds(20.6))))
     }
 
     @Test func deleteRemovesTheSelectedZoomAndOnlyUndoBringsItBack() throws {

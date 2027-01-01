@@ -11,14 +11,11 @@ struct FilmZoom: Equatable, Identifiable, Sendable {
 }
 
 extension TimelineFilm {
-    /// The zooms that show on the film, in order. None while they are off. Of two that
-    /// start together the shorter is last, so the longer one's box doesn't hide it.
-    func zooms(_ settings: ZoomSettings) -> [FilmZoom] {
-        guard settings.isEnabled else { return [] }
-        return settings.regions.compactMap { region in
+    /// Where `playing`, the zooms that play, are on the film, in order.
+    func zooms(_ playing: [ZoomRegion]) -> [FilmZoom] {
+        playing.compactMap { region in
             stretch(ofSource: region.range).map { FilmZoom(id: region.id, span: $0, scale: region.scale) }
         }
-        .sorted { ($0.span.start, $1.span.end, $0.id) < ($1.span.start, $0.span.end, $1.id) }
     }
 }
 
@@ -42,14 +39,19 @@ final class TimelineModel {
 
     /// The selection, the change to the trim or cuts it was made at, and the number of
     /// saves started by then. A later change lets go of it; an edit to the look does not.
-    /// A zoom is also let go when one is removed or brought back, or all are turned off.
-    private var chosen: (selection: Selection, change: Int, zoomChange: Int, save: Int)?
+    /// A zoom stays selected through its own edits and is let go once it no longer plays.
+    private var chosen: (selection: Selection, change: Int, save: Int)?
     /// The handle being dragged, the editor's count of edits after the drag's last change
     /// (nil before its first), and where the playhead was on the film when the handle was
     /// pressed. Another edit since then (a key pressed during the drag) is not joined.
     private var dragged: (end: TimelineRules.End, edits: Int?, place: MediaTime)?
     /// The handle an arrow key last moved, and the editor's count of edits after it.
     private var nudged: (end: TimelineRules.End, edits: Int)?
+    /// The zoom being dragged on its lane, if any.
+    var zoomDrag: ZoomDrag?
+    /// The zoom that a key last moved or resized, and the editor's count of edits after it.
+    @ObservationIgnored var nudgedZoom: (press: ZoomNudge, edits: Int)?
+    @ObservationIgnored private var zoomMoves = 0
     /// The last thing VoiceOver was told, and its number: the same words twice are two.
     private(set) var said: (speech: TimelineSpeech, number: Int)?
     /// The last cut or put back as a move of the film, its number, and the count of
@@ -79,7 +81,9 @@ final class TimelineModel {
     @ObservationIgnored private var notices = 0
     @ObservationIgnored private var viewMoves = 0
     @ObservationIgnored private var cache: (change: Int, film: TimelineFilm)?
-    @ObservationIgnored private var zoomCache: (change: Int, zoomChange: Int, zooms: [FilmZoom])?
+    @ObservationIgnored private var zoomCache:
+        (change: Int, zoomChange: Int, shown: (playing: [ZoomRegion], zooms: [FilmZoom]))?
+    @ObservationIgnored var partsCache: (change: Int, parts: [FilmPart])?
     @ObservationIgnored private var zoomSettingsCache: (zoomChange: Int, settings: ZoomSettings)?
     @ObservationIgnored private let noticeTime: Duration
 
@@ -95,6 +99,7 @@ final class TimelineModel {
         let hasSize = recording.pixelWidth > 0 && recording.pixelHeight > 0
         frameAspect =
             hasSize ? min(max(Double(recording.pixelWidth) / Double(recording.pixelHeight), 0.25), 4) : 16.0 / 9
+        editor.onZoomsChange = { [weak self] in self?.letGoOfLostZoom() }
     }
 
     // MARK: What shows
@@ -110,7 +115,6 @@ final class TimelineModel {
 
     var selection: Selection? {
         guard let chosen, chosen.change == editor.timelineChanges else { return nil }
-        if case .zoom = chosen.selection, chosen.zoomChange != editor.zoomChanges { return nil }
         return chosen.selection
     }
 
@@ -132,15 +136,25 @@ final class TimelineModel {
         return film.splits.first { $0.id == id }
     }
 
-    /// The zooms that show on the film, in order: none while Zoom in on clicks is off, and
-    /// none in footage that is cut or trimmed away.
-    var zooms: [FilmZoom] {
+    /// The zooms that show on the film, in order: those that play in the finished video.
+    var zooms: [FilmZoom] { zoomsShown.zooms }
+
+    /// The same as the project has them.
+    var playingZooms: [ZoomRegion] { zoomsShown.playing }
+
+    /// Kept until the timeline or the zooms change: with the most zooms a project can hold,
+    /// finding out which play takes longer than a step of the playhead should.
+    private var zoomsShown: (playing: [ZoomRegion], zooms: [FilmZoom]) {
         let (change, zoomChange) = (editor.timelineChanges, editor.zoomChanges)
-        if let zoomCache, zoomCache.change == change, zoomCache.zoomChange == zoomChange { return zoomCache.zooms }
-        let zooms = film.zooms(zoomSettings)
-        zoomCache = (change, zoomChange, zooms)
-        return zooms
+        if let zoomCache, zoomCache.change == change, zoomCache.zoomChange == zoomChange { return zoomCache.shown }
+        let playing = editor.project.playingZooms
+        let shown = (playing, film.zooms(playing))
+        zoomCache = (change, zoomChange, shown)
+        return shown
     }
+
+    /// The zooms have a lane while there is one to show, or while clicks are zoomed in on.
+    var hasZoomLane: Bool { zoomSettings.isEnabled || !zooms.isEmpty }
 
     /// The project's zooms. Kept until they change, so the strip that draws them is not
     /// drawn again for every edit to the look.
@@ -464,7 +478,7 @@ final class TimelineModel {
         say(.marked(length: mark.length, from: mark.start - film.start, to: mark.end - film.start, canCut: canCut))
     }
 
-    private func say(_ speech: TimelineSpeech) {
+    func say(_ speech: TimelineSpeech) {
         said = (speech, (said?.number ?? 0) + 1)
     }
 
@@ -489,8 +503,9 @@ final class TimelineModel {
         if let selection, selection != part { clearSelection() }
     }
 
-    private func select(_ selection: Selection?) {
-        chosen = selection.map { ($0, editor.timelineChanges, editor.zoomChanges, editor.saver.saveNumber) }
+    /// Chooses `selection` in place of what was selected, or nothing.
+    func select(_ selection: Selection?) {
+        chosen = selection.map { ($0, editor.timelineChanges, editor.saver.saveNumber) }
     }
 
     // MARK: Cut and put back
@@ -614,26 +629,39 @@ final class TimelineModel {
 
     // MARK: Zooms
 
-    /// A click on a zoom selects it and moves the playhead to its start. A second click
-    /// lets go.
-    func selectZoom(_ id: String) {
-        guard editor.takesEdits, let zoom = zooms.first(where: { $0.id == id }) else { return }
-        guard selection != .zoom(id) else { return clearSelection() }
-        select(.zoom(id))
-        movePlayhead(to: zoom.span.start)
-        // A zoom can start out of view, left of where it was clicked.
-        revealPlayhead()
+    /// A zoom that was removed, hidden or covered is let go, also if it comes back later.
+    private func letGoOfLostZoom() {
+        if case .zoom(let id) = chosen?.selection, !zooms.contains(where: { $0.id == id }) { chosen = nil }
     }
 
     /// The Remove zoom button: the picture stays whole there. Only Undo brings it back.
     func removeZoom() {
-        guard canRemoveZoom, let zoom = selectedZoom else { return }
-        let change = editor.zoomChanges
-        try? editor.apply(.removeZoom(id: zoom.id))
-        guard editor.zoomChanges != change else { return }
-        clearSelection()
+        guard canRemoveZoom, let zoom = selectedZoom, applyToZooms(.removeZoom(id: zoom.id)) else { return }
         say(.zoomRemoved(left: zooms.count))
         note(.zoomRemoved(left: zooms.count))
+    }
+
+    /// Whether the edit changed the zooms.
+    func applyToZooms(_ command: EditCommand, mergingWithLast: Bool = false) -> Bool {
+        let change = editor.zoomChanges
+        try? editor.apply(command, mergingWithLast: mergingWithLast)
+        return editor.zoomChanges != change
+    }
+
+    /// A key moved, resized or levelled the selected zoom. VoiceOver is told once the key has
+    /// been let go for a moment, and not at each repeat.
+    func zoomMoved(say speech: TimelineSpeech) {
+        zoomMoves += 1
+        let number = zoomMoves
+        Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(500))
+            self?.zoomStoodStill(number, say: speech)
+        }
+    }
+
+    /// The selected zoom has not been moved by a key for a moment, unless it was again since.
+    func zoomStoodStill(_ number: Int, say speech: TimelineSpeech) {
+        if zoomMoves == number { say(speech) }
     }
 
     // MARK: The film's moves

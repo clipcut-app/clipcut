@@ -13,6 +13,10 @@ enum TimelineSpeech: Equatable, Sendable {
     case putBack(length: MediaTime)
     /// A trim is finished: how much film is outside that handle now.
     case trimmed(TimelineRules.End, length: MediaTime)
+    /// A zoom is added, or one is moved or resized: where it starts and ends in the finished
+    /// video.
+    case zoomAdded(from: MediaTime, to: MediaTime)
+    case zoomChanged(from: MediaTime, to: MediaTime)
     /// A zoom is removed: how many still show.
     case zoomRemoved(left: Int)
 
@@ -36,6 +40,8 @@ enum TimelineSpeech: Equatable, Sendable {
             let side = end == .start ? "start" : "end"
             guard length >= .milliseconds(50) else { return "Nothing is trimmed from the \(side)." }
             return "Trimmed \(PreviewPlayback.spoken(length)) from the \(side)."
+        case .zoomAdded(let from, let to): return "Zoom added, \(Self.span(from: from, to: to))."
+        case .zoomChanged(let from, let to): return "Zoom, \(Self.span(from: from, to: to))."
         case .zoomRemoved(let left):
             return TimelineReadout.zoomRemoved(left: left).text
         }
