@@ -32,11 +32,18 @@ class Check:
     # The YAML anchor of the steps, and one that must be among them.
     steps: str
     real: str
+    # The required job's step that judges the two tries, and its condition if it has one.
+    judge: str
+    judged: str | None = None
 
     def job(self, name):
         """The text of one job."""
         text = (ROOT / ".github/workflows" / self.workflow).read_text()
         return re.split(r"\n  (?=[\w-]+:\n)", text.split(f"\n  {name}:\n")[1])[0] + "\n"
+
+    def judging(self):
+        """The text of the step that judges the two tries."""
+        return self.job(self.required).split(f"      - name: {self.judge}\n")[1].split("\n      - ")[0]
 
 
 CHECKS = (
@@ -45,12 +52,22 @@ CHECKS = (
         "!cancelled() && needs.scan.result == 'cancelled'",
         "always() && github.event_name != 'pull_request'",
         "scan-steps", "python3 scripts/check-scan-results.py",
+        "A scan passed, or there was nothing to scan",
     ),
     Check(
         "ci.yml", "macos-passed", "macos", "macos-again",
         "!cancelled() && needs.macos-stopped.outputs.again == 'true'",
         "always()",
         "mac-steps", "swift test --skip-build",
+        "The build and tests passed, or there was nothing to build",
+    ),
+    Check(
+        "ci.yml", "macos-passed", "swift-62", "swift-62-again",
+        "!cancelled() && needs.swift-62.result == 'cancelled'",
+        "always()",
+        "swift-62-steps", "scripts/build-app.sh release",
+        "The app builds with Swift 6.2, or there was nothing to build",
+        "github.event_name != 'pull_request'",
     ),
 )
 
@@ -58,8 +75,8 @@ CHECKS = (
 class RequiredCheckTests(unittest.TestCase):
     def test_only_a_try_that_passed_or_nothing_to_do_passes(self):
         for check in CHECKS:
-            with self.subTest(check.required):
-                script = textwrap.dedent(check.job(check.required).split("        run: |\n")[1])
+            with self.subTest(check.first):
+                script = textwrap.dedent(check.judging().split("        run: |\n")[1])
                 # As GitHub runs a step with `shell: bash`.
                 command = ["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", script]
                 for first, second, changes, code in itertools.product(RESULTS, RESULTS, RESULTS, ("true", "false", "")):
@@ -75,10 +92,10 @@ class RequiredCheckTests(unittest.TestCase):
 
     def test_it_reads_the_results_of_both_tries(self):
         for check in CHECKS:
-            with self.subTest(check.required):
-                job = check.job(check.required)
-                self.assertIn(f"\n    needs: [changes, {check.first}, {check.second}]\n", job)
-                environment = textwrap.dedent(job.split("        env:\n")[1].split("        run: |\n")[0])
+            with self.subTest(check.first):
+                judged = [job for other in CHECKS if other.required == check.required for job in (other.first, other.second)]
+                self.assertIn(f"\n    needs: [{', '.join(['changes', *judged])}]\n", check.job(check.required))
+                environment = textwrap.dedent(check.judging().split("        env:\n")[1].split("        run: |\n")[0])
                 self.assertEqual(
                     environment.splitlines(),
                     [
@@ -92,12 +109,68 @@ class RequiredCheckTests(unittest.TestCase):
     def test_it_is_never_skipped_where_it_counts(self):
         # GitHub counts a skipped job as passing.
         for check in CHECKS:
-            with self.subTest(check.required):
+            with self.subTest(check.first):
                 self.assertIn(f"\n    if: ${{{{ {check.runs} }}}}\n", check.job(check.required))
+                conditions = re.findall(r"^        if: (.+)$", check.judging(), re.MULTILINE)
+                self.assertEqual(conditions, [check.judged] if check.judged else [])
+                self.assertNotIn("continue-on-error", check.job(check.required))
+
+    def test_only_a_pull_request_may_leave_out_the_app(self):
+        check = CHECKS[1]
+        job = check.job(check.required)
+        step = job.split("      - name: The app was made, signed and launched, or there was nothing to build\n")[1]
+        step = step.split("\n      - ")[0]
+        self.assertNotRegex(step, r"(?m)^        if:")
+        environment, script = step.split("        env:\n")[1].split("        run: |\n")
+        self.assertEqual(
+            textwrap.dedent(environment).splitlines(),
+            [
+                "EVENT: ${{ github.event_name }}",
+                "CHANGES: ${{ needs.changes.result }}",
+                "CODE: ${{ needs.changes.outputs.code }}",
+                "FIRST: ${{ needs.macos.result }}",
+                "FIRST_APP: ${{ needs.macos.outputs.app }}",
+                "SECOND: ${{ needs.macos-again.result }}",
+                "SECOND_APP: ${{ needs.macos-again.outputs.app }}",
+            ],
+        )
+        command = ["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", textwrap.dedent(script)]
+        apps = ("true", "false", "")
+        cases = [
+            # A pull request passes here whatever happened: the step before judges its build and tests.
+            *(("pull_request", first, "", "", "", "", "") for first in RESULTS),
+            *itertools.product(("merge_group", ""), RESULTS, apps, ("success", "skipped"), apps, ("success", ""), apps),
+        ]
+        for event, first, first_app, second, second_app, changes, code in cases:
+            expected = (
+                event == "pull_request"
+                or (first, first_app) == ("success", "true")
+                or (first, second, second_app) == ("cancelled", "success", "true")
+                or (first, changes, code) == ("skipped", "success", "false")
+            )
+            given = {
+                "EVENT": event, "FIRST": first, "FIRST_APP": first_app, "SECOND": second, "SECOND_APP": second_app,
+                "CHANGES": changes, "CODE": code,
+            }
+            with self.subTest(**given):
+                status = subprocess.run(command, env={**os.environ, **given}, capture_output=True).returncode
+                self.assertEqual(status == 0, expected)
+
+    def test_the_app_counts_as_made_only_if_each_of_its_steps_ran(self):
+        first, second = CHECKS[1].job("macos"), CHECKS[1].job("macos-again")
+        output = " ".join(first.split("      app: >-\n")[1].split("    steps: ")[0].split())
+        made = {"make-app": "build-app.sh", "check-app": "check-app.sh", "sign-app": "test-release-signing.sh"}
+        outcomes = " && ".join(f"steps.{step}.outcome == 'success'" for step in made)
+        self.assertEqual(output, f"${{{{ {outcomes} }}}}")
+        self.assertIn("\n    outputs: *mac-outputs\n", second)
+        for step, script in made.items():
+            text = first.split(f"        id: {step}\n")[1].split("\n      - ")[0]
+            self.assertIn(f"run: scripts/{script} ", text)
+            self.assertIn("        if: github.event_name != 'pull_request'\n", text)
 
     def test_the_second_try_runs_the_same_steps(self):
         for check in CHECKS:
-            with self.subTest(check.required):
+            with self.subTest(check.first):
                 first, second = check.job(check.first), check.job(check.second)
                 self.assertIn(check.real, first.split(f"\n    steps: &{check.steps}\n")[1])
                 self.assertTrue(second.rstrip().endswith(f"\n    steps: *{check.steps}"), second)

@@ -15,7 +15,7 @@ report a problem in private, email
 
 - macOS 26.2 or a later macOS 26 with Xcode 26.6 (Swift 6.3), as CI has, for the full
   package. The app itself runs on macOS 15 and also builds with Swift 6.2.4, but the tests
-  don't. Xcode 27 hasn't been tried yet.
+  don't. CI checks that build in the merge queue. Xcode 27 hasn't been tried yet.
 - Or any Linux with Swift 6.3 for `ClipCutCore` and the command-line tool.
 
 ```sh
@@ -138,7 +138,7 @@ on any branch under Actions, CI, Run workflow.
 | Check | What it does |
 | --- | --- |
 | Core (Linux) | Formatting, build with warnings as errors, tests |
-| macOS build and tests | Full package build and tests, including a Metal render check, and the app's signature and launch. The log is in the job Build and test on a Mac. If that Mac stops answering before the tests begin, a second try starts by itself; a failed build or test never gets one. Nothing is built when a pull request only changes docs, change notes or top-level Markdown |
+| macOS build and tests | Full package build and tests, including a Metal render check. The log is in the job Build and test on a Mac. In the merge queue it also makes, signs and launches the app, and builds it with Swift 6.2. If that Mac stops answering before the tests begin, a second try starts by itself; a failed build or test never gets one. Nothing is built when a pull request only changes docs, change notes or top-level Markdown |
 | Capture tests under ThreadSanitizer | The capture tests built with ThreadSanitizer. Runs when capture code, Core, the package, `scripts/run-tests.py` or `ci.yml` changes. Like the other macOS tests, a run of no tests fails |
 | Dependency licenses, Dependency review | License allowlist and known vulnerabilities |
 | Repository hygiene | Title format, change note, size warning, files that must not be committed |
