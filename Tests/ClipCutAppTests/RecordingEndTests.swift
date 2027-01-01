@@ -18,7 +18,13 @@ struct RecordingEndTests {
         func start(_ target: RecordingTarget) async -> Bool {
             holdsStart ? await withCheckedContinuation { isStarting = $0 } : true
         }
-        func stop() async -> CaptureEnding? { stopsAs }
+        /// Set while a stop is not to end before the test lets it.
+        var isStopping: CheckedContinuation<Void, Never>?
+        var holdsStop = false
+        func stop() async -> CaptureEnding? {
+            if holdsStop { await withCheckedContinuation { isStopping = $0 } }
+            return stopsAs
+        }
         /// Where a discard finds the recording's folder, and leaves the recording.
         var foundLate: URL?
         func discard() async -> URL? {
@@ -33,7 +39,8 @@ struct RecordingEndTests {
         var folder = FileManager.default.temporaryDirectory
         var skippedFolder: URL?
         var free: Int64?
-        func diskSpace() async -> (free: Int64, written: Int64)? { free.map { ($0, 0) } }
+        var written: Int64 = 0
+        func diskSpace() async -> (free: Int64, written: Int64)? { free.map { ($0, written) } }
     }
 
     @MainActor final class Opened {

@@ -94,7 +94,7 @@ import Testing
         #expect(press(model, ToolbarKeyCode.enter) == .ignored)
     }
 
-    @Test @MainActor func whileRecordingTabMovesBetweenStopAndDiscard() {
+    @Test @MainActor func whileRecordingTabMovesThroughStopDiscardAndHide() {
         let model = model()
         model.keyFocus = .modes
         model.phase = .recording
@@ -104,6 +104,15 @@ import Testing
         _ = press(model, ToolbarKeyCode.tab)
         #expect(model.keyFocus == .discard)
         #expect(press(model, ToolbarKeyCode.space) == .press(.discard))
+        _ = press(model, ToolbarKeyCode.tab)
+        #expect(model.keyFocus == .hide)
+        #expect(press(model, ToolbarKeyCode.space) == .press(.hide))
+        // Hide is not there while the strip names a folder that is away.
+        model.folderNotice = FolderNotice(text: "", sentence: "", skipped: nil)
+        #expect(model.tabParts == [.stop, .discard])
+        model.folderNotice = nil
+        _ = press(model, ToolbarKeyCode.tab)
+        #expect(model.keyFocus == .stop)
         // Mode keys and arrows do nothing on the strip.
         #expect(press(model, 0, "3") == .ignored)
         #expect(press(model, ToolbarKeyCode.left) == .ignored)

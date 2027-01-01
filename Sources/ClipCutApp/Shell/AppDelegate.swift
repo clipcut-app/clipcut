@@ -237,7 +237,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         hotKeys?.unregister()
     }
 
-    /// ⇧⌘1: opened this way, the bar takes keyboard focus.
+    /// ⇧⌘1: opened this way, the toolbar takes keyboard focus.
     func toggleToolbar() {
         guard let toolbar else { return }
         if toolbar.isVisible { toolbar.hide() } else { toolbar.show(takingFocus: true) }
@@ -265,9 +265,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
 
     /// Clicking ClipCut in the Dock brings the toolbar back after it was closed. With an
-    /// editor open the click is for the editor, and the toolbar stays hidden.
+    /// editor open the click is for the editor, and the toolbar stays hidden. A strip that was
+    /// put away comes back either way, since the menu bar may have no room for ClipCut's icon,
+    /// but leaves the keyboard to an open editor.
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
-        if let toolbar, !toolbar.isVisible, !editors.hasOpenWindow { toolbar.show(takingFocus: true) }
+        guard let toolbar else { return true }
+        if toolbarModel.stripIsHidden {
+            toolbar.showStrip(takingFocus: !editors.hasOpenWindow)
+        } else if !toolbar.isVisible, !editors.hasOpenWindow {
+            toolbar.show(takingFocus: true)
+        }
         return true
     }
 }

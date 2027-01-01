@@ -112,7 +112,7 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
     /// Called as the countdown starts and ends, to hold Esc as a hot key while it runs.
     var onCountdown: (Bool) -> Void = { _ in }
     private let positions: ToolbarPositions
-    private let panel = RecorderToolbarPanel()
+    let panel = RecorderToolbarPanel()
     private let picker: AreaPickerController
     private let windowPicker = WindowPickerController()
     let displayPicker = DisplayPickerController()
@@ -184,6 +184,7 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
         view.stripActions = StripActions(
             stop: { [weak self] in self?.apply { $0.stop() } },
             discard: { [weak self] in self?.apply { $0.askToDiscard() } },
+            hide: { [weak self] in self?.hide() },
             keep: { [weak self] in self?.apply { $0.keep() } },
             confirmDiscard: { [weak self] in self?.apply { $0.confirmDiscard() } },
             showInFinder: { [weak self] in self?.showRecordingInFinder() })
@@ -194,7 +195,7 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
         panel.contentView = host
         panel.delegate = self
         // Esc steps back one: from the picker to the bar, from the bar to hidden. While
-        // recording it only closes the confirm row; the strip never hides.
+        // recording it only closes the confirm row; it never hides the strip.
         panel.onEscape = { [weak self] in
             guard let self else { return }
             if flow.phase != .idle {
@@ -241,7 +242,8 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
         displayPicker.cancel()
     }
 
-    var isVisible: Bool { wantsVisible }
+    /// Whether the toolbar or the strip shows. Not while the strip is put away.
+    var isVisible: Bool { wantsVisible && !model.stripIsHidden }
 
     /// Where the toolbar or the strip is on screen.
     var barFrame: CGRect { panel.frame }
@@ -273,6 +275,7 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
         case .press(.source): showSourceList()
         case .press(.stop): apply { $0.stop() }
         case .press(.discard): apply { $0.askToDiscard() }
+        case .press(.hide): hide()
         case .press(.keep): apply { $0.keep() }
         case .press(.confirmDiscard): apply { $0.confirmDiscard() }
         case .press(.statusButton): pressStatusButton()
@@ -359,6 +362,11 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
             if !wantsVisible { show(takingFocus: false) }
             startRecording()
         }
+    }
+
+    /// Stop in the menu bar menu.
+    func stopRecording() {
+        apply { $0.stop() }
     }
 
     // MARK: Recording
@@ -522,6 +530,8 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
             let animate = !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
             setBarWidth(stripWidth(), duration: animate ? Motion.clamp : 0, timing: .clamp)
         }
+        // A slow save is said on the strip, also when it was put away.
+        if phase == .stopping(showsSaving: true) { bringStripBack() }
     }
 
     private static func isCounting(_ phase: RecordingFlow.Phase) -> Bool {
@@ -547,6 +557,7 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
                 skipped, savingTo: SaveFolderName(engine?.folder ?? CaptureEngine.moviesFolder))
         }
         widestWarningStrip = 0
+        model.stripIsHidden = false
         model.showsStrip = true
         updateSlip()  // The slip goes with a cut; notices stay on the strip while recording.
         let width = stripWidth()
@@ -579,6 +590,7 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
             // Not after Stop, when there is nothing left to do about it.
             if flow.isRecording, let warning = model.diskWarning { announce(warning.sentence) }
             if flow.phase == .recording, model.showsStrip { fitStrip() }
+            if flow.isRecording, model.diskWarning != nil { bringStripBack() }
         }
     }
 
@@ -601,10 +613,15 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
         var target = panel.frame
         target.size = ToolbarPlacement.barSize
         // A strip dragged near the right edge unfolds only as far as the display allows.
-        if let screen = panel.screen {
+        if let screen = barScreen {
             target = ToolbarPlacement.frame(
                 display: screen.frame, visible: screen.visibleFrame,
                 savedOffset: ToolbarPlacement.offset(of: target, on: screen.frame))
+        }
+        if model.stripIsHidden {
+            // One that was put away comes back as the toolbar, at its full width.
+            panel.setFrame(target, display: false)
+            return bringStripBack()
         }
         let animate = !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         NSAnimationContext.runAnimationGroup { context in
@@ -620,21 +637,15 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
     /// After a save the strip fades out as the toolbar does when hidden, then goes back to
     /// being the toolbar, ready for the next show.
     private func fadeOutStrip() {
-        let animate = !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-        NSAnimationContext.runAnimationGroup { context in
-            context.duration = animate ? Motion.hide : 0
-            context.timingFunction = CAMediaTimingFunction(name: .linear)
-            panel.animator().alphaValue = 0
-        } completionHandler: { [weak self] in
-            MainActor.assumeIsolated {
-                // A recording started again from the editor keeps its strip.
-                guard let self, self.flow.phase == .idle, !self.wantsVisible else { return }
-                self.panel.orderOut(nil)
-                self.model.showsStrip = false
-                self.model.saysRecording = false
-                self.model.stopNotice = nil
-                self.setBarWidth(ToolbarPlacement.barSize.width)
-            }
+        model.stripIsHidden = false
+        fadeOutBar { [weak self] in
+            // A recording started again from the editor keeps its strip.
+            guard let self, flow.phase == .idle, !wantsVisible else { return }
+            panel.orderOut(nil)
+            model.showsStrip = false
+            model.saysRecording = false
+            model.stopNotice = nil
+            setBarWidth(ToolbarPlacement.barSize.width)
         }
     }
 
@@ -649,6 +660,75 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
         announce(notice.sentence)
         // Wider than the strip.
         fitStrip()
+        bringStripBack()
+    }
+
+    /// Hide on the strip, or ⇧⌘1: it fades out as the toolbar does and recording carries on.
+    private func hideStrip() {
+        // The Discard question goes with it, and the recording is kept.
+        apply { $0.keep() }
+        guard !model.stripIsHidden else { return }
+        model.stripIsHidden = true
+        model.keyFocus = nil
+        fadeOutBar { [weak self] in
+            guard let self, model.stripIsHidden else { return }
+            panel.orderOut(nil)
+        }
+    }
+
+    /// Brings a strip that was put away back where it was. Without `takingFocus` when it comes
+    /// back by itself, because it has something to say: the app in use keeps the keyboard.
+    private func bringStripBack(takingFocus: Bool = false) {
+        guard model.stripIsHidden else { return }
+        model.stripIsHidden = false
+        panel.orderFrontRegardless()
+        if takingFocus { takeKeyboard() }
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? 0 : Motion.clamp
+            context.timingFunction = .clamp
+            panel.animator().alphaValue = 1
+        }
+    }
+
+    /// Shows a strip that was put away. Nothing to show once the recording is stopping.
+    func showStrip(takingFocus: Bool) {
+        if flow.isRecording { bringStripBack(takingFocus: takingFocus) }
+    }
+
+    /// Whether the person moves between controls with the keyboard. Tests replace it.
+    var movesByKeyboard: @MainActor () -> Bool = {
+        NSWorkspace.shared.isVoiceOverEnabled || NSApp.isFullKeyboardAccessEnabled
+    }
+
+    /// Has the strip take the keyboard from the app in front. Tests replace it.
+    lazy var takeKeyboard: @MainActor () -> Void = { [weak self] in self?.panel.makeKey() }
+
+    /// macOS moves the windows on screen when a display goes or gets smaller, but may leave a
+    /// strip that was put away where it was.
+    private func keepHiddenStripOnADisplay() {
+        let displays = displays()
+        let under = DisplayPick.display(under: panel.frame, in: displays)
+        guard model.stripIsHidden, let display = under ?? displays.first else { return }
+        var frame = panel.frame
+        if under == nil { frame.origin = spot(on: display).origin }
+        frame.origin.x = max(display.visible.minX, min(frame.minX, display.visible.maxX - frame.width))
+        frame.origin.y = max(display.visible.minY, min(frame.minY, display.visible.maxY - frame.height))
+        panel.setFrameOrigin(frame.origin)
+    }
+
+    private func fadeOutBar(then done: @escaping @MainActor () -> Void) {
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? 0 : Motion.hide
+            context.timingFunction = CAMediaTimingFunction(name: .linear)
+            panel.animator().alphaValue = 0
+        } completionHandler: {
+            MainActor.assumeIsolated { done() }
+        }
+    }
+
+    /// The display the bar is on, also while it is off screen, where AppKit may give none.
+    private var barScreen: NSScreen? {
+        panel.screen ?? NSScreen.screens.first { $0.frame.intersects(panel.frame) }
     }
 
     /// Sizes the strip to what it shows now, left edge fixed but kept inside the display, as
@@ -657,9 +737,12 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
         var target = panel.frame
         target.size.width = stripWidth()
         guard target.width != panel.frame.width else { return }
-        if let visible = panel.screen?.visibleFrame {
+        if let visible = barScreen?.visibleFrame {
             target.origin.x = max(visible.minX, min(target.minX, visible.maxX - target.width))
         }
+        // One that was put away has the right width before it comes back. The animator would set
+        // it a moment later, even with no duration.
+        if model.stripIsHidden { return panel.setFrame(target, display: false) }
         let animate = !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         NSAnimationContext.runAnimationGroup { context in
             context.duration = animate ? Motion.clamp : 0
@@ -673,12 +756,16 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
     private func watchDisk() {
         diskWatch = Task { [weak self] in
             while !Task.isCancelled {
-                try? await Task.sleep(for: DiskWarning.interval)
+                guard let interval = self?.diskCheckInterval else { return }
+                try? await Task.sleep(for: interval)
                 guard !Task.isCancelled, let self else { return }
                 await checkDisk()
             }
         }
     }
+
+    /// Shorter in tests.
+    var diskCheckInterval = DiskWarning.interval
 
     private func checkDisk() async {
         guard let space = await engine?.diskSpace(), diskWatch?.isCancelled == false,
@@ -693,6 +780,8 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
         if appeared, model.folderNotice == nil, let warning { announce(warning.sentence) }
         // The confirm row stands in for the time and the line, so its width does not change.
         if flow.phase == .recording, model.showsStrip { fitStrip() }
+        // Once for each warning. Put away again, it stays away.
+        if appeared, model.folderNotice == nil { bringStripBack() }
     }
 
     /// Show in Finder after a write failure: the recording if it is there, else its folder.
@@ -711,7 +800,7 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
     private func stripWidth() -> CGFloat {
         let measure = NSHostingView(rootView: RecordingStripView(model: model, actions: StripActions(), onMoved: {}))
         let width = ceil(measure.fittingSize.width)
-        // While the low disk line shows, the strip only grows, so Stop and Discard stay put
+        // While the low disk line shows, the strip only grows, so the buttons stay put
         // as its numbers change; the view keeps them at the right edge.
         guard model.diskWarning != nil, model.phase == .recording, model.stopNotice == nil else { return width }
         widestWarningStrip = max(widestWarningStrip, width)
@@ -932,8 +1021,10 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
     /// Shows the bar on the display under the pointer, at its saved spot there. It takes
     /// keyboard focus only when asked, so opening it never pulls focus from the app in front.
     func show(takingFocus: Bool) {
-        // During a recording the bar is the strip, already showing.
-        guard flow.phase == .idle else { return }
+        // During a recording the bar is the strip, already showing unless it was put away.
+        // Without the keyboard, unless it is needed there: the app being filmed would lose its
+        // text cursor, and the next keys typed would go to the strip.
+        guard flow.phase == .idle else { return showStrip(takingFocus: takingFocus && movesByKeyboard()) }
         dropClosedWindow()
         let pointer = NSEvent.mouseLocation
         // NSMouseInRect counts a display's top and right edges, where the pointer can rest.
@@ -983,9 +1074,10 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
             display: display.frame, visible: display.visible, savedOffset: positions.offset(forDisplay: display.id))
     }
 
-    /// Fades the bar out. Nothing is recorded while it is hidden.
+    /// Fades the toolbar out, or the strip while recording. Otherwise, from Record until the
+    /// editor opens, the bar stays.
     func hide() {
-        // The strip stays up while recording; Stop or Discard ends it.
+        if flow.isRecording { return hideStrip() }
         guard flow.phase == .idle else { return }
         wantsVisible = false
         cancelPickers()
@@ -993,16 +1085,9 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
         model.status.clearDisplayGone()
         dropScreenAsk(hiding: true)
         updateSlip()
-        let animate = !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-        NSAnimationContext.runAnimationGroup { context in
-            context.duration = animate ? Motion.hide : 0
-            context.timingFunction = CAMediaTimingFunction(name: .linear)
-            panel.animator().alphaValue = 0
-        } completionHandler: { [weak self] in
-            MainActor.assumeIsolated {
-                guard let self, !self.wantsVisible else { return }
-                self.panel.orderOut(nil)
-            }
+        fadeOutBar { [weak self] in
+            guard let self, !wantsVisible else { return }
+            panel.orderOut(nil)
         }
     }
 
@@ -1276,7 +1361,8 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
 
     // MARK: Displays
 
-    @objc private func displaysChanged() {
+    @objc func displaysChanged() {
+        keepHiddenStripOnADisplay()
         leaveMissingDisplay()
         readDisplays()
     }

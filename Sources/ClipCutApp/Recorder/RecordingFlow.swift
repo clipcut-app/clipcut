@@ -25,6 +25,9 @@ struct RecordingFlow: Equatable, Sendable {
         case discarding
         /// Capture stopped by itself: the strip shows why for a few seconds, then goes.
         case stopNotice
+
+        /// Capture runs, also while the Discard question is up.
+        var isRecording: Bool { self == .recording || self == .confirmingDiscard }
     }
 
     enum Event: Equatable, Sendable {
@@ -72,12 +75,7 @@ struct RecordingFlow: Equatable, Sendable {
     /// Set at Record: one refresh of the countdown's display, which the flash lasts.
     private var refresh = Duration.zero
 
-    var isRecording: Bool {
-        switch phase {
-        case .recording, .confirmingDiscard: true
-        default: false
-        }
-    }
+    var isRecording: Bool { phase.isRecording }
 
     // MARK: Presses
 

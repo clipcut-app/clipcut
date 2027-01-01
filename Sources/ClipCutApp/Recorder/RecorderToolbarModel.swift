@@ -41,11 +41,11 @@ struct AreaSize: Equatable, Sendable {
 
 /// The parts Tab moves between, in the order they sit on the bar. The modes are one stop,
 /// as a radio group is: the arrows and 1, 2, 3 change the choice. While recording the bar
-/// is the strip, with Stop and Discard, or its confirm row, with Keep and Discard.
+/// is the strip, with Stop, Discard and Hide, or its confirm row, with Keep and Discard.
 enum ToolbarPart: CaseIterable, Sendable {
     /// `source` is the SOURCE readout, a stop only while it opens the window list.
     case close, modes, source, record
-    case stop, discard
+    case stop, discard, hide
     case keep, confirmDiscard
     /// The StatusSlip's button, after Record.
     case statusButton
@@ -132,8 +132,12 @@ final class RecorderToolbarModel {
     var diskWarning: DiskWarning?
     /// Says for a moment under the strip's time that the chosen folder is not available.
     var folderNotice: FolderNotice?
+    /// Hide waits while that shows, so there is room for the folder's name. ⇧⌘1 works all along.
+    var offersHide: Bool { folderNotice == nil }
     /// The word RECORDING shows on the strip once the toolbar has folded into it, until Stop.
     var saysRecording = false
+    /// The strip was put away with Hide, and recording carries on without it.
+    var stripIsHidden = false
     /// Whether Record starts a countdown first. On by default.
     var countdownOn: Bool {
         didSet { defaults.set(countdownOn, forKey: Self.countdownKey) }
@@ -237,7 +241,7 @@ final class RecorderToolbarModel {
     /// The parts Tab visits on what the bar shows now.
     var tabParts: [ToolbarPart] {
         switch phase {
-        case .recording: [.stop, .discard]
+        case .recording: [.stop, .discard] + (offersHide ? [.hide] : [])
         case .confirmingDiscard: [.keep, .confirmDiscard]
         case .stopNotice: stopNotice?.buttonTitle != nil ? [.noticeButton] : []
         case .starting, .stopping, .discarding, .countdown, .flash: []

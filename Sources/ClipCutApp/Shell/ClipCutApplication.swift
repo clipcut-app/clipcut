@@ -12,9 +12,10 @@ struct ClipCutApplication: App {
         MenuBarExtra {
             RecorderMenu(
                 model: appDelegate.toolbarModel, loginItem: appDelegate.loginItem,
-                showToolbar: { appDelegate.showToolbar() }, showSettings: { appDelegate.showSettings() })
+                showToolbar: { appDelegate.showToolbar() }, toggleStrip: { appDelegate.toggleToolbar() },
+                stopRecording: { appDelegate.toolbar?.stopRecording() }, showSettings: { appDelegate.showSettings() })
         } label: {
-            Image(nsImage: MenuBarMark.image)
+            MenuBarLabel(model: appDelegate.toolbarModel)
         }
         .commands {
             CommandGroup(replacing: .appSettings) {

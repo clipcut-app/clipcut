@@ -3,7 +3,7 @@ import Foundation
 /// Global shortcuts. They hold Shift and Command with a number key, and leave ⇧⌘3 to ⇧⌘5
 /// to the macOS screenshot keys.
 enum ToolbarShortcut: UInt32, CaseIterable, Sendable {
-    /// Shows or hides the recording toolbar.
+    /// Shows or hides the recording toolbar, or the strip while recording.
     case toggleToolbar = 1
     /// Starts recording, or stops it.
     case toggleRecording = 2

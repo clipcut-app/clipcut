@@ -1,9 +1,9 @@
 import ClipCutDesign
 import SwiftUI
 
-/// What the toolbar becomes while recording: grip, the word RECORDING over the time, Stop and
-/// Discard, or the Discard confirm row. It has the toolbar's body and height; its width fits
-/// its parts. What is not a button lets presses through to the `MoveHandle` behind it.
+/// What the toolbar becomes while recording: grip, the word RECORDING over the time, Stop,
+/// Discard and Hide, or the Discard confirm row. It has the toolbar's body and height; its
+/// width fits its parts. What is not a button lets presses through to the `MoveHandle` behind it.
 struct RecordingStripView: View {
     let model: RecorderToolbarModel
     let actions: StripActions
@@ -59,8 +59,8 @@ struct RecordingStripView: View {
     }
 
     private var linesUnderWord: [TypeStyle] {
-        if model.phase == .confirmingDiscard { return [Typography.label] }
-        return [Typography.timecodeLarge] + (lineUnderTime == nil ? [] : [Typography.label])
+        let hasLineUnderTime = model.phase != .confirmingDiscard && lineUnderTime != nil
+        return [Typography.timecodeLarge] + (hasLineUnderTime ? [Typography.label] : [])
     }
 
     private static var word: some View {
@@ -83,10 +83,7 @@ struct RecordingStripView: View {
                 HStack(spacing: 10) {
                     ToolbarIcon(glyph: .stop, size: 16)
                     Text("Stop").textStyle(QuietLabel.style)
-                    Text(RecordingShortcut.label)
-                        .textStyle(Typography.tag)
-                        // Goes dark with the label when Stop is off.
-                        .foregroundStyle(Color(model.phase == .recording ? Palette.textMuted : Palette.bench700))
+                    shortcut(.toggleRecording)
                 }
                 .quietButton(height: 56, isDefault: true)
             }
@@ -99,7 +96,28 @@ struct RecordingStripView: View {
             .toolbarButton(focused: model.keyFocus == .discard)
             .disabled(model.phase != .recording)
             .help("Discard")
+            if model.offersHide {
+                // Apart from the others: it acts on the strip, not on the recording.
+                GroupRule(height: 44)
+                Button(action: actions.hide) {
+                    HStack(spacing: 10) {
+                        Text("Hide").textStyle(QuietLabel.style)
+                        shortcut(.toggleToolbar)
+                    }
+                    .quietButton(height: 40)
+                }
+                .toolbarButton(focused: model.keyFocus == .hide)
+                .disabled(model.phase != .recording)
+                .help("Hide")
+            }
         }
+    }
+
+    private func shortcut(_ shortcut: ToolbarShortcut) -> some View {
+        Text(shortcut.label)
+            .textStyle(Typography.tag)
+            // Goes dark with the label when the button is off.
+            .foregroundStyle(Color(model.phase == .recording ? Palette.textMuted : Palette.bench700))
     }
 
     /// hh:mm:ss, or Saving… while a slow stop writes the last fragment. With low disk the
@@ -136,7 +154,7 @@ struct RecordingStripView: View {
             }
         }
         // The strip only grows while the line shows: spare width goes after the time,
-        // so Stop and Discard stay where they are as the numbers change.
+        // so the buttons stay where they are as the numbers change.
         .frame(maxWidth: warning == nil ? nil : .infinity, alignment: .leading)
     }
 
@@ -209,10 +227,14 @@ struct RecordingStripView: View {
             underWord {
                 // Capture carries on while the row shows, so the time it names keeps counting.
                 TimelineView(.periodic(from: model.recordingStartedAt ?? .now, by: 1)) { context in
-                    Text(Timecode.discardQuestion(elapsed(at: context.date)))
-                        .textStyle(Typography.label)
-                        .foregroundStyle(Color(Palette.text))
-                        .oneLine()
+                    // As tall as the time it stands in for, so the word over it doesn't move.
+                    ZStack(alignment: .leading) {
+                        Text(" ").textStyle(Typography.timecodeLarge).oneLine().hidden()
+                        Text(Timecode.discardQuestion(elapsed(at: context.date)))
+                            .textStyle(Typography.label)
+                            .foregroundStyle(Color(Palette.text))
+                            .oneLine()
+                    }
                 }
             }
             .allowsHitTesting(false)
@@ -262,6 +284,7 @@ struct FolderNotice: Equatable {
 struct StripActions {
     var stop: () -> Void = {}
     var discard: () -> Void = {}
+    var hide: () -> Void = {}
     var keep: () -> Void = {}
     var confirmDiscard: () -> Void = {}
     var showInFinder: () -> Void = {}
