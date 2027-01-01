@@ -135,6 +135,24 @@ import Testing
         #expect(selection.area == CGRect(x: 300, y: 300, width: 1210, height: 680))
     }
 
+    @Test func anEdgeGrabbedBesideItStillReachesTheDisplaysEdge() {
+        let start = CGRect(x: 300, y: 300, width: 200, height: 200)
+        var selection = picker(area: start)
+        drag(&selection, from: CGPoint(x: 505, y: 505), to: CGPoint(x: 1512, y: 982))
+        #expect(selection.area == CGRect(x: 300, y: 300, width: 1212, height: 682))
+        selection = picker(area: start)
+        drag(&selection, from: CGPoint(x: 295, y: 295), to: CGPoint(x: 0, y: 0))
+        #expect(selection.area == CGRect(x: 0, y: 0, width: 500, height: 500))
+        // With Shift, here up to the top.
+        selection = picker(area: start)
+        drag(&selection, from: CGPoint(x: 505, y: 505), to: CGPoint(x: 900, y: 982), keepRatio: true)
+        #expect(selection.area == CGRect(x: 300, y: 300, width: 682, height: 682))
+        // Short of the display's edge it keeps its distance from the pointer.
+        selection = picker(area: start)
+        drag(&selection, from: CGPoint(x: 505, y: 400), to: CGPoint(x: 1511, y: 400))
+        #expect(selection.area == CGRect(x: 300, y: 300, width: 1206, height: 200))
+    }
+
     @Test func aDrawFromCornerToCornerFillsTheDisplay() {
         var selection = picker()
         drag(&selection, from: CGPoint(x: 0, y: 981.99), to: CGPoint(x: 1511.99, y: 0.01))

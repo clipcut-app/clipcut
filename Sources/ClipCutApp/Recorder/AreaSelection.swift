@@ -98,7 +98,7 @@ struct AreaSelection {
         case (.inside, let start?):
             area = moved(start, by: point.x - press.point.x, point.y - press.point.y)
         case (.grip(let grip), let start?):
-            let delta = CGPoint(x: point.x - press.point.x, y: point.y - press.point.y)
+            let delta = resizeDelta(start, grip: grip, from: press.point, to: point)
             area =
                 keepRatio
                 ? resizedKeepingRatio(start, grip: grip, by: delta)
@@ -167,6 +167,17 @@ struct AreaSelection {
         rect.origin.x = min(max(rect.minX, bounds.minX), bounds.maxX - rect.width)
         rect.origin.y = min(max(rect.minY, bounds.minY), bounds.maxY - rect.height)
         return rect
+    }
+
+    /// How far a grip has been dragged. An edge can be grabbed a few points outside it, so with
+    /// the pointer at the display's edge it goes all the way there instead of stopping short.
+    private func resizeDelta(_ start: CGRect, grip: AreaGrip, from press: CGPoint, to point: CGPoint) -> CGPoint {
+        var delta = CGPoint(x: point.x - press.x, y: point.y - press.y)
+        if grip.xSide < 0, point.x <= bounds.minX { delta.x = min(delta.x, bounds.minX - start.minX) }
+        if grip.xSide > 0, point.x >= bounds.maxX { delta.x = max(delta.x, bounds.maxX - start.maxX) }
+        if grip.ySide < 0, point.y <= bounds.minY { delta.y = min(delta.y, bounds.minY - start.minY) }
+        if grip.ySide > 0, point.y >= bounds.maxY { delta.y = max(delta.y, bounds.maxY - start.maxY) }
+        return delta
     }
 
     private func resized(_ start: CGRect, grip: AreaGrip, by delta: CGPoint) -> CGRect {
