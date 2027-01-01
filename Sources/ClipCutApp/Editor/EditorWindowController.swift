@@ -237,8 +237,18 @@ final class EditorWindow: NSWindow {
                 onLeavingField?()
             default: break
             }
+        } else if event.type == .keyDown, Self.isLook(event) {
+            keyDown(with: event)
+            return
         }
         super.sendEvent(event)
+    }
+
+    /// ⌥ with an arrow moves the preview, wherever the keyboard is. A slider or a trim handle
+    /// would take any arrow, and change the video.
+    private static func isLook(_ event: NSEvent) -> Bool {
+        event.modifierFlags.intersection([.command, .option, .control, .shift]) == .option
+            && PreviewZoomKey(keyCode: event.keyCode, characters: nil, option: true) != nil
     }
 
     override func keyDown(with event: NSEvent) {

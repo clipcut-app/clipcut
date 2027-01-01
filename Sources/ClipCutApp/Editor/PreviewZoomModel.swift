@@ -157,8 +157,8 @@ final class PreviewZoomModel {
     }
 }
 
-/// The keys for a closer look at the preview. Like its other keys, they work whenever the
-/// editor window is in front and nothing focused takes the key first.
+/// The keys for a closer look at the preview. They work whenever the editor window is in front
+/// and nothing is typed. Nothing focused takes ⌥ with an arrow first: see `EditorWindow`.
 enum PreviewZoomKey: Equatable, Sendable {
     /// Z: zoom in, or fit.
     case toggle

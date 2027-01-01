@@ -35,8 +35,6 @@ struct PreviewZoomControl: View {
         .focusable(interactions: .activate)
         .focused($isFocused)
         .onKeyPress(keys: [.leftArrow, .rightArrow, .upArrow, .downArrow, .space]) { press in
-            // ⌥ with an arrow moves the picture, wherever the keyboard is.
-            guard !press.modifiers.contains(.option) else { return .ignored }
             switch press.key {
             case .space: if press.phase == .down { model.toggle() }
             case .rightArrow, .upArrow: model.step(closer: true)
