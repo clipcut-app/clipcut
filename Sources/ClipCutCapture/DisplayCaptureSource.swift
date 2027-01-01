@@ -61,6 +61,9 @@ public final class DisplayCaptureSource: CaptureSource {
         /// ClipCut never records its own windows. Only tests that film a window of their own
         /// turn this on.
         var allowsOwnWindow = false
+        /// How long a frame of a window that isn't right can be held back, in nanoseconds. A test
+        /// that checks every frame sets it, since a busy Mac can take longer to answer.
+        var longestHold = WindowCut.longestHold
 
         public init(
             displayID: CGDirectDisplayID? = nil, area: CGRect? = nil, window: Window? = nil,
@@ -149,14 +152,17 @@ public final class DisplayCaptureSource: CaptureSource {
         let watch = WindowWatch()
         let icons = DesktopIconWatch()
         let first = FirstPictureWatch()
+        let cut = WindowCut(longestHold: configuration.longestHold)
         let channel = SampleChannel { [self] in
             pointer.end()
             watch.end()
             icons.end()
             first.end()
+            cut.end()
             end(recording)
         }
-        let output = StreamOutput(channel: channel, pointer: pointer, watch: watch, icons: icons, first: first)
+        let output = StreamOutput(
+            channel: channel, pointer: pointer, watch: watch, icons: icons, first: first, cut: cut)
         let started = await waitForStart { () async -> Started in
             do throws(CaptureError) { return .success(try await self.start(recording, output)) } catch {
                 return .failure(error)
@@ -169,6 +175,7 @@ public final class DisplayCaptureSource: CaptureSource {
             watch.end()
             icons.end()
             first.end()
+            cut.end()
             state.withLock { state in
                 state.isStarting = false
                 if state.session?.recording == recording { state.session = nil }
@@ -253,7 +260,9 @@ public final class DisplayCaptureSource: CaptureSource {
         }
         guard let session else { return }
         session.output.forgetKeptPicture()
-        captureLog.notice("\(session.output.channel.counts.description, privacy: .public)")
+        let odd = session.output.cut.oddFrames
+        captureLog.notice(
+            "\(session.output.channel.counts.description, privacy: .public), \(odd) not just of the window")
         Task.detached { try? await session.stream.stopCapture() }
     }
 
@@ -345,6 +354,8 @@ public final class DisplayCaptureSource: CaptureSource {
 
     /// Records one window, wherever it moves. The recording keeps the window's size in pixels
     /// at the start; a window made bigger or smaller later is scaled to fit it, top left.
+    /// Of a sheet or another attached window that reaches past its edge, only the part inside
+    /// is recorded.
     ///
     /// A window closed by hiding it rather than letting it go is still open to the system,
     /// as a minimised one or one on another Space is, so the recording goes on until Stop.
@@ -368,18 +379,24 @@ public final class DisplayCaptureSource: CaptureSource {
         let scale = Double(filter.pointPixelScale)
         output.pixelsPerPoint.withLock { $0 = scale }
         let region = try CaptureRegion(display: filter.contentRect.size, scale: scale, area: nil)
-        let settings = streamSettings(width: region.width, height: region.height, configuration)
-        // Up as well as down. Down is what a stream does by itself, and it keeps the shape.
-        settings.scalesToFit = true
-        let stream = SCStream(filter: filter, configuration: settings, delegate: output)
+        let settings = { @Sendable (part: CGRect?) in
+            let settings = streamSettings(width: region.width, height: region.height, configuration)
+            // Up as well as down. Down is what a stream does by itself, and it keeps the shape.
+            settings.scalesToFit = true
+            settings.sourceRect = part ?? .zero
+            return settings
+        }
+        let stream = SCStream(filter: filter, configuration: settings(nil), delegate: output)
         do {
             try stream.addStreamOutput(output, type: .screen, sampleHandlerQueue: output.queue)
         } catch {
             throw captureError(for: error)
         }
-        output.first.prepare(
-            canShow: { windowState(chosen).map { $0.isOnScreen && isOnAwakeDisplay($0.bounds) } ?? false },
-            ask: screenshot(filter, settings, for: output))
+        let canShow: FirstPictureWatch.CanShow = {
+            windowState(chosen).map { $0.isOnScreen && isOnAwakeDisplay($0.bounds) } ?? false
+        }
+        output.first.prepare(canShow: canShow, ask: screenshot(filter, settings(nil), for: output))
+        cut(stream, to: chosen, filter, settings, canShow: canShow, output: output)
         output.watch.start(window: chosen, queue: output.queue) { [channel = output.channel] in
             channel.fail(.sourceUnavailable("the window closed"))
         }
@@ -391,6 +408,37 @@ public final class DisplayCaptureSource: CaptureSource {
         let reader = WindowPlacement(window: chosen, width: width, height: height)
         output.recordPointer({ reader.current() }, width: width, height: height, configuration)
         return stream
+    }
+
+    /// Has the stream keep the window's own size and place while something attached to it
+    /// reaches past its edge.
+    private static func cut(
+        _ stream: SCStream, to window: Window, _ filter: SCContentFilter,
+        _ settings: @escaping @Sendable (CGRect?) -> SCStreamConfiguration,
+        canShow: @escaping FirstPictureWatch.CanShow, output: StreamOutput
+    ) {
+        // A stream takes new settings from any thread, and refuses them unless it is running.
+        nonisolated(unsafe) let running = stream
+        nonisolated(unsafe) let filter = filter
+        output.cut.start(see: { WindowCut.look(at: window) }) { [weak output] part in
+            guard let output else { return }
+            // A picture asked for earlier shows another part. Not in the task, which can be late.
+            output.first.prepare(canShow: canShow, ask: screenshot(filter, settings(part), for: output))
+            Task.detached {
+                // On a busy Mac an answer can fail to come at all.
+                let updated = await Limited.run(for: DesktopIconWatch.updateLimit) {
+                    (try? await running.updateConfiguration(settings(part))) != nil
+                }
+                let refused = updated != true
+                let now = StreamOutput.now()
+                let filmed = output.cut.answered(at: now, refused: refused)
+                if refused {
+                    output.first.prepare(canShow: canShow, ask: screenshot(filter, settings(filmed), for: output))
+                }
+                // The last frame can have been held back, and a still window sends no other.
+                output.awaitPicture(from: now + WindowCut.settling)
+            }
+        }
     }
 
     /// A window's bounds in global points from the main display's top left, or `nil` once
@@ -501,6 +549,7 @@ public final class DisplayCaptureSource: CaptureSource {
         let watch: WindowWatch
         let icons: DesktopIconWatch
         let first: FirstPictureWatch
+        let cut: WindowCut
         let clock = RecordingClock()
         /// Set once, before the stream starts. It stays as it was if a display's resolution
         /// changes or a window moves to another display.
@@ -524,13 +573,15 @@ public final class DisplayCaptureSource: CaptureSource {
 
         init(
             channel: SampleChannel, pointer: PointerSlot = PointerSlot(), watch: WindowWatch = WindowWatch(),
-            icons: DesktopIconWatch = DesktopIconWatch(), first: FirstPictureWatch = FirstPictureWatch()
+            icons: DesktopIconWatch = DesktopIconWatch(), first: FirstPictureWatch = FirstPictureWatch(),
+            cut: WindowCut = WindowCut()
         ) {
             self.channel = channel
             self.pointer = pointer
             self.watch = watch
             self.icons = icons
             self.first = first
+            self.cut = cut
         }
 
         /// Starts offering pointer events to the channel, on this output's clock.
@@ -572,9 +623,14 @@ public final class DisplayCaptureSource: CaptureSource {
         /// A sample that can't be used still shows that the stream is alive.
         func receive(_ buffer: CMSampleBuffer) {
             guard buffer.isValid, buffer.presentationTimeStamp.isNumeric else { return endSilence() }
-            receive(
-                Self.status(of: buffer), at: Self.nanoseconds(buffer.presentationTimeStamp),
-                picture: buffer.imageBuffer)
+            let nanoseconds = Self.nanoseconds(buffer.presentationTimeStamp)
+            let status = Self.status(of: buffer)
+            if status == .complete, let filmed = WindowCut.filmedSize(of: buffer), !cut.takes(filmed, at: nanoseconds) {
+                // The picture from before stays.
+                return receive(.idle, at: nanoseconds, picture: nil)
+            }
+            if status == .idle { cut.idled(at: nanoseconds) }
+            receive(status, at: nanoseconds, picture: buffer.imageBuffer)
         }
 
         /// A complete frame is offered to the reader. An idle one means the picture has not
@@ -662,6 +718,7 @@ public final class DisplayCaptureSource: CaptureSource {
 
         private func use(_ taken: Taken) {
             guard taken.isCurrent(), !hasPicture else { return }
+            guard cut.takesPicture(at: taken.nanoseconds) else { return }
             receive(.complete, at: taken.nanoseconds, picture: taken.frame.pixelBuffer)
         }
 
