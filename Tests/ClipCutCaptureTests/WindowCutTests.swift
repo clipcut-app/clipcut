@@ -83,6 +83,7 @@ import Testing
         #expect(screen.takes(Self.window.size, at: 70))
         for frame in 5..<100 { #expect(screen.takes(Self.window.size, at: Int64(frame) * 16)) }
         #expect(screen.asks.count == 1)
+        #expect(screen.cut.oddFrames == 0)
         // At most 20 times a second.
         #expect(screen.looks < 40)
     }
@@ -250,6 +251,10 @@ import Testing
         #expect(refusing.asks.count == 1)
         #expect(!refusing.takes(Self.withSheet, at: 1_100))
         #expect(refusing.asks.count == 2)
+        // They are counted, also once the recording is over.
+        #expect(silent.cut.oddFrames == 2 && refusing.cut.oddFrames == 2)
+        refusing.cut.end()
+        #expect(refusing.cut.oddFrames == 2)
     }
 
     @Test func twoAttachedWindowsAccountForTheSizeTogether() {

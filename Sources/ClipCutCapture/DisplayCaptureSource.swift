@@ -257,7 +257,9 @@ public final class DisplayCaptureSource: CaptureSource {
         }
         guard let session else { return }
         session.output.forgetKeptPicture()
-        captureLog.notice("\(session.output.channel.counts.description, privacy: .public)")
+        let odd = session.output.cut.oddFrames
+        captureLog.notice(
+            "\(session.output.channel.counts.description, privacy: .public), \(odd) not just of the window")
         Task.detached { try? await session.stream.stopCapture() }
     }
 
