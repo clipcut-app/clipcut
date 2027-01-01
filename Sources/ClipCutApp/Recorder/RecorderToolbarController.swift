@@ -1181,6 +1181,7 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
     /// when the prompt was turned down or macOS had its answer already and showed none.
     private func askForAccess() {
         askedForAccess = true
+        if onlyChecksAccess { endRead() }
         access.ask()
         model.status.set(.permissionNeeded)
         updateSlip()
