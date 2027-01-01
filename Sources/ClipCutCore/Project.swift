@@ -231,9 +231,12 @@ public struct CursorSettings: Hashable, Sendable, Codable {
     }
 }
 
-/// Zooms are off unless the user turns them on for this project.
+/// See ``Project/playingZooms`` for which of the zooms play.
 public struct ZoomSettings: Hashable, Sendable, Codable {
+    /// Whether the zooms planned from clicks play. They are off unless the user turns them on
+    /// for this project. Zooms added by hand always play.
     public var isEnabled: Bool
+    /// In the order they were added. Where two are too close to both play, the later one does.
     public var regions: [ZoomRegion]
 
     public init(isEnabled: Bool = false, regions: [ZoomRegion] = []) {
@@ -251,14 +254,44 @@ public struct ZoomRegion: Hashable, Sendable, Codable, Identifiable {
     /// Point to zoom on, from (0, 0) at the top left to (1, 1) at the bottom right.
     /// `nil` follows the cursor.
     public var focus: NormalizedPoint?
+    /// Whether it was added by hand. Otherwise it was planned from clicks, also once it has
+    /// been changed.
+    public var isAdded: Bool
 
     public static let scaleRange = 1.0...4.0
 
-    public init(id: String, range: TimeRange, scale: Double, focus: NormalizedPoint? = nil) {
+    public init(
+        id: String, range: TimeRange, scale: Double, focus: NormalizedPoint? = nil, isAdded: Bool = false
+    ) {
         self.id = id
         self.range = range
         self.scale = scale
         self.focus = focus
+        self.isAdded = isAdded
+    }
+
+    private enum CodingKeys: String, CodingKey { case id, range, scale, focus, isAdded }
+
+    /// Files without `isAdded` have only zooms planned from clicks.
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(
+            id: try container.decode(String.self, forKey: .id),
+            range: try container.decode(TimeRange.self, forKey: .range),
+            scale: try container.decode(Double.self, forKey: .scale),
+            focus: try container.decodeIfPresent(NormalizedPoint.self, forKey: .focus),
+            isAdded: decoder.reads(version: 4)
+                ? try container.decodeIfPresent(Bool.self, forKey: .isAdded) ?? false : false)
+    }
+
+    /// Writes `isAdded` only when it is set, which keeps the largest project within its limit.
+    public func encode(to encoder: any Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(id, forKey: .id)
+        try container.encode(range, forKey: .range)
+        try container.encode(scale, forKey: .scale)
+        try container.encodeIfPresent(focus, forKey: .focus)
+        if isAdded { try container.encode(true, forKey: .isAdded) }
     }
 }
 

@@ -67,7 +67,9 @@ public enum ProjectFile {
 
         var project: Project
         do {
-            project = try makeDecoder().decode(Project.self, from: data)
+            let decoder = makeDecoder()
+            decoder.userInfo[.projectFormatVersion] = version
+            project = try decoder.decode(Project.self, from: data)
         } catch let error as DecodingError {
             throw .malformed(error.summary)
         } catch {
@@ -156,6 +158,18 @@ public enum ProjectFile {
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
         return decoder
+    }
+}
+
+extension CodingUserInfoKey {
+    fileprivate static let projectFormatVersion = CodingUserInfoKey(rawValue: "projectFormatVersion")!
+}
+
+extension Decoder {
+    /// Whether the project being read is of `version` or later. Older versions ignored the
+    /// keys that `version` added, so those are not read from them, whatever they hold.
+    func reads(version: Int) -> Bool {
+        (userInfo[.projectFormatVersion] as? Int ?? Project.currentFormatVersion) >= version
     }
 }
 

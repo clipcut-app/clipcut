@@ -54,11 +54,7 @@ public struct CompositionPlan: Sendable {
     public init(project: Project, pointer: PointerTrack, cursor: CursorPath?) {
         let map = project.timeline.makeMap()
         self.map = map
-        // A zoom with no kept footage in its range is left out. The camera would still be
-        // pulling back from it for half a second after its end, in footage that was kept.
-        var shown = project
-        shown.zoom.regions = project.zoom.regions.filter { Self.hasKeptFootage(in: $0.range, of: map.keptSegments) }
-        camera = ZoomCamera(project: shown, pointer: pointer)
+        camera = ZoomCamera(project: project, pointer: pointer, keptSegments: map.keptSegments)
         recordingWidth = max(1, project.recording.pixelWidth)
         recordingHeight = max(1, project.recording.pixelHeight)
         let recording = project.recording
@@ -97,18 +93,6 @@ public struct CompositionPlan: Sendable {
     public func view(atOutput time: MediaTime) -> CameraView {
         guard let sourceTime = map.sourceTime(atOutput: time) else { return .whole }
         return camera.view(at: sourceTime)
-    }
-
-    /// Whether any of `segments` overlaps `range`. The segments are in order and apart.
-    private static func hasKeptFootage(in range: TimeRange, of segments: [TimeRange]) -> Bool {
-        // The first segment that ends after the range starts is the only one to check.
-        var low = 0
-        var high = segments.count
-        while low < high {
-            let middle = (low + high) / 2
-            if segments[middle].end > range.start { high = middle } else { low = middle + 1 }
-        }
-        return low < segments.count && segments[low].start < range.end
     }
 
     /// The part of the source a view shows. xy: its top left corner. zw: its size. Both

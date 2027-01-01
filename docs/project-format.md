@@ -78,6 +78,12 @@ resolves outside the package, including through a symbolic link, is refused.
         "range": { "start": 11000000000, "end": 14000000000 },
         "scale": 2,
         "focus": { "x": 0.25, "y": 0.4 }
+      },
+      {
+        "id": "zoom-2",
+        "range": { "start": 18000000000, "end": 21000000000 },
+        "scale": 1.6,
+        "isAdded": true
       }
     ]
   }
@@ -142,12 +148,19 @@ footage is put back.
 
 | Key | Type | Notes |
 | --- | --- | --- |
-| `isEnabled` | boolean | Off by default. When off, regions are kept but not applied. |
-| `regions` | array | At most 10,000. |
+| `isEnabled` | boolean | Whether the zooms planned from clicks play. Off by default. Regions are kept either way, and added ones always play. |
+| `regions` | array | At most 10,000, in the order they were added. |
 | `regions[].id` | ID | Unique among regions. ClipCut uses `zoom-1`, `zoom-2` and so on. |
 | `regions[].range` | range | Source time, so a zoom stays on its moment when cuts change. |
 | `regions[].scale` | number | 1 to 4. |
 | `regions[].focus` | point, optional | `{ "x": 0…1, "y": 0…1 }` from the top left. Leave it out to follow the cursor. |
+| `regions[].isAdded` | boolean, optional | `true` for a zoom added by hand. Without it the zoom was planned from clicks. |
+
+Regions may overlap, but one zoom plays at a time. Of two less than half a second of the
+recording apart, the one later in `regions` plays. A region with a scale of 1, or
+with all its footage cut or trimmed away, doesn't play and takes no room. The picture
+closes in over the first 0.6 seconds of a region and pulls back over the half second after
+it. A region that reaches the first frame of the video is closed in from that frame on.
 
 When a recording stops, ClipCut plans its zooms from the presses in its events file:
 presses less than 2 seconds apart share a zoom at 1.6, from the first press to 1.5
@@ -221,4 +234,4 @@ fixture in `Tests/ClipCutCoreTests/Fixtures` that must keep opening.
 | 1 | First version. |
 | 2 | `style.cornerRadius` is a fraction of the frame's shorter side, at most 32/450; version 1 measured it against the recording's shorter side, up to 0.25. `style.padding` is at most 128/450; version 1 allowed 0.4. Migration multiplies the radius by `1 - 2 × padding`, then caps both. |
 | 3 | Adds `recording.pixelsPerPoint`. Migration leaves it out. |
-| 4 | Adds `timeline.splits`. Migration leaves them empty. |
+| 4 | Adds `timeline.splits` and `zoom.regions[].isAdded`. Neither key is read from an older project: it has no splits, and its zooms were all planned from clicks. |

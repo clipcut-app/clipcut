@@ -43,6 +43,7 @@ public struct CommandLineTool {
                 cursor-scale <0.5-4>          cursor-smoothing <0-1>     cursor-hide-idle on|off
                 zoom on|off                   zoom-add <start> <end> <scale> [<x> <y>]
                 zoom-remove <zoom-id>
+              zoom turns the zooms planned from clicks on or off. Added ones always play.
           export <project> --out <video.mp4> [--size <width>x<height>]
               Save the project as an MP4 that fits inside the size, 1920x1080 without one,
               and is never larger than the recording. Progress goes to standard error.
@@ -173,9 +174,11 @@ public struct CommandLineTool {
             print("Cut         \(cut.id)  \(cut.range)")
         }
         print("Segments    " + project.timeline.keptSegments.map(\.description).joined(separator: ", "))
-        print("Zoom        \(project.zoom.isEnabled ? "on" : "off")")
+        print("Click zooms \(project.zoom.isEnabled ? "on" : "off")")
+        let playing = Set(project.playingZooms.map(\.id))
         for region in project.zoom.regions {
-            print("Zoom region \(region.id)  \(region.range)  \(region.scale)x")
+            let notes = (region.isAdded ? "  added" : "") + (playing.contains(region.id) ? "" : "  doesn't play")
+            print("Zoom region \(region.id)  \(region.range)  \(region.scale)x\(notes)")
         }
         return .success
     }
