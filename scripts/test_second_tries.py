@@ -115,7 +115,7 @@ class RequiredCheckTests(unittest.TestCase):
                 self.assertEqual(conditions, [check.judged] if check.judged else [])
                 self.assertNotIn("continue-on-error", check.job(check.required))
 
-    def test_only_a_pull_request_may_leave_out_the_app(self):
+    def test_only_a_pull_request_that_changes_nothing_about_the_app_may_leave_it_out(self):
         check = CHECKS[1]
         job = check.job(check.required)
         step = job.split("      - name: The app was made, signed and launched, or there was nothing to build\n")[1]
@@ -128,6 +128,7 @@ class RequiredCheckTests(unittest.TestCase):
                 "EVENT: ${{ github.event_name }}",
                 "CHANGES: ${{ needs.changes.result }}",
                 "CODE: ${{ needs.changes.outputs.code }}",
+                "APP: ${{ needs.changes.outputs.app }}",
                 "FIRST: ${{ needs.macos.result }}",
                 "FIRST_APP: ${{ needs.macos.outputs.app }}",
                 "SECOND: ${{ needs.macos-again.result }}",
@@ -135,22 +136,21 @@ class RequiredCheckTests(unittest.TestCase):
             ],
         )
         command = ["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", textwrap.dedent(script)]
-        apps = ("true", "false", "")
-        cases = [
-            # A pull request passes here whatever happened: the step before judges its build and tests.
-            *(("pull_request", first, "", "", "", "", "") for first in RESULTS),
-            *itertools.product(("merge_group", ""), RESULTS, apps, ("success", "skipped"), apps, ("success", ""), apps),
-        ]
-        for event, first, first_app, second, second_app, changes, code in cases:
+        cases = itertools.product(
+            ("pull_request", "merge_group", ""), RESULTS, ("true", "false"), ("success", "skipped"),
+            ("true", ""), ("success", "failure"), ("true", "false"), ("true", "false", ""),
+        )
+        for event, first, first_app, second, second_app, changes, code, app in cases:
             expected = (
-                event == "pull_request"
+                # The step before judges the build and tests of a pull request let off here.
+                (event, changes, app) == ("pull_request", "success", "false")
                 or (first, first_app) == ("success", "true")
                 or (first, second, second_app) == ("cancelled", "success", "true")
                 or (first, changes, code) == ("skipped", "success", "false")
             )
             given = {
                 "EVENT": event, "FIRST": first, "FIRST_APP": first_app, "SECOND": second, "SECOND_APP": second_app,
-                "CHANGES": changes, "CODE": code,
+                "CHANGES": changes, "CODE": code, "APP": app,
             }
             with self.subTest(**given):
                 status = subprocess.run(command, env={**os.environ, **given}, capture_output=True).returncode
@@ -166,7 +166,12 @@ class RequiredCheckTests(unittest.TestCase):
         for step, script in made.items():
             text = first.split(f"        id: {step}\n")[1].split("\n      - ")[0]
             self.assertIn(f"run: scripts/{script} ", text)
-            self.assertIn("        if: github.event_name != 'pull_request'\n", text)
+            self.assertIn(
+                "        if: github.event_name != 'pull_request' || needs.changes.outputs.app != 'false'\n", text
+            )
+        # Both tries have to know what changed.
+        self.assertIn("\n    needs: changes\n", first)
+        self.assertIn("\n    needs: [changes, macos-stopped]\n", second)
 
     def test_the_second_try_runs_the_same_steps(self):
         for check in CHECKS:
