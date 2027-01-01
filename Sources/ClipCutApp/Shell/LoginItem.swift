@@ -5,7 +5,8 @@ import Observation
 import ServiceManagement
 
 /// Whether ClipCut opens when the person logs in. macOS keeps the answer, and the person can
-/// change it in System Settings too, so it is read again each time the menu opens.
+/// change it in System Settings too, so it is read again each time the Settings window comes
+/// to the front.
 @MainActor @Observable
 final class LoginItem {
     enum State: Equatable {
@@ -24,20 +25,9 @@ final class LoginItem {
 
     private(set) var state = State.off
     @ObservationIgnored private let service: Service
-    @ObservationIgnored private var menuObserver: (any NSObjectProtocol)?
 
     init(service: Service = Service()) {
         self.service = service
-    }
-
-    /// Reads the answer now and again whenever a menu opens.
-    func followMenus() {
-        refresh()
-        menuObserver = NotificationCenter.default.addObserver(
-            forName: NSMenu.didBeginTrackingNotification, object: nil, queue: .main
-        ) { [weak self] _ in
-            MainActor.assumeIsolated { self?.refresh() }
-        }
     }
 
     func refresh() {

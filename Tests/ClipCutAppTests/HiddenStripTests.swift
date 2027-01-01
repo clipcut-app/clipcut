@@ -62,11 +62,19 @@ struct HiddenStripTests {
 
     @Test func hidingItWithTheDiscardQuestionUpKeepsTheRecording() async throws {
         try await recorder.record()
+        try await recorder.wait { model.saysRecording }
+        let width = toolbar.barFrame.width
         toolbar.panel.onCommandPeriod?()
         #expect(model.phase == .confirmingDiscard)
+        try await recorder.wait { toolbar.barFrame.width != width }
         toolbar.hide()
         #expect(model.phase == .recording)
         try await recorder.wait { !isOnScreen }
+        // It comes back as the strip, not as wide as the question.
+        toolbar.show(takingFocus: false)
+        #expect(toolbar.barFrame.width == width)
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(toolbar.barFrame.width == width)
         end()
     }
 
@@ -179,6 +187,18 @@ struct HiddenStripTests {
         toolbar.show(takingFocus: false)
         #expect(NSScreen.screens.contains { $0.visibleFrame.contains(toolbar.barFrame) }, "\(toolbar.barFrame)")
         end()
+    }
+
+    /// Capture can notice that the display went before macOS says that the displays changed, so
+    /// the strip is back by then, with its sentence.
+    @Test func itMovesToADisplayThatIsThereAfterComingBack() async throws {
+        try await recordHidden()
+        toolbar.panel.setFrameOrigin(CGPoint(x: 90_000, y: 90_000))
+        engine.onEnded?(.saved(.displayGone, length: .seconds(58)))
+        #expect(isOnScreen)
+        toolbar.displaysChanged()
+        #expect(NSScreen.screens.contains { $0.visibleFrame.contains(toolbar.barFrame) }, "\(toolbar.barFrame)")
+        toolbar.hide()
     }
 
     /// ⇧⌘1 and the menu leave the keyboard with the app being filmed, unless the person gets

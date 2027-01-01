@@ -47,6 +47,19 @@ struct GroupRule: View {
     }
 }
 
+/// The level rule between two rows. As `GroupRule`, it takes one point at either width.
+struct RowRule: View {
+    @Environment(\.colorSchemeContrast) private var contrast
+
+    var body: some View {
+        Color.clear.frame(height: Strokes.hair)
+            .overlay(alignment: .top) {
+                Color(contrast.edge(Palette.divider)).frame(height: contrast.hairline)
+            }
+            .allowsHitTesting(false)
+    }
+}
+
 /// The light edge along the top of a floating surface.
 struct FloatTopEdge: View {
     @Environment(\.colorSchemeContrast) private var contrast

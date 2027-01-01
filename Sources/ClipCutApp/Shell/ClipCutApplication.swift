@@ -11,8 +11,8 @@ struct ClipCutApplication: App {
         // commands reach the menu bar from any scene.
         MenuBarExtra {
             RecorderMenu(
-                model: appDelegate.toolbarModel, loginItem: appDelegate.loginItem,
-                showToolbar: { appDelegate.showToolbar() }, toggleStrip: { appDelegate.toggleToolbar() },
+                model: appDelegate.toolbarModel, showToolbar: { appDelegate.showToolbar() },
+                toggleStrip: { appDelegate.toggleToolbar() },
                 stopRecording: { appDelegate.toolbar?.stopRecording() }, showSettings: { appDelegate.showSettings() })
         } label: {
             MenuBarLabel(model: appDelegate.toolbarModel)

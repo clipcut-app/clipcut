@@ -150,7 +150,7 @@ struct RecordingBarLeftEdgeTests {
 
     @Test func theToolbarsLeftEndStaysPutAsItUnfolds() async throws {
         let model = RecorderToolbarModel()
-        let whole = Self.leftEnd(of: try await Self.picture(model, width: 760))
+        let whole = Self.leftEnd(of: try await Self.picture(model, width: ToolbarPlacement.barSize.width))
         #expect(Set(whole).count > 2, "the grip and Close are drawn")
         #expect(Self.leftEnd(of: try await Self.picture(model, width: 447)) == whole)
     }

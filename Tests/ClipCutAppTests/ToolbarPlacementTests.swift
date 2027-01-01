@@ -16,7 +16,7 @@ import Testing
     }
 
     @Test func returnsToItsSavedSpot() {
-        let saved = CGRect(x: 100, y: 600, width: 760, height: 92)
+        let saved = CGRect(x: 100, y: 600, width: 800, height: 92)
         let offset = ToolbarPlacement.offset(of: saved, on: display)
         let frame = ToolbarPlacement.frame(display: display, visible: visible, savedOffset: offset)
         #expect(frame == saved)
@@ -25,7 +25,7 @@ import Testing
     @Test func savedSpotsAreRelativeToTheirDisplay() {
         // The same display, now arranged to the left of the main one.
         let moved = display.offsetBy(dx: -1512, dy: 200)
-        let offset = ToolbarPlacement.offset(of: CGRect(x: 100, y: 600, width: 760, height: 92), on: display)
+        let offset = ToolbarPlacement.offset(of: CGRect(x: 100, y: 600, width: 800, height: 92), on: display)
         let frame = ToolbarPlacement.frame(
             display: moved, visible: visible.offsetBy(dx: -1512, dy: 200), savedOffset: offset)
         #expect(frame.origin == CGPoint(x: -1412, y: 800))
@@ -37,6 +37,13 @@ import Testing
         #expect(visible.contains(frame))
         let below = ToolbarPlacement.frame(display: display, visible: visible, savedOffset: CGPoint(x: -50, y: 0))
         #expect(visible.contains(below))
+    }
+
+    /// The toolbar was 760 pt wide before it had a button for Settings.
+    @Test func aSpotKeptForANarrowerBarStillFits() {
+        let frame = ToolbarPlacement.frame(
+            display: display, visible: visible, savedOffset: CGPoint(x: display.maxX - 760, y: 400))
+        #expect(frame == CGRect(x: display.maxX - 800, y: 400, width: 800, height: 92))
     }
 
     @Test func pinsToTheLeftOnADisplayNarrowerThanTheBar() {
@@ -67,13 +74,13 @@ import Testing
 
     @Test func theStatusSlipSitsUnderTheBarOrAboveItNearTheBottom() {
         let visible = CGRect(x: 0, y: 80, width: 1512, height: 870)
-        let bar = CGRect(x: 376, y: 200, width: 760, height: 92)
+        let bar = CGRect(x: 356, y: 200, width: 800, height: 92)
         #expect(
             ToolbarPlacement.slipFrame(width: 420, bar: bar, visible: visible)
-                == CGRect(x: 376, y: 140, width: 420, height: 52))
-        let low = CGRect(x: 376, y: 100, width: 760, height: 92)
+                == CGRect(x: 356, y: 140, width: 420, height: 52))
+        let low = CGRect(x: 356, y: 100, width: 800, height: 92)
         #expect(
             ToolbarPlacement.slipFrame(width: 900, bar: low, visible: visible)
-                == CGRect(x: 376, y: 200, width: 760, height: 52))
+                == CGRect(x: 356, y: 200, width: 800, height: 52))
     }
 }

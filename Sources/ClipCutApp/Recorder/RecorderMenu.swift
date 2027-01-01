@@ -2,10 +2,9 @@ import AppKit
 import ClipCutDesign
 import SwiftUI
 
-/// The menu bar menu: settings people change now and then, kept off the bar itself.
+/// The menu bar menu. Everything people can set is in Settings.
 struct RecorderMenu: View {
-    @Bindable var model: RecorderToolbarModel
-    let loginItem: LoginItem
+    let model: RecorderToolbarModel
     let showToolbar: () -> Void
     /// Shows or hides the strip.
     let toggleStrip: () -> Void
@@ -23,20 +22,6 @@ struct RecorderMenu: View {
         } else {
             Button("Show Recording Toolbar", action: showToolbar)
                 .keyboardShortcut("1", modifiers: [.shift, .command])
-        }
-        Divider()
-        Picker("Countdown", selection: $model.countdownOn) {
-            Text("Off").tag(false)
-            Text("3 s").tag(true)
-        }
-        // A recording that runs keeps to the setting it started with.
-        Toggle("Hide Desktop Icons", isOn: $model.hidesDesktopIcons)
-            .disabled(model.showsStrip)
-        Toggle(
-            "Open at Login",
-            isOn: Binding(get: { loginItem.state == .on }, set: { loginItem.set($0) }))
-        if loginItem.state == .needsApproval {
-            Button("Allow in System Settings…") { loginItem.set(true) }
         }
         Divider()
         SettingsButton(model: model, show: showSettings)

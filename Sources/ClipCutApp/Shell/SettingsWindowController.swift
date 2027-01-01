@@ -7,24 +7,32 @@ import SwiftUI
 @MainActor
 final class SettingsWindowController: NSObject, NSWindowDelegate {
     let model: SettingsModel
+    private let recorder: RecorderToolbarModel
+    private let loginItem: LoginItem
     private(set) var window: NSWindow?
     private var picker: NSOpenPanel?
     /// A folder macOS would not keep, until the window has said so.
     private(set) var refused: URL?
     private var disks: [any NSObjectProtocol] = []
 
-    init(model: SettingsModel) {
+    init(model: SettingsModel, recorder: RecorderToolbarModel, loginItem: LoginItem) {
         self.model = model
+        self.recorder = recorder
+        self.loginItem = loginItem
     }
 
-    /// Opens in the middle of the display the pointer is on. One that is open stays where it
-    /// is and comes to the front.
-    func show() {
+    /// Opens in the middle of the display the pointer is on, or beside the toolbar where that
+    /// would be under it. One that is open stays where it is and comes to the front.
+    func show(clearOf toolbar: CGRect?) {
         let window = window ?? makeWindow()
         if !window.isVisible {
+            readLoginItem()
             let pointer = NSEvent.mouseLocation
             let screen = NSScreen.screens.first { NSMouseInRect(pointer, $0.frame, false) } ?? NSScreen.main
-            if let screen { window.setFrameOrigin(Self.origin(of: window.frame.size, in: screen.visibleFrame)) }
+            if let screen {
+                window.setFrameOrigin(
+                    Self.origin(of: window.frame.size, in: screen.visibleFrame, clearOf: toolbar))
+            }
         }
         window.makeKeyAndOrderFront(nil)
         showRefusal()
@@ -38,8 +46,26 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         window?.close()
     }
 
-    static func origin(of size: CGSize, in area: CGRect) -> CGPoint {
-        CGPoint(x: (area.midX - size.width / 2).rounded(), y: (area.midY - size.height / 2).rounded())
+    /// Between the window and the toolbar.
+    private static let toolbarGap: CGFloat = 16
+    /// The window grows down by this much when macOS holds back Open at login while it is open.
+    private static let roomToGrow: CGFloat = 44
+
+    /// In the middle of `area`. Where the toolbar would be over the window, above it, or below
+    /// it, or on the side with more room when it fits in neither.
+    static func origin(of size: CGSize, in area: CGRect, clearOf toolbar: CGRect?) -> CGPoint {
+        var origin = CGPoint(x: (area.midX - size.width / 2).rounded(), y: (area.midY - size.height / 2).rounded())
+        let grown = CGRect(x: origin.x, y: origin.y - roomToGrow, width: size.width, height: size.height + roomToGrow)
+        guard let toolbar, toolbar.intersects(grown) else { return origin }
+        let (above, below) = (toolbar.maxY + toolbarGap, toolbar.minY - toolbarGap - size.height)
+        if above + size.height <= area.maxY {
+            origin.y = min(above + roomToGrow, area.maxY - size.height)
+        } else if below >= area.minY {
+            origin.y = below
+        } else {
+            origin.y = area.maxY - toolbar.maxY > toolbar.minY - area.minY ? area.maxY - size.height : area.minY
+        }
+        return origin
     }
 
     func makeWindow() -> NSWindow {
@@ -54,11 +80,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         window.animationBehavior = .none
         window.delegate = self
         self.window = window
-        let host = NSHostingView(
-            rootView: SettingsView(
-                model: model, showInFinder: { [weak self] in self?.showInFinder() },
-                choose: { [weak self] in self?.choose() },
-                onHeight: { [weak self] in self?.fit($0) }))
+        let host = content()
         let height = host.fittingSize.height
         // From here `fit` sizes the window.
         host.sizingOptions = []
@@ -67,6 +89,22 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         // Left out of recordings from before it appears.
         NotificationCenter.default.post(name: OwnWindowSharing.windowWasMade, object: window)
         return window
+    }
+
+    private func content() -> NSHostingView<SettingsView> {
+        NSHostingView(
+            rootView: SettingsView(
+                model: model, recorder: recorder, loginItem: loginItem,
+                showInFinder: { [weak self] in self?.showInFinder() },
+                choose: { [weak self] in self?.choose() },
+                onHeight: { [weak self] in self?.fit($0) }))
+    }
+
+    /// Open at login takes more room while macOS holds it back. The window has its height
+    /// before it is placed, or it would grow under the toolbar.
+    func readLoginItem() {
+        loginItem.refresh()
+        fit(content().fittingSize.height)
     }
 
     /// As tall as its content, with the title bar kept in place. The line under the folder
@@ -146,8 +184,10 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
 
     // MARK: NSWindowDelegate
 
-    /// Back from Finder, where the folder may have been moved, deleted or put back.
+    /// Back from Finder, where the folder may have been moved, deleted or put back, or from
+    /// System Settings, where Open at login may have been allowed or turned off.
     func windowDidBecomeKey(_ notification: Notification) {
+        loginItem.refresh()
         followDisks()
         Task { await model.refresh() }
     }

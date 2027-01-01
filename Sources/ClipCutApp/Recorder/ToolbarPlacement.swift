@@ -3,7 +3,7 @@ import Foundation
 /// Where the recording toolbar sits on a display. Frames are in screen points with the
 /// origin at the bottom left, as AppKit uses them.
 enum ToolbarPlacement {
-    static let barSize = CGSize(width: 760, height: 92)
+    static let barSize = CGSize(width: 800, height: 92)
     /// The bar opens centred, this far above the bottom of the display.
     static let bottomOffset: CGFloat = 120
 

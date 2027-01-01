@@ -49,13 +49,13 @@ import Testing
         return model
     }
 
-    /// Between Close and the modes, between the modes and the source, over the source, by
+    /// Between Settings and the modes, between the modes and the source, over the source, by
     /// Record, after it, and in the rows of perforations.
     static let gaps: [(CGFloat, CGFloat)] = [
-        (84, 46), (402, 46), (450, 44), (590, 46), (753, 46), (300, 6), (450, 86),
+        (124, 46), (442, 46), (490, 44), (630, 46), (793, 46), (300, 6), (490, 86),
     ]
-    /// Close, the three modes and Record.
-    static let buttons: [CGFloat] = [54, 143, 239, 335, 670]
+    /// Close, Settings, the three modes and Record.
+    static let buttons: [CGFloat] = [54, 94, 183, 279, 375, 710]
 
     @Test func theSpaceBetweenTheButtonsMovesTheToolbar() throws {
         let bar = Bar(try Self.model())
@@ -63,19 +63,19 @@ import Testing
         #expect(bar.handle(17)?.isGrip == true)
         #expect(bar.handle(17)?.accessibilityLabel() == "Move toolbar")
         for x in Self.buttons { #expect(bar.handle(x) == nil, "at \(x)") }
-        #expect(bar.handle(450, 44)?.toolTip == "Built-in Retina Display")
+        #expect(bar.handle(490, 44)?.toolTip == "Built-in Retina Display")
     }
 
     /// Record while it is off, and the source while it opens a list.
     @Test func buttonsNeverMoveIt() throws {
         let off = Bar(try Self.model(.area))
         #expect(!off.model.canRecord)
-        #expect(off.handle(670) == nil)
+        #expect(off.handle(710) == nil)
         let model = try Self.model()
         model.hasOtherDisplays = true
         let list = Bar(model)
-        #expect(list.handle(450, 44) == nil)
-        #expect(list.handle(402) != nil)
+        #expect(list.handle(490, 44) == nil)
+        #expect(list.handle(442) != nil)
     }
 
     @Test func nothingMovesItThroughTheCountdown() throws {
@@ -107,7 +107,7 @@ import Testing
 
     @Test func aDragMovesItAndAPressDoesNot() throws {
         let bar = Bar(try Self.model())
-        let handle = try #require(bar.handle(84))
+        let handle = try #require(bar.handle(124))
         // The first press works while another app is in front.
         #expect(handle.acceptsFirstMouse(for: nil))
         #expect(!handle.isAccessibilityElement())
