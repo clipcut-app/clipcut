@@ -44,7 +44,7 @@ final class EditorWindowController: NSObject, NSWindowDelegate {
     init(model: EditorModel) {
         self.model = model
         timeline = TimelineModel(editor: model)
-        inspector = InspectorModel(editor: model)
+        inspector = InspectorModel(editor: model, timeline: timeline)
         rename = RenameModel(editor: model)
         previewZoom = PreviewZoomModel(editor: model)
         let window = EditorWindow(

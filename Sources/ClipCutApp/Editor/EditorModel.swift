@@ -142,6 +142,8 @@ final class EditorModel {
     /// For one that holds none it is nil until the preview has read them, since every zoom may
     /// have been removed.
     private(set) var hasClicks: Bool?
+    /// Where the pointer was, once the preview has read it: what zooms that follow it look at.
+    @ObservationIgnored private var pointer: PointerTrack?
     private(set) var status: EditorStatus?
     /// Counts each change to the trim, the cuts or the splits, by an edit, Undo or Redo. A selection
     /// made on the timeline holds only for the count it was made at. An edit to the look
@@ -368,9 +370,17 @@ final class EditorModel {
 
     /// The preview has read the recording's pointer events. `isEmpty` when it found none
     /// it can use.
-    func pointerDataRead(isEmpty: Bool, hasClicks: Bool) {
+    func pointerDataRead(isEmpty: Bool, hasClicks: Bool, track: PointerTrack? = nil) {
+        pointer = track
         hasPointerData = !isEmpty
         if self.hasClicks == nil { self.hasClicks = hasClicks }
+    }
+
+    /// The part of the recording that the video shows at a time in it, as the preview draws it.
+    func view(atOutput time: MediaTime) -> CameraView {
+        guard let source = TimelineMap(project.timeline).sourceTime(atOutput: time) else { return .whole }
+        let pointer = pointer ?? PointerTrack(events: [], recording: project.recording)
+        return ZoomCamera(project: project, pointer: pointer).view(at: source)
     }
 
     /// Edits are held while an MP4 saves, so the file matches what was on screen when

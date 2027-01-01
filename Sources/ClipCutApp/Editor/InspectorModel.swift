@@ -1,11 +1,14 @@
 import ClipCutCore
 import Observation
 
-/// What the inspector shows and does in one editor window. Every change goes through the
+/// What the inspector shows and does in one editor window, and the settings of the selected
+/// zoom, which take its place. Every change goes through the
 /// editor's model, and one drag of a slider is one step for Undo.
 @MainActor @Observable
 final class InspectorModel {
     let editor: EditorModel
+    /// Where the zoom that the level is for is selected.
+    @ObservationIgnored private weak var timeline: TimelineModel?
 
     /// The slider being dragged, and what it held when it was pressed.
     private struct Drag {
@@ -34,8 +37,9 @@ final class InspectorModel {
 
     static let thumbWidth = 10.0
 
-    init(editor: EditorModel) {
+    init(editor: EditorModel, timeline: TimelineModel? = nil) {
         self.editor = editor
+        self.timeline = timeline
         editor.applyTyping = { [weak self] in self?.endTyping() }
     }
 
@@ -97,13 +101,28 @@ final class InspectorModel {
 
     // MARK: Sliders
 
-    func value(of slider: InspectorSlider) -> Double {
-        slider.value(ofStored: slider.stored(in: editor.project))
+    private func stored(_ slider: InspectorSlider) -> Double {
+        slider.stored(in: editor.project, zoom: slider == .level ? timeline?.selectedRegion : nil)
     }
 
-    /// The cursor's controls need the recording's pointer.
+    private func command(_ slider: InspectorSlider, stored: Double) -> EditCommand {
+        slider.command(stored: stored, zoom: slider == .level ? timeline?.selectedRegion : nil)
+    }
+
+    func value(of slider: InspectorSlider) -> Double { slider.value(ofStored: stored(slider)) }
+
+    /// The cursor's controls need the recording's pointer, and the level a zoom.
     func isEnabled(_ slider: InspectorSlider) -> Bool {
-        slider != .cursorSize || editor.hasPointerData
+        switch slider {
+        case .padding, .corners: true
+        case .cursorSize: editor.hasPointerData
+        case .level: timeline?.selectedZoom != nil
+        }
+    }
+
+    /// A new level shows where the zoom is fully close.
+    private func changed(_ slider: InspectorSlider) {
+        if slider == .level { timeline?.showClose() }
     }
 
     /// The pointer is at `x` on a ruler `width` points wide, for the first time in a drag
@@ -112,7 +131,7 @@ final class InspectorModel {
     func drag(_ slider: InspectorSlider, toX x: Double, width: Double) {
         guard editor.takesEdits, isEnabled(slider), width > 0 else { return }
         if drag?.slider != slider {
-            let stored = slider.stored(in: editor.project)
+            let stored = stored(slider)
             let value = slider.value(ofStored: stored)
             let offset = x - slider.fraction(of: value) * width
             let isOnThumb = abs(offset) <= Self.thumbWidth / 2
@@ -128,7 +147,8 @@ final class InspectorModel {
         guard target != value(of: slider) else { return }
         // Back where it began is the number the project had, which may not be a whole pixel.
         let stored = target == held.value ? held.stored : slider.stored(ofValue: target)
-        try? editor.apply(slider.command(stored: stored), mergingWithLast: held.edits == editor.edits)
+        try? editor.apply(command(slider, stored: stored), mergingWithLast: held.edits == editor.edits)
+        changed(slider)
         drag?.edits = editor.edits
     }
 
@@ -183,7 +203,8 @@ final class InspectorModel {
     /// Sets the slider in one step. The value it already shows is no edit.
     private func set(_ slider: InspectorSlider, to value: Double, isRepeat: Bool = false) {
         guard isEnabled(slider), value != self.value(of: slider) else { return }
-        apply(slider.command(stored: slider.stored(ofValue: value)), isRepeat: isRepeat)
+        apply(command(slider, stored: slider.stored(ofValue: value)), isRepeat: isRepeat)
+        changed(slider)
     }
 }
 

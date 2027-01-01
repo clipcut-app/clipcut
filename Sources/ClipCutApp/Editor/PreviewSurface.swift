@@ -254,7 +254,7 @@ final class PreviewLayerView: NSView {
             }.value
             guard let self, let loaded else { return }
             pointer = loaded
-            model.pointerDataRead(isEmpty: loaded.isEmpty, hasClicks: loaded.hasClicks)
+            model.pointerDataRead(isEmpty: loaded.isEmpty, hasClicks: loaded.hasClicks, track: loaded.track)
             plan = makePlan()
             redraw.invalidate()
             changed()

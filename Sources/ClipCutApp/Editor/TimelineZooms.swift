@@ -207,6 +207,26 @@ extension TimelineModel {
         return true
     }
 
+    // MARK: What it shows
+
+    /// The selected zoom follows the pointer. Otherwise it is held still.
+    var followsPointer: Bool {
+        guard let region = selectedRegion else { return false }
+        return region.focus == nil
+    }
+
+    /// Follow the pointer needs the recording's pointer to be turned on. It can always be
+    /// turned off.
+    var canSetFollowing: Bool { editor.takesEdits && (editor.hasPointerData || followsPointer) }
+
+    /// Held still, the zoom keeps what it shows now.
+    func setFollowsPointer(_ follows: Bool) {
+        guard canSetFollowing, follows != followsPointer, let id = selectedZoom?.id else { return }
+        showClose()
+        let focus = follows ? nil : editor.view(atOutput: editor.playback?.playhead ?? .zero).center
+        _ = applyToZooms(.setZoomFocus(id: id, focus: focus))
+    }
+
     // MARK: All of it
 
     /// Whole video is on: the selected zoom doesn't cover the whole recording yet.

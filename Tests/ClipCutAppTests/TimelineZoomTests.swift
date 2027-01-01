@@ -263,6 +263,71 @@ import Testing
         #expect(timeline.editor.edits == undone)
     }
 
+    // MARK: Settings
+
+    @Test func theLevelIsTheSelectedZoomsAndADragOfItIsOneStep() throws {
+        let timeline = try makeTimeline(zooms: [clickZoom(1, 5, 8), clickZoom(2, 20, 22, scale: 3)])
+        let inspector = InspectorModel(editor: timeline.editor, timeline: timeline)
+        #expect(!inspector.isEnabled(.level))
+        timeline.selectZoom("zoom-2")
+        #expect(inspector.isEnabled(.level))
+        #expect(inspector.value(of: .level) == 3)
+        timeline.movePlayhead(to: seconds(2))
+        for x in [200.0, 150, 100] { inspector.drag(.level, toX: x, width: 300) }
+        inspector.endDrag()
+        #expect(timeline.zooms.map(\.scale) == [1.6, 2])
+        // It shows where the zoom is fully close.
+        #expect(try playhead(timeline) == seconds(20.6))
+        #expect(timeline.selection == .zoom("zoom-2"))
+        timeline.editor.undo()
+        #expect(timeline.zooms.map(\.scale) == [1.6, 3])
+        #expect(!timeline.editor.canUndo)
+        inspector.beginTyping(.level)
+        inspector.typed = "2.5"
+        inspector.endTyping()
+        #expect(timeline.zooms.map(\.scale) == [1.6, 2.5])
+        inspector.step(.level, by: -1)
+        #expect(timeline.zooms.map(\.scale) == [1.6, 2.4])
+        // Typed for a zoom that is no longer selected, it goes to none.
+        inspector.beginTyping(.level)
+        inspector.typed = "4"
+        timeline.clearSelection()
+        inspector.endTyping()
+        #expect(timeline.zooms.map(\.scale) == [1.6, 2.4])
+    }
+
+    @Test func aZoomHeldStillKeepsWhatItShows() throws {
+        let timeline = try makeTimeline(zooms: [clickZoom(1, 5, 8)])
+        let recording = timeline.editor.project.recording
+        let events = [InputEvent(time: .zero, kind: .move(x: 1440, y: 540))]
+        timeline.editor.pointerDataRead(
+            isEmpty: false, hasClicks: true, track: PointerTrack(events: events, recording: recording))
+        #expect(!timeline.followsPointer)
+        timeline.selectZoom("zoom-1")
+        #expect(timeline.followsPointer)
+        // At the zoom's start the picture is still whole, so it is asked where it is close.
+        timeline.movePlayhead(to: seconds(5))
+        timeline.setFollowsPointer(false)
+        // As far right as 1.6× goes.
+        let focus = try #require(timeline.selectedRegion?.focus)
+        #expect(abs(focus.x - (1 - 0.5 / 1.6)) < 0.001)
+        #expect(abs(focus.y - 0.5) < 0.001)
+        #expect(!timeline.followsPointer)
+        timeline.setFollowsPointer(true)
+        #expect(timeline.selectedRegion?.focus == nil)
+        timeline.editor.undo()
+        #expect(timeline.selectedRegion?.focus == focus)
+    }
+
+    @Test func withoutPointerDataAZoomStaysHeldStill() throws {
+        let timeline = try makeTimeline(hasPointerData: false)
+        timeline.addZoom()
+        #expect(!timeline.followsPointer)
+        #expect(!timeline.canSetFollowing)
+        timeline.setFollowsPointer(true)
+        #expect(!timeline.followsPointer)
+    }
+
     // MARK: All of it
 
     @Test func wholeVideoPlaysFromEndToEndInPlaceOfTheOthers() throws {
