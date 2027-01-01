@@ -3,7 +3,7 @@ import ScreenCaptureKit
 // Films a small TextEdit window in three ways, with its Save panel, a menu and a drag.
 final class Output: NSObject, SCStreamOutput, @unchecked Sendable {
     let lock = NSLock(); var last: CVPixelBuffer?; var all: [CVPixelBuffer] = []; var keeps = false
-    func stream(_ s: SCStream, didOutputSampleBuffer b: CMSampleBuffer, of t: SCStreamOutputType) { if let p = b.imageBuffer { lock.withLock { last = p; if keeps, all.count < 200 { all.append(copy(p)) } } } }
+    func stream(_ s: SCStream, didOutputSampleBuffer b: CMSampleBuffer, of t: SCStreamOutputType) { if let p = b.imageBuffer { lock.withLock { last = p; if keeps, all.count < 200 { all.append(duplicate(p)) } } } }
 }
 func show(_ name: String, _ image: CGImage) {
     let w = 420, h = image.height * 420 / image.width
@@ -12,7 +12,7 @@ func show(_ name: String, _ image: CGImage) {
     print("PICTURE \(name) \(NSBitmapImageRep(cgImage: c.makeImage()!).representation(using: .jpeg, properties: [.compressionFactor: 0.6])!.base64EncodedString())")
 }
 
-func copy(_ p: CVPixelBuffer) -> CVPixelBuffer {
+func duplicate(_ p: CVPixelBuffer) -> CVPixelBuffer {
     var out: CVPixelBuffer?
     CVPixelBufferCreate(nil, CVPixelBufferGetWidth(p), CVPixelBufferGetHeight(p), kCVPixelFormatType_32BGRA, nil, &out)
     CVPixelBufferLockBaseAddress(p, .readOnly); CVPixelBufferLockBaseAddress(out!, [])
@@ -31,6 +31,7 @@ func bounds(_ w: [String: Any]) -> CGRect { CGRect(dictionaryRepresentation: w["
 func windows(_ pid: pid_t) -> [[String: Any]] {
     (CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as! [[String: Any]]).filter { ($0["kCGWindowOwnerPID"] as? Int32) == pid }
 }
+func place(_ pid: pid_t, _ id: CGWindowID) -> CGRect { bounds(windows(pid).first { $0["kCGWindowNumber"] as! CGWindowID == id }!) }
 @discardableResult func run(_ tool: String, _ arguments: [String]) throws -> Int32 {
     let p = Process(); p.executableURL = URL(filePath: tool); p.arguments = arguments; try p.run(); p.waitUntilExit(); return p.terminationStatus
 }
@@ -45,7 +46,7 @@ func windows(_ pid: pid_t) -> [[String: Any]] {
         try run("/usr/bin/open", ["-a", "TextEdit"])
         let pid = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.TextEdit").first!.processIdentifier
         let main = windows(pid).first { $0["kCGWindowLayer"] as? Int == 0 && bounds($0).height > 100 }!, id = main["kCGWindowNumber"] as! CGWindowID
-        func now() -> CGRect { bounds(windows(pid).first { $0["kCGWindowNumber"] as! CGWindowID == id }!) }
+        func now() -> CGRect { place(pid, id) }
         func press(_ key: CGKeyCode, _ flags: CGEventFlags = []) { for down in [true, false] { let e = CGEvent(keyboardEventSource: nil, virtualKey: key, keyDown: down)!; e.flags = flags; e.post(tap: .cghidEventTap) } }
         func mouse(_ type: CGEventType, _ at: CGPoint, _ button: CGMouseButton = .left) { CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: at, mouseButton: button)!.post(tap: .cghidEventTap) }
         func drag(from: CGPoint, by: CGFloat) async throws {
@@ -72,7 +73,7 @@ func windows(_ pid: pid_t) -> [[String: Any]] {
             nonisolated(unsafe) let (settings, running) = (s, stream)
             let follow = Task.detached {
                 while !Task.isCancelled {
-                    let own = now(); var want = settings.sourceRect
+                    let own = place(pid, id); var want = settings.sourceRect
                     if way == "others" { want = own } else if way == "cut" {
                         let all = windows(pid).filter { !known.contains($0["kCGWindowNumber"] as! CGWindowID) && $0["kCGWindowLayer"] as? Int == 0 }.reduce(own) { $0.union(bounds($1)) }
                         want = CGRect(x: own.minX - all.minX, y: own.minY - all.minY, width: own.width, height: own.height)
