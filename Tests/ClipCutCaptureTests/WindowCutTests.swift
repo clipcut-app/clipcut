@@ -56,7 +56,7 @@ import Testing
 
         func leavesTheScreen() { state.withLock { $0.seen = nil } }
 
-        func idles(at milliseconds: Int64) { cut.idled(at: milliseconds * 1_000_000) }
+        @discardableResult func idles(at milliseconds: Int64) -> Bool { cut.idled(at: milliseconds * 1_000_000) }
 
         /// What the stream films once it has answered.
         @discardableResult func answers(at milliseconds: Int64, refused: Bool = false) -> CGRect? {
@@ -126,6 +126,24 @@ import Testing
         #expect(screen.takes(Self.window.size, at: 710))
         for time in stride(from: 720, to: 2_000, by: 16) { screen.idles(at: Int64(time)) }
         #expect(screen.asks == [Self.sheetPart, nil, Self.sheetPart])
+    }
+
+    /// The one frame a still window sends after a change can come too early to be sure of.
+    @Test func aStillWindowIsCutAgainOnceAnotherWindowHasOpened() {
+        let screen = Screen([Self.child])
+        #expect(!screen.takes(Self.withChild, at: 0))
+        screen.answers(at: 30)
+        #expect(screen.takes(Self.window.size, at: 40))
+        screen.others = [Self.child, Self.second]
+        #expect(screen.idles(at: 200))
+        #expect(!screen.takes(Self.withChild, at: 215))
+        screen.answers(at: 220)
+        #expect(!screen.idles(at: 240))
+        #expect(screen.idles(at: 280))
+        #expect(screen.asks == [Self.childPart, nil, Self.childPart])
+        screen.answers(at: 300)
+        #expect(screen.takes(Self.window.size, at: 310))
+        for time in stride(from: 320, to: 2_000, by: 16) { #expect(!screen.idles(at: Int64(time))) }
     }
 
     @Test func aWindowWithNothingAttachedIsNotLookedAtWhileItIsStill() {
