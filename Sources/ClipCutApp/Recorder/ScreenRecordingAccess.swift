@@ -8,10 +8,17 @@ import Security
 /// prompt's buttons close it, so the list is never opened from here in the same press.
 @MainActor struct ScreenRecordingAccess {
     static let askedKey = "recorder.accessAskedFor"
+    /// The bundle identifier of System Settings.
+    static let systemSettings = "com.apple.systempreferences"
 
     let defaults: UserDefaults
     /// What macOS keeps its answer for. A build it takes for another app is asked about again.
     var identity = Self.signingRequirement
+    /// Never brings up a prompt. In a running app it can stay false after access is turned on.
+    var isOn: () -> Bool = { CGPreflightScreenCaptureAccess() }
+    var settingsInFront: () -> Bool = {
+        NSWorkspace.shared.frontmostApplication?.bundleIdentifier == Self.systemSettings
+    }
     var askMacOS: () -> Void = { _ = CGRequestScreenCaptureAccess() }
     var openList: () -> Void = {
         if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture") {

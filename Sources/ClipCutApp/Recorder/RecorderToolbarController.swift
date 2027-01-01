@@ -224,6 +224,9 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
         notifications.addObserver(
             self, selector: #selector(displaysChanged), name: NSApplication.didChangeScreenParametersNotification,
             object: nil)
+        NSWorkspace.shared.notificationCenter.addObserver(
+            self, selector: #selector(frontAppChanged), name: NSWorkspace.didActivateApplicationNotification,
+            object: nil)
     }
 
     private func modeChanged() {
@@ -326,7 +329,7 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
     }
 
     private func screenRefused() {
-        if CGPreflightScreenCaptureAccess() {
+        if access.isOn() {
             // Access is on but macOS's prompt was turned down: Record stays on to ask again.
             model.status.set(.screenRefused)
         } else {
@@ -1121,11 +1124,12 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
         // Answering its prompt can bring ClipCut back here, and a new read could bring the
         // prompt straight back.
         guard screenRead == nil else { return }
-        let granted = CGPreflightScreenCaptureAccess()
-        // The preflight can stay false in a running app after access is turned on, so once the
-        // person has asked for access, ScreenCaptureKit is asked too. Not before: it may show
-        // macOS's own prompt, which the slip explains first.
-        guard !granted, askedForAccess else {
+        let granted = access.isOn()
+        // That can stay false in a running app after access is turned on, so once the person
+        // has asked for access and been to System Settings, ScreenCaptureKit is asked too. Not
+        // before: while macOS doesn't know this build, every read brings up its prompt, also
+        // right after the person turned it down.
+        guard !granted, askedForAccess, mayHaveChanged else {
             setScreenAccess(granted)
             return
         }
@@ -1140,6 +1144,24 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
     }
 
     private var askedForAccess = false
+    /// Whether System Settings has been in front since macOS was asked, or since the last read
+    /// that checked access.
+    private var beenToSettings = false
+    /// Whether macOS let the last read through. Then the next one brings up no prompt.
+    private var wasLetIn = false
+    /// Whether a read can find access that an earlier one didn't. The toolbar can be clicked
+    /// without leaving System Settings, before and after access is turned on there.
+    private var mayHaveChanged: Bool { beenToSettings || wasLetIn || access.settingsInFront() }
+
+    @objc private func frontAppChanged(_ notification: Notification) {
+        let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
+        cameToFront(app?.bundleIdentifier)
+    }
+
+    func cameToFront(_ app: String?) {
+        if app == ScreenRecordingAccess.systemSettings { beenToSettings = true }
+    }
+
     /// When Continue last asked macOS for access.
     private var askedAt: ContinuousClock.Instant?
     /// Asks macOS for access and opens its list. Tests replace it.
@@ -1148,6 +1170,7 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
     private var accessNeeded: StatusMessage { access.hasAsked ? .permissionNeeded : .accessAsk }
 
     private func readForAccess() {
+        beenToSettings = false
         read(checkingAccess: true) { [weak self] answer in self?.setScreenAccess(answer == .allowed) }
     }
 
@@ -1187,6 +1210,7 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
         screenRead = Task { [weak self] in
             guard let answer = await self?.readScreen(), !Task.isCancelled, let self else { return }
             endRead()
+            if answer != .failed { wasLetIn = answer == .allowed }
             // macOS's prompt was the last thing on screen, so any error counts as a no.
             let wasAsking = model.status.all.contains(.screenAsking)
             model.status.dropScreenAsk()
@@ -1216,6 +1240,8 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
     /// A mode change, or hiding the bar, ends the sentence and the recording its answer would
     /// start. A read that only checks access starts nothing, so a mode change lets it finish.
     private func dropScreenAsk(hiding: Bool = false) {
+        // Hidden before macOS answered: the check is made again when the bar comes back.
+        if hiding, onlyChecksAccess, screenRead != nil { beenToSettings = true }
         if hiding || !onlyChecksAccess { endRead() }
         model.status.dropScreenAsk()
         if !model.hasScreenAccess { model.status.set(accessNeeded) }
@@ -1273,6 +1299,8 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
     private func askForAccess() {
         askedForAccess = true
         if onlyChecksAccess { endRead() }
+        // A visit from before says nothing about the answer to this.
+        beenToSettings = false
         access.ask()
         askedAt = .now
         model.status.set(.permissionNeeded)
@@ -1284,6 +1312,8 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
         // A check macOS has not answered gives way to the one on coming back.
         if onlyChecksAccess { endRead() }
         access.openList()
+        // It may have been in front already, and then nothing says that it came.
+        beenToSettings = true
     }
 
     /// Shows, changes or hides the slip under the bar. Never two at once: a new message
