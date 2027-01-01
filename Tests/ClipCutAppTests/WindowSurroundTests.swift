@@ -1,4 +1,8 @@
+import AVFoundation
 import AppKit
+import ClipCutCapture
+import ClipCutDesign
+import ClipCutTestSupport
 import Foundation
 import Testing
 
@@ -176,5 +180,346 @@ import Testing
         #expect(windows.map(\.id) == [2])
         #expect(windows.allSatisfy { $0.title.isEmpty && $0.app.isEmpty })
         #expect(WindowPickerController.windows([info(2, 1)]).first?.title == "Diary")
+    }
+}
+
+/// The dark around a window from Record until the recording stops. Runs on the macOS CI jobs,
+/// as LaunchTests does: it goes on screen.
+@MainActor @Suite(.serialized, .timeLimit(.minutes(2)), .enabled(if: LaunchTests.isAskedFor))
+struct WindowSurroundTests {
+    static let bounds = CGRect(x: 200, y: 150, width: 300, height: 200)
+
+    /// What the window server would say.
+    @MainActor final class Server {
+        var place: WindowPlace? = WindowPlace(bounds: bounds)
+        var reads = 0
+    }
+
+    let engine = RecordingEndTests.Engine()
+    let server = Server()
+    let toolbar: RecorderToolbarController
+    let screen: NSScreen
+    var model: RecorderToolbarModel { toolbar.model }
+    var surround: SurroundController { toolbar.surround }
+
+    init() throws {
+        _ = NSApplication.shared
+        screen = try #require(NSScreen.screens.first)
+        let defaults = try #require(UserDefaults(suiteName: "WindowSurroundTests-\(UUID().uuidString)"))
+        defaults.set(true, forKey: RecorderToolbarModel.screenAskSeenKey)
+        let model = RecorderToolbarModel(defaults: defaults)
+        model.countdownOn = false
+        model.mode = .window
+        toolbar = RecorderToolbarController(model: model, defaults: defaults, notifications: NotificationCenter())
+        toolbar.engine = engine
+        toolbar.readScreen = { .allowed }
+        toolbar.follower.read = { [server] _ in
+            server.reads += 1
+            return server.place
+        }
+        toolbar.show(takingFocus: false)
+    }
+
+    func wait(until done: () -> Bool) async throws {
+        for _ in 0..<250 where !done() { try await Task.sleep(for: .milliseconds(20)) }
+        #expect(done())
+    }
+
+    /// Records a window that is open, which Record checks: the toolbar's own.
+    func record() async throws {
+        let window = WindowChoice(
+            id: UInt32(toolbar.panel.windowNumber), processID: getpid(), app: "Notes", title: "")
+        try await wait { WindowPickerController.exists(window) }
+        model.window = window
+        toolbar.toggleRecording()
+        try await wait { model.phase == .recording }
+    }
+
+    /// What should be up for a window at `bounds`.
+    func panes(_ bounds: CGRect, under covers: [CGRect] = []) -> [SurroundPane] {
+        WindowSurround.all(
+            around: WindowPlace(bounds: bounds, covers: covers),
+            displays: [WindowSurroundPlacesTests.display(screen.frame)],
+            mainDisplayHeight: screen.frame.height, spansDisplays: false
+        ).map(\.pane)
+    }
+
+    func isGone() async throws {
+        #expect(surround.shown == nil)
+        try await wait { !surround.isOnScreen }
+        #expect(toolbar.panel.level == .floating)
+    }
+
+    @Test func itIsUpWhileAWindowIsRecordedAndGoesAtStop() async throws {
+        engine.holdsStart = true
+        engine.holdsStop = true
+        #expect(!toolbar.follower.isFollowing)
+        let window = WindowChoice(
+            id: UInt32(toolbar.panel.windowNumber), processID: getpid(), app: "Notes", title: "")
+        try await wait { WindowPickerController.exists(window) }
+        model.window = window
+        toolbar.toggleRecording()
+        try await wait { engine.isStarting != nil }
+        #expect(surround.shown == panes(Self.bounds))
+        let panel = try #require(surround.panels.first)
+        #expect(surround.panels.count == 1)
+        #expect(panel.bracketColor == Palette.marker)
+        #expect(panel.frame == screen.frame)
+        #expect(panel.isVisible && panel.ignoresMouseEvents && !panel.canBecomeKey && !panel.canHide)
+        #expect(panel.sharingType == .none)
+        #expect(panel.isAccessibilityHidden())
+        #expect(panel.level == .statusBar && toolbar.panel.level.rawValue > panel.level.rawValue)
+        // On the window's Space only, and not in Mission Control or over a full-screen app.
+        #expect(panel.collectionBehavior == [.transient, .ignoresCycle])
+        engine.isStarting?.resume(returning: true)
+        engine.isStarting = nil
+        try await wait { model.phase == .recording }
+        #expect(surround.panels == [panel])
+        #expect(panel.bracketColor == Palette.splice)
+        // It goes at the press, and nothing is read after it.
+        toolbar.toggleRecording()
+        try await isGone()
+        #expect(!toolbar.follower.isFollowing && !toolbar.follower.isFast)
+        let reads = server.reads
+        try await wait { engine.isStopping != nil }
+        engine.isStopping?.resume()
+        try await wait { model.phase == .idle }
+        #expect(server.reads == reads)
+        toolbar.hide()
+    }
+
+    @Test func itFollowsTheWindowInTheSamePanel() async throws {
+        try await record()
+        let panels = surround.panels
+        for step in 1...5 {
+            let bounds = Self.bounds.offsetBy(dx: CGFloat(step) * 10, dy: 5)
+            server.place = WindowPlace(bounds: bounds)
+            try await wait { surround.shown == panes(bounds) }
+            // Read on every frame while it moves.
+            #expect(toolbar.follower.isFast)
+        }
+        // Another window comes in front of it.
+        let cover = CGRect(x: 0, y: 0, width: 300, height: 300)
+        server.place?.covers = [cover]
+        let bounds = try #require(server.place?.bounds)
+        try await wait { surround.shown == panes(bounds, under: [cover]) }
+        #expect(surround.panels == panels)
+        // Ten times a second once it stays put, if nobody is pressing a mouse button.
+        try await wait { !toolbar.follower.isFast || NSEvent.pressedMouseButtons != 0 }
+        #expect(toolbar.follower.isFollowing)
+        engine.onEnded?(.nothingFilmed)
+        toolbar.hide()
+    }
+
+    @Test func nothingIsDarkWhileTheWindowCannotBeSeen() async throws {
+        try await record()
+        // Minimised, hidden or on another Space.
+        server.place = nil
+        try await wait { surround.shown == nil }
+        try await isGone()
+        #expect(model.phase == .recording && toolbar.follower.isFollowing)
+        server.place = WindowPlace(bounds: Self.bounds)
+        try await wait { surround.shown == panes(Self.bounds) }
+        #expect(surround.panels.first?.bracketColor == Palette.splice)
+        // As large as its display.
+        server.place = WindowPlace(bounds: CGRect(origin: .zero, size: screen.frame.size))
+        try await wait { surround.shown == nil }
+        server.place = WindowPlace(bounds: Self.bounds)
+        try await wait { surround.shown != nil }
+        // It closed, and the recording ends by itself a little later.
+        server.place = nil
+        try await wait { surround.shown == nil }
+        engine.onEnded?(.saved(.windowClosed, length: .seconds(5)))
+        try await isGone()
+        #expect(!toolbar.follower.isFollowing)
+        toolbar.hide()
+    }
+
+    @Test func aWindowIsNotFollowedWhileADisplayIsRecorded() async throws {
+        model.window = WindowChoice(
+            id: UInt32(toolbar.panel.windowNumber), processID: getpid(), app: "Notes", title: "")
+        model.mode = .display
+        toolbar.toggleRecording()
+        try await wait { model.phase == .recording }
+        #expect(!toolbar.follower.isFollowing && !surround.isOnScreen && server.reads == 0)
+        engine.onEnded?(.nothingFilmed)
+        toolbar.hide()
+    }
+
+    /// Another app's window that moves, with a palette of that app and the windows of a third
+    /// app in front of it: the dark follows it and covers the third app's windows, and every frame
+    /// of its recording holds nothing but the window's own colour. A sheet on it is recorded, so
+    /// it isn't dark.
+    @Test(.enabled(if: CGPreflightScreenCaptureAccess())) func noneOfItIsInTheRecordingButASheetIs() async throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: "clipcut-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let app = try OtherApp()
+        defer { app.quit() }
+        let real = CaptureEngine(folder: folder)
+        toolbar.engine = real
+        toolbar.follower.read = WindowFollower.find
+        for _ in 0..<1500 where app.windows.isEmpty { try await Task.sleep(for: .milliseconds(20)) }
+        let window = try #require(app.windows.first, "the other app shows no window")
+        model.window = WindowPick.choice(for: window)
+        app.show("palette")
+        let third = try OtherApp()
+        defer { third.quit() }
+        for _ in 0..<1500 where third.windows.isEmpty { try await Task.sleep(for: .milliseconds(20)) }
+        third.show("palette")
+        try await startRecording()
+        try await wait {
+            toolbar.follower.place.map { Set($0.covers.map(\.width)) } == [
+                OtherApp.size.width, OtherApp.paletteSize.width,
+            ]
+        }
+        var places: Set<CGFloat> = []
+        try await wait {
+            if let place = toolbar.follower.place { places.insert(place.bounds.minX) }
+            return places.count > 10
+        }
+        let moved = try #require(toolbar.follower.place)
+        #expect(moved.covers.count == 2)
+        #expect(
+            surround.shown
+                == WindowSurround.all(
+                    around: moved, displays: toolbar.displays(), mainDisplayHeight: screen.frame.height,
+                    spansDisplays: !NSScreen.screensHaveSeparateSpaces
+                ).map(\.pane))
+        #expect(surround.panels.first?.bracketColor == Palette.splice)
+        // Long enough to be filmed if it ever is.
+        try await Task.sleep(for: .seconds(1))
+        toolbar.stopRecording()
+        try await wait { model.phase == .idle }
+        let others = try await counts(real.package) { pixel in
+            (0..<3).contains { abs(Int(pixel[$0]) - OtherApp.blueGreenRed[$0]) > 24 }
+        }
+        print("QA recorded window: \(others.count) frames, \(others.max() ?? 0) pixels of another colour at most")
+        #expect(others.count > 10)
+        #expect(others.allSatisfy { $0 == 0 })
+
+        third.quit()
+        app.show("sheet")
+        try await wait { app.windows.contains { $0.bounds.size == OtherApp.sheetSize } }
+        try await startRecording()
+        try await wait { toolbar.follower.place?.covers.isEmpty == true }
+        try await Task.sleep(for: .seconds(1))
+        toolbar.stopRecording()
+        try await wait { model.phase == .idle }
+        let red = try await counts(real.package) { $0[2] > 200 && $0[1] < 70 && $0[0] < 70 }
+        let sheet = OtherApp.sheetSize.width * OtherApp.sheetSize.height * pow(screen.backingScaleFactor, 2)
+        print("QA sheet: \(red.max() ?? 0) red pixels of \(sheet)")
+        #expect(CGFloat(red.max() ?? 0) > sheet * 0.8)
+        toolbar.hide()
+    }
+
+    func startRecording() async throws {
+        toolbar.toggleRecording()
+        for _ in 0..<500 where model.phase != .recording { try await Task.sleep(for: .milliseconds(20)) }
+        try #require(model.phase == .recording)
+    }
+
+    /// How many pixels of each frame are `wanted`, given as blue, green, red and alpha.
+    func counts(_ package: URL?, _ wanted: (UnsafeRawBufferPointer) -> Bool) async throws -> [Int] {
+        let movie = AVURLAsset(url: try #require(package).appending(path: Recorder.videoPath))
+        let track = try #require(try await movie.loadTracks(withMediaType: .video).first)
+        return try MovieFrames.read(track, of: movie) { buffer, _ in
+            CVPixelBufferLockBaseAddress(buffer, .readOnly)
+            defer { CVPixelBufferUnlockBaseAddress(buffer, .readOnly) }
+            let base = try #require(CVPixelBufferGetBaseAddress(buffer))
+            var count = 0
+            for y in 0..<CVPixelBufferGetHeight(buffer) {
+                let row = UnsafeRawBufferPointer(
+                    start: base + y * CVPixelBufferGetBytesPerRow(buffer), count: CVPixelBufferGetWidth(buffer) * 4)
+                for x in 0..<CVPixelBufferGetWidth(buffer)
+                where wanted(UnsafeRawBufferPointer(rebasing: row[x * 4..<x * 4 + 4])) {
+                    count += 1
+                }
+            }
+            return count
+        }
+    }
+}
+
+/// The other app, in a process that runs only this.
+@Suite struct OtherAppProcess {
+    @MainActor @Test(.enabled(if: OtherApp.isThisProcess)) func anotherAppsWindow() { OtherApp.run() }
+}
+
+/// An app with a plain blue window that moves, near the top right of the main display.
+@MainActor final class OtherApp {
+    nonisolated static let key = "CLIPCUT_TEST_OTHER_APP"
+    nonisolated static var isThisProcess: Bool { ProcessInfo.processInfo.environment[key] != nil }
+    static let blueGreenRed = [204, 102, 51]
+    static let size = CGSize(width: 240, height: 180)
+    static let sheetSize = CGSize(width: 120, height: 80)
+    static let paletteSize = CGSize(width: 60, height: 40)
+
+    private static var step = 0.0
+
+    private let process = TestRun.process(running: "anotherAppsWindow", environment: [OtherApp.key: "1"])
+    private let input = Pipe()
+
+    init() throws {
+        process.standardInput = input
+        // Its lines would read as this run's own.
+        process.standardOutput = FileHandle.nullDevice
+        process.standardError = FileHandle.nullDevice
+        try process.run()
+    }
+
+    /// Its windows, without the palette, front to back.
+    var windows: [ScreenWindow] {
+        WindowPickerController.screenWindows().filter { $0.processID == process.processIdentifier && $0.layer == 0 }
+    }
+
+    /// Shows its "palette" or its "sheet".
+    func show(_ name: String) { input.fileHandleForWriting.write(Data("\(name)\n".utf8)) }
+
+    func quit() { if process.isRunning { kill(process.processIdentifier, SIGKILL) } }
+
+    static func run() -> Never {
+        let app = NSApplication.shared
+        app.setActivationPolicy(.accessory)
+        let plain = { (rect: NSRect, color: NSColor) in
+            let window = NSWindow(contentRect: rect, styleMask: .borderless, backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false
+            window.hasShadow = false
+            window.backgroundColor = color
+            return window
+        }
+        let screen = NSScreen.screens[0].visibleFrame
+        let home = NSPoint(x: screen.maxX - 360, y: screen.maxY - 220)
+        let window = plain(
+            NSRect(origin: home, size: size),
+            NSColor(
+                srgbRed: CGFloat(blueGreenRed[2]) / 255, green: CGFloat(blueGreenRed[1]) / 255,
+                blue: CGFloat(blueGreenRed[0]) / 255, alpha: 1))
+        let sheet = plain(NSRect(origin: .zero, size: sheetSize), .red)
+        let palette = plain(NSRect(origin: NSPoint(x: home.x + 90, y: home.y + 20), size: paletteSize), .green)
+        palette.level = .floating
+        window.orderFrontRegardless()
+        let timer = Timer(timeInterval: 1 / 60, repeats: true) { _ in
+            MainActor.assumeIsolated {
+                step += 1
+                window.setFrameOrigin(NSPoint(x: home.x + 50 * sin(step / 10), y: home.y))
+            }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        Thread.detachNewThread {
+            while let name = readLine() {
+                // The main queue is busy with the test that runs this app, but its run loop isn't.
+                RunLoop.main.perform(inModes: [.common]) {
+                    MainActor.assumeIsolated {
+                        if name == "sheet" { window.beginSheet(sheet) } else { palette.orderFrontRegardless() }
+                    }
+                }
+                CFRunLoopWakeUp(CFRunLoopGetMain())
+            }
+            // The test has ended without stopping this.
+            exit(0)
+        }
+        app.run()
+        exit(0)
     }
 }

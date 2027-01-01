@@ -130,8 +130,10 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
     private var namedDisplays: [BarDisplay] { DisplayPick.numbered(displays()) }
     let countdown = CountdownPanel()
     private let slip = StatusSlipPanel()
-    /// The dark around the area being recorded.
+    /// The dark around the area or the window being recorded.
     let surround = SurroundController()
+    /// Where that window is, from Record until the recording stops.
+    let follower = WindowFollower()
     /// The picker's dark stays up between a confirmed area and the countdown, while the screen
     /// is read.
     private var keepsPickerDark = false
@@ -185,6 +187,7 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
             self?.updateSurround(fades: false)
         }
         surround.onGone = { [weak self] in self?.setBarLevel() }
+        follower.onChange = { [weak self] in self?.updateSurround() }
         picker.onClose = { [weak self] confirmed in self?.pickerClosed(confirmed: confirmed) }
         windowPicker.onChoose = { [weak self] choice in
             self?.model.window = choice
@@ -245,6 +248,8 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
         NSWorkspace.shared.notificationCenter.addObserver(
             self, selector: #selector(frontAppChanged), name: NSWorkspace.didActivateApplicationNotification,
             object: nil)
+        NSWorkspace.shared.notificationCenter.addObserver(
+            self, selector: #selector(spaceChanged), name: NSWorkspace.activeSpaceDidChangeNotification, object: nil)
     }
 
     private func modeChanged() {
@@ -570,29 +575,63 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
         if phase == .stopping(showsSaving: true) { bringStripBack() }
     }
 
-    /// Keeps what is outside a recorded area dark from Record until the recording stops. The
-    /// brackets are red while it films.
+    /// Keeps what is outside a recorded area or window dark from Record until the recording
+    /// stops. The brackets are red while it films.
     private func updateSurround(fades: Bool = true) {
         let color: DesignColor? =
             switch flow.phase {
             case .countdown, .flash, .starting: Palette.marker
             case .recording, .confirmingDiscard: Palette.splice
-            case .idle: keepsPickerDark ? Palette.marker : nil
+            case .idle: keepsPickerDark && model.mode == .area ? Palette.marker : nil
             case .stopping, .discarding, .stopNotice: nil
             }
-        guard let color, model.mode == .area, let screen = recordingScreen ?? panel.screen,
-            let id = screen.displayIdentifier, let display = displays().first(where: { $0.id == id }),
-            display.frame.size == recordingScreenSize ?? screen.frame.size,
-            let area = picker.savedFrame(on: screen, displayID: id)
-        else { return surround.hide() }
-        surround.show(AreaSurround(display: display.frame, area: area).panes, color: color, fades: fades)
+        if color != nil, model.mode == .window, let window = model.window {
+            follower.follow(window)
+        } else {
+            follower.stop()
+        }
+        guard let color, let panes = surroundPanes() else { return surround.hide() }
+        surround.show(panes, color: color, fades: fades)
         setBarLevel()
     }
 
-    /// The bar and its slip are above a picker, and above the dark around a recorded area.
+    /// The dark around what is recorded, or nothing when there is none to show.
+    private func surroundPanes() -> [SurroundPane]? {
+        switch model.mode {
+        case .display: return nil
+        case .area:
+            guard let screen = recordingScreen ?? panel.screen,
+                let id = screen.displayIdentifier, let display = displays().first(where: { $0.id == id }),
+                display.frame.size == recordingScreenSize ?? screen.frame.size,
+                let area = picker.savedFrame(on: screen, displayID: id)
+            else { return nil }
+            return AreaSurround(display: display.frame, area: area).panes
+        case .window:
+            let displays = self.displays()
+            guard let place = follower.place, let main = displays.first else { return nil }
+            let panes = WindowSurround.all(
+                around: place, displays: displays, mainDisplayHeight: main.frame.height,
+                spansDisplays: !NSScreen.screensHaveSeparateSpaces
+            ).map(\.pane)
+            return panes.isEmpty ? nil : panes
+        }
+    }
+
+    /// The dark around a window stays on the Space it was made on. A window that is on every
+    /// Space gets a new one on the Space now in front.
+    @objc private func spaceChanged() {
+        guard follower.isFollowing else { return }
+        if surround.panels.contains(where: { !$0.isOnActiveSpace }) { surround.remove() }
+        follower.look()
+        updateSurround(fades: false)
+    }
+
+    /// The bar and its slip are above a picker, and above the dark around what is recorded.
     private func setBarLevel() {
         let isRaised = isPicking || surround.isOnScreen
         let level = isRaised ? NSWindow.Level(rawValue: NSWindow.Level.statusBar.rawValue + 1) : .floating
+        // Asked on every frame of a drag.
+        guard panel.level != level || slip.level != level else { return }
         panel.level = level
         slip.level = level
     }
@@ -1561,7 +1600,9 @@ extension BarDisplay {
     /// Nil for a screen without a display number, which macOS never lists.
     @MainActor init?(_ screen: NSScreen) {
         guard let id = screen.displayIdentifier else { return nil }
-        self.init(id: id, name: screen.localizedName, frame: screen.frame, visible: screen.visibleFrame)
+        self.init(
+            id: id, name: screen.localizedName, frame: screen.frame, visible: screen.visibleFrame,
+            notch: screen.safeAreaInsets.top)
     }
 }
 
