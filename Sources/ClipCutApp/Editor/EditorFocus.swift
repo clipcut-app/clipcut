@@ -13,10 +13,12 @@ final class EditorFocus {
     var previewZoom: PreviewZoomModel?
     /// Its preview over the whole display. While that is in front only this and the zoom are set.
     var fullScreen: FullScreenPreview?
+    /// That editor's name field, in the header.
+    var rename: RenameModel?
     /// Sends Undo, or Redo when true, to the field being typed in.
     @ObservationIgnored var undoTyping: (_ redo: Bool) -> Void = { _ in }
 
-    private var isTyping: Bool { inspector?.typing != nil }
+    private var isTyping: Bool { inspector?.typing != nil || rename?.isTyping == true }
 
     /// Off when no editor is in front: nothing else in ClipCut has edits to undo.
     var canUndo: Bool { isTyping || model?.canUndo ?? false }
@@ -33,6 +35,9 @@ final class EditorFocus {
     }
 
     func save() { model?.saveMP4() }
+
+    var canRename: Bool { rename?.canStart ?? false }
+    func startRename() { rename?.start() }
 
     var canShowMP4: Bool { model?.saver.lastSaved != nil }
     func showMP4() { model?.saver.showLastSaved() }
@@ -73,6 +78,7 @@ final class EditorFocus {
         model = isFullScreen ? nil : controller.model
         timeline = isFullScreen ? nil : controller.timeline
         inspector = isFullScreen ? nil : controller.inspector
+        rename = isFullScreen ? nil : controller.rename
         previewZoom = controller.previewZoom
         fullScreen = controller.fullScreen
     }
@@ -81,6 +87,7 @@ final class EditorFocus {
         model = nil
         timeline = nil
         inspector = nil
+        rename = nil
         previewZoom = nil
         fullScreen = nil
     }

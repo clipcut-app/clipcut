@@ -37,6 +37,49 @@ import Testing
         #expect(makeModel().name == "Recording 2026-12-19 14.12")
     }
 
+    @Test func aRenamedRecordingIsCalledThat() async throws {
+        let model = makeModel()
+        #expect(await model.rename(to: " Signup/bug ").value == .renamed(name: "Signup-bug", savedFile: .none))
+        #expect(model.name == "Signup-bug")
+        #expect(FileManager.default.fileExists(atPath: sibling("Signup-bug.clipcut").path))
+        #expect(!model.canUndo)
+        #expect(await model.rename(to: "Signup-bug").value == .unchanged)
+        // Emptied, it goes back to when it was recorded.
+        let dated = RecordingName.dated(model.project.createdAt)
+        #expect(await model.rename(to: "  ").value == .renamed(name: dated, savedFile: .none))
+    }
+
+    @Test func renamesHappenInTurnAndClosingWaitsForThem() async throws {
+        let model = makeModel()
+        let first = model.rename(to: "one")
+        let second = model.rename(to: "two")
+        await gate.open()
+        await model.close()
+        #expect(model.name == "two")
+        #expect(await first.value == .renamed(name: "one", savedFile: .none))
+        #expect(await second.value == .renamed(name: "two", savedFile: .none))
+    }
+
+    @Test func aRecordingThatCannotBeRenamedKeepsItsName() async throws {
+        let model = makeModel()
+        try FileManager.default.removeItem(at: package)
+        #expect(await model.rename(to: "after").value == .failed)
+        #expect(model.name == "Recording 2026-12-19 14.12")
+    }
+
+    #if canImport(Darwin)
+        @Test func aRenameMadeInFinderIsFollowed() async throws {
+            let model = makeModel()
+            try FileManager.default.moveItem(at: package, to: sibling("By hand: one.clipcut"))
+            await model.checkName()
+            #expect(model.name == "By hand: one")
+            // Nothing was typed, so what can't be typed stays.
+            #expect(await model.rename(to: "By hand- one").value == .unchanged)
+        }
+    #endif
+
+    func sibling(_ name: String) -> URL { package.deletingLastPathComponent().appendingPathComponent(name) }
+
     @Test func headerShowsTheRecordedLengthThenTheFinishedOne() throws {
         let model = makeModel()
         #expect(model.lengthReadout == "0:42")
@@ -293,10 +336,145 @@ import Testing
         #expect(!model.canRedo)
     }
 
-    func makeSavingModel(_ fake: MP4SaverTests.FakeExport) -> EditorModel {
+    @Test func aSaveWaitsForTheRenameBeforeIt() async throws {
+        let fake = MP4SaverTests.FakeExport()
+        let model = makeSavingModel(fake)
+        let renaming = model.rename(to: "Signup bug")
+        model.saveMP4()
+        #expect(!model.canRename)
+        #expect(await model.rename(to: "too late").value == .unchanged)
+        #expect(await renaming.value == .renamed(name: "Signup bug", savedFile: .none))
+        for _ in 0..<500 where !fake.isRunning { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(fake.asked.map(\.name) == ["Signup bug"])
+        #expect(model.saver.state == .saving(file: "Signup bug.mp4", fraction: 0))
+        fake.end(.failure(.cancelled))
+    }
+
+    @Test func theMP4SavedLastIsRenamedToo() async throws {
+        let fake = MP4SaverTests.FakeExport()
+        let model = makeSavingModel(fake)
+        let url = sibling("Recording 2026-12-19 14.12.mp4")
+        try Data("video".utf8).write(to: url)
+        model.saveMP4()
+        for _ in 0..<500 where !fake.isRunning { try await Task.sleep(for: .milliseconds(10)) }
+        fake.end(
+            .success(.init(url: url, width: 1920, height: 1080, duration: .milliseconds(42_400), bytes: 5)))
+        for _ in 0..<500 where model.saver.isSaving { try await Task.sleep(for: .milliseconds(10)) }
+
+        try model.apply(.setPadding(0))
+        #expect(await model.rename(to: "Signup bug").value == .renamed(name: "Signup bug", savedFile: .renamed))
+        #expect(model.fileChip?.name == "Signup bug.mp4")
+        #expect(model.fileChip?.isBeforeLastEdit == true)
+        #expect(FileManager.default.fileExists(atPath: sibling("Signup bug.mp4").path))
+
+        // Once it has been moved it keeps its name, and the chip lets go of it.
+        try FileManager.default.moveItem(at: sibling("Signup bug.mp4"), to: sibling("elsewhere.mp4"))
+        #expect(await model.rename(to: "another").value == .renamed(name: "another", savedFile: .none))
+        #expect(model.fileChip == nil)
+        #expect(FileManager.default.fileExists(atPath: sibling("elsewhere.mp4").path))
+    }
+
+    /// A model that saved an MP4, whose disk then takes until `answer` is signalled to rename it.
+    private func makeSlowModel(_ fake: MP4SaverTests.FakeExport, until answer: DispatchSemaphore) async throws
+        -> EditorModel
+    {
+        var exporting = fake.make()
+        exporting.rename = { (file, name) throws(FileRename.Failure) in
+            answer.wait()
+            return try file.renamed(to: name)
+        }
+        let model = makeSavingModel(fake, exporting)
+        let url = sibling("Recording 2026-12-19 14.12.mp4")
+        try Data("video".utf8).write(to: url)
+        model.saveMP4()
+        for _ in 0..<500 where !fake.isRunning { try await Task.sleep(for: .milliseconds(10)) }
+        fake.end(
+            .success(.init(url: url, width: 1920, height: 1080, duration: .milliseconds(42_400), bytes: 5)))
+        for _ in 0..<500 where model.saver.isSaving { try await Task.sleep(for: .milliseconds(10)) }
+        return model
+    }
+
+    @Test func aRenameOnASlowDiskHoldsUpASaveForSoLongAndStillHappens() async throws {
+        let fake = MP4SaverTests.FakeExport()
+        let answer = DispatchSemaphore(value: 0)
+        let model = try await makeSlowModel(fake, until: answer)
+        let renaming = model.rename(to: "Signup bug")
+        for _ in 0..<500 where model.name != "Signup bug" { try await Task.sleep(for: .milliseconds(10)) }
+
+        // Stop ends the wait.
+        model.renameLimit = .seconds(600)
+        model.saveMP4()
+        model.stopSaving()
+        for _ in 0..<500 where model.saver.isSaving { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(model.saver.status == .stopped)
+        #expect(fake.asked.count == 1)
+
+        model.renameLimit = .milliseconds(10)
+        model.saveMP4()
+        for _ in 0..<500 where !fake.isRunning { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(fake.asked.last?.name == "Signup bug")
+        fake.end(.failure(.cancelled))
+        for _ in 0..<500 where model.saver.isSaving { try await Task.sleep(for: .milliseconds(10)) }
+
+        answer.signal()
+        #expect(await renaming.value == .renamed(name: "Signup bug", savedFile: .renamed))
+        #expect(model.fileChip?.name == "Signup bug.mp4")
+    }
+
+    /// The MP4 is on a disk that has stopped answering. The recording is not.
+    @Test func anMP4ThatCannotBeRenamedYetHoldsUpNeitherAnotherNameNorClosing() async throws {
+        let fake = MP4SaverTests.FakeExport()
+        let answer = DispatchSemaphore(value: 0)
+        let model = try await makeSlowModel(fake, until: answer)
+        let first = model.rename(to: "Signup bug")
+        for _ in 0..<500 where model.name != "Signup bug" { try await Task.sleep(for: .milliseconds(10)) }
+        let second = model.rename(to: "Login bug")
+        for _ in 0..<500 where model.name != "Login bug" { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(model.name == "Login bug")
+
+        model.renameLimit = .milliseconds(10)
+        let closing = Task { await model.close() }
+        let limit = Task {
+            try await Task.sleep(for: .seconds(20))
+            Issue.record("closing waits for the MP4")
+            answer.signal()
+            answer.signal()
+        }
+        await closing.value
+        limit.cancel()
+        #expect(model.fileChip?.name == "Recording 2026-12-19 14.12.mp4")
+
+        // The disk is back: both happen, in order.
+        answer.signal()
+        answer.signal()
+        #expect(await first.value == .renamed(name: "Signup bug", savedFile: .renamed))
+        #expect(await second.value == .renamed(name: "Login bug", savedFile: .renamed))
+        #expect(model.fileChip?.name == "Login bug.mp4")
+    }
+
+    @Test func aFileIsNotTakenForGoneWhileItIsRenamed() async throws {
+        let fake = MP4SaverTests.FakeExport()
+        let answer = DispatchSemaphore(value: 0)
+        let model = try await makeSlowModel(fake, until: answer)
+        let renaming = model.rename(to: "Signup bug")
+        for _ in 0..<500 where model.name != "Signup bug" { try await Task.sleep(for: .milliseconds(10)) }
+        // Its old place is empty for as long as the rename isn't known to have worked.
+        let (old, aside) = (sibling("Recording 2026-12-19 14.12.mp4"), sibling("aside.mp4"))
+        try FileManager.default.moveItem(at: old, to: aside)
+        await model.saver.checkLastSaved()
+        #expect(model.fileChip != nil)
+        try FileManager.default.moveItem(at: aside, to: old)
+        answer.signal()
+        #expect(await renaming.value == .renamed(name: "Signup bug", savedFile: .renamed))
+        #expect(model.fileChip?.name == "Signup bug.mp4")
+    }
+
+    func makeSavingModel(
+        _ fake: MP4SaverTests.FakeExport, _ exporting: MP4Saver.Exporting? = nil
+    ) -> EditorModel {
         let autosave = ProjectAutosave(write: { [disk] in try disk.write($0) }, wait: { [gate] in await gate.wait() })
         return EditorModel(
-            opened, autosave: autosave, folderName: "~/Movies/ClipCut", exporting: fake.make(),
+            opened, autosave: autosave, folderName: "~/Movies/ClipCut", exporting: exporting ?? fake.make(),
             savesTo: { .folder(URL(fileURLWithPath: "/Users/someone/Movies/ClipCut"), "~/Movies/ClipCut") })
     }
 
@@ -341,7 +519,7 @@ import Testing
         let fake = MP4SaverTests.FakeExport()
         let model = makeSavingModel(fake)
         model.saveMP4()
-        #expect(line(model)?.text == "Saving recording-2026-12-19-14-12.mp4 to ~/Movies/ClipCut")
+        #expect(line(model)?.text == "Saving Recording 2026-12-19 14.12.mp4 to ~/Movies/ClipCut")
         await settle()
         fake.end(.success(saved()))
         await settle()
@@ -382,7 +560,7 @@ import Testing
         fake.free = 6_000_000
         fake.estimate = 13_000_000
         model.saveMP4()
-        #expect(lineOfSave(model) == .saving(file: "recording-2026-12-19-14-12.mp4", folder: "~/Movies/ClipCut"))
+        #expect(lineOfSave(model) == .saving(file: "Recording 2026-12-19 14.12.mp4", folder: "~/Movies/ClipCut"))
         await settle()
         #expect(lineOfSave(model) == .noSpace(needed: "14 MB", free: "6 MB"))
         #expect(line(model) == notKept)

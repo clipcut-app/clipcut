@@ -97,7 +97,7 @@ import Testing
         #expect(window.calls == ["drag"])
     }
 
-    /// In the editor itself: the space, the name and the length are the handle, the buttons
+    /// In the editor itself: the space and the length are the handle, the name and the buttons
     /// are not, and a second double click brings the window back.
     @Test func theHeaderIsTheHandleAndItsButtonsAreNot() throws {
         let folder = FileManager.default.temporaryDirectory
@@ -120,11 +120,13 @@ import Testing
             let point = CGPoint(x: x, y: view.isFlipped ? y : view.bounds.height - y)
             return view.hitTest(view.convert(point, to: view.superview))
         }
-        // The mark, the name, and the space right of the length, also below the title bar's
+        // The mark, and the space right of the length, also below the title bar's
         // usual height.
-        for (x, y) in [(110, 28), (180, 28), (600, 8), (600, 28), (600, 48)] as [(CGFloat, CGFloat)] {
+        for (x, y) in [(110, 28), (600, 8), (600, 28), (600, 48)] as [(CGFloat, CGFloat)] {
             #expect(hit(x, y) is HeaderHandle.HandleView, "at \(x), \(y)")
         }
+        // The name takes a press itself, and hands a drag on.
+        #expect(hit(180, 28) is NamePressView)
         // Save MP4, and Undo while there is nothing to undo.
         for x in [1060, 900] as [CGFloat] { #expect(!(hit(x, 28) is HeaderHandle.HandleView), "at \(x)") }
 

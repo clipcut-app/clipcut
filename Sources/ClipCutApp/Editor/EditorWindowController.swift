@@ -27,6 +27,8 @@ final class EditorWindowController: NSObject, NSWindowDelegate {
     /// What is selected on the timeline.
     let timeline: TimelineModel
     let inspector: InspectorModel
+    /// The recording's name while it is typed.
+    let rename: RenameModel
     /// How closely the preview is looked at. It lasts as long as the window.
     let previewZoom: PreviewZoomModel
     let fullScreen: FullScreenPreview
@@ -43,6 +45,7 @@ final class EditorWindowController: NSObject, NSWindowDelegate {
         self.model = model
         timeline = TimelineModel(editor: model)
         inspector = InspectorModel(editor: model)
+        rename = RenameModel(editor: model)
         previewZoom = PreviewZoomModel(editor: model)
         let window = EditorWindow(
             contentRect: CGRect(origin: .zero, size: Self.defaultSize),
@@ -55,9 +58,8 @@ final class EditorWindowController: NSObject, NSWindowDelegate {
         super.init()
         window.titlebarAppearsTransparent = true
         window.titleVisibility = .hidden
-        // The title still names the window in the Window menu and Mission Control.
-        window.title = model.name
-        window.setAccessibilityTitle("ClipCut editor, \(model.name)")
+        nameWindow()
+        model.onNameChange = { [weak self] in self?.nameWindow() }
         window.contentMinSize = Self.minimumSize
         window.backgroundColor = NSColor(Color(Palette.bench100))
         window.isReleasedWhenClosed = false
@@ -65,6 +67,8 @@ final class EditorWindowController: NSObject, NSWindowDelegate {
         window.delegate = self
         window.onUnhandledKey = { [weak self] event in
             guard let self else { return false }
+            // For the name's field, which has not got the keyboard yet.
+            if rename.isTyping { return true }
             return zoomKey(event) || fullScreenKey(event) || previewKey(event) || timelineKey(event)
         }
         fullScreen.onKey = { [weak self] event in
@@ -78,7 +82,7 @@ final class EditorWindowController: NSObject, NSWindowDelegate {
 
         let package = model.package
         let view = EditorView(
-            model: model, timeline: timeline, inspector: inspector, previewZoom: previewZoom,
+            model: model, timeline: timeline, inspector: inspector, rename: rename, previewZoom: previewZoom,
             fullScreen: fullScreen, chrome: chrome,
             onShowInFinder: { NSWorkspace.shared.activateFileViewerSelecting([package.currentURL]) },
             onShowFolder: { [weak model] in
@@ -89,6 +93,12 @@ final class EditorWindowController: NSObject, NSWindowDelegate {
         window.center()
         // Opened while recording, it must not be in the recording even as it appears.
         NotificationCenter.default.post(name: OwnWindowSharing.windowWasMade, object: window)
+    }
+
+    /// The title is hidden. It still names the window in the Window menu and Mission Control.
+    private func nameWindow() {
+        window.title = model.name
+        window.setAccessibilityTitle("ClipCut editor, \(model.name)")
     }
 
     /// Z, and ⌥ with an arrow, for a closer look at the preview. They come first because they
@@ -186,8 +196,10 @@ final class EditorWindowController: NSObject, NSWindowDelegate {
         window.makeKeyAndOrderFront(nil)
     }
 
-    /// The typed value is applied, and the slider's thumb clamps to its new place.
+    /// The typed value is applied, and the slider's thumb clamps to its new place. A typed name
+    /// is given to the recording.
     private func leftField() {
+        rename.end()
         let isStill = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         withAnimation(isStill ? nil : .clamp()) { inspector.endTyping() }
     }
@@ -206,6 +218,7 @@ final class EditorWindowController: NSObject, NSWindowDelegate {
         fullScreen.goBack(atOnce: true)
         // Before its field goes with the views.
         inspector.endTyping()
+        rename.end()
         // A closed window keeps its views; take them down so the preview's display link,
         // player and GPU objects stop with the window.
         window.contentView = nil
@@ -218,6 +231,8 @@ final class EditorWindowController: NSObject, NSWindowDelegate {
         fullScreen.goBack(atOnce: true)
         // The saved MP4 may have been moved or deleted while another window was in front.
         Task { [saver = model.saver] in await saver.checkLastSaved() }
+        // The recording may have been renamed in Finder.
+        Task { [model] in await model.checkName() }
     }
 
     func windowDidResignKey(_ notification: Notification) {

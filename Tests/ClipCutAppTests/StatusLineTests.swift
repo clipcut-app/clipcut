@@ -96,14 +96,16 @@ import Testing
         let room = Self.stage.width - 2 * Spacing.s6 - controls - readout - 3 * Spacing.s4
         func height(_ status: EditorStatus) throws -> Int {
             try Picture(
-                of: StatusLine(status: status, besideZoom: true, retry: {}, showFolder: {}).frame(width: room)
+                of: StatusLine(status: status, besideZoom: true, retry: {}, showInFinder: {}).frame(width: room)
             ).height
         }
         let (long, movies) = (Self.folderName, SaveFolderName(full: "~/Movies/ClipCut"))
         let line = Int(Typography.label.lineHeight)
         for status in [
             EditorStatus.editsNotKept(folder: long), .waiting(folder: long), .cantWrite(folder: long),
-            .savedElsewhere(skipped: long, folder: movies), .stalled,
+            .savedElsewhere(skipped: long, folder: movies), .stalled, .cantRename,
+            .keptMP4Name(file: String(repeating: "Signup bug ", count: 17) + ".mp4"),
+            .keptMP4Name(file: String(repeating: "Signup_bug_", count: 17) + ".mp4"),
         ] {
             #expect(try height(status) <= 2 * line + 2, "\(status)")
         }

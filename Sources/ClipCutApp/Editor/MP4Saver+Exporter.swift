@@ -56,17 +56,19 @@ extension MP4Saver.Exporting {
     /// Runs `ask` on a thread of its own, which a server that is gone can hold for as long
     /// as it likes. Stop doesn't wait for it, and neither does the save after `limit`.
     static func askDisk<Value: Sendable>(
-        limit: Duration = .seconds(3), _ ask: @escaping @Sendable () -> Value
+        limit: Duration? = .seconds(3), _ ask: @escaping @Sendable () -> Value
     ) async throws(ExportError) -> Value {
         let (answers, answer) = AsyncStream.makeStream(of: Answer<Value>.self)
         let thread = Thread { answer.yield(.value(ask())) }
         thread.qualityOfService = .userInitiated
         thread.start()
-        let waiting = Task {
-            try? await Task.sleep(for: limit)
-            answer.yield(.timeUp)
+        let waiting = limit.map { limit in
+            Task {
+                try? await Task.sleep(for: limit)
+                answer.yield(.timeUp)
+            }
         }
-        defer { waiting.cancel() }
+        defer { waiting?.cancel() }
         for await answer in answers {
             switch answer {
             case .value(let value): return value

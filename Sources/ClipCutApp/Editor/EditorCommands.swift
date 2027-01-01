@@ -7,6 +7,8 @@ struct EditorCommands: Commands {
     var body: some Commands {
         // After, not instead: that group holds SwiftUI's own Close (⌘W) and Close All.
         CommandGroup(after: .saveItem) {
+            Button("Rename…") { focus.startRename() }
+                .disabled(!focus.canRename)
             Button("Save MP4") { focus.save() }
                 .keyboardShortcut("s")
                 .disabled(!focus.canSave)
