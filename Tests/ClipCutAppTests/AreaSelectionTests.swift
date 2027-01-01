@@ -4,18 +4,15 @@ import Testing
 @testable import ClipCutApp
 
 @Suite struct AreaSelectionTests {
-    // A 1512 × 982 point display with one window at (200, 100), 800 × 600.
     let size = CGSize(width: 1512, height: 982)
-    let window = CGRect(x: 200, y: 100, width: 800, height: 600)
 
-    func picker(area: CGRect? = nil, windows: [CGRect] = []) -> AreaSelection {
-        AreaSelection(displaySize: size, area: area, windows: windows)
+    func picker(area: CGRect? = nil) -> AreaSelection {
+        AreaSelection(displaySize: size, area: area)
     }
 
-    func drag(_ selection: inout AreaSelection, from: CGPoint, to: CGPoint, keepRatio: Bool = false, snap: Bool = true)
-    {
+    func drag(_ selection: inout AreaSelection, from: CGPoint, to: CGPoint, keepRatio: Bool = false) {
         selection.press(at: from)
-        selection.drag(to: to, keepRatio: keepRatio, snap: snap)
+        selection.drag(to: to, keepRatio: keepRatio)
         selection.release()
     }
 
@@ -58,9 +55,9 @@ import Testing
     @Test func dragInsideMovesAndStopsAtTheEdges() {
         var selection = picker(area: CGRect(x: 100, y: 100, width: 300, height: 200))
         #expect(selection.hit(CGPoint(x: 250, y: 200)) == .inside)
-        drag(&selection, from: CGPoint(x: 250, y: 200), to: CGPoint(x: 350, y: 260), snap: false)
+        drag(&selection, from: CGPoint(x: 250, y: 200), to: CGPoint(x: 350, y: 260))
         #expect(selection.area == CGRect(x: 200, y: 160, width: 300, height: 200))
-        drag(&selection, from: CGPoint(x: 350, y: 260), to: CGPoint(x: -500, y: 2000), snap: false)
+        drag(&selection, from: CGPoint(x: 350, y: 260), to: CGPoint(x: -500, y: 2000))
         #expect(selection.area == CGRect(x: 0, y: 782, width: 300, height: 200))
     }
 
@@ -76,15 +73,15 @@ import Testing
 
     @Test func resizingKeepsTheOppositeCorner() {
         var selection = picker(area: CGRect(x: 100, y: 100, width: 300, height: 200))
-        drag(&selection, from: CGPoint(x: 400, y: 300), to: CGPoint(x: 500, y: 350), snap: false)
+        drag(&selection, from: CGPoint(x: 400, y: 300), to: CGPoint(x: 500, y: 350))
         #expect(selection.area == CGRect(x: 100, y: 100, width: 400, height: 250))
-        drag(&selection, from: CGPoint(x: 250, y: 100), to: CGPoint(x: 250, y: 40), snap: false)
+        drag(&selection, from: CGPoint(x: 250, y: 100), to: CGPoint(x: 250, y: 40))
         #expect(selection.area == CGRect(x: 100, y: 40, width: 400, height: 310))
     }
 
     @Test func resizingStopsAtTheMinimumInsteadOfFlipping() {
         var selection = picker(area: CGRect(x: 100, y: 100, width: 300, height: 200))
-        drag(&selection, from: CGPoint(x: 400, y: 200), to: CGPoint(x: 20, y: 200), snap: false)
+        drag(&selection, from: CGPoint(x: 400, y: 200), to: CGPoint(x: 20, y: 200))
         #expect(selection.area == CGRect(x: 100, y: 100, width: 64, height: 200))
     }
 
@@ -122,56 +119,26 @@ import Testing
         #expect(selection.area?.minX == 110)
     }
 
-    // MARK: Snapping
+    // MARK: Near the display's edges
 
-    @Test func edgesSnapToWindowsWithin8Points() {
-        var selection = picker(windows: [window])
-        drag(&selection, from: CGPoint(x: 205, y: 107), to: CGPoint(x: 500, y: 500))
-        #expect(selection.area == CGRect(x: 200, y: 100, width: 300, height: 400))
-        drag(&selection, from: CGPoint(x: 191, y: 500), to: CGPoint(x: 600, y: 600))
-        #expect(selection.area?.minX == 191)
-    }
-
-    @Test func aSnappedEdgeShowsAHairlineOnlyWhileItHolds() {
-        var selection = picker(windows: [window])
-        selection.press(at: CGPoint(x: 400, y: 400))
-        selection.drag(to: CGPoint(x: 995, y: 650), keepRatio: false, snap: true)
-        #expect(selection.snapLines == [SnapLine(axis: .vertical, position: 1000)])
-        selection.drag(to: CGPoint(x: 950, y: 650), keepRatio: false, snap: true)
-        #expect(selection.snapLines.isEmpty)
-        selection.drag(to: CGPoint(x: 995, y: 696), keepRatio: false, snap: true)
-        #expect(
-            Set(selection.snapLines) == [
-                SnapLine(axis: .vertical, position: 1000), SnapLine(axis: .horizontal, position: 700),
-            ])
-        selection.release()
-        #expect(selection.snapLines.isEmpty)
-    }
-
-    @Test func noHairlineWhereTheMinimumSizeHeldTheEdgeAway() {
-        var selection = picker(windows: [window])
-        selection.press(at: CGPoint(x: 960, y: 400))
-        selection.drag(to: CGPoint(x: 997, y: 420), keepRatio: false, snap: true)
-        #expect(selection.area == CGRect(x: 960, y: 400, width: 64, height: 64))
-        #expect(selection.snapLines.isEmpty)
-    }
-
-    @Test func commandTurnsSnappingOff() {
-        var selection = picker(windows: [window])
-        drag(&selection, from: CGPoint(x: 205, y: 107), to: CGPoint(x: 500, y: 500), snap: false)
-        #expect(selection.area == CGRect(x: 205, y: 107, width: 295, height: 393))
-    }
-
-    @Test func movingSnapsTheNearerEdge() {
-        var selection = picker(area: CGRect(x: 300, y: 300, width: 200, height: 200), windows: [window])
-        drag(&selection, from: CGPoint(x: 400, y: 400), to: CGPoint(x: 897, y: 400))
-        #expect(selection.area?.maxX == 1000)
-    }
-
-    @Test func snapsToDisplayEdges() {
+    @Test func edgesStayWhereTheyAreDraggedNearTheDisplaysEdges() {
         var selection = picker()
-        drag(&selection, from: CGPoint(x: 6, y: 976), to: CGPoint(x: 400, y: 600))
-        #expect(selection.area == CGRect(x: 0, y: 600, width: 400, height: 382))
+        drag(&selection, from: CGPoint(x: 6, y: 976), to: CGPoint(x: 1508, y: 3))
+        #expect(selection.area == CGRect(x: 6, y: 3, width: 1502, height: 973))
+
+        selection = picker(area: CGRect(x: 300, y: 300, width: 200, height: 200))
+        drag(&selection, from: CGPoint(x: 400, y: 400), to: CGPoint(x: 105, y: 877))
+        #expect(selection.area == CGRect(x: 5, y: 777, width: 200, height: 200))
+
+        selection = picker(area: CGRect(x: 300, y: 300, width: 200, height: 200))
+        drag(&selection, from: CGPoint(x: 500, y: 500), to: CGPoint(x: 1510, y: 980))
+        #expect(selection.area == CGRect(x: 300, y: 300, width: 1210, height: 680))
+    }
+
+    @Test func aDrawFromCornerToCornerFillsTheDisplay() {
+        var selection = picker()
+        drag(&selection, from: CGPoint(x: 0, y: 981.99), to: CGPoint(x: 1511.99, y: 0.01))
+        #expect(selection.area == CGRect(x: 0, y: 0, width: 1512, height: 982))
     }
 
     // MARK: Keys
@@ -195,7 +162,7 @@ import Testing
     }
 
     @Test func theFirstAreaIsHalfTheDisplayInItsMiddle() {
-        var selection = AreaSelection(displaySize: CGSize(width: 1512, height: 982), area: nil, windows: [])
+        var selection = AreaSelection(displaySize: CGSize(width: 1512, height: 982), area: nil)
         #expect(selection.accessibilityValue(scale: 2) == "No area chosen")
         selection.makeFirst()
         #expect(selection.area == CGRect(x: 378, y: 245, width: 756, height: 491))
@@ -207,7 +174,7 @@ import Testing
     }
 
     @Test func theFirstAreaIsInWholePointsOnAnOddDisplay() {
-        var selection = AreaSelection(displaySize: CGSize(width: 1367, height: 769), area: nil, windows: [])
+        var selection = AreaSelection(displaySize: CGSize(width: 1367, height: 769), area: nil)
         selection.makeFirst()
         #expect(selection.area == CGRect(x: 341, y: 192, width: 684, height: 385))
     }
@@ -259,13 +226,6 @@ import Testing
         #expect(
             selection.bracketsInside(CGRect(x: 5, y: 6, width: 300, height: 200))
                 == BracketSides(left: true, right: false, bottom: false, top: false))
-    }
-
-    @Test func eachHairlineOnce() {
-        var selection = picker(windows: [window])
-        selection.press(at: CGPoint(x: 997, y: 400))
-        selection.drag(to: CGPoint(x: 1003, y: 450), keepRatio: false, snap: true)
-        #expect(selection.snapLines == [SnapLine(axis: .vertical, position: 1000)])
     }
 
     @Test func windowListFramesBecomeDisplayPoints() {

@@ -110,7 +110,7 @@ final class AreaPickerView: NSView {
         cursor(at: convert(event.locationInWindow, from: nil)).set()
     }
 
-    /// Shift and Command change the drag as soon as they go down or up.
+    /// Shift changes the drag as soon as it goes down or up.
     override func flagsChanged(with event: NSEvent) {
         guard dragging, let window else { return }
         drag(to: convert(window.mouseLocationOutsideOfEventStream, from: nil), flags: event.modifierFlags)
@@ -130,7 +130,7 @@ final class AreaPickerView: NSView {
     static func dim(_ increaseContrast: Bool) -> CGFloat { increaseContrast ? 0.7 : 0.5 }
 
     private func drag(to point: CGPoint, flags: NSEvent.ModifierFlags) {
-        selection.drag(to: point, keepRatio: flags.contains(.shift), snap: !flags.contains(.command))
+        selection.drag(to: point, keepRatio: flags.contains(.shift))
     }
 
     private func cursor(at point: CGPoint) -> NSCursor {
@@ -200,11 +200,6 @@ final class AreaPickerView: NSView {
             drawHint()
             return
         }
-        let hairline: CGFloat = increaseContrast ? Strokes.hairIncreased : Strokes.hair
-        for line in selection.snapLines {
-            fill(band(for: line, width: hairline + 2), Palette.markerInk)
-            fill(band(for: line, width: hairline), Palette.marker)
-        }
         drawBrackets(around: area)
         drawTag(for: area)
     }
@@ -237,14 +232,6 @@ final class AreaPickerView: NSView {
     /// so it reads over any desktop.
     private func drawHint() {
         PickerPlate.draw(hint, in: DisplayPick.plate(PickerPlate.size(for: hint), on: bounds, clearOf: nil))
-    }
-
-    /// A snap hairline across the whole display.
-    private func band(for line: SnapLine, width: CGFloat) -> CGRect {
-        switch line.axis {
-        case .vertical: CGRect(x: line.position - width / 2, y: 0, width: width, height: bounds.height)
-        case .horizontal: CGRect(x: 0, y: line.position - width / 2, width: bounds.width, height: width)
-        }
     }
 
     private func fill(_ rect: CGRect, _ color: DesignColor) {

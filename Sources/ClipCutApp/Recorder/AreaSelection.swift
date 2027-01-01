@@ -28,20 +28,12 @@ enum AreaHit: Equatable, Sendable {
     case outside, inside, grip(AreaGrip)
 }
 
-/// A hairline drawn across the display while an edge holds to a snap target.
-struct SnapLine: Hashable, Sendable {
-    enum Axis: Sendable { case vertical, horizontal }
-    var axis: Axis
-    var position: CGFloat
-}
-
 enum ArrowKey: Sendable { case left, right, up, down }
 
 /// The area picker's geometry on one display. Everything is in points relative to the
 /// display, origin at the bottom left as AppKit draws.
 struct AreaSelection {
     static let minSide: CGFloat = 64
-    static let snapDistance: CGFloat = 8
     static let bracketLength: CGFloat = 30
     /// How far either side of an edge a press still grabs it.
     static let gripReach: CGFloat = 6
@@ -52,25 +44,17 @@ struct AreaSelection {
 
     let bounds: CGRect
     private(set) var area: CGRect?
-    /// Edges held to a snap target during the current drag.
-    private(set) var snapLines: [SnapLine] = []
 
-    private let snapXs: [CGFloat]
-    private let snapYs: [CGFloat]
     private var press: (point: CGPoint, hit: AreaHit, start: CGRect?)?
 
-    /// - Parameters:
-    ///   - area: the last confirmed area. Dropped unless it is at least 64 × 64 and fits.
-    ///   - windows: frames of windows on this display, for snapping.
-    init(displaySize: CGSize, area: CGRect?, windows: [CGRect]) {
+    /// - Parameter area: the last confirmed area. Dropped unless it is at least 64 × 64 and fits.
+    init(displaySize: CGSize, area: CGRect?) {
         bounds = CGRect(origin: .zero, size: displaySize)
         if let area, area.minX.isFinite, area.minY.isFinite, area.width.isFinite, area.height.isFinite,
             area.width >= Self.minSide, area.height >= Self.minSide, bounds.contains(area)
         {
             self.area = area
         }
-        snapXs = [bounds.minX, bounds.maxX] + windows.flatMap { [$0.minX, $0.maxX] }
-        snapYs = [bounds.minY, bounds.maxY] + windows.flatMap { [$0.minY, $0.maxY] }
     }
 
     // MARK: Pointer
@@ -106,40 +90,26 @@ struct AreaSelection {
         press = (point, hit(point), area)
     }
 
-    /// - Parameters:
-    ///   - keepRatio: Shift is down; resizing keeps the ratio the area had at the press.
-    ///   - snap: snapping is on; Command turns it off.
-    mutating func drag(to point: CGPoint, keepRatio: Bool, snap: Bool) {
+    /// - Parameter keepRatio: Shift is down; resizing keeps the ratio the area had at the press.
+    mutating func drag(to point: CGPoint, keepRatio: Bool) {
         guard let press else { return }
         let point = Self.whole(point)
-        var lines: [SnapLine] = []
         switch (press.hit, press.start) {
         case (.inside, let start?):
-            area = moved(start, by: point.x - press.point.x, point.y - press.point.y, snap: snap, lines: &lines)
+            area = moved(start, by: point.x - press.point.x, point.y - press.point.y)
         case (.grip(let grip), let start?):
             let delta = CGPoint(x: point.x - press.point.x, y: point.y - press.point.y)
             area =
                 keepRatio
                 ? resizedKeepingRatio(start, grip: grip, by: delta)
-                : resized(start, grip: grip, by: delta, snap: snap, lines: &lines)
+                : resized(start, grip: grip, by: delta)
         default:
-            area = drawn(from: press.point, to: point, snap: snap, lines: &lines)
-        }
-        // Keep only lines an edge still sits on, after the minimum size and display edges,
-        // and each line once.
-        var seen = Set<SnapLine>()
-        snapLines = lines.filter { line in
-            guard let area, seen.insert(line).inserted else { return false }
-            return switch line.axis {
-            case .vertical: line.position == area.minX || line.position == area.maxX
-            case .horizontal: line.position == area.minY || line.position == area.maxY
-            }
+            area = drawn(from: press.point, to: point)
         }
     }
 
     mutating func release() {
         press = nil
-        snapLines = []
     }
 
     // MARK: Keys
@@ -159,7 +129,6 @@ struct AreaSelection {
     /// Ignored during a drag, which rebuilds the area from where the press began.
     mutating func nudge(_ key: ArrowKey, by step: CGFloat) {
         guard press == nil, let start = area else { return }
-        var lines: [SnapLine] = []
         let (dx, dy): (CGFloat, CGFloat) =
             switch key {
             case .left: (-step, 0)
@@ -167,13 +136,12 @@ struct AreaSelection {
             case .up: (0, step)
             case .down: (0, -step)
             }
-        area = moved(start, by: dx, dy, snap: false, lines: &lines)
+        area = moved(start, by: dx, dy)
     }
 
     /// Option-arrow keys grow or shrink the right or bottom edge: by 1 pt, or 10 pt with Shift.
     mutating func resize(_ key: ArrowKey, by step: CGFloat) {
         guard press == nil, let start = area else { return }
-        var lines: [SnapLine] = []
         let (grip, delta): (AreaGrip, CGPoint) =
             switch key {
             case .left: (.right, CGPoint(x: -step, y: 0))
@@ -181,59 +149,43 @@ struct AreaSelection {
             case .up: (.bottom, CGPoint(x: 0, y: step))
             case .down: (.bottom, CGPoint(x: 0, y: -step))
             }
-        area = resized(start, grip: grip, by: delta, snap: false, lines: &lines)
+        area = resized(start, grip: grip, by: delta)
     }
 
     // MARK: Geometry
 
-    private func drawn(from anchor: CGPoint, to point: CGPoint, snap: Bool, lines: inout [SnapLine]) -> CGRect {
-        let anchorX = snapped(anchor.x, to: snapXs, axis: .vertical, on: snap, lines: &lines)
-        let anchorY = snapped(anchor.y, to: snapYs, axis: .horizontal, on: snap, lines: &lines)
-        let x = snapped(point.x, to: snapXs, axis: .vertical, on: snap, lines: &lines)
-        let y = snapped(point.y, to: snapYs, axis: .horizontal, on: snap, lines: &lines)
+    private func drawn(from anchor: CGPoint, to point: CGPoint) -> CGRect {
         let (minX, maxX) = Self.span(
-            fixed: anchorX, moving: x, side: x < anchorX ? -1 : 1, in: bounds.minX...bounds.maxX)
+            fixed: anchor.x, moving: point.x, side: point.x < anchor.x ? -1 : 1, in: bounds.minX...bounds.maxX)
         let (minY, maxY) = Self.span(
-            fixed: anchorY, moving: y, side: y < anchorY ? -1 : 1, in: bounds.minY...bounds.maxY)
+            fixed: anchor.y, moving: point.y, side: point.y < anchor.y ? -1 : 1, in: bounds.minY...bounds.maxY)
         return CGRect(x: minX, y: minY, width: maxX - minX, height: maxY - minY)
     }
 
-    private func moved(_ start: CGRect, by dx: CGFloat, _ dy: CGFloat, snap: Bool, lines: inout [SnapLine]) -> CGRect {
+    private func moved(_ start: CGRect, by dx: CGFloat, _ dy: CGFloat) -> CGRect {
         var rect = start.offsetBy(dx: dx, dy: dy)
-        if snap {
-            rect.origin.x += Self.nearestShift(for: [rect.minX, rect.maxX], to: snapXs)
-            rect.origin.y += Self.nearestShift(for: [rect.minY, rect.maxY], to: snapYs)
-        }
         rect.origin.x = min(max(rect.minX, bounds.minX), bounds.maxX - rect.width)
         rect.origin.y = min(max(rect.minY, bounds.minY), bounds.maxY - rect.height)
-        if snap {
-            lines += [rect.minX, rect.maxX].filter(snapXs.contains).map { SnapLine(axis: .vertical, position: $0) }
-            lines += [rect.minY, rect.maxY].filter(snapYs.contains).map { SnapLine(axis: .horizontal, position: $0) }
-        }
         return rect
     }
 
-    private func resized(
-        _ start: CGRect, grip: AreaGrip, by delta: CGPoint, snap: Bool, lines: inout [SnapLine]
-    ) -> CGRect {
+    private func resized(_ start: CGRect, grip: AreaGrip, by delta: CGPoint) -> CGRect {
         var (minX, maxX, minY, maxY) = (start.minX, start.maxX, start.minY, start.maxY)
         if grip.xSide != 0 {
             let fixed = grip.xSide < 0 ? maxX : minX
             let edge = (grip.xSide < 0 ? minX : maxX) + delta.x
-            let x = snapped(edge, to: snapXs, axis: .vertical, on: snap, lines: &lines)
-            (minX, maxX) = Self.span(fixed: fixed, moving: x, side: grip.xSide, in: bounds.minX...bounds.maxX)
+            (minX, maxX) = Self.span(fixed: fixed, moving: edge, side: grip.xSide, in: bounds.minX...bounds.maxX)
         }
         if grip.ySide != 0 {
             let fixed = grip.ySide < 0 ? maxY : minY
             let edge = (grip.ySide < 0 ? minY : maxY) + delta.y
-            let y = snapped(edge, to: snapYs, axis: .horizontal, on: snap, lines: &lines)
-            (minY, maxY) = Self.span(fixed: fixed, moving: y, side: grip.ySide, in: bounds.minY...bounds.maxY)
+            (minY, maxY) = Self.span(fixed: fixed, moving: edge, side: grip.ySide, in: bounds.minY...bounds.maxY)
         }
         return CGRect(x: minX, y: minY, width: maxX - minX, height: maxY - minY)
     }
 
     /// Resizing with Shift. Corners keep the opposite corner; an edge grows the other two
-    /// edges about their middle. Snapping stays off, since a snapped edge would break the ratio.
+    /// edges about their middle.
     private func resizedKeepingRatio(_ start: CGRect, grip: AreaGrip, by delta: CGPoint) -> CGRect {
         let ratio = start.width / start.height
         // Dragged onto or past the opposite side, the area stops at its smallest size below.
@@ -293,22 +245,6 @@ struct AreaSelection {
         }
         let lower = min(moving, fixed - minSide)
         return lower < limit.lowerBound ? (limit.lowerBound, limit.lowerBound + minSide) : (lower, fixed)
-    }
-
-    private func snapped(
-        _ value: CGFloat, to targets: [CGFloat], axis: SnapLine.Axis, on: Bool, lines: inout [SnapLine]
-    ) -> CGFloat {
-        guard on, let target = targets.min(by: { abs($0 - value) < abs($1 - value) }),
-            abs(target - value) <= Self.snapDistance
-        else { return value }
-        lines.append(SnapLine(axis: axis, position: target))
-        return target
-    }
-
-    /// The shift that brings the nearer of a moving area's edges onto a target, or 0.
-    private static func nearestShift(for edges: [CGFloat], to targets: [CGFloat]) -> CGFloat {
-        let shifts = edges.flatMap { edge in targets.map { $0 - edge } }.filter { abs($0) <= snapDistance }
-        return shifts.min(by: { abs($0) < abs($1) }) ?? 0
     }
 
     private static func whole(_ point: CGPoint) -> CGPoint {
@@ -398,7 +334,7 @@ extension AreaSelection {
         CGRect(x: min(x0, x1), y: min(y0, y1), width: abs(x1 - x0), height: abs(y1 - y0))
     }
 
-    /// A window's frame relative to a display, for snapping. The window list gives bounds
+    /// A window's frame relative to a display. The window list gives bounds
     /// with the origin at the top left of the main display, y down; AppKit and the picker
     /// put it at the bottom left, y up.
     static func localFrame(windowBounds: CGRect, display: CGRect, mainDisplayHeight: CGFloat) -> CGRect {

@@ -16,7 +16,7 @@ import Testing
 
     func picker(area: CGRect? = nil) -> AreaPickerView {
         AreaPickerView(
-            selection: AreaSelection(displaySize: CGSize(width: 1600, height: 900), area: area, windows: []), scale: 2)
+            selection: AreaSelection(displaySize: CGSize(width: 1600, height: 900), area: area), scale: 2)
     }
 
     let middle = CGRect(x: 400, y: 225, width: 800, height: 450)
