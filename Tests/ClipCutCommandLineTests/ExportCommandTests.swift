@@ -160,7 +160,6 @@ import Testing
             let isUnderWay = try files().contains { $0.hasPrefix(".demo.") }
             if !isUnderWay, tool.isRunning { print("The export has not begun:\n\(try await sample(tool))") }
             #expect(isUnderWay, "the tool wrote: \(written)")
-            #expect(written.contains("OBJC_HELP") == systemWrites)
             // The pipe ends with the tool only if nothing else can write to it.
             close(writing)
             kill(tool.processIdentifier, SIGINT)
@@ -170,7 +169,10 @@ import Testing
                 DispatchQueue.global().async { done.resume(returning: try? reading.readToEnd()) }
             }
             for await _ in ended {}
-            let lines = String(decoding: output ?? Data(), as: UTF8.self).split(separator: "\n")
+            // Some of it can still be in the pipe when the export begins.
+            written += String(decoding: output ?? Data(), as: UTF8.self)
+            #expect(written.contains("OBJC_HELP") == systemWrites)
+            let lines = written.split(separator: "\n")
             #expect(lines.last == "clipcut: the export was stopped")
             // A shell sees that it was interrupted, not that it failed.
             #expect(tool.terminationReason == .uncaughtSignal && tool.terminationStatus == SIGINT)
