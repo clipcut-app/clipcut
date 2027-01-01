@@ -176,16 +176,27 @@ private struct ScrubLine: View {
         }
         .frame(height: Self.height)
         .onChange(of: isHeld) { _, isHeld in hold(isHeld) }
-        .accessibilityElement()
-        .accessibilityLabel("Playhead")
-        .accessibilityValue(timeline.spokenPlayhead)
-        .accessibilityAdjustableAction { direction in
-            switch direction {
-            case .increment: timeline.stepPlayhead(seconds: 1)
-            case .decrement: timeline.stepPlayhead(seconds: -1)
-            @unknown default: break
+        .accessibilityHidden(true)
+        .overlay { SpokenPlayhead(timeline: timeline).allowsHitTesting(false) }
+    }
+}
+
+/// The line for VoiceOver, as the playhead's slider.
+private struct SpokenPlayhead: View {
+    let timeline: TimelineModel
+
+    var body: some View {
+        Color.clear
+            .accessibilityElement()
+            .accessibilityLabel("Playhead")
+            .accessibilityValue(timeline.spokenPlayhead)
+            .accessibilityAdjustableAction { direction in
+                switch direction {
+                case .increment: timeline.stepPlayhead(seconds: 1)
+                case .decrement: timeline.stepPlayhead(seconds: -1)
+                @unknown default: break
+                }
             }
-        }
     }
 }
 
