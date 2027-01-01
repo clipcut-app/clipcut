@@ -153,10 +153,11 @@ extension GPUTests {
 
         @Test func defaultShadowMatchesTheDesign() throws {
             // Over white, how much darker the frame gets below the middle of the recording's
-            // bottom edge, at 0, 10, 20 and 30 px, for the default style in an 800 x 450 frame.
+            // bottom edge, at 0, 10, 20 and 30 px, for the default shadow in an 800 x 450 frame.
+            // The default padding has no room for all of it.
             let expected = [0.38, 0.32, 0.25, 0.18]
             let white = RGBAColor(red: 255, green: 255, blue: 255)
-            let project = makeProject(style: Style(background: .solid(white)))
+            let project = makeProject(style: Style(background: .solid(white), padding: 56 / Style.referenceSize))
             let plan = CompositionPlan(project: project)
             let rect = plan.layout(width: 800, height: 450).recordingRect
             let linear = try Compositor(device: renderDevice, pixelFormat: .rgba8Unorm_srgb)
