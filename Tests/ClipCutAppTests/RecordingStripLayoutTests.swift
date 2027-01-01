@@ -1,4 +1,5 @@
 import AppKit
+import ClipCutDesign
 import Foundation
 import SwiftUI
 import Testing
@@ -16,6 +17,7 @@ import Testing
         let model = RecorderToolbarModel()
         model.showsStrip = true
         model.phase = .recording
+        model.saysRecording = true
         model.recordingStartedAt = Date.now.addingTimeInterval(-3725)
         switch look {
         case .recording: break
@@ -24,13 +26,16 @@ import Testing
                 freeBytes: 1_800_000_000, writtenBytes: 90_000_000, recordedFor: .seconds(60))
         case .saving:
             model.phase = .stopping(showsSaving: true)
+            model.saysRecording = false
         case .confirming:
             model.phase = .confirmingDiscard
         case .writeFailed:
+            model.saysRecording = false
             model.stopNotice = StopNotice(
                 reason: .writeFailed, savedUpTo: .seconds(42), folder: SaveFolderName(CaptureEngine.moviesFolder))
         case .writeFailedFarAway:
             let folder = "/Volumes/Archive/2026/Clients/Northwind/Onboarding/" + String(repeating: "Clips ", count: 20)
+            model.saysRecording = false
             model.stopNotice = StopNotice(
                 reason: .writeFailed, savedUpTo: .seconds(42), folder: SaveFolderName(URL(filePath: folder)))
         case .folderAway:
@@ -65,6 +70,31 @@ import Testing
             #expect(given.width.rounded(.up) == ideal.width, "\(look.rawValue) at \(scale)x, \(short) pt short")
         }
     }
+
+    /// RECORDING is red, over the time or the Discard question and flush with it. When it goes
+    /// nothing else moves.
+    @Test(arguments: [Look.recording, .lowDisk, .confirming])
+    func theWordSitsOverTheTimeAndGoesAtStop(look: Look) throws {
+        func draw(saysRecording: Bool) throws -> Picture {
+            let model = Self.model(look)
+            // Stopped, so the time is the same in both.
+            model.recordingStartedAt = Date(timeIntervalSinceReferenceDate: 0)
+            model.recordingStoppedAt = Date(timeIntervalSinceReferenceDate: 3725)
+            model.saysRecording = saysRecording
+            return try Picture(
+                of: RecordingStripView(model: model, actions: StripActions(), onMoved: {})
+                    .background(Color(Palette.bench300)))
+        }
+        let (on, off) = (try draw(saysRecording: true), try draw(saysRecording: false))
+        #expect((on.width, on.height) == (off.width, off.height))
+        let word = on.box(whereItDiffersFrom: off)
+        #expect(on.count(Palette.splice) - off.count(Palette.splice) > 20)
+        // What is under it starts where it does, give or take the space round a letter.
+        let time = off.box(whereItIsNot: Palette.bench300, in: 34..<130)
+        #expect(abs(word.minX - time.minX) <= 2, "\(word) over \(time)")
+        #expect(word.minX >= 34 && word.maxX < 130, "\(word)")
+        #expect(word.maxY < time.minY && time.minY - word.maxY < 14, "\(word) over \(time)")
+    }
 }
 
 /// The panel is narrower than what it holds while it unfolds, and as the strip grows for the
@@ -91,8 +121,8 @@ struct RecordingBarLeftEdgeTests {
         return picture
     }
 
-    /// The colours of the grip and the lamp, 78 pt from the left edge, or of the toolbar's
-    /// grip and Close.
+    /// The colours of the grip and the start of the words, 78 pt from the left edge, or of the
+    /// toolbar's grip and Close.
     static func leftEnd(of picture: NSBitmapImageRep) -> [NSColor?] {
         let scale = CGFloat(picture.pixelsWide) / picture.size.width
         return (12..<picture.pixelsHigh - 12).flatMap { y in
@@ -101,10 +131,10 @@ struct RecordingBarLeftEdgeTests {
     }
 
     @Test(arguments: [RecordingStripLayoutTests.Look.lowDisk, .confirming])
-    func gripAndLampStayPutAsTheStripGrows(look: RecordingStripLayoutTests.Look) async throws {
+    func gripAndWordStayPutAsTheStripGrows(look: RecordingStripLayoutTests.Look) async throws {
         let model = RecordingStripLayoutTests.model(look)
         let whole = Self.leftEnd(of: try await Self.picture(model, width: 760))
-        #expect(Set(whole).count > 2, "the grip and the lamp are drawn")
+        #expect(Set(whole).count > 2, "the grip and the word are drawn")
         #expect(Self.leftEnd(of: try await Self.picture(model, width: 447)) == whole)
     }
 

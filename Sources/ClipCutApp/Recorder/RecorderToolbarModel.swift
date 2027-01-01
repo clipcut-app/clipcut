@@ -132,8 +132,8 @@ final class RecorderToolbarModel {
     var diskWarning: DiskWarning?
     /// Says for a moment under the strip's time that the chosen folder is not available.
     var folderNotice: FolderNotice?
-    /// The strip's lamp lights once the toolbar has folded into it.
-    var lampLit = false
+    /// The word RECORDING shows on the strip once the toolbar has folded into it, until Stop.
+    var saysRecording = false
     /// Whether Record starts a countdown first. On by default.
     var countdownOn: Bool {
         didSet { defaults.set(countdownOn, forKey: Self.countdownKey) }

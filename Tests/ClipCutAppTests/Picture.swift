@@ -38,6 +38,27 @@ struct Picture {
         return count
     }
 
+    /// The smallest box round the pixels that are not the same in `other`, which has the same size.
+    func box(whereItDiffersFrom other: Picture) -> CGRect {
+        box { at in bytes[at..<at + 4] != other.bytes[at..<at + 4] }
+    }
+
+    /// The smallest box round what is drawn on a plain colour, in some of the columns.
+    func box(whereItIsNot colour: DesignColor, in columns: Range<Int>) -> CGRect {
+        box { at in
+            let x = at / 4 % width
+            return columns.contains(x) && !pixel(x, at / 4 / width, colour).isColour
+        }
+    }
+
+    private func box(where isIn: (Int) -> Bool) -> CGRect {
+        var box = CGRect.null
+        for at in stride(from: 0, to: bytes.count, by: 4) where isIn(at) {
+            box = box.union(CGRect(x: at / 4 % width, y: at / 4 / width, width: 1, height: 1))
+        }
+        return box
+    }
+
     /// How bright a pixel is, from 0 to 255, and whether it is within a few steps of `colour`.
     func pixel(_ x: Int, _ y: Int, _ colour: DesignColor) -> (light: Int, isColour: Bool) {
         let at = (y * width + x) * 4

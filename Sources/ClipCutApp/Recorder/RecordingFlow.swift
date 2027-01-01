@@ -45,8 +45,8 @@ struct RecordingFlow: Equatable, Sendable {
         case startFailed
         /// `wasCutShort` when the last seconds are missing, which the editor then says.
         case openEditor(wasCutShort: Bool)
-        /// Show why capture stopped on the strip, with the lamp out, and announce it. `length`
-        /// is how much was saved.
+        /// Show why capture stopped on the strip, without the word RECORDING, and announce it.
+        /// `length` is how much was saved.
         case showStopNotice(StopNotice.Reason, length: Duration)
         /// Open the editor on the saved recording while the strip still shows why it stopped.
         case openEditorBehindStrip

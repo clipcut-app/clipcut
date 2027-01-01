@@ -87,11 +87,11 @@ import Testing
     }
 
     @Test(arguments: RecordingStripLayoutTests.Look.allCases)
-    func theStripMovesByItsLampAndWords(look: RecordingStripLayoutTests.Look) throws {
+    func theStripMovesByItsWords(look: RecordingStripLayoutTests.Look) throws {
         let bar = Bar(RecordingStripLayoutTests.model(look))
         #expect(bar.handle(17)?.isGrip == true)
         #expect(bar.handle(17)?.accessibilityLabel() == "Move strip")
-        // The lamp, the time or the sentence, and the space after the last button.
+        // The time or the sentence, and the space after the last button.
         for x in [56, 110, bar.width - 8] { #expect(bar.handle(x)?.isGrip == false, "at \(x) of \(bar.width)") }
         // The last button, also while it is off.
         #expect(bar.handle(bar.width - 40) == nil)
