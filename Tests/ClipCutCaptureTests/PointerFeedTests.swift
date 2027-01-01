@@ -391,14 +391,89 @@ import Testing
         }
     }
 
+    /// A busy system can be late to count a press that was read or heard at once.
+    @Test(arguments: [6, 23, 100, 240]) func aPressCountedManyReadsLateIsRecordedOnce(late: Int64) {
+        for isHeard in [true, false] {
+            var feed = restingAndCounting()
+            var out = feed.tick(
+                heard: isHeard ? [press(ms(5))] : [], counts: counts(), pointer: Self.rest, buttons: [.left], at: ms(6))
+            for time in stride(from: Int64(12), through: late + 60, by: 6) {
+                let counts = counts(left: time < 6 + late ? 0 : 1)
+                out += clicks(&feed, counts, time < 18 ? [.left] : [], at: [time])
+            }
+            #expect(out == [pressed(ms(isHeard ? 5 : 6)), released(ms(18))], "heard: \(isHeard)")
+            // The next one is a click of its own, though it is only counted.
+            let next = late + 72
+            #expect(
+                clicks(&feed, counts(left: 2), at: [next, next + 30]) == [pressed(ms(next)), released(ms(next))],
+                "heard: \(isHeard)")
+        }
+    }
+
+    /// The system can be late with all it tells of a click, by more than the click took. The times
+    /// are those of a click that was recorded twice: heard at the read that counted it, or after.
+    @Test(arguments: [0, 1, 3] as [Int64]) func aClickTheSystemIsLateToTellOfIsRecordedOnce(readsLater: Int64) {
+        var feed = restingAndCounting()
+        let heard = [press(us(2_176_773)), release(us(2_198_061))]
+        let out = (-10...20 as ClosedRange<Int64>).flatMap { read in
+            feed.tick(
+                heard: read == readsLater ? heard : [], counts: counts(left: read < 0 ? 0 : 1), pointer: Self.rest,
+                buttons: [], at: us(2_199_892 + read * 5_833))
+        }
+        #expect(out == [pressed(us(2_176_773)), released(us(2_198_061))])
+    }
+
+    /// A click at the edge that is heard after it was given up was counted before, so it must not
+    /// stand for the next one.
+    @Test func aClickHeardAfterItWasGivenUpDoesNotHideTheNext() {
+        var feed = feed(width: 100, height: 100)
+        _ = feed.tick(heard: [], counts: counts(), pointer: (x: 400, y: 20), buttons: [], at: .zero)
+        #expect(clicks(&feed, counts(left: 1), at: [6, 40]).allSatisfy { !Self.isClick($0) })
+        let heard = [press(ms(3)), release(ms(4))]
+        _ = feed.tick(heard: heard, counts: counts(left: 1), pointer: Self.rest, buttons: [], at: ms(46))
+        #expect(clicks(&feed, counts(left: 2), at: [100, 130]) == [pressed(ms(100)), released(ms(100))])
+    }
+
+    /// One with no time of its own, heard after a click that was given up, waits for its own count.
+    @Test func aClickWithNoTimeIsNotTakenForOneGivenUpBefore() {
+        var feed = feed(width: 100, height: 100)
+        _ = feed.tick(heard: [], counts: counts(), pointer: (x: 400, y: 20), buttons: [], at: .zero)
+        #expect(clicks(&feed, counts(left: 1), at: [6, 40]).allSatisfy { !Self.isClick($0) })
+        let heard = [press(ms(299)), release(ms(299))].map { item in
+            Heard(input: item.input, time: item.time, slack: PointerFeed.untimedSlack)
+        }
+        #expect(
+            feed.tick(heard: heard, counts: counts(left: 1), pointer: Self.rest, buttons: [], at: ms(300)) == [
+                pressed(ms(299)), released(ms(299)),
+            ])
+        #expect(clicks(&feed, counts(left: 2), at: [306, 340]).isEmpty)
+    }
+
+    /// A button that is down at the first read is in the first count, so the next count is another
+    /// click's. The same after a count that began anew.
+    @Test func aPressThatIsNotWaitedForDoesNotHideTheNext() {
+        var feed = feed()
+        _ = feed.tick(heard: [], counts: counts(), pointer: Self.rest, buttons: [.left], at: ms(3))
+        #expect(clicks(&feed, counts(), at: [12, 18]) == [released(ms(12))])
+        #expect(clicks(&feed, counts(left: 1), at: [60, 90]) == [pressed(ms(60)), released(ms(60))])
+        #expect(clicks(&feed, counts(left: 1), [.left], at: [120]) == [pressed(ms(120))])
+        #expect(clicks(&feed, Counts(0), at: [126]) == [released(ms(126))])
+        var anew = Counts(0)
+        anew.left = 1
+        #expect(clicks(&feed, anew, at: [180, 210]) == [pressed(ms(180)), released(ms(180))])
+    }
+
     /// Clicks of every length, heard at once, late, or never, and counted a little late:
     /// each is recorded once, and the button is never pressed or let go twice in a row.
-    @Test func everyClickIsRecordedOnceHoweverItIsNoticed() {
+    /// So too while the system is behind, and tells of a click only some time after it.
+    @Test(arguments: [false, true]) func everyClickIsRecordedOnceHoweverItIsNoticed(isBehind: Bool) {
         for seed in 0..<400 as Range<UInt64> {
             var random = Random(seed: seed)
             var feed = restingAndCounting()
             /// In microseconds.
             var clicks: [(down: Int64, up: Int64, heardAt: Int64?, countedAt: Int64)] = []
+            /// When each reads as down and as up.
+            var reads: [(down: Int64, up: Int64)] = []
             var time: Int64 = 1_000
             for _ in 0..<40 {
                 // Two clicks in less than a read apart come from no device.
@@ -410,7 +485,11 @@ import Testing
                     case 1: random.next(in: 0...400_000)
                     default: random.next(in: 0...3_000)
                     }
-                clicks.append((time, time + held, delay.map { time + held + $0 }, time + random.next(in: 0...3_000)))
+                // It takes what happened in order.
+                let down = max(time + (isBehind ? random.next(in: 0...60_000) : 0), reads.last?.up ?? 0)
+                let up = max(time + held, down)
+                reads.append((down, up))
+                clicks.append((time, time + held, delay.map { up + $0 }, down + random.next(in: 0...3_000)))
                 time += held
             }
             // The main thread hands events over in the order they came.
@@ -431,7 +510,7 @@ import Testing
                     heard += [press(us(click.down)), release(us(click.up))]
                 }
                 let counted = clicks.count { $0.countedAt <= now }
-                let isDown = clicks.contains { $0.down <= now && now < $0.up }
+                let isDown = reads.contains { $0.down <= now && now < $0.up }
                 out += feed.tick(
                     heard: heard, counts: counts(left: UInt32(counted)), pointer: Self.rest,
                     buttons: isDown ? [.left] : [], at: us(now))
