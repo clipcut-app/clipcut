@@ -9,11 +9,27 @@ public struct Timeline: Hashable, Sendable, Codable {
     public var trim: TimeRange
     /// Spans removed from inside the trim window. May overlap; overlaps are merged.
     public var cuts: [Cut]
+    /// Places where the film is cut in two with nothing removed, in no particular order.
+    ///
+    /// They only mark where a piece ends for editing, so they never change what plays. One
+    /// inside trimmed or cut footage stays, and is there again when the footage is put back.
+    public var splits: [Split]
 
-    public init(sourceDuration: MediaTime, trim: TimeRange? = nil, cuts: [Cut] = []) {
+    public init(sourceDuration: MediaTime, trim: TimeRange? = nil, cuts: [Cut] = [], splits: [Split] = []) {
         self.sourceDuration = sourceDuration
         self.trim = trim ?? TimeRange(start: .zero, end: sourceDuration)
         self.cuts = cuts
+        self.splits = splits
+    }
+
+    /// Files without `splits` have none.
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(
+            sourceDuration: try container.decode(MediaTime.self, forKey: .sourceDuration),
+            trim: try container.decode(TimeRange.self, forKey: .trim),
+            cuts: try container.decode([Cut].self, forKey: .cuts),
+            splits: try container.decodeIfPresent([Split].self, forKey: .splits) ?? [])
     }
 
     public struct Cut: Hashable, Sendable, Codable, Identifiable {
@@ -23,6 +39,17 @@ public struct Timeline: Hashable, Sendable, Codable {
         public init(id: String, range: TimeRange) {
             self.id = id
             self.range = range
+        }
+    }
+
+    public struct Split: Hashable, Sendable, Codable, Identifiable {
+        public var id: String
+        /// Source time of the first frame after the split.
+        public var time: MediaTime
+
+        public init(id: String, time: MediaTime) {
+            self.id = id
+            self.time = time
         }
     }
 
@@ -74,6 +101,11 @@ public struct Timeline: Hashable, Sendable, Codable {
     /// An id for a new cut that is not used by any existing cut.
     public func nextCutID() -> String {
         ElementID.next(prefix: "cut-", existing: cuts.map(\.id))
+    }
+
+    /// An id for a new split that is not used by any existing split.
+    public func nextSplitID() -> String {
+        ElementID.next(prefix: "split-", existing: splits.map(\.id))
     }
 
     private func mergedCuts(within window: TimeRange) -> [TimeRange] {

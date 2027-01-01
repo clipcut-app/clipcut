@@ -6,6 +6,10 @@ public enum EditCommand: Hashable, Sendable, Codable {
     case trim(TimeRange)
     case cut(TimeRange)
     case removeCut(id: String)
+    /// Cuts the film in two at a source time and removes nothing. Changes nothing where
+    /// there is a split already.
+    case split(at: MediaTime)
+    case removeSplit(id: String)
     case setBackground(Background)
     case setPadding(Double)
     case setCornerRadius(Double)
@@ -20,12 +24,14 @@ public enum EditCommand: Hashable, Sendable, Codable {
 
 public enum EditError: Error, Equatable, CustomStringConvertible {
     case unknownCut(String)
+    case unknownSplit(String)
     case unknownZoom(String)
     case invalid([ProjectIssue])
 
     public var description: String {
         switch self {
         case .unknownCut(let id): "no cut with id \(id)"
+        case .unknownSplit(let id): "no split with id \(id)"
         case .unknownZoom(let id): "no zoom region with id \(id)"
         case .invalid(let issues): issues.map(\.description).joined(separator: "\n")
         }
@@ -45,6 +51,13 @@ extension Project {
         case .removeCut(let id):
             guard let index = timeline.cuts.firstIndex(where: { $0.id == id }) else { throw .unknownCut(id) }
             project.timeline.cuts.remove(at: index)
+        case .split(let time):
+            if !timeline.splits.contains(where: { $0.time == time }) {
+                project.timeline.splits.append(Timeline.Split(id: timeline.nextSplitID(), time: time))
+            }
+        case .removeSplit(let id):
+            guard let index = timeline.splits.firstIndex(where: { $0.id == id }) else { throw .unknownSplit(id) }
+            project.timeline.splits.remove(at: index)
         case .setBackground(let background):
             project.style.background = background
         case .setPadding(let value):

@@ -170,7 +170,7 @@ import Testing
         let start = Double(random.next(below: 19))
         let span = range(start, start + 1 + Double(random.next(below: 3)))
         let amount = Double(random.next(below: 5)) / 4
-        switch random.next(below: 12) {
+        switch random.next(below: 14) {
         case 0: return .trim(span)
         case 1, 2: return .cut(span)
         case 3: return .removeCut(id: current.timeline.cuts.randomID(&random) ?? "cut-1")
@@ -181,6 +181,8 @@ import Testing
         case 8: return .setCursorHidesWhenIdle(random.next(below: 2) == 0)
         case 9: return .setZoomEnabled(random.next(below: 2) == 0)
         case 10: return .addZoom(range: span, scale: 1 + amount, focus: nil)
+        case 11: return .split(at: .seconds(start))
+        case 12: return .removeSplit(id: current.timeline.splits.randomID(&random) ?? "split-1")
         default: return .removeZoom(id: current.zoom.regions.randomID(&random) ?? "zoom-1")
         }
     }
