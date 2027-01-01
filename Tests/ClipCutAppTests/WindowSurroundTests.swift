@@ -372,8 +372,8 @@ struct WindowSurroundTests {
     /// Another app's window that moves, with a palette of that app and the windows of a third
     /// app in front of it: the dark follows it and covers the third app's windows, and every frame
     /// of its recording holds nothing but the window's own colour. A sheet on it is recorded, so
-    /// it isn't dark.
-    @Test(.enabled(if: CGPreflightScreenCaptureAccess())) func noneOfItIsInTheRecordingButASheetIs() async throws {
+    /// it isn't dark. Run by `EditorInFrontTests`.
+    func noneOfItIsInTheRecordingButASheetIs() async throws {
         let folder = FileManager.default.temporaryDirectory.appending(path: "clipcut-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: folder) }
@@ -466,12 +466,23 @@ struct WindowSurroundTests {
     }
 }
 
-/// The other app, in a process that runs only this.
-@Suite struct OtherAppProcess {
-    @MainActor @Test(.enabled(if: OtherApp.isThisProcess)) func anotherAppsWindow() { OtherApp.run() }
+extension EditorInFrontTests {
+    /// Here too because of its windows: the capture tests would film them as they move.
+    @MainActor @Test(.enabled(if: isAskedFor && CGPreflightScreenCaptureAccess()), .timeLimit(.minutes(2)))
+    func theDarkAroundAWindowIsNotInItsRecording() async throws {
+        try await WindowSurroundTests().noneOfItIsInTheRecordingButASheetIs()
+    }
 }
 
-/// An app with a plain blue window that moves, near the top right of the main display.
+/// The other app, in a process that runs only this.
+@Suite struct OtherAppProcess {
+    @MainActor @Test(.enabled(if: OtherApp.isThisProcess)) func anotherAppsWindow() async throws {
+        try await OtherApp.run()
+    }
+}
+
+/// An app with a plain blue window that moves, near the top right of the main display. Its blue
+/// changes a little with every step, since a window that only moves is hardly filmed.
 @MainActor final class OtherApp {
     nonisolated static let key = "CLIPCUT_TEST_OTHER_APP"
     nonisolated static var isThisProcess: Bool { ProcessInfo.processInfo.environment[key] != nil }
@@ -503,7 +514,13 @@ struct WindowSurroundTests {
 
     func quit() { if process.isRunning { kill(process.processIdentifier, SIGKILL) } }
 
-    static func run() -> Never {
+    static func run() async throws -> Never {
+        // From the run loop, so that the main queue is free: a sheet needs it to appear.
+        RunLoop.main.perform { MainActor.assumeIsolated { start() } }
+        while true { try await Task.sleep(for: .seconds(60)) }
+    }
+
+    private static func start() {
         let app = NSApplication.shared
         app.setActivationPolicy(.accessory)
         let plain = { (rect: NSRect, color: NSColor) in
@@ -515,25 +532,26 @@ struct WindowSurroundTests {
         }
         let screen = NSScreen.screens[0].visibleFrame
         let home = NSPoint(x: screen.maxX - 360, y: screen.maxY - 220)
-        let window = plain(
-            NSRect(origin: home, size: size),
+        let blue = { (more: Int) in
             NSColor(
                 srgbRed: CGFloat(blueGreenRed[2]) / 255, green: CGFloat(blueGreenRed[1]) / 255,
-                blue: CGFloat(blueGreenRed[0]) / 255, alpha: 1))
+                blue: CGFloat(blueGreenRed[0] + more) / 255, alpha: 1)
+        }
+        let window = plain(NSRect(origin: home, size: size), blue(0))
         let sheet = plain(NSRect(origin: .zero, size: sheetSize), .red)
-        let palette = plain(NSRect(origin: NSPoint(x: home.x + 90, y: home.y + 20), size: paletteSize), .green)
+        let palette = plain(NSRect(origin: NSPoint(x: home.x + 90, y: home.y + 20), size: paletteSize), .yellow)
         palette.level = .floating
         window.orderFrontRegardless()
         let timer = Timer(timeInterval: 1 / 60, repeats: true) { _ in
             MainActor.assumeIsolated {
                 step += 1
                 window.setFrameOrigin(NSPoint(x: home.x + 50 * sin(step / 10), y: home.y))
+                window.backgroundColor = blue(Int(step) % 2 * 6)
             }
         }
         RunLoop.main.add(timer, forMode: .common)
         Thread.detachNewThread {
             while let name = readLine() {
-                // The main queue is busy with the test that runs this app, but its run loop isn't.
                 RunLoop.main.perform(inModes: [.common]) {
                     MainActor.assumeIsolated {
                         if name == "sheet" { window.beginSheet(sheet) } else { palette.orderFrontRegardless() }
@@ -545,6 +563,5 @@ struct WindowSurroundTests {
             exit(0)
         }
         app.run()
-        exit(0)
     }
 }
