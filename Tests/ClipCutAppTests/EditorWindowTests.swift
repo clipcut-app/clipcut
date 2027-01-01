@@ -345,6 +345,23 @@ import Testing
         controller.window.close()
     }
 
+    @Test func aPreviewThatFailsInFullScreenGoesBackToTheEditor() async throws {
+        let controller = try lookingController()
+        controller.fullScreen.goIn()
+        try #require(controller.fullScreen.window).contentView?.layoutSubtreeIfNeeded()
+        #expect(controller.fullScreen.isOn)
+        controller.model.previewFailed()
+        for _ in 0..<500 where controller.fullScreen.isOn {
+            controller.fullScreen.window?.contentView?.layoutSubtreeIfNeeded()
+            turnRunLoop()
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(!controller.fullScreen.isOn)
+        #expect(controller.fullScreen.window == nil)
+        #expect(!controller.fullScreen.canGoIn)
+        controller.window.close()
+    }
+
     @Test func escInTheFullScreenPreviewDoesNotStopASave() async throws {
         let fake = MP4SaverTests.FakeExport()
         let model = EditorModel(

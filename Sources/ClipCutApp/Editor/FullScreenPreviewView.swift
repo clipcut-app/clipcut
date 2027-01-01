@@ -48,7 +48,8 @@ struct FullScreenPreviewView: View {
         .onChange(of: isVoiceOverOn, initial: true) { _, isOn in fullScreen.strip.hold(.voiceOver, isOn) }
         // What went wrong is said in the editor, where the picture may have no place any more.
         .onChange(of: fullScreen.canGoIn) { _, canStay in
-            if !canStay { fullScreen.goBack(atOnce: true) }
+            // Not from here: it takes this view down.
+            if !canStay { Task { fullScreen.goBack(atOnce: true) } }
         }
     }
 }
