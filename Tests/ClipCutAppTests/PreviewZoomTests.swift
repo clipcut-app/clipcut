@@ -1,5 +1,7 @@
 import ClipCutCore
 import Foundation
+import Observation
+import Synchronization
 import Testing
 
 @testable import ClipCutApp
@@ -303,5 +305,36 @@ import Testing
         #expect(!model.canZoomOut)
         #expect(!model.press(.toggle, isRepeat: false))
         #expect(model.zoom.isZoomed)
+    }
+
+    /// The menus are worked out again only when the preview leaves Fit or is back there.
+    @Test func theMenusHearOnlyWhenItStartsAndStopsBeingZoomed() throws {
+        let model = try makeModel()
+        func isNews(_ change: () -> Void) -> Bool {
+            let news = Mutex(false)
+            withObservationTracking {
+                _ = model.isZoomed
+            } onChange: {
+                news.withLock { $0 = true }
+            }
+            change()
+            return news.withLock { $0 }
+        }
+        #expect(isNews { model.pinched(0.5, at: middle) })
+        #expect(model.isZoomed)
+        #expect(!isNews { for _ in 0..<5 { model.pinched(0.1, at: middle) } })
+        #expect(isNews { model.toggle() })
+        #expect(!model.isZoomed)
+    }
+
+    /// The picture can go while it is dragged, and then nobody says that the drag has ended.
+    @Test func aClickAfterADragThatNeverEndedIsAClick() throws {
+        let model = try makeModel()
+        model.toggle()
+        model.pressed(at: middle)
+        model.dragged(to: CGPoint(x: middle.x + 20, y: middle.y))
+        #expect(model.isDragging)
+        model.pressed(at: middle)
+        #expect(model.released())
     }
 }

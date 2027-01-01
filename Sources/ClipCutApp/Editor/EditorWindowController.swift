@@ -29,7 +29,8 @@ final class EditorWindowController: NSObject, NSWindowDelegate {
     let inspector: InspectorModel
     /// How closely the preview is looked at. It lasts as long as the window.
     let previewZoom: PreviewZoomModel
-    let window: NSWindow
+    let fullScreen: FullScreenPreview
+    let window: EditorWindow
     let chrome: EditorChrome
     /// The header's inset beside the window buttons, outside full screen.
     private let windowedInset: Double
@@ -48,6 +49,7 @@ final class EditorWindowController: NSObject, NSWindowDelegate {
             styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
             backing: .buffered, defer: true)
         self.window = window
+        fullScreen = FullScreenPreview(zoom: previewZoom, editorWindow: window)
         windowedInset = Self.leadingInset(of: window)
         chrome = EditorChrome(leadingInset: windowedInset)
         super.init()
@@ -63,15 +65,21 @@ final class EditorWindowController: NSObject, NSWindowDelegate {
         window.delegate = self
         window.onUnhandledKey = { [weak self] event in
             guard let self else { return false }
-            return zoomKey(event) || previewKey(event) || timelineKey(event)
+            return zoomKey(event) || fullScreenKey(event) || previewKey(event) || timelineKey(event)
         }
+        fullScreen.onKey = { [weak self] event in
+            guard let self else { return false }
+            return zoomKey(event) || previewKey(event)
+        }
+        fullScreen.makeView = { [weak self] in self?.makeFullScreenView() ?? NSView() }
         window.onLeavingField = { [weak self] in self?.leftField() }
         model.saver.onClose = { [weak self] in self?.saveEndedForClose() }
         model.saver.onShowInFinder = { NSWorkspace.shared.activateFileViewerSelecting([$0]) }
 
         let package = model.package
         let view = EditorView(
-            model: model, timeline: timeline, inspector: inspector, previewZoom: previewZoom, chrome: chrome,
+            model: model, timeline: timeline, inspector: inspector, previewZoom: previewZoom,
+            fullScreen: fullScreen, chrome: chrome,
             onShowInFinder: { NSWorkspace.shared.activateFileViewerSelecting([package.currentURL]) },
             onShowFolder: { [weak model] in
                 guard let folder = model?.saver.folder else { return }
@@ -93,6 +101,28 @@ final class EditorWindowController: NSObject, NSWindowDelegate {
                 option: modifiers.contains(.option))
         else { return false }
         return previewZoom.press(key, isRepeat: event.isARepeat)
+    }
+
+    /// F, for the preview over the whole display. It works while an MP4 saves too.
+    private func fullScreenKey(_ event: NSEvent) -> Bool {
+        guard event.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty,
+            FullScreenPreviewKey.isPressed(
+                keyCode: event.keyCode, characters: event.charactersIgnoringModifiers),
+            fullScreen.canGoIn
+        else { return false }
+        if !event.isARepeat { fullScreen.toggle() }
+        return true
+    }
+
+    private func makeFullScreenView() -> NSView? {
+        guard let playback = model.playback else { return nil }
+        let view = NSHostingView(
+            rootView: FullScreenPreviewView(
+                model: model, playback: playback, timeline: timeline, fullScreen: fullScreen))
+        // The display is filled under its camera and the menu bar too.
+        view.safeAreaRegions = []
+        view.sizingOptions = []
+        return view
     }
 
     /// Space, the arrows, Home and End for the preview, once nothing focused has taken them.
@@ -165,6 +195,7 @@ final class EditorWindowController: NSObject, NSWindowDelegate {
     }
 
     func windowWillClose(_ notification: Notification) {
+        fullScreen.goBack(atOnce: true)
         // Before its field goes with the views.
         inspector.endTyping()
         // A closed window keeps its views; take them down so the preview's display link,
@@ -175,6 +206,8 @@ final class EditorWindowController: NSObject, NSWindowDelegate {
 
     func windowDidBecomeKey(_ notification: Notification) {
         onKeyChange?(true)
+        // The editor was asked for from elsewhere, and the picture belongs in it.
+        fullScreen.goBack(atOnce: true)
         // The saved MP4 may have been moved or deleted while another window was in front.
         Task { [saver = model.saver] in await saver.checkLastSaved() }
     }
@@ -217,16 +250,30 @@ extension NSWindow {
 
 /// The editor's window. A key that nothing in the window took goes to `onUnhandledKey`
 /// before the usual beep.
-final class EditorWindow: NSWindow {
+class EditorWindow: NSWindow {
     var onUnhandledKey: ((NSEvent) -> Bool)?
     /// A press anywhere but in the field being typed in, or Tab in it, before either does
     /// its own work.
     var onLeavingField: (() -> Void)?
+    /// A key that has done its work in another window. Until it is pressed again it does nothing.
+    var heldKey: UInt16?
+
+    private func isStillHeld(_ event: NSEvent) -> Bool {
+        guard event.type == .keyDown, let heldKey else { return false }
+        if event.isARepeat, event.keyCode == heldKey { return true }
+        self.heldKey = nil
+        return false
+    }
+
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        isStillHeld(event) || super.performKeyEquivalent(with: event)
+    }
 
     /// Most of the editor takes no keyboard focus when it is clicked, so a field would go
     /// on taking the keys after a click on the film or a swatch. Tab has nowhere to go from
     /// it without Keyboard navigation.
     override func sendEvent(_ event: NSEvent) {
+        if isStillHeld(event) { return }
         if let text = fieldEditorInUse {
             let field = (text.delegate as? NSView) ?? text
             switch event.type {

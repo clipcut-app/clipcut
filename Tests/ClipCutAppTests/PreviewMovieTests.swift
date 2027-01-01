@@ -753,6 +753,42 @@ import Testing
         view.stop()
     }
 
+    /// Into the full-screen preview and back. Out of a window for good it stops.
+    @Test func goingToAnotherWindowKeepsTheMoviePlaying() async throws {
+        let still = try await makeStillPreview()
+        let (view, zoom) = (still.view, PreviewZoomModel(editor: still.model))
+        let editor = PreviewPane(picture: view, zoom: zoom)
+        let editorWindow = makeWindow(for: editor)
+        still.playback.togglePlay(clock: 0)
+        try await wait {
+            still.refresh()
+            return still.movie.isPlaying
+        }
+        let display = PreviewPane(picture: view, zoom: zoom, isBorrowed: true)
+        #expect(view.superview === editor)
+        let displayWindow = makeWindow(for: display)
+        #expect(view.window === displayWindow)
+        #expect(still.movie.isPlaying)
+        #expect(view.isRefreshing)
+        // Laying the editor out meanwhile does not move it.
+        let fit = PreviewFit(stage: CGSize(width: 900, height: 900), savedWidth: 128, savedHeight: 128, scale: 1)
+        let before = view.frame
+        editor.show(fit.frame, in: fit)
+        #expect(view.frame == before)
+
+        editor.take()
+        #expect(view.window === editorWindow)
+        #expect(view.frame == fit.frame)
+        #expect(zoom.fit == fit)
+        #expect(still.movie.isPlaying)
+        #expect(view.isRefreshing)
+        #expect(still.playback.isPlaying)
+
+        editorWindow.contentView = nil
+        #expect(!still.movie.isPlaying)
+        #expect(!view.isRefreshing)
+    }
+
     @Test func aPressOnThePictureIsAClickOrADrag() throws {
         let (view, model, _) = try makePreview()
         let zoom = PreviewZoomModel(editor: model)

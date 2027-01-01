@@ -37,6 +37,7 @@ final class EditorWindows {
         self.moveToTrash = moveToTrash
         self.makeModel = makeModel
         self.askAboutCutShort = askAboutCutShort
+        alerts.willShow = { [weak self] in self?.leaveFullScreenPreview() }
         focus.undoTyping = { [weak self] redo in
             guard let self, let controller = windows.values.first(where: { $0.model === focus.model }) else { return }
             controller.undoTyping(redo: redo)
@@ -122,18 +123,21 @@ final class EditorWindows {
             let model = makeModel(opened, wasCutShort)
             let controller = EditorWindowController(model: model)
             controller.onClose = { [weak self] in self?.closed(identity, model) }
-            controller.onKeyChange = { [weak self, weak model, weak controller] isKey in
-                guard let self, let model else { return }
+            controller.onKeyChange = { [weak self, weak controller] isKey in
+                guard let self, let controller else { return }
                 if isKey {
-                    focus.model = model
-                    focus.timeline = controller?.timeline
-                    focus.inspector = controller?.inspector
-                    focus.previewZoom = controller?.previewZoom
-                } else if focus.model === model {
-                    focus.model = nil
-                    focus.timeline = nil
-                    focus.inspector = nil
-                    focus.previewZoom = nil
+                    focus.set(controller, isFullScreen: false)
+                } else if focus.model === controller.model {
+                    focus.clear()
+                }
+            }
+            controller.fullScreen.showsWindow = showsWindows
+            controller.fullScreen.onKeyChange = { [weak self, weak controller] isKey in
+                guard let self, let controller else { return }
+                if isKey {
+                    focus.set(controller, isFullScreen: true)
+                } else if focus.model == nil, focus.fullScreen === controller.fullScreen {
+                    focus.clear()
                 }
             }
             windows[identity] = controller
@@ -256,6 +260,14 @@ final class EditorWindows {
         EditorPackage.Identity(of: url).flatMap { windows[$0] }
     }
 
+    /// Goes back to the editor from a full-screen preview: the recording toolbar or an alert would
+    /// be under it. Returns whether there was one.
+    @discardableResult func leaveFullScreenPreview() -> Bool {
+        let covered = windows.values.filter(\.fullScreen.isOn)
+        for controller in covered { controller.fullScreen.goBack(atOnce: true) }
+        return !covered.isEmpty
+    }
+
     /// Quitting while a window saves an MP4 asks that window first. Returns whether it asked.
     /// Stop and close, or Quit, calls `quit` once the window has closed; Keep saving, or
     /// Keep waiting, leaves ClipCut open.
@@ -296,12 +308,7 @@ final class EditorWindows {
     /// Closing never asks a question: anything not yet written is written now.
     private func closed(_ identity: EditorPackage.Identity, _ model: EditorModel) {
         windows[identity] = nil
-        if focus.model === model {
-            focus.model = nil
-            focus.timeline = nil
-            focus.inspector = nil
-            focus.previewZoom = nil
-        }
+        if focus.model === model { focus.clear() }
         let key = ObjectIdentifier(model.saver)
         moves[key] = Task { [saver = model.saver, package = model.package] in
             let failed = await saver.finishMove()

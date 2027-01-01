@@ -11,6 +11,8 @@ final class EditorFocus {
     var inspector: InspectorModel?
     /// That editor's closer look at the preview, for the View menu.
     var previewZoom: PreviewZoomModel?
+    /// Its preview over the whole display. While that is in front only this and the zoom are set.
+    var fullScreen: FullScreenPreview?
     /// Sends Undo, or Redo when true, to the field being typed in.
     @ObservationIgnored var undoTyping: (_ redo: Bool) -> Void = { _ in }
 
@@ -53,6 +55,26 @@ final class EditorFocus {
     func fitTimeline() { timeline?.fitTimeline() }
 
     var canZoomPreview: Bool { previewZoom?.canZoom ?? false }
-    var isPreviewZoomed: Bool { previewZoom?.zoom.isZoomed ?? false }
+    var isPreviewZoomed: Bool { previewZoom?.isZoomed ?? false }
     func zoomPreview() { previewZoom?.toggle() }
+
+    var canShowFullScreen: Bool { fullScreen?.canGoIn ?? false }
+    func showFullScreen() { fullScreen?.toggle() }
+
+    /// The editor whose window takes the keyboard, or the one whose preview covers the display.
+    func set(_ controller: EditorWindowController, isFullScreen: Bool) {
+        model = isFullScreen ? nil : controller.model
+        timeline = isFullScreen ? nil : controller.timeline
+        inspector = isFullScreen ? nil : controller.inspector
+        previewZoom = controller.previewZoom
+        fullScreen = controller.fullScreen
+    }
+
+    func clear() {
+        model = nil
+        timeline = nil
+        inspector = nil
+        previewZoom = nil
+        fullScreen = nil
+    }
 }

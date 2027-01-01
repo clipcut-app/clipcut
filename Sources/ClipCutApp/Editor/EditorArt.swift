@@ -3,7 +3,7 @@ import SwiftUI
 
 /// The editor's own glyphs, drawn from the design system's 24 pt grid with square caps.
 struct EditorIcon: View {
-    enum Glyph { case undo, save }
+    enum Glyph { case undo, save, fullScreen }
 
     let glyph: Glyph
     var size: CGFloat = 16
@@ -38,6 +38,15 @@ struct EditorIcon: View {
                     ])
                 }
                 width = 2
+            case .fullScreen:
+                // Two arrows, out to opposite corners.
+                path = Path {
+                    $0.addLines([CGPoint(x: 14.5, y: 3), CGPoint(x: 21, y: 3), CGPoint(x: 21, y: 9.5)])
+                    $0.addLines([CGPoint(x: 9.5, y: 21), CGPoint(x: 3, y: 21), CGPoint(x: 3, y: 14.5)])
+                    $0.addLines([CGPoint(x: 21, y: 3), CGPoint(x: 14.5, y: 9.5)])
+                    $0.addLines([CGPoint(x: 3, y: 21), CGPoint(x: 9.5, y: 14.5)])
+                }
+                width = 2.5
             }
             context.stroke(
                 path, with: .foreground, style: StrokeStyle(lineWidth: width, lineCap: .square, lineJoin: .miter))

@@ -10,6 +10,8 @@ struct PreviewZoomControl: View {
     static let width = 2 * side + middle
 
     let model: PreviewZoomModel
+    /// Told when it gets and loses the keyboard.
+    var onFocus: (Bool) -> Void = { _ in }
     @Environment(\.colorSchemeContrast) private var contrast
     @FocusState private var isFocused: Bool
 
@@ -34,6 +36,7 @@ struct PreviewZoomControl: View {
         }
         .focusable(interactions: .activate)
         .focused($isFocused)
+        .onChange(of: isFocused) { _, isFocused in onFocus(isFocused) }
         .onKeyPress(keys: [.leftArrow, .rightArrow, .upArrow, .downArrow, .space]) { press in
             switch press.key {
             case .space: if press.phase == .down { model.toggle() }
