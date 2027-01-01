@@ -129,7 +129,8 @@ Apache-2.0, ISC, zlib, LGPL or GPL-3.0; never GPL-2.0-only) and recorded in
 
 ## Reviews and checks
 
-Every pull request and merge queue entry runs these. CI also runs nightly on main, and a failed nightly run opens an issue.
+Every pull request and merge queue entry runs these, apart from what the table says is left
+to the merge queue. CI also runs nightly on main, and a failed nightly run opens an issue.
 
 For now the two macOS jobs run on Intel Macs here, because GitHub is short of Apple
 silicon ones, and on Apple silicon in the nightly run. A maintainer can start that run
@@ -138,7 +139,7 @@ on any branch under Actions, CI, Run workflow.
 | Check | What it does |
 | --- | --- |
 | Core (Linux) | Formatting, build with warnings as errors, tests |
-| macOS build and tests | Full package build and tests, including a Metal render check. The log is in the job Build and test on a Mac. In the merge queue it also makes, signs and launches the app, and builds it with Swift 6.2. If that Mac stops answering before the tests begin, a second try starts by itself; a failed build or test never gets one. Nothing is built when a pull request only changes docs, change notes or top-level Markdown |
+| macOS build and tests | Full package build and tests, including a Metal render check. The log is in the job Build and test on a Mac. In the merge queue it also makes, signs and launches the app, and builds it with Swift 6.2. A pull request that changes `App/`, `scripts/`, `Package.swift` or the CI or release workflow makes, signs and launches the app too. If that Mac stops answering before the tests begin, a second try starts by itself; a failed build or test never gets one. Nothing is built when a pull request only changes docs, change notes or top-level Markdown |
 | Capture tests under ThreadSanitizer | The capture tests built with ThreadSanitizer. Runs when capture code, Core, the package, `scripts/run-tests.py` or `ci.yml` changes. Like the other macOS tests, a run of no tests fails |
 | Dependency licenses, Dependency review | License allowlist and known vulnerabilities |
 | Repository hygiene | Title format, change note, size warning, files that must not be committed |

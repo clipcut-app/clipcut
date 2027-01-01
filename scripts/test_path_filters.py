@@ -76,19 +76,33 @@ class PathFilterTests(unittest.TestCase):
 
     def test_code_others_merged_meanwhile_starts_no_job(self):
         self.merge({"docs/a.md": "two\n"}, meanwhile={"Sources/ClipCutCapture/A.swift": "two\n"})
-        self.assertEqual(self.run_filter(), {"code": "false", "capture": "false"})
+        self.assertEqual(self.run_filter(), {"code": "false", "app": "false", "capture": "false"})
 
     def test_its_own_code_does(self):
         self.merge({"Sources/ClipCutCapture/A.swift": "two\n"}, meanwhile={"docs/a.md": "two\n"})
-        self.assertEqual(self.run_filter(), {"code": "true", "capture": "true"})
+        self.assertEqual(self.run_filter(), {"code": "true", "app": "false", "capture": "true"})
 
     def test_what_the_thread_sanitizer_job_runs_starts_it(self):
         for path in ("scripts/run-tests.py", ".github/workflows/ci.yml"):
             with self.subTest(path):
                 self.merge({path: "two\n"}, meanwhile={"docs/a.md": "two\n"})
-                self.assertEqual(self.run_filter(), {"code": "true", "capture": "true"})
+                self.assertEqual(self.run_filter(), {"code": "true", "app": "true", "capture": "true"})
         self.merge({"scripts/other.py": "two\n"}, meanwhile={"docs/a.md": "two\n"})
-        self.assertEqual(self.run_filter(), {"code": "true", "capture": "false"})
+        self.assertEqual(self.run_filter(), {"code": "true", "app": "true", "capture": "false"})
+
+    def test_what_the_app_is_made_of_and_signed_with_makes_it(self):
+        paths = (
+            "App/Info.plist", "App/Fonts/README.md", "App/Ic\u00f4ne.png", "scripts/build-app.sh",
+            "scripts/sign-release.sh", "Package.swift", "Package.resolved", ".github/workflows/release.yml",
+        )
+        for path in paths:
+            with self.subTest(path):
+                self.merge({path: "two\n"}, meanwhile={"docs/a.md": "two\n"})
+                self.assertEqual(self.run_filter()["app"], "true")
+        for path in ("Sources/App/A.swift", "Tests/A.swift", "docs/App/a.md", ".github/workflows/security.yml"):
+            with self.subTest(path):
+                self.merge({path: "two\n"}, meanwhile={"App/Info.plist": "two\n"})
+                self.assertEqual(self.run_filter()["app"], "false")
 
     def test_code_that_undoes_what_others_merged_does(self):
         # Seen from the commit it was opened from, nothing but docs changed.
@@ -97,13 +111,13 @@ class PathFilterTests(unittest.TestCase):
         self.commit({"Sources/ClipCutCapture/A.swift": "one\n", "docs/a.md": "two\n"})
         self.git("checkout", "-q", "-")
         self.git("merge", "-q", "--no-ff", "-m", "merge", "undo")
-        self.assertEqual(self.run_filter(), {"code": "true", "capture": "true"})
+        self.assertEqual(self.run_filter(), {"code": "true", "app": "false", "capture": "true"})
 
     def test_a_base_that_cannot_be_compared_starts_every_job(self):
         self.merge({"docs/a.md": "two\n"}, meanwhile={"docs/b.md": "two\n"})
         for sha in ["", "0" * 40]:
             with self.subTest(sha):
-                self.assertEqual(self.run_filter(sha), {"code": "true", "capture": "true"})
+                self.assertEqual(self.run_filter(sha), {"code": "true", "app": "true", "capture": "true"})
 
 
 if __name__ == "__main__":

@@ -144,18 +144,19 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
       # A pull request leaves the app itself to the merge queue, which saves it about four
-      # minutes. macos-passed checks that the queue did make it.
+      # minutes, unless it changes how the app is made or signed. macos-passed checks that the
+      # app was made where it has to be.
       - name: Build ClipCut.app
         id: make-app
-        if: github.event_name != 'pull_request'
+        if: github.event_name != 'pull_request' || needs.changes.outputs.app != 'false'
         run: scripts/build-app.sh release
       - name: Check the app's signature, entitlements and launch
         id: check-app
-        if: github.event_name != 'pull_request'
+        if: github.event_name != 'pull_request' || needs.changes.outputs.app != 'false'
         run: scripts/check-app.sh .build/app/ClipCut.app
       - name: Sign and package it as a release does, with a throwaway certificate
         id: sign-app
-        if: github.event_name != 'pull_request'
+        if: github.event_name != 'pull_request' || needs.changes.outputs.app != 'false'
         # The release workflow only runs on main and with the real secrets, so this is where a
         # change to its scripts shows that they still work.
         run: scripts/test-release-signing.sh .build/app/ClipCut.app
@@ -203,7 +204,8 @@ jobs:
 
   macos-again:
     name: Build and test on a Mac, second try
-    needs: macos-stopped
+    # The steps look at `changes` too.
+    needs: [changes, macos-stopped]
     if: ${{ !cancelled() && needs.macos-stopped.outputs.again == 'true' }}
     runs-on: *mac-runner
     timeout-minutes: 30
@@ -281,19 +283,21 @@ jobs:
             exit 1
           fi
       - name: The app was made, signed and launched, or there was nothing to build
-        # On every event, so that only a pull request is let off and nothing else by mistake.
+        # On every event, so that only a pull request that changes nothing about the app is let
+        # off, and nothing else by mistake.
         shell: bash
         env:
           EVENT: ${{ github.event_name }}
           CHANGES: ${{ needs.changes.result }}
           CODE: ${{ needs.changes.outputs.code }}
+          APP: ${{ needs.changes.outputs.app }}
           FIRST: ${{ needs.macos.result }}
           FIRST_APP: ${{ needs.macos.outputs.app }}
           SECOND: ${{ needs.macos-again.result }}
           SECOND_APP: ${{ needs.macos-again.outputs.app }}
         run: |
-          if [ "$EVENT" = "pull_request" ]; then
-            echo "The merge queue makes the app."
+          if [ "$EVENT" = "pull_request" ] && [ "$CHANGES" = "success" ] && [ "$APP" = "false" ]; then
+            echo "Nothing about how the app is made or signed changed. The merge queue makes the app."
           elif [ "$FIRST $FIRST_APP" = "success true" ]; then
             echo "The app was made, signed and launched."
           elif [ "$FIRST" = "cancelled" ] && [ "$SECOND $SECOND_APP" = "success true" ]; then
@@ -332,13 +336,14 @@ jobs:
       contents: read
     outputs:
       code: ${{ steps.diff.outputs.code }}
+      app: ${{ steps.diff.outputs.app }}
       capture: ${{ steps.diff.outputs.capture }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           fetch-depth: 0
-      - name: Anything besides docs, and capture code
+      - name: Anything besides docs, how the app is made, and capture code
         id: diff
         shell: bash
         env:
@@ -348,7 +353,7 @@ jobs:
           PR_BASE: ${{ github.sha }}^1
           QUEUE_BASE: ${{ github.event.merge_group.base_sha }}
         run: |
-          run_all() { printf 'code=true\ncapture=true\n' >> "$GITHUB_OUTPUT"; exit 0; }
+          run_all() { printf 'code=true\napp=true\ncapture=true\n' >> "$GITHUB_OUTPUT"; exit 0; }
           case "$EVENT" in
             pull_request) base="$PR_BASE" ;;
             merge_group) base="$QUEUE_BASE" ;;
@@ -371,6 +376,15 @@ jobs:
           else
             echo "Only docs and change notes changed, so the macOS build and tests are skipped."
             echo "code=false" >> "$GITHUB_OUTPUT"
+          fi
+          # What the app is made from besides its code, and what makes, checks and signs it. All of
+          # scripts/, so that a script added later is not missed.
+          app='^"?(App/|scripts/|Package\.(swift|resolved)"?$|\.github/workflows/(ci|release)\.yml"?$)'
+          if grep -Eq "$app" <<< "$files"; then
+            echo "app=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "Nothing about how the app is made or signed changed, so a pull request doesn't make it."
+            echo "app=false" >> "$GITHUB_OUTPUT"
           fi
           capture='^"?(Sources/(ClipCutCapture|ClipCutCore)/|Tests/ClipCutCaptureTests/|Package\.(swift|resolved)"?$|scripts/run-tests\.py"?$|\.github/workflows/ci\.yml"?$)'
           if grep -Eq "$capture" <<< "$files"; then
