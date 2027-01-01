@@ -16,14 +16,16 @@ import Testing
     }
 
     func draw(
-        _ film: TimelineFilm, mark: TimelineMark? = nil, chosen: String? = nil,
+        _ film: TimelineFilm, mark: TimelineMark? = nil, piece: TimelineMark? = nil, chosen: String? = nil,
+        chosenSplit: String? = nil, newSplit: (id: String, length: Double)? = nil,
         frames: [MediaTime: CGImage] = [:], from: MediaTime? = nil, zooms: [FilmZoom] = [],
         chosenZoom: String? = nil
     ) throws -> Picture {
         let strip = 1400.0
         let drawing = TimelineDrawing(
-            film: film, scale: TimelineScale(fitting: film, in: strip), mark: mark, selectedSplice: chosen,
-            frameAspect: 16.0 / 9,
+            film: film, scale: TimelineScale(fitting: film, in: strip), mark: mark, piece: piece,
+            selectedSplice: chosen, selectedSplit: chosenSplit, newSplit: newSplit?.id,
+            newSplitLength: newSplit?.length ?? 1, frameAspect: 16.0 / 9,
             frames: Dictionary(
                 uniqueKeysWithValues: frames.map {
                     ($0, FilmPicture(image: $1, from: from ?? $0, earliest: from ?? $0))
@@ -63,6 +65,52 @@ import Testing
         // The mark's box and tag, and the box round the chosen splice's label.
         #expect(marked.count(Palette.marker) > 300)
         #expect(marked.count(Palette.splice) > 100)
+    }
+
+    @Test func splitsAreWhiteLinesAndTheSelectedOneIsYellow() throws {
+        func film(_ places: Double...) -> TimelineFilm {
+            let splits = places.enumerated().map {
+                Timeline.Split(id: "split-\($0.offset + 1)", time: seconds($0.element))
+            }
+            return TimelineFilm(Timeline(sourceDuration: seconds(42), splits: splits))
+        }
+        let none = try draw(film()).count(Palette.acetate800)
+        let one = try draw(film(10)).count(Palette.acetate800) - none
+        // A line 2.5 pt wide down 88 pt, less its soft edges. Nothing is red: nothing is gone.
+        #expect(one > 80)
+        let two = try draw(film(10, 20))
+        #expect(two.count(Palette.acetate800) - none > one * 3 / 2)
+        #expect(two.count(Palette.splice) == 0)
+        #expect(two.count(Palette.marker) == 0)
+        let chosen = try draw(film(10, 20), chosenSplit: "split-2")
+        #expect(chosen.count(Palette.marker) > 80)
+        #expect(chosen.count(Palette.acetate800) < two.count(Palette.acetate800))
+        // A new one comes in from the top.
+        #expect(try draw(film(10), newSplit: ("split-1", 0)).count(Palette.acetate800) == none)
+        let half = try draw(film(10), newSplit: ("split-1", 0.5)).count(Palette.acetate800) - none
+        #expect(half > one / 3 && half < one * 2 / 3)
+    }
+
+    @Test func aSelectedPieceHasABoxWithoutATintOrATag() throws {
+        let film = TimelineFilm(Timeline(sourceDuration: seconds(42)))
+        let span = TimelineMark(start: seconds(10), end: seconds(20))
+        let plain = try draw(film)
+        let piece = try draw(film, piece: span)
+        let mark = try draw(film, mark: span)
+        #expect(piece.count(Palette.marker) > 1000)
+        #expect(mark.count(Palette.marker) > piece.count(Palette.marker) + 200)
+        // Inside the box's lines, the film is as it was.
+        let inside = (x: 352..<672, y: 40..<104)
+        func pixels(_ picture: Picture) -> [UInt8] {
+            inside.y.flatMap { y in
+                picture.bytes[
+                    (y * picture.width + inside.x.lowerBound) * 4..<(y * picture.width + inside.x.upperBound) * 4]
+            }
+        }
+        let bare = pixels(plain)
+        let (isBareInPiece, isBareInMark) = (pixels(piece) == bare, pixels(mark) == bare)
+        #expect(isBareInPiece)
+        #expect(!isBareInMark)
     }
 
     @Test func aClickGetsTheZoomDrawnOnTop() {

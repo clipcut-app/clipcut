@@ -20,6 +20,9 @@ struct TimelineFilm: Equatable, Sendable {
     let window: TimeRange
     /// Each join between the handles, in order along the film.
     let splices: [Splice]
+    /// Each split between the handles, in order along the film. One where footage is cut or
+    /// trimmed away, or on the edge of that, doesn't show.
+    let splits: [Split]
     /// The spans of the recording that are on the strip, in order.
     private let pieces: [Piece]
 
@@ -34,6 +37,12 @@ struct TimelineFilm: Equatable, Sendable {
         /// The cuts behind it that reach between the handles. A mark that ran across a
         /// splice added a cut over the old one. Removing them all puts the footage back.
         let cuts: [String]
+    }
+
+    /// Where the film is cut in two with nothing taken out.
+    struct Split: Equatable, Sendable, Identifiable {
+        let id: String
+        let position: MediaTime
     }
 
     private struct Piece: Equatable, Sendable {
@@ -100,6 +109,16 @@ struct TimelineFilm: Equatable, Sendable {
             return Splice(
                 id: id, position: Self.position(ofSource: removed.start, in: pieces), removed: removed, cuts: inside)
         }
+
+        var splits: [Split] = []
+        var gap = gaps.startIndex
+        for split in timeline.splits.sorted(by: { $0.time < $1.time }) {
+            while gap < gaps.endIndex, gaps[gap].range.end < split.time { gap += 1 }
+            let isInGap = gap < gaps.endIndex && gaps[gap].range.start <= split.time
+            guard split.time > window.start, split.time < window.end, !isInGap else { continue }
+            splits.append(Split(id: split.id, position: Self.position(ofSource: split.time, in: pieces)))
+        }
+        self.splits = splits
     }
 
     /// Film between the handles with nothing taken out of it.
@@ -120,6 +139,18 @@ struct TimelineFilm: Equatable, Sendable {
         edges += splices.map(\.position).filter { $0 > start && $0 < end }
         edges.append(end)
         return zip(edges, edges.dropFirst()).map { Run(start: $0, end: $1, origin: $0, uncutFrom: uncutStart(at: $0)) }
+    }
+
+    /// Every place between the handles where the film is cut, with footage taken out or not,
+    /// in order.
+    var lines: [MediaTime] {
+        (splices.map(\.position) + splits.map(\.position)).filter { $0 > start && $0 < end }.sorted()
+    }
+
+    /// The pieces the finished video is in, from line to line.
+    var playedPieces: [TimelineMark] {
+        let edges = [start] + lines + [end]
+        return zip(edges, edges.dropFirst()).map { TimelineMark(start: $0, end: $1) }
     }
 
     /// Length of the finished video.

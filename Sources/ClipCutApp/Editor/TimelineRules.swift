@@ -1,7 +1,7 @@
 import ClipCutCore
 
-/// A span marked on the film, between two places on it. A mark is a selection, not an
-/// edit: it is not saved and Undo ignores it.
+/// A span of the film, between two places on it: one that was marked, or a piece between
+/// two lines. It is a selection, not an edit: it is not saved and Undo ignores it.
 struct TimelineMark: Equatable, Sendable {
     var start: MediaTime
     var end: MediaTime
@@ -16,7 +16,7 @@ enum TimelineRules {
     static let leastFilm = MediaTime.milliseconds(500)
     /// A mark shorter than this is dropped.
     static let leastMark = MediaTime.milliseconds(100)
-    /// A handle or a mark's edge snaps to the playhead and to splices this close, in points.
+    /// A handle or a mark's edge snaps to the playhead and to lines this close, in points.
     static let snapDistance = 6.0
     /// A drag shorter than this, in points, is a click.
     static let clickDistance = 3.0
@@ -139,6 +139,21 @@ enum TimelineRules {
         return range.clamped(to: film.window)
     }
 
+    /// Whether the film is cut already, or ends, less than `frame` from `position`. A cut
+    /// at the playhead does nothing there.
+    static func isLine(near position: MediaTime, frame: MediaTime, on film: TimelineFilm) -> Bool {
+        ([film.start, film.end] + film.lines).contains { max($0 - position, position - $0) < frame }
+    }
+
+    /// The edit that deletes a piece, or nil if it would leave too little. The first and the
+    /// last piece become trimmed ends.
+    static func delete(_ piece: TimelineMark, on film: TimelineFilm) -> EditCommand? {
+        guard let range = cut(piece, on: film) else { return nil }
+        if piece.start <= film.start { return trim(.start, movedTo: piece.end, on: film).map(EditCommand.trim) }
+        if piece.end >= film.end { return trim(.end, movedTo: piece.start, on: film).map(EditCommand.trim) }
+        return .cut(range)
+    }
+
     // MARK: Moving about
 
     /// `position` moved onto the nearest of `places` closer than `distance`, or left alone.
@@ -158,14 +173,9 @@ enum TimelineRules {
         return best
     }
 
-    /// Where ↑ and ↓ stop: both handles and every splice, as times of the finished video.
+    /// Where ↑ and ↓ stop: both handles and every line, as times of the finished video.
     static func stops(on film: TimelineFilm) -> [MediaTime] {
-        var stops = [MediaTime.zero]
-        for splice in film.splices where splice.position > film.start && splice.position < film.end {
-            stops.append(splice.position - film.start)
-        }
-        stops.append(film.finished)
-        return stops
+        [.zero] + film.lines.map { $0 - film.start } + [film.finished]
     }
 
     /// The stop before the playhead, for ↑. Nil at the first one.

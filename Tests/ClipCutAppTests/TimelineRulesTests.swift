@@ -207,4 +207,35 @@ import Testing
         #expect(film.splices.count == 1)
         #expect(TimelineRules.stops(on: film) == [.zero, seconds(34)])
     }
+
+    @Test func deletingAPieceIsACutAndAtAnEndATrim() {
+        // Played from 2 s to 34 s, with the splice at 10 s and a split at 20 s.
+        let film = TimelineFilm(
+            Timeline(
+                sourceDuration: seconds(42), trim: range(2, 38), cuts: [cut(10, 14)],
+                splits: [Timeline.Split(id: "split-1", time: seconds(24))]))
+        #expect(film.playedPieces == [mark(2, 10), mark(10, 20), mark(20, 34)])
+        // The splice beside a middle piece joins its cut, and the first piece takes it along.
+        #expect(TimelineRules.delete(mark(10, 20), on: film) == .cut(range(10, 24)))
+        #expect(TimelineRules.delete(mark(2, 10), on: film) == .trim(range(14, 38)))
+        #expect(TimelineRules.delete(mark(20, 34), on: film) == .trim(range(2, 24)))
+        #expect(TimelineRules.stops(on: film) == [.zero, seconds(8), seconds(18), seconds(32)])
+    }
+
+    @Test func aPieceStaysWhenLessThanHalfASecondWouldBeLeft() {
+        let film = TimelineFilm(
+            Timeline(sourceDuration: seconds(10), splits: [Timeline.Split(id: "split-1", time: seconds(0.4))]))
+        #expect(TimelineRules.delete(mark(0.4, 10), on: film) == nil)
+        #expect(TimelineRules.delete(mark(0, 0.4), on: film) == .trim(range(0.4, 10)))
+    }
+
+    @Test func aLineIsNearWhenItIsLessThanAFrameAway() {
+        let frame = MediaTime(nanoseconds: 16_666_666)
+        for place in [2.0, 2.01, 9.99, 10.01, 33.99, 34] {
+            #expect(TimelineRules.isLine(near: seconds(place), frame: frame, on: film()))
+        }
+        for place in [2.02, 9.98, 10.02, 33.98] {
+            #expect(!TimelineRules.isLine(near: seconds(place), frame: frame, on: film()))
+        }
+    }
 }

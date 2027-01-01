@@ -19,7 +19,13 @@ struct TimelineDrawing: View {
     let film: TimelineFilm
     let scale: TimelineScale
     let mark: TimelineMark?
+    /// The selected piece.
+    var piece: TimelineMark?
     let selectedSplice: String?
+    var selectedSplit: String?
+    /// The split whose line is being drawn in, and how much of it shows, from 0 to 1.
+    var newSplit: String?
+    var newSplitLength = 1.0
     let frameAspect: Double
     /// Splices whose lines and labels wait: the film there is still sliding.
     var movingSplices: Set<String> = []
@@ -49,17 +55,9 @@ struct TimelineDrawing: View {
                 .filter { $0.x >= view.from - 8 && $0.x <= view.to + 8 && !movingSplices.contains($0.splice.id) }
             let labelled = drawRemovedLabels(&context, splices.filter { $0.x >= view.from && $0.x <= view.to })
             if let mark { drawMark(&context, mark, labelRoom) }
-            // A line is 2.5 pt wide, so one within a point of the last adds nothing to see.
-            var lines = Path()
-            var lastLine = -Double.infinity
-            for (_, x) in splices where x - lastLine >= 1 {
-                lines.move(to: CGPoint(x: x + 6, y: Self.filmTop - 6))
-                lines.addLine(to: CGPoint(x: x - 6, y: Self.filmTop + Self.filmHeight + 6))
-                lastLine = x
-            }
-            context.stroke(
-                lines, with: .color(Color(Palette.splice)),
-                style: StrokeStyle(lineWidth: Strokes.mark, lineCap: .square))
+            if let piece { drawBox(&context, over: piece, labelRoom) }
+            drawSplits(&context, view)
+            context.stroke(Self.lines(at: splices.map(\.x)), with: .color(Color(Palette.splice)), style: Self.line)
             for (splice, x) in splices where labelled.contains(splice.id) {
                 drawSpliceLabel(&context, splice, at: x, labelRoom)
             }
@@ -243,26 +241,46 @@ struct TimelineDrawing: View {
         text("\u{2212}\(TimelineText.length(length))", Self.removedLabel, Palette.splice)
     }
 
-    /// The marker box over the marked span, with its length on a tag at the top left.
-    private func drawMark(_ context: inout GraphicsContext, _ mark: TimelineMark, _ room: Shown) {
-        let rect = CGRect(
-            x: scale.x(of: mark.start), y: Self.filmTop - 2, width: scale.x(of: mark.end) - scale.x(of: mark.start),
-            height: Self.filmHeight + 4)
-        guard rect.maxX >= room.from, rect.minX <= room.to else { return }
-        if rect.width > Strokes.mark * 2 {
-            context.fill(Path(rect), with: .color(Color(Palette.marker, opacity: 0.12)))
-            // Dark on both sides of the yellow, which is lost on a white page without it.
-            let box = Path(rect.insetBy(dx: Strokes.mark / 2, dy: Strokes.mark / 2))
-            context.stroke(
-                box, with: .color(Color(Palette.markerInk)), lineWidth: Strokes.mark + 2 * Strokes.hair)
-            context.stroke(box, with: .color(Color(Palette.marker)), lineWidth: Strokes.mark)
-        } else {
-            // A mark too narrow for a box, on a long recording fitted to the window: a bar.
-            let bar = rect.insetBy(dx: (rect.width - Strokes.mark * 2) / 2, dy: 0)
-            context.fill(
-                Path(bar.insetBy(dx: -Strokes.hair, dy: -Strokes.hair)), with: .color(Color(Palette.markerInk)))
-            context.fill(Path(bar), with: .color(Color(Palette.marker)))
+    private static let line = StrokeStyle(lineWidth: Strokes.mark, lineCap: .square)
+
+    /// The lines of splices or splits at `places`, in order, leaning 6 pt either side of
+    /// each, and as much of them from the top as `length` says. A line is 2.5 pt wide, so one
+    /// within a point of the last adds nothing to see.
+    private static func lines(at places: [Double], length: Double = 1) -> Path {
+        var lines = Path()
+        var last = -Double.infinity
+        for x in places where x - last >= 1 {
+            lines.move(to: CGPoint(x: x + 6, y: filmTop - 6))
+            lines.addLine(to: CGPoint(x: x + 6 - 12 * length, y: filmTop - 6 + (filmHeight + 12) * length))
+            last = x
         }
+        return lines
+    }
+
+    /// A white line where the film is cut and nothing is gone, dark on both sides, and the
+    /// selected one in marker.
+    private func drawSplits(_ context: inout GraphicsContext, _ view: Shown) {
+        let splits = film.splits.map { (id: $0.id, x: scale.x(of: $0.position)) }
+            .filter { $0.x >= view.from - 8 && $0.x <= view.to + 8 }
+        func draw(_ lines: Path, _ color: DesignColor) {
+            let keyline = StrokeStyle(lineWidth: Strokes.mark + 4, lineCap: .square)
+            context.stroke(lines, with: .color(Color(Palette.bench000)), style: keyline)
+            context.stroke(lines, with: .color(Color(color)), style: Self.line)
+        }
+        let apart = [selectedSplit, newSplit].compactMap { $0 }
+        draw(Self.lines(at: splits.filter { !apart.contains($0.id) }.map(\.x)), Palette.acetate800)
+        for split in splits where apart.contains(split.id) {
+            let length = split.id == newSplit ? min(max(newSplitLength, 0), 1) : 1
+            guard length > 0 else { continue }
+            draw(
+                Self.lines(at: [split.x], length: length),
+                split.id == selectedSplit ? Palette.marker : Palette.acetate800)
+        }
+    }
+
+    /// The marker box over the marked span, tinted, with its length on a tag at the top left.
+    private func drawMark(_ context: inout GraphicsContext, _ mark: TimelineMark, _ room: Shown) {
+        guard let rect = drawBox(&context, over: mark, tint: 0.12, room) else { return }
         let tag = context.resolve(text(TimelineText.length(mark.length), Typography.tag, Palette.markerInk))
         let size = tag.measure(in: CGSize(width: 200, height: 40))
         // The tag starts at the mark's left edge, and moves left where the strip ends.
@@ -271,6 +289,31 @@ struct TimelineDrawing: View {
             y: rect.minY - size.height - 2, width: size.width + 12, height: size.height + 2)
         context.fill(Path(ground), with: .color(Color(Palette.marker)))
         context.draw(tag, at: CGPoint(x: ground.minX + 6, y: ground.minY + 1), anchor: .topLeading)
+    }
+
+    /// The marker box over a span of the film. Returns where it is, or nil out of view.
+    @discardableResult private func drawBox(
+        _ context: inout GraphicsContext, over span: TimelineMark, tint: Double = 0, _ room: Shown
+    ) -> CGRect? {
+        let rect = CGRect(
+            x: scale.x(of: span.start), y: Self.filmTop - 2, width: scale.x(of: span.end) - scale.x(of: span.start),
+            height: Self.filmHeight + 4)
+        guard rect.maxX >= room.from, rect.minX <= room.to else { return nil }
+        if rect.width > Strokes.mark * 2 {
+            if tint > 0 { context.fill(Path(rect), with: .color(Color(Palette.marker, opacity: tint))) }
+            // Dark on both sides of the yellow, which is lost on a white page without it.
+            let box = Path(rect.insetBy(dx: Strokes.mark / 2, dy: Strokes.mark / 2))
+            context.stroke(
+                box, with: .color(Color(Palette.markerInk)), lineWidth: Strokes.mark + 2 * Strokes.hair)
+            context.stroke(box, with: .color(Color(Palette.marker)), lineWidth: Strokes.mark)
+        } else {
+            // Too narrow for a box, on a long recording fitted to the window: a bar.
+            let bar = rect.insetBy(dx: (rect.width - Strokes.mark * 2) / 2, dy: 0)
+            context.fill(
+                Path(bar.insetBy(dx: -Strokes.hair, dy: -Strokes.hair)), with: .color(Color(Palette.markerInk)))
+            context.fill(Path(bar), with: .color(Color(Palette.marker)))
+        }
+        return rect
     }
 
     /// What a splice removed, under its line. The selected one's label carries the marker box.
