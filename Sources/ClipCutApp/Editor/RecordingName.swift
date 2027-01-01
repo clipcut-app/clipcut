@@ -15,8 +15,8 @@ enum RecordingName {
     /// A name as it is being typed or pasted: no separators, line breaks or characters that
     /// can't be seen, and no longer than a name can be. Spaces are left alone, since the next
     /// word may be on its way.
-    static func typed(_ text: String) -> String {
-        cut(String(String.UnicodeScalarView(text.unicodeScalars.compactMap(kept))), to: longest)
+    static func typed(_ text: String, longest: Int = longest) -> String {
+        cut(String(String.UnicodeScalarView(text.unicodeScalars.compactMap(kept))), to: max(longest, 0))
     }
 
     /// The name to use once typing has ended, or for a name that was set in Finder. Nil when
@@ -37,6 +37,18 @@ enum RecordingName {
     static func dated(_ date: Date, calendar: Calendar = .current) -> String {
         String(
             CaptureEngine.packageName(at: date, calendar: calendar).dropLast(ProjectFile.packageExtension.count + 1))
+    }
+
+    /// Whether a name is one that a recording was given when it was made: a word, the day and
+    /// the time, and a number if there were two in that second.
+    static func isDated(_ name: String) -> Bool {
+        name.wholeMatch(of: /\S+ \d{4}-\d{2}-\d{2} at \d{2}\.\d{2}\.\d{2}( \d+)?/) != nil
+    }
+
+    /// A file's name for a sentence on one or two lines. A long one keeps both ends.
+    static func short(_ file: String, longest: Int = 44) -> String {
+        let end = longest * 2 / 5
+        return file.count > longest ? "\(file.prefix(longest - 1 - end))…\(file.suffix(end))" : file
     }
 
     /// The name for an MP4 of the recording. A name set in Finder can hold anything.
@@ -82,8 +94,8 @@ enum RecordingName {
             guard bytes <= limit else { break }
             kept.append(character)
         }
+        guard kept.isEmpty, limit == longest || limit == longestFile else { return kept }
         // One character of endless accents.
-        guard !kept.isEmpty else { return String(String.UnicodeScalarView(name.unicodeScalars.prefix(limit / 4))) }
-        return kept
+        return String(String.UnicodeScalarView(name.unicodeScalars.prefix(limit / 4)))
     }
 }

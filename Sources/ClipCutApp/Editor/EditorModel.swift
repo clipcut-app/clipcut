@@ -25,6 +25,10 @@ enum EditorStatus: Equatable {
     case stalled
     /// A span is marked on the timeline, and cutting it would leave too little film.
     case tooLittleLeft
+    /// The recording is in a folder where its name can't be changed.
+    case cantRename
+    /// The recording has its new name, but its last MP4 could not be given it.
+    case keptMP4Name(file: String)
     /// The recording was cut short, and its missing project has just been made.
     case cutShort(length: String, spoken: String)
 
@@ -43,7 +47,7 @@ enum EditorStatus: Equatable {
         switch self {
         case .editsNotKept(let folder):
             "Could not save your edits to \(name(folder)). They stay in this window until it closes."
-        case .saving(let file, let folder): "Saving \(file) to \(name(folder))"
+        case .saving(let file, let folder): "Saving \(RecordingName.short(file)) to \(name(folder))"
         case .waiting(let folder):
             "Waiting for \(name(folder)) to store the MP4. This can't be stopped, but you can close the window."
         case .saved(let length, let width, let height, let size): "Saved. \(length), \(width) × \(height), \(size)."
@@ -65,6 +69,9 @@ enum EditorStatus: Equatable {
         // The stuck export keeps the encoder until ClipCut quits, so a retry alone may stall too.
         case .stalled: "Save stopped: no progress for a minute. Quit and reopen ClipCut, then try again."
         case .tooLittleLeft: "At least 0.5 s has to stay."
+        case .cantRename: "ClipCut can't rename this recording here. Rename it in Finder instead."
+        case .keptMP4Name(let file):
+            "The recording is renamed, but its MP4 is still called \(RecordingName.short(file, longest: 24))."
         case .cutShort(let length, _): Self.cutShortText(length)
         }
     }
@@ -81,7 +88,7 @@ enum EditorStatus: Equatable {
     /// The line comes with Show in Finder.
     var showsInFinder: Bool {
         switch self {
-        case .cantWrite, .notSavedElsewhere(_, _, .cantWrite): true
+        case .cantWrite, .notSavedElsewhere(_, _, .cantWrite), .cantRename, .keptMP4Name: true
         default: false
         }
     }
@@ -155,7 +162,20 @@ final class EditorModel {
     private(set) var recordingFramesPerSecond = 0.0
 
     /// The recording's name, which is its package's.
-    private(set) var name: String
+    private(set) var name: String {
+        didSet { if name != oldValue { onNameChange?() } }
+    }
+    /// The window has the name too.
+    @ObservationIgnored var onNameChange: (() -> Void)?
+    /// What the status line says about the last rename, until the next one, a save, or a rename
+    /// in Finder that settles it.
+    var renameStatus: EditorStatus? {
+        if case .keptMP4Name(let file) = renameFailure, file != saver.lastSaved?.fileName { return nil }
+        return renameFailure
+    }
+    private var renameFailure: EditorStatus?
+    /// What VoiceOver reads about it.
+    private(set) var renameNews: RenameNews?
     /// The newest rename, until it has ended.
     @ObservationIgnored private var renaming: Task<RenameEnding, Never>?
     @ObservationIgnored private var renames = 0
@@ -207,6 +227,12 @@ final class EditorModel {
         case failed
     }
 
+    /// A new one each time, so the same words are read again.
+    struct RenameNews: Equatable {
+        var number: Int
+        var text: String
+    }
+
     /// The MP4 being saved has the recording's name, and the movie is read by its path.
     var canRename: Bool { !saver.isSaving }
 
@@ -217,12 +243,17 @@ final class EditorModel {
     func rename(to typed: String) -> Task<RenameEnding, Never> {
         guard canRename else { return Task { .unchanged } }
         let earlier = renaming
+        renameFailure = nil
         renames += 1
         let number = renames
         let task = Task { () -> RenameEnding in
             _ = await earlier?.value
             let ending = await renameNow(to: typed)
-            if number == renames { renaming = nil }
+            // Another one is waiting: that one says how it ended.
+            if number == renames {
+                tell(ending, number)
+                renaming = nil
+            }
             return ending
         }
         renaming = task
@@ -247,11 +278,30 @@ final class EditorModel {
             name: name, savedFile: await saver.renameLastSaved(to: name, recordedAt: project.createdAt))
     }
 
+    private func tell(_ ending: RenameEnding, _ number: Int) {
+        let text: String
+        switch ending {
+        case .unchanged: return
+        case .failed:
+            renameFailure = .cantRename
+            text = EditorStatus.cantRename.text
+        case .renamed(_, .kept):
+            let status = EditorStatus.keptMP4Name(file: saver.lastSaved?.fileName ?? "")
+            renameFailure = status
+            text = status.text
+        case .renamed(let name, .renamed): text = "Renamed to \(name), and the saved MP4 too."
+        case .renamed(let name, .none): text = "Renamed to \(name)."
+        }
+        renameNews = RenameNews(number: number, text: text)
+    }
+
     /// Follows a rename made in Finder, for when the window comes forward.
     func checkName() async {
         let number = renames
         let found = await Task.detached { [package] in package.name }.value
-        if renaming == nil, number == renames, found != name { name = found }
+        guard renaming == nil, number == renames, found != name else { return }
+        name = found
+        if renameFailure == .cantRename { renameFailure = nil }
     }
 
     var canEdit: Bool { !isMediaMissing && !isMovieUnreadable }
@@ -314,13 +364,17 @@ final class EditorModel {
 
     /// Applies a value still being typed in the inspector, so a save or a close has it.
     @ObservationIgnored var applyTyping: (() -> Void)?
+    /// The same for the recording's name in the header.
+    @ObservationIgnored var applyName: (() -> Void)?
 
     /// Save MP4: stops playback and saves the project as it is now.
     func saveMP4() {
         guard canSave else { return }
         applyTyping?()
+        applyName?()
         playback?.pause()
         cutShort = nil
+        renameFailure = nil
         var renamed: (@MainActor () async -> String)?
         if let renaming {
             renamed = { [self] in
@@ -459,6 +513,7 @@ final class EditorModel {
     /// Saves anything not yet written, for when the window closes.
     func close() async {
         applyTyping?()
+        applyName?()
         await autosave.saveNow()
         _ = await renaming?.value
     }

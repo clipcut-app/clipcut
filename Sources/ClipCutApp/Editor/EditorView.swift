@@ -12,6 +12,7 @@ struct EditorView: View {
     let model: EditorModel
     let timeline: TimelineModel
     let inspector: InspectorModel
+    let rename: RenameModel
     let previewZoom: PreviewZoomModel
     let fullScreen: FullScreenPreview
     let chrome: EditorChrome
@@ -25,12 +26,12 @@ struct EditorView: View {
         // recording whose movie is missing or can't be read.
         let held = !model.takesEdits
         VStack(spacing: 0) {
-            EditorHeader(model: model, leadingInset: chrome.leadingInset)
+            EditorHeader(model: model, rename: rename, leadingInset: chrome.leadingInset)
                 .frame(height: Self.headerHeight)
                 .overlay(alignment: .bottom) { rule(.horizontal) }
             HStack(spacing: 0) {
                 PreviewStage(
-                    model: model, timeline: timeline, zoom: previewZoom, fullScreen: fullScreen,
+                    model: model, timeline: timeline, rename: rename, zoom: previewZoom, fullScreen: fullScreen,
                     onShowInFinder: onShowInFinder, onShowFolder: onShowFolder)
                 InspectorView(inspector: inspector)
                     .animation(Self.dimming) { $0.opacity(held ? contrast.heldOpacity : 1) }
@@ -65,22 +66,16 @@ struct EditorView: View {
 /// In a narrow window the recording's name gives way first, then the saved file's.
 private struct EditorHeader: View {
     let model: EditorModel
+    let rename: RenameModel
     let leadingInset: Double
 
     var body: some View {
         HStack(spacing: Spacing.s4) {
             EditorMark()
                 .allowsHitTesting(false)
-            WidthLimit(least: 120, most: 360) {
-                Text(model.name)
-                    .textStyle(Typography.title)
-                    .foregroundStyle(Color(Palette.text))
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-            }
-            .fixedSize(horizontal: false, vertical: true)
-            .layoutPriority(-1)
-            .allowsHitTesting(false)
+            // A field keeps its room, and the saved file's name gives way first.
+            RecordingNameView(rename: rename)
+                .layoutPriority(rename.isTyping ? 1 : -1)
             Text(model.lengthReadout)
                 .textStyle(Typography.mono)
                 .foregroundStyle(Color(Palette.textMuted))
@@ -94,7 +89,7 @@ private struct EditorHeader: View {
             // window has no room for both. It comes back when the save ends. Left of Undo, so
             // Undo stays put under the pointer as the chip comes, goes and changes its width.
             if let chip = model.fileChip, !model.saver.isSaving {
-                FileChipView(chip: chip, show: model.saver.showLastSaved)
+                FileChipView(chip: chip, leastName: rename.isTyping ? 96 : 0, show: model.saver.showLastSaved)
             }
 
             Button {
@@ -211,6 +206,7 @@ private struct HeaderSavePart: View {
 private struct PreviewStage: View {
     let model: EditorModel
     let timeline: TimelineModel
+    let rename: RenameModel
     let zoom: PreviewZoomModel
     let fullScreen: FullScreenPreview
     let onShowInFinder: () -> Void
@@ -302,6 +298,9 @@ private struct PreviewStage: View {
             guard let status = model.cutShort else { return }
             Self.announce(status.spoken)
         }
+        .onChange(of: model.renameNews) { _, news in
+            if let news { AccessibilityNotification.Announcement(news.text).post() }
+        }
         // Status messages are read when they appear.
         .onChange(of: model.statusNews) {
             guard let status = model.status else { return }
@@ -338,9 +337,15 @@ private struct PreviewStage: View {
     }
 
     private func line(_ status: EditorStatus, besideZoom: Bool = false) -> StatusLine {
-        StatusLine(
+        let showInFinder: () -> Void =
+            switch status {
+            case .cantRename: onShowInFinder
+            case .keptMP4Name: { model.saver.showLastSaved() }
+            default: onShowFolder
+            }
+        return StatusLine(
             status: status, besideZoom: besideZoom, retry: { Task { await model.retrySaving() } },
-            showFolder: onShowFolder)
+            showInFinder: showInFinder, rename: rename.isOffered ? { rename.start() } : nil)
     }
 
     /// Has VoiceOver read `text`, not lost to what it reads of a new window itself.
@@ -357,7 +362,9 @@ struct StatusLine: View {
     /// It shares its row with the zoom control, the full-screen button and the saved size.
     let besideZoom: Bool
     let retry: () -> Void
-    let showFolder: () -> Void
+    let showInFinder: () -> Void
+    /// Offered after a save, while the recording has only its date for a name.
+    var rename: (() -> Void)?
 
     var body: some View {
         let sentence = Self.sentence(of: status, besideZoom: besideZoom)
@@ -376,8 +383,14 @@ struct StatusLine: View {
                 .buttonStyle(EditorButtonStyle(kind: .quiet, height: 30))
             }
             if status.showsInFinder {
-                Button(action: showFolder) {
+                Button(action: showInFinder) {
                     Text("Show in Finder").textStyle(Typography.label).padding(.horizontal, Spacing.s3)
+                }
+                .buttonStyle(EditorButtonStyle(kind: .quiet, height: 30))
+            }
+            if case .saved = status, let rename {
+                Button(action: rename) {
+                    Text("Rename").textStyle(Typography.label).padding(.horizontal, Spacing.s3)
                 }
                 .buttonStyle(EditorButtonStyle(kind: .quiet, height: 30))
             }

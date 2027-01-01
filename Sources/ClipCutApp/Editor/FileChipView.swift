@@ -9,6 +9,8 @@ struct FileChipView: View {
     static let nameWidth = 300.0
 
     let chip: FileChip
+    /// What its name keeps when the header is short of room.
+    var leastName = 0.0
     let show: () -> Void
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -21,7 +23,7 @@ struct FileChipView: View {
         Button(action: show) {
             HStack(spacing: 10) {
                 Self.perforations
-                WidthLimit(most: Self.nameWidth) {
+                WidthLimit(least: leastName, most: Self.nameWidth) {
                     Text(chip.name)
                         .textStyle(Self.name)
                         .foregroundStyle(Color(Palette.text))

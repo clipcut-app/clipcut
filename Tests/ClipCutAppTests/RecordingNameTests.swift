@@ -60,6 +60,29 @@ import Testing
         #expect(RecordingName.finished(String(repeating: "a", count: 193) + " b") == String(repeating: "a", count: 193))
     }
 
+    @Test func aNameThatIsOnlyADateIsKnown() {
+        #expect(RecordingName.isDated(RecordingName.dated(Date())))
+        #expect(RecordingName.isDated(RecordingName.dated(Date()) + " 2"))
+        for name in ["Signup bug", "Signup bug 2026-12-19 at 14.12.00", "2026-12-19", ""] {
+            #expect(!RecordingName.isDated(name), "\(name)")
+        }
+    }
+
+    @Test func aLongFileNameKeepsBothEndsInASentence() {
+        #expect(RecordingName.short("Signup bug.mp4") == "Signup bug.mp4")
+        let short = RecordingName.short(String(repeating: "word ", count: 30) + "end-12.mp4")
+        #expect(short.count == 44)
+        #expect(RecordingName.short("Signup bug on the new page-12.mp4", longest: 24) == "Signup bug on …ge-12.mp4")
+        #expect(short.hasPrefix("word word"))
+        #expect(short.hasSuffix("end-12.mp4"))
+    }
+
+    @Test func aPasteIsCutToTheRoomThereIs() {
+        #expect(RecordingName.typed("abc/def", longest: 4) == "abc-")
+        #expect(RecordingName.typed("語", longest: 2).isEmpty)
+        #expect(RecordingName.typed("a", longest: -3).isEmpty)
+    }
+
     @Test func anMP4HasTheNameOfItsRecording() {
         var utc = Calendar(identifier: .gregorian)
         utc.timeZone = TimeZone(identifier: "UTC")!
