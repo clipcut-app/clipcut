@@ -48,7 +48,6 @@ var targets: [Target] = [
         // Goldens holds the pictures that rendered frames are compared with.
         .testTarget(name: "ClipCutRenderTests", dependencies: ["ClipCutRender"], resources: [.copy("Goldens")]),
         .target(name: "ClipCutCapture", dependencies: ["ClipCutCore"]),
-        .executableTarget(name: "TrialProbe", dependencies: ["ClipCutCapture"]),
         // A limit shared by the test targets that write or read movies. No product has it.
         .target(name: "ClipCutTestSupport", path: "Tests/ClipCutTestSupport"),
         .testTarget(

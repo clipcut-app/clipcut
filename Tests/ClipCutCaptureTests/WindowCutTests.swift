@@ -56,7 +56,15 @@ import Testing
 
         func leavesTheScreen() { state.withLock { $0.seen = nil } }
 
-        @discardableResult func idles(at milliseconds: Int64) -> Bool { cut.idled(at: milliseconds * 1_000_000) }
+        /// Whether the stream was asked for something else then.
+        @discardableResult func idles(at milliseconds: Int64) -> Bool {
+            let before = asks.count
+            cut.idled(at: milliseconds * 1_000_000)
+            return asks.count > before
+        }
+
+        /// A picture that was asked for, since the stream sent none.
+        func takesPicture(at milliseconds: Int64) -> Bool { cut.takesPicture(at: milliseconds * 1_000_000) }
 
         /// What the stream films once it has answered.
         @discardableResult func answers(at milliseconds: Int64, refused: Bool = false) -> CGRect? {
@@ -145,6 +153,28 @@ import Testing
         screen.answers(at: 300)
         #expect(screen.takes(Self.window.size, at: 310))
         for time in stride(from: 320, to: 2_000, by: 16) { #expect(!screen.idles(at: Int64(time))) }
+    }
+
+    /// It doesn't say how much it shows.
+    @Test func aPictureThatWasAskedForIsOnlyTakenOnceItIsClearWhatItShows() {
+        let screen = Screen([Self.child])
+        // A recording needs its first picture, whatever it shows.
+        #expect(screen.takesPicture(at: 0))
+        #expect(!screen.takes(Self.withChild, at: 10))
+        #expect(!screen.takesPicture(at: 20))
+        screen.answers(at: 30)
+        #expect(screen.takesPicture(at: 300))
+        // Another window opens, so all of it is filmed, with no frame yet.
+        screen.others = [Self.child, Self.second]
+        #expect(!screen.takesPicture(at: 400))
+        #expect(screen.asks == [Self.childPart, nil])
+        screen.answers(at: 420)
+        #expect(!screen.takesPicture(at: 700))
+        #expect(!screen.takes(Self.withChild, at: 720))
+        #expect(!screen.takesPicture(at: 730))
+        screen.answers(at: 740)
+        #expect(screen.takesPicture(at: 1_000))
+        #expect(screen.asks == [Self.childPart, nil, Self.childPart])
     }
 
     @Test func aWindowWithNothingAttachedIsNotLookedAtWhileItIsStill() {
