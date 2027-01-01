@@ -78,7 +78,7 @@ func green(_ picture: CVPixelBuffer) -> (CGRect?, Int) {
         styleMask: sheet ? .titled : .borderless, backing: .buffered, defer: false)
     other.isReleasedWhenClosed = false
     other.contentView = box(.red, other.frame.size)
-    if sheet { window.beginSheet(other) } else { window.addChildWindow(other, ordered: .above) }
+    if sheet { window.beginSheet(other, completionHandler: { _ in }) } else { window.addChildWindow(other, ordered: .above) }
     try await Task.sleep(for: .seconds(2))
     print("-- goes")
     if sheet {
