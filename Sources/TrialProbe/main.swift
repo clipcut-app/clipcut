@@ -32,7 +32,7 @@ func green(_ picture: CVPixelBuffer) -> (CGRect?, Int) {
     return box
 }
 
-@MainActor var seconds: [NSWindow] = []
+@MainActor enum Opened { static var windows: [NSWindow] = [] }
 
 @MainActor func record(_ name: String, sheet: Bool, busy: Bool) async throws {
     print("== \(name)")
@@ -101,7 +101,7 @@ func green(_ picture: CVPixelBuffer) -> (CGRect?, Int) {
         second.isReleasedWhenClosed = false
         second.orderFrontRegardless()
         try await Task.sleep(for: .seconds(1))
-        seconds.append(second)
+        Opened.windows.append(second)
     }
     try await Task.sleep(for: .seconds(1))
     print("-- goes")
@@ -117,8 +117,8 @@ func green(_ picture: CVPixelBuffer) -> (CGRect?, Int) {
     ticking.cancel()
     await source.stop()
     _ = try? await watching.value
-    seconds.forEach { $0.close() }
-    seconds = []
+    Opened.windows.forEach { $0.close() }
+    Opened.windows = []
     window.close()
     try await Task.sleep(for: .milliseconds(300))
 }
