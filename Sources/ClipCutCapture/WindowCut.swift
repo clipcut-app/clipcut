@@ -293,9 +293,25 @@ final class WindowCut: Sendable {
 
     /// The stream says at `now` that nothing has changed. While a part is filmed it can say so
     /// after an attached window has gone, and a still window then sends no frame without it.
-    /// Returns whether the stream was asked for something else.
-    @discardableResult func idled(at now: Int64) -> Bool {
-        let change = state.withLock { state -> (() -> Void)? in
+    func idled(at now: Int64) { look(at: now)?() }
+
+    /// Whether to record a picture that was asked for at `now`, which doesn't say how much it
+    /// shows, as the stream's own do. Not while something else is being asked for, nor after all
+    /// was until a frame has shown how much that is.
+    func takesPicture(at now: Int64) -> Bool {
+        if let change = look(at: now) {
+            change()
+            return false
+        }
+        return state.withLock { state in
+            guard state.newest != nil, now >= state.refusedUntil else { return true }
+            let isKnown = state.cut.part != nil || state.good != nil || state.unexplained != nil
+            return !state.isChanging && isKnown
+        }
+    }
+
+    private func look(at now: Int64) -> (() -> Void)? {
+        state.withLock { state in
             guard let see = state.see, state.cut.part != nil || state.unsettled != nil,
                 !state.isChanging, now >= state.changedAt,
                 now >= state.refusedUntil,
@@ -311,8 +327,6 @@ final class WindowCut: Sendable {
             if !state.cut.isCurrent(seen) { return state.ask(for: state.cut.following(seen) ?? Cut(), at: now) }
             return !state.cut.attached.isEmpty && state.cut.hasLostAll(seen) ? state.ask(for: Cut(), at: now) : nil
         }
-        change?()
-        return change != nil
     }
 
     /// The stream has answered at `now`. If it has refused, or hasn't answered in time, it films

@@ -422,9 +422,9 @@ public final class DisplayCaptureSource: CaptureSource {
         nonisolated(unsafe) let filter = filter
         output.cut.start(see: { WindowCut.look(at: window) }) { [weak output] part in
             guard let output else { return }
+            // A picture asked for earlier shows another part. Not in the task, which can be late.
+            output.first.prepare(canShow: canShow, ask: screenshot(filter, settings(part), for: output))
             Task.detached {
-                // A picture asked for earlier shows another part.
-                output.first.prepare(canShow: canShow, ask: screenshot(filter, settings(part), for: output))
                 // On a busy Mac an answer can fail to come at all.
                 let updated = await Limited.run(for: DesktopIconWatch.updateLimit) {
                     (try? await running.updateConfiguration(settings(part))) != nil
@@ -718,8 +718,7 @@ public final class DisplayCaptureSource: CaptureSource {
 
         private func use(_ taken: Taken) {
             guard taken.isCurrent(), !hasPicture else { return }
-            // It doesn't say how much it shows, as the stream's own do.
-            guard !cut.idled(at: taken.nanoseconds) else { return }
+            guard cut.takesPicture(at: taken.nanoseconds) else { return }
             receive(.complete, at: taken.nanoseconds, picture: taken.frame.pixelBuffer)
         }
 
