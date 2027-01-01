@@ -50,6 +50,8 @@ import Testing
             cut.takes(size, at: milliseconds * 1_000_000)
         }
 
+        func idles(at milliseconds: Int64) { cut.idled(at: milliseconds * 1_000_000) }
+
         /// What the stream films once it has answered.
         @discardableResult func answers(at milliseconds: Int64, refused: Bool = false) -> CGRect? {
             cut.answered(at: milliseconds * 1_000_000, refused: refused)
@@ -97,6 +99,34 @@ import Testing
         #expect(!screen.takes(Self.window.size, at: 340))
         #expect(screen.takes(Self.window.size, at: 400))
         #expect(screen.asks.count == 2)
+    }
+
+    /// The last frame of a still window can show a sheet that has gone since.
+    @Test func aStillWindowIsFilmedAgainOnceTheSheetHasGone() {
+        let screen = Screen([Self.sheet])
+        #expect(!screen.takes(Self.withSheet, at: 0))
+        screen.answers(at: 30)
+        #expect(screen.takes(Self.window.size, at: 40))
+        for time in stride(from: 50, to: 500, by: 16) { screen.idles(at: Int64(time)) }
+        #expect(screen.asks.count == 1)
+        screen.others = []
+        screen.idles(at: 510)
+        screen.idles(at: 600)
+        #expect(screen.asks == [Self.sheetPart, nil])
+        screen.answers(at: 620)
+        // As large as it was, so it is cut as before, and that is the end of it.
+        #expect(!screen.takes(Self.withSheet, at: 680))
+        screen.answers(at: 700)
+        #expect(screen.takes(Self.window.size, at: 710))
+        for time in stride(from: 720, to: 2_000, by: 16) { screen.idles(at: Int64(time)) }
+        #expect(screen.asks == [Self.sheetPart, nil, Self.sheetPart])
+    }
+
+    @Test func aWindowWithNothingAttachedIsNotLookedAtWhileItIsStill() {
+        let screen = Screen([Self.second])
+        #expect(screen.takes(Self.window.size, at: 0))
+        for time in stride(from: 16, to: 1_000, by: 16) { screen.idles(at: Int64(time)) }
+        #expect(screen.looks == 1 && screen.asks.isEmpty)
     }
 
     @Test func aSizeThatNoWindowAccountsForAnyMoreIsCutAsBefore() {

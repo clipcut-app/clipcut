@@ -77,6 +77,13 @@ final class WindowCut: Sendable {
             return attached.allSatisfy { one in out.contains { $0.isAbout(one) } }
         }
 
+        /// Whether the picture can still show an attached window that has gone or moved.
+        func isOutOfDate(_ seen: Seen) -> Bool {
+            guard isCurrent(seen) else { return true }
+            let ids = Set(attached.map(\.id))
+            return !ids.isEmpty && !seen.others.contains { ids.contains($0.id) }
+        }
+
         mutating func ask(for part: CGRect?, attached: [Other], _ seen: Seen) -> () -> Void {
             (before, self.part) = (self.part, part)
             self.attached = attached
@@ -167,6 +174,21 @@ final class WindowCut: Sendable {
         return takes
     }
 
+    /// The stream says at `now` that nothing has changed. While a part is filmed it can say so
+    /// after an attached window has gone, and a still window then sends no frame without it.
+    func idled(at now: Int64) {
+        let change = state.withLock { state -> (() -> Void)? in
+            guard let see = state.see, state.part != nil, !state.isChanging, now >= state.changedAt,
+                now >= state.givenUpUntil,
+                now >= state.lookedAt.addingReportingOverflow(Self.lookEvery).partialValue,
+                let seen = see()
+            else { return nil }
+            state.lookedAt = now
+            return state.isOutOfDate(seen) ? state.ask(for: nil, attached: [], seen) : nil
+        }
+        change?()
+    }
+
     /// The stream has answered at `now`. If it has refused it films what it did before, and is
     /// not asked again for a while. Returns what it films.
     func answered(at now: Int64, refused: Bool) -> CGRect? {
@@ -175,6 +197,7 @@ final class WindowCut: Sendable {
             state.changedAt = now + Self.settling
             if refused {
                 state.part = state.before
+                state.heldSince = nil
                 state.givenUpUntil = now + Self.pauseAfterGivingUp
             }
             return state.part

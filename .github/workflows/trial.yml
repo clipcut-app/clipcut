@@ -8,20 +8,30 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-26, macos-26-intel]
+        include:
+          - os: macos-26
+            xcode: "26.6"
+          - os: macos-26-intel
+            xcode: "26.6"
+          - os: macos-15
+            xcode: "26.3"
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 25
+    timeout-minutes: 30
     permissions:
       contents: read
     env:
-      DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
+      DEVELOPER_DIR: /Applications/Xcode_${{ matrix.xcode }}.app/Contents/Developer
       CLIPCUT_REAL_CAPTURE: "1"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - run: swift build --build-tests -Xswiftc -warnings-as-errors 2>&1 | grep -E "error|warning|Compiling|Build" | tail -60; exit ${PIPESTATUS[0]}
-      - run: |
+      - run: swift build --product TrialProbe 2>&1 | grep -E "error|warning|Build" | tail -60; exit ${PIPESTATUS[0]}
+      - run: perl -e 'alarm 200; exec @ARGV' "$(swift build --show-bin-path)/TrialProbe"
+      - if: matrix.os != 'macos-15'
+        run: swift build --build-tests -Xswiftc -warnings-as-errors 2>&1 | grep -E "error|warning|Build" | tail -60; exit ${PIPESTATUS[0]}
+      - if: matrix.os != 'macos-15'
+        run: |
           code=0
-          for n in 1 2 3; do swift test --skip-build --filter 'WindowCutTests|OwnWindowCaptureTests' || code=1; done
+          for n in 1 2 3; do swift test --skip-build --filter 'WindowCutTests|whatReachesOutOfAWindowIsCutOff' || code=1; done
           exit $code
