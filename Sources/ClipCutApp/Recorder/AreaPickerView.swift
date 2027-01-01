@@ -126,6 +126,9 @@ final class AreaPickerView: NSView {
         cursor(at: convert(event.locationInWindow, from: nil)).set()
     }
 
+    /// How dark the display is outside the area.
+    static func dim(_ increaseContrast: Bool) -> CGFloat { increaseContrast ? 0.7 : 0.5 }
+
     private func drag(to point: CGPoint, flags: NSEvent.ModifierFlags) {
         selection.drag(to: point, keepRatio: flags.contains(.shift), snap: !flags.contains(.command))
     }
@@ -185,7 +188,7 @@ final class AreaPickerView: NSView {
         let increaseContrast = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
 
         // Outside the area the display is dimmed; inside is left exactly as it will be filmed.
-        NSColor(Palette.bench100, alpha: (increaseContrast ? 0.7 : 0.5) * dimLevel).setFill()
+        NSColor(Palette.bench100, alpha: Self.dim(increaseContrast) * dimLevel).setFill()
         let dim = NSBezierPath(rect: bounds)
         if let area = selection.area {
             dim.appendRect(area)
@@ -210,25 +213,7 @@ final class AreaPickerView: NSView {
     /// marker-ink keyline, 4 pt of marker, another keyline, so they hold over white and over
     /// yellow. A side within the band of the display's edge draws its arms just inside instead.
     private func drawBrackets(around area: CGRect) {
-        let band = AreaSelection.bracketBand
-        let length = AreaSelection.bracketLength
-        let inside = selection.bracketsInside(area)
-        // Each corner with the direction pointing into the area.
-        let corners: [(CGPoint, CGFloat, CGFloat)] = [
-            (CGPoint(x: area.minX, y: area.minY), 1, 1), (CGPoint(x: area.maxX, y: area.minY), -1, 1),
-            (CGPoint(x: area.minX, y: area.maxY), 1, -1), (CGPoint(x: area.maxX, y: area.maxY), -1, -1),
-        ]
-        let arms = corners.flatMap { corner, inwardX, inwardY in
-            let xInside = inwardX > 0 ? inside.left : inside.right
-            let yInside = inwardY > 0 ? inside.bottom : inside.top
-            // Where each band starts: at the edge when inside, a band's width out when outside.
-            let x0 = xInside ? corner.x : corner.x - inwardX * band
-            let y0 = yInside ? corner.y : corner.y - inwardY * band
-            return [
-                Self.rect(x0, corner.x + inwardX * length, y0, y0 + inwardY * band),
-                Self.rect(x0, x0 + inwardX * band, y0, corner.y + inwardY * length),
-            ]
-        }
+        let arms = AreaSelection.bracketArms(around: area, inside: selection.bracketsInside(area))
         arms.forEach { fill($0, Palette.markerInk) }
         arms.forEach { fill($0.insetBy(dx: 1, dy: 1), Palette.marker) }
     }
@@ -265,11 +250,6 @@ final class AreaPickerView: NSView {
     private func fill(_ rect: CGRect, _ color: DesignColor) {
         NSColor(color).setFill()
         rect.fill()
-    }
-
-    /// The rectangle between two x and two y values, in either order.
-    private static func rect(_ x0: CGFloat, _ x1: CGFloat, _ y0: CGFloat, _ y1: CGFloat) -> CGRect {
-        CGRect(x: min(x0, x1), y: min(y0, y1), width: abs(x1 - x0), height: abs(y1 - y0))
     }
 
     /// Centres the font's line box in the style's line height.
