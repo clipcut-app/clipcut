@@ -19,5 +19,6 @@ jobs:
           persist-credentials: false
       - run: |
           cd trial
-          swiftc -swift-version 5 -parse-as-library real.swift -o real
-          ./real
+          swiftc -O -swift-version 5 subject.swift -o subject
+          swiftc -swift-version 5 -parse-as-library film4.swift -o film
+          ./film "$PWD/subject"
