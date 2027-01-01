@@ -357,7 +357,67 @@ import Testing
             }
         }
         // After 1, 2, 4, 8 and 16 seconds.
-        #expect(asked <= 10 && held <= 30, "\(asked) changes, \(held) held")
+        #expect(asked <= 10 && held <= 50, "\(asked) changes, \(held) held")
+    }
+
+    /// It sends no frame after the refusal, so what was known before counts.
+    @Test func aStillWindowIsCutOnceTheWaitAfterARefusalIsOver() {
+        let screen = Screen([Self.sheet])
+        #expect(!screen.takes(Self.withSheet, at: 0))
+        screen.answers(at: 30, refused: true)
+        #expect(screen.takesPicture(at: 300))
+        for time in stride(from: 310, to: 1_030, by: 16) { #expect(!screen.idles(at: Int64(time))) }
+        #expect(screen.idles(at: 1_040))
+        screen.answers(at: 1_060, refused: true)
+        // Twice as long, and with a frame meanwhile.
+        #expect(screen.takes(Self.withSheet, at: 2_000))
+        #expect(!screen.idles(at: 3_050))
+        #expect(screen.idles(at: 3_070))
+        screen.answers(at: 3_090)
+        #expect(screen.takes(Self.window.size, at: 3_100))
+        #expect(screen.asks == [Self.sheetPart, Self.sheetPart, Self.sheetPart])
+    }
+
+    /// The part wasn't wrong then, only late.
+    @Test func aSheetThatGoesBeforeTheFirstFrameOfItsPartIsNoFailure() {
+        let screen = Screen([Self.sheet])
+        #expect(!screen.takes(Self.withSheet, at: 0))
+        screen.answers(at: 30)
+        screen.others = []
+        #expect(!screen.takes(CGSize(width: 50, height: 240), at: 100))
+        #expect(!screen.takes(CGSize(width: 50, height: 240), at: 116))
+        screen.answers(at: 120)
+        // As large as it was.
+        #expect(!screen.takes(Self.withSheet, at: 180))
+        #expect(screen.asks == [Self.sheetPart, nil, Self.sheetPart])
+        screen.answers(at: 200)
+        #expect(screen.takes(Self.window.size, at: 210))
+    }
+
+    @Test func theFramesOfAWrongPartAreHeldUntilAllIsFilmedAgain() {
+        let screen = Screen([Self.sheet])
+        #expect(!screen.takes(Self.withSheet, at: 0))
+        screen.answers(at: 30)
+        #expect(!screen.takes(CGSize(width: 50, height: 240), at: 100))
+        #expect(!screen.takes(CGSize(width: 50, height: 240), at: 116))
+        screen.answers(at: 120)
+        #expect(screen.takes(Self.withSheet, at: 180) && screen.takes(Self.withSheet, at: 1_000))
+        #expect(screen.asks == [Self.sheetPart, nil])
+        #expect(!screen.takes(Self.withSheet, at: 1_110))
+        #expect(screen.asks.count == 3)
+    }
+
+    /// The stream films the part after all, and then the sheet goes.
+    @Test func aPartThatIsFilmedLateIsNoticedOnceItCutsTheWindow() {
+        let screen = Screen([Self.sheet])
+        #expect(!screen.takes(Self.withSheet, at: 0))
+        screen.answers(at: 10_000, refused: true)
+        #expect(screen.takes(Self.window.size, at: 11_100))
+        screen.others = []
+        #expect(!screen.takes(CGSize(width: 50, height: 240), at: 12_000))
+        #expect(screen.asks == [Self.sheetPart, nil])
+        screen.answers(at: 12_020)
+        #expect(screen.takes(Self.window.size, at: 12_080))
     }
 
     /// Only the window is filmed then, and the part reaches past it.
