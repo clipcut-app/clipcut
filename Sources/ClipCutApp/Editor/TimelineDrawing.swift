@@ -55,9 +55,12 @@ struct TimelineDrawing: View {
                 .filter { $0.x >= view.from - 8 && $0.x <= view.to + 8 && !movingSplices.contains($0.splice.id) }
             let labelled = drawRemovedLabels(&context, splices.filter { $0.x >= view.from && $0.x <= view.to })
             if let mark { drawMark(&context, mark, labelRoom) }
-            if let piece { drawBox(&context, over: piece, labelRoom) }
+            // The lines at a narrow piece's ends would leave only slivers of its box.
+            let isNarrow = piece.map { scale.x(of: $0.end) - scale.x(of: $0.start) < 16 } ?? false
+            if let piece, !isNarrow { drawBox(&context, over: piece, labelRoom) }
             drawSplits(&context, view)
             context.stroke(Self.lines(at: splices.map(\.x)), with: .color(Color(Palette.splice)), style: Self.line)
+            if let piece, isNarrow { drawBox(&context, over: piece, labelRoom) }
             for (splice, x) in splices where labelled.contains(splice.id) {
                 drawSpliceLabel(&context, splice, at: x, labelRoom)
             }

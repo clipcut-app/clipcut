@@ -50,8 +50,9 @@ import Testing
             cut.takes(size, at: milliseconds * 1_000_000)
         }
 
-        func answers(_ part: CGRect?, at milliseconds: Int64, refused: Bool = false) {
-            cut.changed(to: part, at: milliseconds * 1_000_000, refused: refused)
+        /// What the stream films once it has answered.
+        @discardableResult func answers(at milliseconds: Int64, refused: Bool = false) -> CGRect? {
+            cut.answered(at: milliseconds * 1_000_000, refused: refused)
         }
     }
 
@@ -69,7 +70,7 @@ import Testing
         #expect(screen.asks == [Self.sheetPart])
         // Frames from before the answer, and from just after it.
         #expect(!screen.takes(Self.withSheet, at: 32))
-        screen.answers(Self.sheetPart, at: 50)
+        screen.answers(at: 50)
         #expect(!screen.takes(Self.withSheet, at: 60))
         #expect(screen.takes(Self.window.size, at: 70))
         for frame in 5..<100 { #expect(screen.takes(Self.window.size, at: Int64(frame) * 16)) }
@@ -82,7 +83,7 @@ import Testing
     @Test func theCutStaysAfterASheetUntilAFrameIsOfAnotherSize() {
         let screen = Screen([Self.sheet])
         #expect(!screen.takes(Self.withSheet, at: 0))
-        screen.answers(Self.sheetPart, at: 30)
+        screen.answers(at: 30)
         #expect(screen.takes(Self.window.size, at: 40))
         screen.others = []
         #expect(screen.takes(Self.window.size, at: 200))
@@ -91,7 +92,7 @@ import Testing
         #expect(!screen.takes(CGSize(width: 50, height: 240), at: 300))
         #expect(screen.asks.count == 2 && screen.asks.last == .some(nil))
         #expect(!screen.takes(Self.window.size, at: 320))
-        screen.answers(nil, at: 330)
+        screen.answers(at: 330)
         // It may still show the part.
         #expect(!screen.takes(Self.window.size, at: 340))
         #expect(screen.takes(Self.window.size, at: 400))
@@ -101,15 +102,15 @@ import Testing
     @Test func aSizeThatNoWindowAccountsForAnyMoreIsCutAsBefore() {
         let screen = Screen([Self.sheet])
         _ = screen.takes(Self.withSheet, at: 0)
-        screen.answers(Self.sheetPart, at: 30)
+        screen.answers(at: 30)
         #expect(screen.takes(Self.window.size, at: 40))
         // The sheet has gone and another window has come, so all of it is looked at again.
         screen.others = [Self.second]
         #expect(!screen.takes(Self.window.size, at: 200))
-        screen.answers(nil, at: 230)
+        screen.answers(at: 230)
         #expect(!screen.takes(Self.withSheet, at: 300))
         #expect(screen.asks == [Self.sheetPart, nil, Self.sheetPart])
-        screen.answers(Self.sheetPart, at: 320)
+        screen.answers(at: 320)
         #expect(screen.takes(Self.window.size, at: 330) && screen.takes(Self.window.size, at: 500))
         #expect(screen.asks.count == 3)
     }
@@ -118,14 +119,14 @@ import Testing
         let screen = Screen([Self.child])
         #expect(!screen.takes(Self.withChild, at: 0))
         #expect(screen.asks == [Self.childPart])
-        screen.answers(Self.childPart, at: 30)
+        screen.answers(at: 30)
         #expect(screen.takes(Self.window.size, at: 40))
         // The window is dragged, and takes the attached one along. The other one stays.
         screen.others = [Self.child, Self.second]
         #expect(!screen.takes(Self.window.size, at: 100))
-        screen.answers(nil, at: 130)
+        screen.answers(at: 130)
         #expect(!screen.takes(Self.withChild, at: 200))
-        screen.answers(Self.childPart, at: 230)
+        screen.answers(at: 230)
         #expect(screen.takes(Self.window.size, at: 240))
         screen.frame = Self.window.offsetBy(dx: 70, dy: -20)
         var child = Self.child
@@ -160,7 +161,7 @@ import Testing
 
         let refusing = Screen([Self.sheet])
         #expect(!refusing.takes(Self.withSheet, at: 0))
-        refusing.answers(nil, at: 30, refused: true)
+        refusing.answers(at: 30, refused: true)
         #expect(refusing.takes(Self.withSheet, at: 40) && refusing.takes(Self.withSheet, at: 1_000))
         #expect(refusing.asks.count == 1)
         #expect(!refusing.takes(Self.withSheet, at: 1_100))

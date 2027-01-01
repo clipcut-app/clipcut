@@ -26,8 +26,7 @@ struct EditorTimeline: View {
     }
 }
 
-/// Play, the timecode, one line about what is selected, then Put back or Remove zoom, and
-/// Cut.
+/// Play, the timecode, one line about what is selected, then what ⌫ does with it, and Cut.
 private struct TimelineBar: View {
     let model: EditorModel
     let timeline: TimelineModel
@@ -77,6 +76,11 @@ private struct TimelineBar: View {
 
             if timeline.canPutBack {
                 deleteButton("Put back", action: timeline.putBack)
+            } else if timeline.selectedPiece != nil, timeline.takesEdits {
+                deleteButton("Delete", action: timeline.deletePiece)
+                    .disabled(!timeline.canDeletePiece)
+            } else if timeline.canJoin {
+                deleteButton("Join", action: timeline.join)
             } else if timeline.canRemoveZoom {
                 deleteButton("Remove zoom", action: timeline.removeZoom)
             }
@@ -96,7 +100,7 @@ private struct TimelineBar: View {
         .padding(.horizontal, Spacing.s5)
     }
 
-    /// What ⌫ does with the splice or the zoom that is selected.
+    /// What ⌫ does with the piece, the line or the zoom that is selected.
     private func deleteButton(_ title: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             HStack(spacing: Spacing.s2) {

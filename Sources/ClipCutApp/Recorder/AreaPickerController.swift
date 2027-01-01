@@ -34,7 +34,7 @@ final class AreaPickerController {
     /// The last confirmed area on a display, if it still fits there, in points from the
     /// display's bottom-left corner, as AppKit draws.
     func savedFrame(on screen: NSScreen, displayID: String) -> CGRect? {
-        AreaSelection(displaySize: screen.frame.size, area: memory.area(forDisplay: displayID), windows: []).area
+        AreaSelection(displaySize: screen.frame.size, area: memory.area(forDisplay: displayID)).area
     }
 
     /// Covers the display with the picker, showing its last confirmed area. The picker takes
@@ -48,8 +48,7 @@ final class AreaPickerController {
             cancel()
         }
         let saved = displayID.flatMap(memory.area(forDisplay:))
-        let selection = AreaSelection(
-            displaySize: screen.frame.size, area: saved, windows: Self.windowFrames(on: screen))
+        let selection = AreaSelection(displaySize: screen.frame.size, area: saved)
         let view = AreaPickerView(selection: selection, scale: screen.backingScaleFactor)
         view.onConfirm = { [weak self] in self?.confirm() }
         view.onCancel = { [weak self] in self?.cancel() }
@@ -117,27 +116,5 @@ final class AreaPickerController {
         panel?.orderOut(nil)
         panel = nil
         view = nil
-    }
-
-    /// Frames of other apps' ordinary windows on the display, in points relative to it, for
-    /// snapping. Only the bounds are read: no titles or app names.
-    private static func windowFrames(on screen: NSScreen) -> [CGRect] {
-        guard
-            let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
-                as? [[String: Any]],
-            let primaryHeight = NSScreen.screens.first?.frame.height
-        else { return [] }
-        let ownPID = ProcessInfo.processInfo.processIdentifier
-        let display = CGRect(origin: .zero, size: screen.frame.size)
-        return list.compactMap { info in
-            guard (info[kCGWindowLayer as String] as? Int) == 0,
-                (info[kCGWindowOwnerPID as String] as? Int32) != ownPID,
-                let bounds = info[kCGWindowBounds as String] as? NSDictionary,
-                let frame = CGRect(dictionaryRepresentation: bounds as CFDictionary)
-            else { return nil }
-            let local = AreaSelection.localFrame(
-                windowBounds: frame, display: screen.frame, mainDisplayHeight: primaryHeight)
-            return local.intersects(display) ? local : nil
-        }
     }
 }

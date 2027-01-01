@@ -313,7 +313,9 @@ struct AreaSurroundTests {
         let folder = FileManager.default.temporaryDirectory.appending(path: "clipcut-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: folder) }
-        let real = CaptureEngine(folder: folder)
+        // The toolbar's windows and the dark are never shared anyway, and other tests in the
+        // process look for theirs on screen.
+        let real = CaptureEngine(folder: folder, ownWindows: OwnWindowSharing { [] })
         toolbar.engine = real
         // Another app's window can come or go in between, so a pair that differs is taken again.
         // Anything of the dark or the brackets in the picture would be in every pair.

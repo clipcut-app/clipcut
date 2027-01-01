@@ -140,9 +140,12 @@ enum TimelineRules {
     }
 
     /// Whether the film is cut already, or ends, less than `frame` from `position`. A cut
-    /// at the playhead does nothing there.
-    static func isLine(near position: MediaTime, frame: MediaTime, on film: TimelineFilm) -> Bool {
-        ([film.start, film.end] + film.lines).contains { max($0 - position, position - $0) < frame }
+    /// at the playhead does nothing there. Without `countingEnds`, only whether it is cut.
+    static func isLine(
+        near position: MediaTime, frame: MediaTime, on film: TimelineFilm, countingEnds: Bool = true
+    ) -> Bool {
+        let places = countingEnds ? [film.start, film.end] + film.lines : film.lines
+        return places.contains { max($0 - position, position - $0) < frame }
     }
 
     /// The edit that deletes a piece, or nil if it would leave too little. The first and the

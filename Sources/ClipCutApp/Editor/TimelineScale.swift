@@ -247,6 +247,24 @@ enum TimelineLayout {
         return found?.index
     }
 
+    /// The line that a press at `x` is on, by its number in `lines`, which are in order
+    /// between the handles at `start` and `end`. It is within `reach` of the line and no
+    /// further than a quarter of the piece it is in, so a narrow piece can be pressed too.
+    static func line(
+        at x: Double, of lines: [Double], from start: Double, to end: Double, within reach: Double
+    ) -> Int? {
+        guard let index = nearest(lines, to: x, within: reach) else { return nil }
+        let line = lines[index]
+        // From the line to the next one or the handle on the side that was pressed.
+        let next =
+            x < line
+            ? (index > 0 ? lines[index - 1] : start)
+            : (index + 1 < lines.count ? lines[index + 1] : end)
+        // A line on a handle has no piece on the outside.
+        let piece = abs(next - line)
+        return piece == 0 || abs(x - line) <= piece / 4 ? index : nil
+    }
+
     /// The index of the place in `places`, in order, nearest `x`, if it is closer than
     /// `reach`. Of two as near, the first.
     static func nearest(_ places: [Double], to x: Double, within reach: Double) -> Int? {

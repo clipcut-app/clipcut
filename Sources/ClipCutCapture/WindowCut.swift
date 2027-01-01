@@ -39,7 +39,7 @@ final class WindowCut: Sendable {
     }
 
     typealias See = @Sendable () -> Seen?
-    /// Asks the stream for a part of what is filmed, or for all of it. It calls `changed` after.
+    /// Asks the stream for a part of what is filmed, or for all of it. `answered` is called after.
     typealias Change = @Sendable (_ part: CGRect?) -> Void
 
     private struct State {
@@ -47,6 +47,8 @@ final class WindowCut: Sendable {
         var change: Change?
         /// What the stream was last asked for, in points from the top left of all that is filmed.
         var part: CGRect?
+        /// What it filmed before that.
+        var before: CGRect?
         /// The attached windows that reached out then, and every other window of the app.
         var attached: [Other] = []
         var known: Set<CGWindowID> = []
@@ -63,6 +65,43 @@ final class WindowCut: Sendable {
         var heldSince: Int64?
         /// Until then every frame is taken as it is.
         var givenUpUntil: Int64 = .min
+
+        /// Whether the part that is filmed still holds the window. Once all that was attached is
+        /// gone it can: the frames say so if not.
+        func isCurrent(_ seen: Seen) -> Bool {
+            guard let part, isAbout(part.size, seen.window.size) else { return false }
+            let out = seen.reachingOut
+            guard out.allSatisfy({ known.contains($0.id) }) else { return false }
+            let ids = Set(attached.map(\.id))
+            guard seen.others.contains(where: { ids.contains($0.id) }) else { return true }
+            return attached.allSatisfy { one in out.contains { $0.isAbout(one) } }
+        }
+
+        mutating func ask(for part: CGRect?, attached: [Other], _ seen: Seen) -> () -> Void {
+            (before, self.part) = (self.part, part)
+            self.attached = attached
+            known = Set(seen.others.map(\.id))
+            isChanging = true
+            (good, unexplained) = (nil, nil)
+            return { [change] in change?(part) }
+        }
+
+        mutating func take(_ filmed: CGSize) -> Bool {
+            good = filmed
+            unexplained = nil
+            heldSince = nil
+            return true
+        }
+
+        /// Holds a frame back, unless that has gone on for too long.
+        mutating func hold(at now: Int64) -> Bool {
+            let since = heldSince ?? now
+            heldSince = since
+            guard now - since > longestHold else { return false }
+            heldSince = nil
+            givenUpUntil = now + pauseAfterGivingUp
+            return true
+        }
     }
 
     private let state = Mutex(State())
@@ -128,14 +167,17 @@ final class WindowCut: Sendable {
         return takes
     }
 
-    /// The stream has answered at `now`. `part` is what it films from here on: what it filmed
-    /// before if it has refused, which is not asked again for a while.
-    func changed(to part: CGRect?, at now: Int64, refused: Bool = false) {
+    /// The stream has answered at `now`. If it has refused it films what it did before, and is
+    /// not asked again for a while. Returns what it films.
+    func answered(at now: Int64, refused: Bool) -> CGRect? {
         state.withLock { state in
-            state.part = part
             state.isChanging = false
             state.changedAt = now + Self.settling
-            if refused { state.givenUpUntil = now + Self.pauseAfterGivingUp }
+            if refused {
+                state.part = state.before
+                state.givenUpUntil = now + Self.pauseAfterGivingUp
+            }
+            return state.part
         }
     }
 
@@ -182,46 +224,5 @@ final class WindowCut: Sendable {
             if id == window.id { seen = bounds } else { others.append(Other(id: id, bounds: bounds)) }
         }
         return seen.map { Seen(window: $0, others: others) }
-    }
-}
-
-extension WindowCut.State {
-    /// Whether the part that is filmed still holds the window. Once all that was attached is
-    /// gone it can: the frames say so if not.
-    fileprivate func isCurrent(_ seen: WindowCut.Seen) -> Bool {
-        guard let part, WindowCut.isAbout(part.size, seen.window.size) else { return false }
-        let out = seen.reachingOut
-        guard out.allSatisfy({ known.contains($0.id) }) else { return false }
-        let ids = Set(attached.map(\.id))
-        guard seen.others.contains(where: { ids.contains($0.id) }) else { return true }
-        return attached.allSatisfy { one in out.contains { $0.isAbout(one) } }
-    }
-
-    fileprivate mutating func ask(
-        for part: CGRect?, attached: [WindowCut.Other], _ seen: WindowCut.Seen
-    ) -> () -> Void {
-        self.part = part
-        self.attached = attached
-        known = Set(seen.others.map(\.id))
-        isChanging = true
-        (good, unexplained) = (nil, nil)
-        return { [change] in change?(part) }
-    }
-
-    fileprivate mutating func take(_ filmed: CGSize) -> Bool {
-        good = filmed
-        unexplained = nil
-        heldSince = nil
-        return true
-    }
-
-    /// Holds a frame back, unless that has gone on for too long.
-    fileprivate mutating func hold(at now: Int64) -> Bool {
-        let since = heldSince ?? now
-        heldSince = since
-        guard now - since > WindowCut.longestHold else { return false }
-        heldSince = nil
-        givenUpUntil = now + WindowCut.pauseAfterGivingUp
-        return true
     }
 }

@@ -374,7 +374,7 @@ public final class DisplayCaptureSource: CaptureSource {
         let scale = Double(filter.pointPixelScale)
         output.pixelsPerPoint.withLock { $0 = scale }
         let region = try CaptureRegion(display: filter.contentRect.size, scale: scale, area: nil)
-        let settings = { (part: CGRect?) in
+        let settings = { @Sendable (part: CGRect?) in
             let settings = streamSettings(width: region.width, height: region.height, configuration)
             // Up as well as down. Down is what a stream does by itself, and it keeps the shape.
             settings.scalesToFit = true
@@ -409,26 +409,23 @@ public final class DisplayCaptureSource: CaptureSource {
     /// reaches past its edge.
     private static func cut(
         _ stream: SCStream, to window: Window, _ filter: SCContentFilter,
-        _ settings: @escaping (CGRect?) -> SCStreamConfiguration, canShow: @escaping FirstPictureWatch.CanShow,
-        output: StreamOutput
+        _ settings: @escaping @Sendable (CGRect?) -> SCStreamConfiguration,
+        canShow: @escaping FirstPictureWatch.CanShow, output: StreamOutput
     ) {
         // A stream takes new settings from any thread, and refuses them unless it is running.
-        nonisolated(unsafe) let (running, filter, settings) = (stream, filter, settings)
-        let filmed = Mutex<CGRect?>(nil)
+        nonisolated(unsafe) let running = stream
+        nonisolated(unsafe) let filter = filter
         output.cut.start(see: { WindowCut.look(at: window) }) { [weak output] part in
+            guard let output else { return }
             Task.detached {
-                guard let output else { return }
                 // A picture asked for earlier shows another part.
                 output.first.prepare(canShow: canShow, ask: screenshot(filter, settings(part), for: output))
-                let refused = (try? await running.updateConfiguration(settings(part))) == nil
+                var refused = false
+                do { try await running.updateConfiguration(settings(part)) } catch { refused = true }
                 let now = StreamOutput.now()
+                let filmed = output.cut.answered(at: now, refused: refused)
                 if refused {
-                    let before = filmed.withLock { $0 }
-                    output.first.prepare(canShow: canShow, ask: screenshot(filter, settings(before), for: output))
-                    output.cut.changed(to: before, at: now, refused: true)
-                } else {
-                    filmed.withLock { $0 = part }
-                    output.cut.changed(to: part, at: now)
+                    output.first.prepare(canShow: canShow, ask: screenshot(filter, settings(filmed), for: output))
                 }
                 // The last frame can have been held back, and a still window sends no other.
                 output.awaitPicture(from: now)
