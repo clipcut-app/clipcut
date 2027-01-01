@@ -26,7 +26,8 @@ struct OffOnToggle: View {
         .focusable(interactions: .activate)
         .focused($isFocused)
         .onKeyPress(keys: [.leftArrow, .rightArrow, .upArrow, .downArrow]) { press in
-            set(press.key == .rightArrow || press.key == .downArrow)
+            // Once for each press: a held key could open System Settings again and again.
+            if press.phase == .down { set(press.key == .rightArrow || press.key == .downArrow) }
             return .handled
         }
         .accessibilityRepresentation {

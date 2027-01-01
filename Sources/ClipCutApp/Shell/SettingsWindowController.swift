@@ -48,15 +48,18 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
 
     /// Between the window and the toolbar.
     private static let toolbarGap: CGFloat = 16
+    /// The window grows down by this much when macOS holds back Open at login while it is open.
+    private static let roomToGrow: CGFloat = 44
 
     /// In the middle of `area`. Where the toolbar would be over the window, above it, or below
     /// it, or on the side with more room when it fits in neither.
     static func origin(of size: CGSize, in area: CGRect, clearOf toolbar: CGRect?) -> CGPoint {
         var origin = CGPoint(x: (area.midX - size.width / 2).rounded(), y: (area.midY - size.height / 2).rounded())
-        guard let toolbar, toolbar.intersects(CGRect(origin: origin, size: size)) else { return origin }
+        let grown = CGRect(x: origin.x, y: origin.y - roomToGrow, width: size.width, height: size.height + roomToGrow)
+        guard let toolbar, toolbar.intersects(grown) else { return origin }
         let (above, below) = (toolbar.maxY + toolbarGap, toolbar.minY - toolbarGap - size.height)
         if above + size.height <= area.maxY {
-            origin.y = above
+            origin.y = min(above + roomToGrow, area.maxY - size.height)
         } else if below >= area.minY {
             origin.y = below
         } else {

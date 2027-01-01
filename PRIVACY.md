@@ -70,7 +70,7 @@ from turning access on, and the first time it tells you that macOS is about to a
 In Window mode, ClipCut reads the names and places of open windows so you can choose
 one, and keeps none of them after it quits.
 
-With Hide Desktop Icons on, ClipCut goes through the list of open windows twice a
+With Hide desktop icons on, ClipCut goes through the list of open windows twice a
 second while it records a display or an area. It does this to find the windows Finder
 draws the icons in, so it can leave them out. It keeps only the numbers macOS gives
 windows, and only until the recording ends. When Finder restarts or you connect a

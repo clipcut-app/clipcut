@@ -264,9 +264,11 @@ import Testing
     /// The toolbar floats over every window, so Settings opens beside it where it would be under.
     @Test(arguments: [
         // Out of the way already, near the bottom.
-        (CGFloat(120), CGFloat(281)), (173, 281),
-        // 16 pt above it, or below it where there is no room above.
-        (200, 308), (350, 458), (600, 174), (680, 254),
+        (CGFloat(120), CGFloat(281)), (145, 281),
+        // 60 pt above it, since it can grow down by 44, or less where there is no room.
+        (173, 325), (200, 352), (350, 502), (390, 537),
+        // 16 pt below it where there is no room above.
+        (600, 174), (680, 254),
         // No room for either: as far from it as the display allows.
         (430, 537), (450, 25),
     ])

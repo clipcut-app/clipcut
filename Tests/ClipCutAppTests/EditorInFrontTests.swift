@@ -69,7 +69,9 @@ import Testing
         #expect(seen.staysOpenWhenItSaysNo)
         // ClipCut's menu in the menu bar, by what the recorder is doing.
         let idle = "Show Recording Toolbar ⇧⌘1"
-        #expect(seen.recorderMenus["Idle"] == [idle, "Settings… ⌘,", "Quit ClipCut ⌘q"])
+        #expect(seen.recorderMenus["Idle"]?.dropLast() == [idle, "Settings… ⌘,"])
+        // Without its key here: the app's own menu, in the same menu bar, has ⌘Q already.
+        #expect(seen.recorderMenus["Idle"]?.last == "Quit ClipCut ⌘")
         #expect(seen.recorderMenus["Recording"]?.prefix(2) == ["Stop Recording ⇧⌘2", "Hide Recording Strip ⇧⌘1"])
         #expect(seen.recorderMenus["Strip hidden"]?.prefix(2) == ["Stop Recording ⇧⌘2", "Show Recording Strip ⇧⌘1"])
         #expect(seen.recorderMenus["Recording"]?.contains(idle) == false)
