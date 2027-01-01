@@ -4,7 +4,7 @@ import SwiftUI
 /// The toolbar's icons and ornaments, drawn from the design system's 24 pt grid with
 /// square caps and mitre joins.
 struct ToolbarIcon: View {
-    enum Glyph { case display, window, area, close, recordDiamond, grip, stop, chevron }
+    enum Glyph { case display, window, area, close, settings, recordDiamond, grip, stop, chevron }
 
     let glyph: Glyph
     var size: CGFloat = 24
@@ -46,6 +46,22 @@ struct ToolbarIcon: View {
             stroke([[p(10, 14), p(14, 10)]], color: Palette.marker)
         case .close:
             stroke([[p(6, 6), p(18, 18)], [p(18, 6), p(6, 18)]])
+        case .settings:
+            // A cog with six straight teeth.
+            var cog = Path()
+            cog.addLines([
+                p(9.7, 5.49), p(10.3, 2.55), p(13.7, 2.55), p(14.3, 5.49),
+                p(16.48, 6.76), p(19.33, 5.8), p(21.03, 8.75), p(18.78, 10.74),
+                p(18.78, 13.26), p(21.03, 15.25), p(19.33, 18.2), p(16.48, 17.24),
+                p(14.3, 18.51), p(13.7, 21.45), p(10.3, 21.45), p(9.7, 18.51),
+                p(7.52, 17.24), p(4.67, 18.2), p(2.97, 15.25), p(5.22, 13.26),
+                p(5.22, 10.74), p(2.97, 8.75), p(4.67, 5.8), p(7.52, 6.76),
+            ])
+            cog.closeSubpath()
+            cog.addEllipse(in: CGRect(x: 9.1, y: 9.1, width: 5.8, height: 5.8))
+            context.stroke(
+                cog, with: .color(Color(Palette.acetate800)),
+                style: StrokeStyle(lineWidth: Strokes.icon, lineJoin: .miter))
         case .chevron:
             stroke([[p(7, 10), p(12, 15), p(17, 10)]], color: Palette.acetate600)
         case .recordDiamond:

@@ -15,6 +15,8 @@ import Testing
     let defaults: UserDefaults
     let suite = "SettingsTests-\(UUID().uuidString)"
     let settings: SettingsWindowController
+    let recorder: RecorderToolbarModel
+    let login = LoginItemTests.FakeService()
     var model: SettingsModel { settings.model }
 
     init() throws {
@@ -30,7 +32,14 @@ import Testing
         let folder = SaveFolder(
             standard: standard, defaults: defaults, bookmarks: .files(creating: [], resolving: []),
             limit: SaveFolderTests.noLimit)
-        settings = SettingsWindowController(model: SettingsModel(folder: folder))
+        recorder = RecorderToolbarModel(defaults: defaults)
+        settings = SettingsWindowController(
+            model: SettingsModel(folder: folder), recorder: recorder, loginItem: LoginItem(service: login.service))
+    }
+
+    private func window(for folder: SaveFolder) -> SettingsWindowController {
+        SettingsWindowController(
+            model: SettingsModel(folder: folder), recorder: recorder, loginItem: LoginItem(service: login.service))
     }
 
     deinit {
@@ -109,7 +118,7 @@ import Testing
         bookmarks.make = { _ in throw Refused() }
         let folder = SaveFolder(
             standard: standard, defaults: defaults, bookmarks: bookmarks, limit: SaveFolderTests.noLimit)
-        let settings = SettingsWindowController(model: SettingsModel(folder: folder))
+        let settings = window(for: folder)
         settings.keep(clips)
         for _ in 0..<1_000 where settings.refused == nil { try await Task.sleep(for: .milliseconds(10)) }
         #expect(settings.refused == clips)
@@ -141,7 +150,7 @@ import Testing
         #expect(model.refusal(of: URL(filePath: long)).message.hasPrefix("Could not switch to Archive/…/Onboarding"))
     }
 
-    @Test func theWindowIsAsWideAsItsRowAndLeftOutOfRecordings() throws {
+    @Test func theWindowIsAsWideAsItsRowsAndLeftOutOfRecordings() throws {
         @MainActor final class Made { var window: NSWindow? }
         let made = Made()
         let watcher = NotificationCenter.default.addObserver(
@@ -158,8 +167,58 @@ import Testing
         #expect(!window.styleMask.contains(.miniaturizable))
         let content = window.contentRect(forFrameRect: window.frame)
         #expect(content.width == 560)
-        // 24, the label, 12, the folder, 12, one line, 24.
-        #expect((130...160).contains(content.height), "\(content.height)")
+        // 24, the label, 12, the folder, 12, one line, 24, and three rows of about 76.
+        #expect((355...397).contains(content.height), "\(content.height)")
+    }
+
+    /// Each row's switch shows what is stored for it, and nothing else moves when one changes.
+    @Test func eachRowShowsItsSetting() throws {
+        let item = LoginItem(service: login.service)
+        func draw() throws -> Picture {
+            item.refresh()
+            return try Picture(
+                of: SettingsView(
+                    model: model, recorder: recorder, loginItem: item, showInFinder: {}, choose: {}, onHeight: { _ in })
+            )
+        }
+        let before = try draw()
+        #expect(recorder.countdownOn && !recorder.hidesDesktopIcons)
+        var rows: [CGRect] = []
+        recorder.countdownOn = false
+        rows.append(try draw().box(whereItDiffersFrom: before))
+        recorder.countdownOn = true
+        recorder.hidesDesktopIcons = true
+        rows.append(try draw().box(whereItDiffersFrom: before))
+        recorder.hidesDesktopIcons = false
+        login.status = .enabled
+        rows.append(try draw().box(whereItDiffersFrom: before))
+        // OFF and ON, 44 by 30 each, inside a hairline at the right.
+        #expect(rows.map(\.minX) == [447, 447, 447], "\(rows)")
+        #expect(rows.allSatisfy { $0.width == 88 && (30...31).contains($0.height) }, "\(rows)")
+        for (row, next) in zip(rows, rows.dropFirst()) {
+            #expect((72...83).contains(next.minY - row.minY), "\(rows)")
+        }
+    }
+
+    @Test func openAtLoginHeldBackByMacOSGetsAButtonAndTheWindowGrows() async throws {
+        let window = settings.makeWindow()
+        let before = window.frame
+        // Turned on, then held back in System Settings.
+        login.status = .requiresApproval
+        settings.windowDidBecomeKey(Notification(name: NSWindow.didBecomeKeyNotification))
+        defer { settings.windowWillClose(Notification(name: NSWindow.willCloseNotification)) }
+        for _ in 0..<100 where window.frame.height == before.height {
+            window.contentView?.layoutSubtreeIfNeeded()
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        // 8, and the button.
+        #expect(window.frame.height - before.height == 44, "\(window.frame) after \(before)")
+        #expect(window.frame.maxY == before.maxY)
+        // At once when it is read before the window opens.
+        login.status = .notRegistered
+        settings.readLoginItem()
+        #expect(window.frame == before)
+        #expect(login.calls.isEmpty)
     }
 
     @Test func aLongFolderIsShortenedAndTheWindowGrowsDownward() async throws {
@@ -171,7 +230,7 @@ import Testing
         let folder = SaveFolder(
             standard: CaptureEngine.moviesFolder, defaults: defaults,
             bookmarks: .files(creating: [], resolving: []), limit: SaveFolderTests.noLimit)
-        let settings = SettingsWindowController(model: SettingsModel(folder: folder))
+        let settings = window(for: folder)
         let model = settings.model
         try await model.choose(deep)
         let path = SettingsView.path(of: model)
@@ -197,7 +256,26 @@ import Testing
     @Test func opensInTheMiddleOfItsDisplay() {
         #expect(
             SettingsWindowController.origin(
-                of: CGSize(width: 560, height: 170), in: CGRect(x: 1440, y: 25, width: 1920, height: 1055))
+                of: CGSize(width: 560, height: 170), in: CGRect(x: 1440, y: 25, width: 1920, height: 1055),
+                clearOf: nil)
                 == CGPoint(x: 2120, y: 468))
+    }
+
+    /// The toolbar floats over every window, so Settings opens beside it where it would be under.
+    @Test(arguments: [
+        // Out of the way already, near the bottom.
+        (CGFloat(120), CGFloat(281)), (173, 281),
+        // 16 pt above it, or below it where there is no room above.
+        (200, 308), (350, 458), (600, 174), (680, 254),
+        // No room for either: as far from it as the display allows.
+        (430, 537), (450, 25),
+    ])
+    func opensClearOfTheToolbar(toolbarY: CGFloat, y: CGFloat) {
+        // A 1440 × 900 display without its menu bar and Dock, with the window 410 pt tall.
+        let area = CGRect(x: 0, y: 25, width: 1440, height: 922)
+        let toolbar = CGRect(x: 320, y: toolbarY, width: 800, height: 92)
+        let size = CGSize(width: 560, height: 410)
+        let origin = SettingsWindowController.origin(of: size, in: area, clearOf: toolbar)
+        #expect(origin == CGPoint(x: 440, y: y))
     }
 }

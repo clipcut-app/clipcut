@@ -4,9 +4,8 @@ import ClipCutCore
 /// App-wide setup that has to happen before the first window opens.
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
-    /// Shared with the menu bar menu.
+    /// Shared with the menu bar menu and the Settings window.
     let toolbarModel: RecorderToolbarModel
-    let loginItem = LoginItem()
     private(set) var toolbar: RecorderToolbarController?
     private var hotKeys: GlobalHotKeys?
     let editors: EditorWindows
@@ -32,11 +31,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         defaults: UserDefaults = .standard, onlyCopy: OnlyCopy? = nil
     ) {
         self.engine = engine
-        settings = SettingsWindowController(model: SettingsModel(folder: saveFolder ?? SaveFolder(defaults: defaults)))
+        toolbarModel = RecorderToolbarModel(defaults: defaults)
+        settings = SettingsWindowController(
+            model: SettingsModel(folder: saveFolder ?? SaveFolder(defaults: defaults)), recorder: toolbarModel,
+            loginItem: LoginItem())
         self.editors = editors
         self.defaults = defaults
         self.onlyCopy = onlyCopy
-        toolbarModel = RecorderToolbarModel(defaults: defaults)
         super.init()
     }
 
@@ -123,7 +124,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func start() {
-        loginItem.followMenus()
         // The recording toolbar is the first thing ClipCut shows, except at login.
         let toolbar = RecorderToolbarController(model: toolbarModel, defaults: defaults)
         toolbar.engine = engine
@@ -135,6 +135,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             openInFront(package, takingKeyboard: wasPressed, wasCutShort: wasCutShort)
         }
         toolbar.onWillRecord = { [weak self] in self?.settings.close() }
+        toolbar.onShowSettings = { [weak self] in self?.showSettings() }
         if !openedAtLogin { toolbar.show(takingFocus: false) }
         self.toolbar = toolbar
 
@@ -256,9 +257,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard canShowSettings, otherCopy == nil else { return }
         // A picker would cover the window.
         toolbar?.cancelPickers()
-        // From the menu bar ClipCut may not be the app in front.
+        // From the menu bar or the toolbar ClipCut may not be the app in front.
         NSApp.activate(ignoringOtherApps: true)
-        settings.show()
+        settings.show(clearOf: toolbar?.coveredFrame)
     }
 
     /// Closing the last editor window leaves ClipCut running with the toolbar.

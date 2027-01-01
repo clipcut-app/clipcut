@@ -109,6 +109,8 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
     var onOpenEditor: (_ wasPressed: Bool, _ wasCutShort: Bool) -> Void = { _, _ in }
     /// Called when a recording is asked for, and again right before it counts down or starts.
     var onWillRecord: () -> Void = {}
+    /// The cog was pressed.
+    var onShowSettings: () -> Void = {}
     /// Called as the countdown starts and ends, to hold Esc as a hot key while it runs.
     var onCountdown: (Bool) -> Void = { _ in }
     private let positions: ToolbarPositions
@@ -181,6 +183,7 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
         var view = RecordingToolbarView(
             model: model, onClose: { [weak self] in self?.hide() }, onRecord: { [weak self] in self?.onRecord() },
             onMoved: { [weak self] in self?.saveSpot() })
+        view.onSettings = { [weak self] in self?.onShowSettings() }
         view.stripActions = StripActions(
             stop: { [weak self] in self?.apply { $0.stop() } },
             discard: { [weak self] in self?.apply { $0.askToDiscard() } },
@@ -248,6 +251,12 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
     /// Where the toolbar or the strip is on screen.
     var barFrame: CGRect { panel.frame }
 
+    /// What the toolbar and the slip with it cover, or nil while the toolbar is hidden.
+    var coveredFrame: CGRect? {
+        guard isVisible else { return nil }
+        return slipShown == nil ? panel.frame : panel.frame.union(slip.frame)
+    }
+
     /// Gives the bar keyboard focus where it is, for when it is already showing. Focus
     /// starts on the chosen mode, so Space or Return straight after never hides the bar.
     func focus() {
@@ -270,6 +279,7 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
         case .ignored: return false
         case .handled: return true
         case .press(.close): hide()
+        case .press(.settings): onShowSettings()
         case .press(.record): onRecord()
         case .press(.modes): break
         case .press(.source): showSourceList()

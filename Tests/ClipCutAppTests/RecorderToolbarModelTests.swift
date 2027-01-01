@@ -221,8 +221,8 @@ import Testing
         let model = RecorderToolbarModel(defaults: defaults)
         model.displayName = "Built-in display"
         _ = model.mayReadScreen()
-        #expect(model.tabParts == [.close, .modes, .record, .statusButton])
+        #expect(model.tabParts == [.close, .settings, .modes, .record, .statusButton])
         _ = model.mayReadScreen()
-        #expect(model.tabParts == [.close, .modes, .record])
+        #expect(model.tabParts == [.close, .settings, .modes, .record])
     }
 }

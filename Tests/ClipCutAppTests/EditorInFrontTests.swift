@@ -69,7 +69,7 @@ import Testing
         #expect(seen.staysOpenWhenItSaysNo)
         // ClipCut's menu in the menu bar, by what the recorder is doing.
         let idle = "Show Recording Toolbar ⇧⌘1"
-        #expect(seen.recorderMenus["Idle"]?.prefix(1) == [idle])
+        #expect(seen.recorderMenus["Idle"] == [idle, "Settings… ⌘,", "Quit ClipCut ⌘q"])
         #expect(seen.recorderMenus["Recording"]?.prefix(2) == ["Stop Recording ⇧⌘2", "Hide Recording Strip ⇧⌘1"])
         #expect(seen.recorderMenus["Strip hidden"]?.prefix(2) == ["Stop Recording ⇧⌘2", "Show Recording Strip ⇧⌘1"])
         #expect(seen.recorderMenus["Recording"]?.contains(idle) == false)
@@ -174,8 +174,7 @@ private struct MenusApp: App {
         model.phase = phase
         model.stripIsHidden = stripIsHidden
         return RecorderMenu(
-            model: model, loginItem: LoginItem(), showToolbar: {}, toggleStrip: {}, stopRecording: {},
-            showSettings: {})
+            model: model, showToolbar: {}, toggleStrip: {}, stopRecording: {}, showSettings: {})
     }
 
     @MainActor static func run(savingTo file: URL) async throws -> Never {

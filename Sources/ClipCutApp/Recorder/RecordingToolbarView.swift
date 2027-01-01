@@ -2,13 +2,14 @@ import AppKit
 import ClipCutDesign
 import SwiftUI
 
-/// The floating bar: grip, close, the three modes, the source readout and Record.
+/// The floating bar: grip, close, Settings, the three modes, the source readout and Record.
 struct RecordingToolbarView: View {
     let model: RecorderToolbarModel
     let onClose: () -> Void
     let onRecord: () -> Void
     /// Called when the person finishes dragging the bar.
     let onMoved: () -> Void
+    var onSettings: () -> Void = {}
     /// Stop, Discard and the confirm row's buttons, while the bar is the recording strip.
     var stripActions = StripActions()
     /// Where the SOURCE readout sits in the bar, top-left origin, so its list opens under it.
@@ -60,6 +61,13 @@ struct RecordingToolbarView: View {
             .toolbarButton(focused: model.keyFocus == .close)
             .help("Close")
             .accessibilityLabel("Close")
+
+            Button(action: onSettings) {
+                ToolbarIcon(glyph: .settings, size: 20).frame(width: 40, height: 40).contentShape(Rectangle())
+            }
+            .toolbarButton(focused: model.keyFocus == .settings)
+            .help("Settings (⌘,)")
+            .accessibilityLabel("Settings")
 
             rule(margin: 10)
             ModeSwitch(model: model)

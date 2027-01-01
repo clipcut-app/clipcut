@@ -44,7 +44,7 @@ struct AreaSize: Equatable, Sendable {
 /// is the strip, with Stop, Discard and Hide, or its confirm row, with Keep and Discard.
 enum ToolbarPart: CaseIterable, Sendable {
     /// `source` is the SOURCE readout, a stop only while it opens the window list.
-    case close, modes, source, record
+    case close, settings, modes, source, record
     case stop, discard, hide
     case keep, confirmDiscard
     /// The StatusSlip's button, after Record.
@@ -56,7 +56,7 @@ enum ToolbarPart: CaseIterable, Sendable {
 /// What a key press on the toolbar comes to.
 enum ToolbarKeyResult: Equatable, Sendable {
     case handled, ignored
-    /// Press Close or Record, which the controller carries out.
+    /// Press Close, the cog or Record, which the controller carries out.
     case press(ToolbarPart)
 }
 
@@ -246,7 +246,7 @@ final class RecorderToolbarModel {
         case .stopNotice: stopNotice?.buttonTitle != nil ? [.noticeButton] : []
         case .starting, .stopping, .discarding, .countdown, .flash: []
         case .idle:
-            [.close, .modes] + (sourceIsMenu ? [.source] : []) + (canRecord ? [.record] : [])
+            [.close, .settings, .modes] + (sourceIsMenu ? [.source] : []) + (canRecord ? [.record] : [])
                 + (status.shown?.buttonTitle != nil ? [.statusButton] : [])
         }
     }
@@ -257,7 +257,7 @@ final class RecorderToolbarModel {
     }
 
     /// Tab and Shift-Tab move through `tabParts`, wrapping at the ends. On the toolbar that
-    /// is Close, the modes and Record, which is skipped while it is off.
+    /// is Close, the cog, the modes and Record, which is skipped while it is off.
     func moveFocus(forward: Bool) {
         let parts = tabParts
         guard !parts.isEmpty else { return }
@@ -277,7 +277,7 @@ final class RecorderToolbarModel {
         case _ where shift:
             return .ignored
         case ToolbarKeyCode.left, ToolbarKeyCode.right:
-            // The arrows change the mode, unless Close or Record has focus.
+            // The arrows change the mode, unless Close, the cog or Record has focus.
             guard phase == .idle, keyFocus == nil || keyFocus == .modes else { return .ignored }
             stepMode(by: code == ToolbarKeyCode.left ? -1 : 1)
             return .handled

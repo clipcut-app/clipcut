@@ -2,19 +2,93 @@ import AppKit
 import ClipCutDesign
 import SwiftUI
 
-/// The Settings window's content: one row, for the folder.
+/// The Settings window's content: the folder, and a row each for what is on or off.
 struct SettingsView: View {
     static let width = 560.0
 
     let model: SettingsModel
+    @Bindable var recorder: RecorderToolbarModel
+    let loginItem: LoginItem
     let showInFinder: @MainActor () -> Void
     let choose: @MainActor () -> Void
     let onHeight: (Double) -> Void
 
     var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            folder.padding(.vertical, Spacing.s6)
+            row("Countdown", "3 seconds before a recording starts.", isOn: $recorder.countdownOn)
+            row(
+                "Hide desktop icons", "Left out of the recording. They stay on your desktop.",
+                isOn: $recorder.hidesDesktopIcons)
+            let isHeldBack = loginItem.state == .needsApproval
+            row(
+                "Open at login",
+                isHeldBack ? "macOS has not allowed this yet." : "ClipCut waits in the menu bar until you need it.",
+                isOn: Binding(get: { loginItem.state == .on }, set: { loginItem.set($0) })
+            ) {
+                if isHeldBack {
+                    button("Allow in System Settings…", in: Palette.acetate800) { loginItem.set(true) }
+                        .padding(.top, Spacing.s2)
+                }
+            }
+        }
+        .padding(.horizontal, Spacing.s6)
+        .frame(width: Self.width, alignment: .leading)
+        .fixedSize(horizontal: false, vertical: true)
+        .focusEffectDisabled()  // SettingsButtonStyle and OffOnToggle draw the design's focus box instead.
+        .background(Color(Palette.bench100))
+        .onGeometryChange(for: Double.self) {
+            $0.size.height
+        } action: {
+            onHeight($0)
+        }
+        .onChange(of: model.note) { _, note in
+            var text = AttributedString(note.sentence(naming: \.full))
+            text.accessibilitySpeechAnnouncementPriority = .low
+            AccessibilityNotification.Announcement(text).post()
+        }
+    }
+
+    /// What it is, what it does, and its switch at the right.
+    private func row<Under: View>(
+        _ title: String, _ note: String, isOn: Binding<Bool>, @ViewBuilder under: () -> Under = { EmptyView() }
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            RowRule()
+            VStack(alignment: .leading, spacing: 0) {
+                HStack(spacing: Spacing.s4) {
+                    VStack(alignment: .leading, spacing: Spacing.s1) {
+                        Text(title)
+                            .textStyle(Typography.body)
+                            .foregroundStyle(Color(Palette.text))
+                            // The switch says it.
+                            .accessibilityHidden(true)
+                        Text(note)
+                            .textStyle(Typography.label)
+                            .foregroundStyle(Color(Palette.textMuted))
+                    }
+                    Spacer(minLength: 0)
+                    OffOnToggle(label: title, isOn: isOn.wrappedValue) { isOn.wrappedValue = $0 }
+                        .onKeyPress(.space, phases: [.down, .repeat]) { press in
+                            // Held down, it switches once.
+                            if press.phase == .down { isOn.wrappedValue.toggle() }
+                            return .handled
+                        }
+                        // Read before what is said of it.
+                        .accessibilitySortPriority(1)
+                }
+                // Under both, so the switch stays where it is.
+                under()
+            }
+            .padding(.vertical, 18)
+            .accessibilityElement(children: .contain)
+        }
+    }
+
+    private var folder: some View {
         let path = Self.path(of: model)
         let note = FittedSentence(model.note.sentence(naming:), in: Self.noteRoom, style: Typography.label)
-        VStack(alignment: .leading, spacing: Spacing.s3) {
+        return VStack(alignment: .leading, spacing: Spacing.s3) {
             Text("Save recordings to")
                 .textStyle(Typography.body)
                 .foregroundStyle(Color(Palette.text))
@@ -44,21 +118,6 @@ struct SettingsView: View {
                 .fixedSize(horizontal: false, vertical: true)
                 .help(note.tooltip ?? "")
                 .accessibilityLabel(model.note.sentence(naming: \.full))
-        }
-        .padding(Spacing.s6)
-        .frame(width: Self.width, alignment: .leading)
-        .fixedSize(horizontal: false, vertical: true)
-        .focusEffectDisabled()  // SettingsButtonStyle draws the design's focus box instead.
-        .background(Color(Palette.bench100))
-        .onGeometryChange(for: Double.self) {
-            $0.size.height
-        } action: {
-            onHeight($0)
-        }
-        .onChange(of: model.note) { _, note in
-            var text = AttributedString(note.sentence(naming: \.full))
-            text.accessibilitySpeechAnnouncementPriority = .low
-            AccessibilityNotification.Announcement(text).post()
         }
     }
 

@@ -40,10 +40,14 @@ import Testing
         model.handleKey(code: code, characters: characters, shift: shift, isRepeat: isRepeat)
     }
 
-    @Test @MainActor func tabStopsAtCloseTheModesAndRecord() {
+    @Test @MainActor func tabStopsAtCloseSettingsTheModesAndRecord() {
         let model = model()
         #expect(press(model, ToolbarKeyCode.tab) == .handled)
         #expect(model.keyFocus == .close)
+        _ = press(model, ToolbarKeyCode.tab)
+        #expect(model.keyFocus == .settings)
+        #expect(press(model, ToolbarKeyCode.space) == .press(.settings))
+        #expect(press(model, ToolbarKeyCode.right) == .ignored)
         _ = press(model, ToolbarKeyCode.tab)
         #expect(model.keyFocus == .modes)
         _ = press(model, ToolbarKeyCode.tab)
@@ -160,12 +164,12 @@ import Testing
         model.onPickWindow = { picked += 1 }
         model.mode = .window
         model.window = WindowChoice(id: 7, processID: 100, app: "Safari", title: "Release notes")
-        #expect(model.tabParts == [.close, .modes, .source, .record])
+        #expect(model.tabParts == [.close, .settings, .modes, .source, .record])
         model.keyFocus = .source
         #expect(press(model, ToolbarKeyCode.space) == .press(.source))
         // Leaving Window mode takes the readout's stop away, and its focus box with it.
         model.mode = .display
-        #expect(model.tabParts == [.close, .modes, .record])
+        #expect(model.tabParts == [.close, .settings, .modes, .record])
         #expect(model.keyFocus == nil)
         #expect(listed == 0 && picked == 0)
     }
@@ -208,7 +212,7 @@ import Testing
         model.hasScreenAccess = false
         model.status.set(.permissionNeeded)
         #expect(!model.canRecord)
-        #expect(model.tabParts == [.close, .modes, .statusButton])
+        #expect(model.tabParts == [.close, .settings, .modes, .statusButton])
         model.keyFocus = .statusButton
         #expect(press(model, ToolbarKeyCode.space) == .press(.statusButton))
         model.status.clear { $0 == .permissionNeeded }
