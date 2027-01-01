@@ -1,0 +1,32 @@
+# Temporary: on a branch that is never merged.
+name: Preview zoom probe
+
+on:
+  push:
+    branches: [claude/project-thread-206im3]
+
+permissions: {}
+
+jobs:
+  probe:
+    name: Probe
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-26-intel, macos-26]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: xcrun swiftc -O -parse-as-library -swift-version 5 -target "$(uname -m)-apple-macos15.0" probe/Probe.swift -o "$RUNNER_TEMP/probe"
+      - run: |
+          "$RUNNER_TEMP/probe" &
+          probe=$!
+          (sleep 240; kill "$probe") &
+          wait "$probe"
