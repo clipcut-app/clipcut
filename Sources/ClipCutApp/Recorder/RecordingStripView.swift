@@ -1,9 +1,9 @@
 import ClipCutDesign
 import SwiftUI
 
-/// What the toolbar becomes while recording: grip, lamp, time, Stop and Discard, or the
-/// Discard confirm row. It has the toolbar's body and height; its width fits its parts. What
-/// is not a button lets presses through to the `MoveHandle` behind it.
+/// What the toolbar becomes while recording: grip, the word RECORDING over the time, Stop and
+/// Discard, or the Discard confirm row. It has the toolbar's body and height; its width fits
+/// its parts. What is not a button lets presses through to the `MoveHandle` behind it.
 struct RecordingStripView: View {
     let model: RecorderToolbarModel
     let actions: StripActions
@@ -19,9 +19,6 @@ struct RecordingStripView: View {
             .padding(.trailing, -Self.groupGap)
             .help("Move strip")
 
-            // The lamp stays in the confirm row too: capture is still running.
-            Lamp(lit: model.lampLit).allowsHitTesting(false)
-
             ZStack(alignment: .leading) {
                 if let notice = model.stopNotice {
                     noticeRow(notice).transition(.opacity)
@@ -30,6 +27,8 @@ struct RecordingStripView: View {
                 } else {
                     stripParts.transition(.opacity)
                 }
+                // Over both rows, so it stays steady while one fades into the other.
+                recordingWord
             }
             .animation(reduceMotion ? nil : Self.crossFade, value: model.phase == .confirmingDiscard)
             .animation(reduceMotion ? nil : Self.crossFade, value: model.stopNotice)
@@ -41,6 +40,40 @@ struct RecordingStripView: View {
     }
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    /// RECORDING, in the place the rows leave for it. Capture still runs while the confirm row
+    /// shows, so it stays there too. It goes at Stop, and its place stays.
+    private var recordingWord: some View {
+        VStack(alignment: .leading, spacing: Self.lineGap) {
+            Self.word.opacity(model.saysRecording ? 1 : 0)
+                // At once, also when Stop ends the confirm row and that fades out.
+                .animation(nil, value: model.saysRecording)
+            // The lines the row that shows has under it.
+            ForEach(Array(linesUnderWord.enumerated()), id: \.offset) {
+                Text(" ").textStyle($0.element).oneLine()
+            }
+        }
+        .allowsHitTesting(false)
+        // The time is read as "Recording, 4 minutes".
+        .accessibilityHidden(true)
+    }
+
+    private var linesUnderWord: [TypeStyle] {
+        if model.phase == .confirmingDiscard { return [Typography.label] }
+        return [Typography.timecodeLarge] + (lineUnderTime == nil ? [] : [Typography.label])
+    }
+
+    private static var word: some View {
+        Text("Recording").textStyle(Typography.edge).foregroundStyle(Color(Palette.splice)).oneLine()
+    }
+
+    /// Lines with room over them for the word.
+    private func underWord(@ViewBuilder _ lines: () -> some View) -> some View {
+        VStack(alignment: .leading, spacing: Self.lineGap) {
+            Self.word.hidden()
+            lines()
+        }
+    }
 
     private var stripParts: some View {
         HStack(spacing: Self.groupGap) {
@@ -71,18 +104,16 @@ struct RecordingStripView: View {
 
     /// hh:mm:ss, or Saving… while a slow stop writes the last fragment. With low disk the
     /// time turns marker and says what is free in a line under it.
-    @ViewBuilder private var time: some View {
-        if model.phase == .stopping(showsSaving: true) {
-            Text(RecordingFlow.saving)
-                .textStyle(Typography.timecodeLarge)
-                .foregroundStyle(Color(Palette.text))
-                .oneLine()
-                .allowsHitTesting(false)
-        } else {
-            let warning = model.diskWarning
-            // One line at a time: where the recording goes comes first.
-            let line = model.folderNotice?.text ?? warning?.sentence
-            VStack(alignment: .leading, spacing: 4) {
+    private var time: some View {
+        let warning = isSaving ? nil : model.diskWarning
+        return underWord {
+            if isSaving {
+                Text(RecordingFlow.saving)
+                    .textStyle(Typography.timecodeLarge)
+                    .foregroundStyle(Color(Palette.text))
+                    .oneLine()
+                    .allowsHitTesting(false)
+            } else {
                 TimelineView(.periodic(from: model.recordingStartedAt ?? .now, by: 1)) { context in
                     let time = elapsed(at: context.date)
                     Text(Timecode.strip(time))
@@ -93,20 +124,27 @@ struct RecordingStripView: View {
                         .accessibilityLabel(Self.spoken(time, model))
                 }
                 .allowsHitTesting(false)
-                if let line {
-                    Text(line)
-                        .textStyle(Typography.label)
-                        .foregroundStyle(Color(Palette.textSecondary))
-                        .oneLine()
-                        // Read with the time, and announced once when it appears.
-                        .accessibilityHidden(true)
-                        .movesBar(showing: model.folderNotice?.skipped, onMoved: onMoved)
-                }
             }
-            // The strip only grows while the line shows: spare width goes after the time,
-            // so Stop and Discard stay where they are as the numbers change.
-            .frame(maxWidth: warning == nil ? nil : .infinity, alignment: .leading)
+            if let lineUnderTime {
+                Text(lineUnderTime)
+                    .textStyle(Typography.label)
+                    .foregroundStyle(Color(Palette.textSecondary))
+                    .oneLine()
+                    // Read with the time, and announced once when it appears.
+                    .accessibilityHidden(true)
+                    .movesBar(showing: model.folderNotice?.skipped, onMoved: onMoved)
+            }
         }
+        // The strip only grows while the line shows: spare width goes after the time,
+        // so Stop and Discard stay where they are as the numbers change.
+        .frame(maxWidth: warning == nil ? nil : .infinity, alignment: .leading)
+    }
+
+    private var isSaving: Bool { model.phase == .stopping(showsSaving: true) }
+
+    /// One line at a time: where the recording goes comes first.
+    private var lineUnderTime: String? {
+        isSaving ? nil : model.folderNotice?.text ?? model.diskWarning?.sentence
     }
 
     /// The time as VoiceOver reads it, with everything the line under it has to say.
@@ -136,8 +174,8 @@ struct RecordingStripView: View {
 
     /// The strip is never wider than the toolbar: a long folder gives way, not the button.
     static func sentence(of notice: StopNotice) -> FittedSentence {
-        // The grip, the lamp and the gaps around them.
-        var room = ToolbarPlacement.barSize.width - 34 - 44 - 2 * groupGap
+        // The grip and the gap at the right end.
+        var room = ToolbarPlacement.barSize.width - 34 - groupGap
         if let title = notice.buttonTitle {
             room -= FittedSentence.width(of: title, style: QuietLabel.style) + 32 + groupGap
         }
@@ -155,8 +193,8 @@ struct RecordingStripView: View {
             FittedSentence.width(of: "Stop", style: QuietLabel.style)
             + FittedSentence.width(of: RecordingShortcut.label, style: Typography.tag)
             + FittedSentence.width(of: "Discard", style: QuietLabel.style)
-        // The grip, the lamp, the rule, the gaps, and what Stop and Discard have round their labels.
-        let rest: CGFloat = 34 + 44 + 1 + 5 * groupGap + 68 + 32
+        // The grip, the rule, the gaps, and what Stop and Discard have round their labels.
+        let rest: CGFloat = 34 + 1 + 4 * groupGap + 68 + 32
         let room = ToolbarPlacement.barSize.width - rest - labels
         let whole = SaveFolderName.readable(skipped.lastPathComponent)
         let name = SaveFolderName.cut(whole) {
@@ -168,12 +206,14 @@ struct RecordingStripView: View {
 
     private var confirmRow: some View {
         HStack(spacing: Self.groupGap) {
-            // Capture carries on while the row shows, so the time it names keeps counting.
-            TimelineView(.periodic(from: model.recordingStartedAt ?? .now, by: 1)) { context in
-                Text(Timecode.discardQuestion(elapsed(at: context.date)))
-                    .textStyle(Typography.label)
-                    .foregroundStyle(Color(Palette.text))
-                    .oneLine()
+            underWord {
+                // Capture carries on while the row shows, so the time it names keeps counting.
+                TimelineView(.periodic(from: model.recordingStartedAt ?? .now, by: 1)) { context in
+                    Text(Timecode.discardQuestion(elapsed(at: context.date)))
+                        .textStyle(Typography.label)
+                        .foregroundStyle(Color(Palette.text))
+                        .oneLine()
+                }
             }
             .allowsHitTesting(false)
             Button(action: actions.keep) {
@@ -201,6 +241,8 @@ struct RecordingStripView: View {
     }
 
     static let groupGap: CGFloat = 16
+    /// Between the word, the time and the line under it.
+    private static let lineGap: CGFloat = 4
     /// The confirm row's cross-fade, on the clamp curve like all motion.
     static let crossFade = Animation.timingCurve(
         Motion.clampCurve.x1, Motion.clampCurve.y1, Motion.clampCurve.x2, Motion.clampCurve.y2, duration: Motion.clamp)
@@ -223,19 +265,6 @@ struct StripActions {
     var keep: () -> Void = {}
     var confirmDiscard: () -> Void = {}
     var showInFinder: () -> Void = {}
-}
-
-/// A steady splice square with a splice-ink diamond. Until the fold ends it is not lit.
-private struct Lamp: View {
-    let lit: Bool
-
-    var body: some View {
-        ToolbarIcon(glyph: .recordDiamond, size: 14)
-            .foregroundStyle(Color(lit ? Palette.spliceInk : Palette.bench700))
-            .frame(width: 44, height: 44)
-            .background(Color(lit ? Palette.splice : Palette.bench400))
-            .accessibilityHidden(true)
-    }
 }
 
 /// Quiet buttons: a 1 pt border edge and acetate-600 text, or acetate-800 for the strip's

@@ -496,9 +496,9 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
             if model.recordingStartedAt == nil { model.recordingStartedAt = .now }
             if diskWatch == nil { watchDisk() }
         case .stopping where model.recordingStoppedAt == nil, .stopNotice where model.recordingStoppedAt == nil:
-            // The lamp goes out and the time stops at once; the strip stays until saving ends.
+            // RECORDING goes and the time stops at once; the strip stays until saving ends.
             model.recordingStoppedAt = .now
-            model.lampLit = false
+            model.saysRecording = false
         case .idle:
             model.recordingStartedAt = nil
             model.recordingStoppedAt = nil
@@ -536,10 +536,10 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
         apply { $0.escape() }
     }
 
-    /// Once capture runs, the toolbar folds into the strip from the right, then the lamp
-    /// lights. With Reduce Motion it is a cut.
+    /// Once capture runs, the toolbar folds into the strip from the right, then the word
+    /// RECORDING appears. With Reduce Motion it is a cut.
     private func fold() {
-        model.lampLit = false
+        model.saysRecording = false
         model.stopNotice = nil
         model.diskWarning = nil
         model.folderNotice = engine?.skippedFolder.map { skipped in
@@ -552,14 +552,14 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
         let width = stripWidth()
         guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else {
             setBarWidth(width)
-            model.lampLit = true
+            model.saysRecording = true
             holdFolderNotice()
             return
         }
         setBarWidth(width, duration: Motion.fold, timing: .clamp) { [weak self] in
-            // A strip that unfolded again during the fold stays dark.
+            // Not on a strip that unfolded again during the fold.
             guard let self, model.showsStrip, flow.isRecording else { return }
-            model.lampLit = true
+            model.saysRecording = true
             holdFolderNotice()
         }
     }
@@ -596,7 +596,7 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
     /// toolbar, with the same mode and area, kept inside the display.
     private func unfold() {
         model.stopNotice = nil
-        model.lampLit = false
+        model.saysRecording = false
         model.showsStrip = false
         var target = panel.frame
         target.size = ToolbarPlacement.barSize
@@ -631,20 +631,20 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
                 guard let self, self.flow.phase == .idle, !self.wantsVisible else { return }
                 self.panel.orderOut(nil)
                 self.model.showsStrip = false
-                self.model.lampLit = false
+                self.model.saysRecording = false
                 self.model.stopNotice = nil
                 self.setBarWidth(ToolbarPlacement.barSize.width)
             }
         }
     }
 
-    /// Capture stopped by itself: the strip says why in place of its time and buttons, the
-    /// lamp out, and resizes to fit the sentence.
+    /// Capture stopped by itself: the strip says why in place of its time and buttons,
+    /// without the word RECORDING, and resizes to fit the sentence.
     private func showStopNotice(_ reason: StopNotice.Reason, length: Duration) {
         let notice = StopNotice(
             reason: reason, savedUpTo: length,
             folder: SaveFolderName(engine?.folder ?? CaptureEngine.moviesFolder))
-        model.lampLit = false
+        model.saysRecording = false
         model.stopNotice = notice
         announce(notice.sentence)
         // Wider than the strip.
@@ -945,7 +945,7 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
         engine?.prepare()
         // Shown again during the fade after a save: it comes back as the toolbar.
         model.showsStrip = false
-        model.lampLit = false
+        model.saysRecording = false
         model.stopNotice = nil
         checkScreenAccess()
         appear(on: display, takingFocus: takingFocus)

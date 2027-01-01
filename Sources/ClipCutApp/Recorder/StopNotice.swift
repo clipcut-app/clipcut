@@ -22,8 +22,8 @@ enum CaptureEnding: Equatable, Sendable {
     }
 }
 
-/// The sentence the strip shows when capture stops by itself, in place of the time, Stop
-/// and Discard, with the lamp out. It stays while the editor opens what was saved.
+/// The sentence the strip shows when capture stops by itself, in place of the time and
+/// the buttons. It stays while the editor opens what was saved.
 struct StopNotice: Equatable, Sendable {
     enum Reason: Equatable, Sendable {
         /// Screen Recording access was turned off.
