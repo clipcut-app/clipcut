@@ -132,6 +132,82 @@ import Testing
         #expect(controller.model.project.timeline.cuts.isEmpty)
     }
 
+    /// Looking closer changes nothing in the video, so it goes on while an MP4 saves.
+    @Test func thePreviewsZoomKeysWorkWhileAnMP4Saves() async throws {
+        let fake = MP4SaverTests.FakeExport()
+        let controller = try savingController(fake)
+        let (zoom, playback) = (controller.previewZoom, try #require(controller.model.playback))
+        zoom.fit = PreviewFit(stage: CGSize(width: 1120, height: 594), savedWidth: 1920, savedHeight: 1080, scale: 2)
+        func press(_ code: UInt16, _ characters: String, _ modifiers: NSEvent.ModifierFlags = []) throws {
+            let event = try #require(
+                NSEvent.keyEvent(
+                    with: .keyDown, location: .zero, modifierFlags: modifiers, timestamp: 0,
+                    windowNumber: controller.window.windowNumber, context: nil, characters: characters,
+                    charactersIgnoringModifiers: characters, isARepeat: false, keyCode: code))
+            controller.window.keyDown(with: event)
+        }
+        controller.model.saveMP4()
+        try press(6, "z")
+        #expect(zoom.zoom.amount == 2)
+        let before = zoom.zoom
+        try press(124, "\u{F703}", [.option, .function, .numericPad])
+        #expect(zoom.zoom != before)
+        #expect(playback.playhead == .zero)
+        // ⌘Z is Undo's.
+        try press(6, "z", [.command])
+        #expect(zoom.zoom.isZoomed)
+        try press(6, "z")
+        #expect(!zoom.zoom.isZoomed)
+        await settle()
+        fake.end(.failure(.cancelled))
+        await settle()
+    }
+
+    /// Takes every key, as a slider with the keyboard takes the arrows.
+    private final class KeyTaker: NSView {
+        var taken = 0
+        override var acceptsFirstResponder: Bool { true }
+        override func keyDown(with event: NSEvent) { taken += 1 }
+    }
+
+    @Test func optionWithAnArrowMovesThePreviewWhereverTheKeyboardIs() throws {
+        let controller = EditorWindowController(model: EditorModel(try EditorPackage.open(package)))
+        let (window, zoom) = (controller.window, controller.previewZoom)
+        zoom.fit = PreviewFit(stage: CGSize(width: 1120, height: 594), savedWidth: 1920, savedHeight: 1080, scale: 2)
+        func press(_ modifiers: NSEvent.ModifierFlags) throws {
+            let event = try #require(
+                NSEvent.keyEvent(
+                    with: .keyDown, location: .zero, modifierFlags: modifiers.union([.function, .numericPad]),
+                    timestamp: 0, windowNumber: window.windowNumber, context: nil, characters: "\u{F703}",
+                    charactersIgnoringModifiers: "\u{F703}", isARepeat: false, keyCode: 124))
+            window.sendEvent(event)
+        }
+        let taker = KeyTaker()
+        let content = try #require(window.contentView)
+        content.addSubview(taker)
+        #expect(window.makeFirstResponder(taker))
+        // At Fit there is nothing to move, and it still does not reach the slider.
+        try press(.option)
+        #expect(taker.taken == 0)
+        zoom.toggle()
+        let before = zoom.zoom
+        try press(.option)
+        #expect(zoom.zoom != before)
+        #expect(taker.taken == 0)
+        try press([])
+        try press([.option, .shift])
+        #expect(taker.taken == 2)
+
+        // In a field it goes to the next word.
+        let field = NSTextField(string: "56 px")
+        content.addSubview(field)
+        #expect(window.makeFirstResponder(field))
+        let typing = zoom.zoom
+        try press(.option)
+        #expect(zoom.zoom == typing)
+        window.close()
+    }
+
     @Test func keysDoNothingWhileAnMP4Saves() async throws {
         let fake = MP4SaverTests.FakeExport()
         let model = EditorModel(

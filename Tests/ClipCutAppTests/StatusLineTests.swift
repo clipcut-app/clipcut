@@ -1,6 +1,8 @@
 import AppKit
 import ClipCutCore
+import ClipCutDesign
 import Foundation
+import SwiftUI
 import Testing
 
 @testable import ClipCutApp
@@ -84,6 +86,32 @@ import Testing
         for (name, picture) in pictures {
             let data = try #require(picture.representation(using: .png, properties: [:]))
             try data.write(to: folder.appending(path: "status-line-\(name).actual.png"))
+        }
+    }
+
+    /// The zoom control and the saved size take their part of the row in the smallest window.
+    @Test func theLongestLinesFitBesideTheZoomControl() throws {
+        let readout = FittedSentence.width(of: "1920 × 1080 · 60 FPS", style: Typography.mono)
+        let room = Self.stage.width - 2 * Spacing.s6 - PreviewZoomControl.width - readout - 3 * Spacing.s4
+        func height(_ status: EditorStatus) throws -> Int {
+            try Picture(
+                of: StatusLine(status: status, besideZoom: true, retry: {}, showFolder: {}).frame(width: room)
+            ).height
+        }
+        let (long, movies) = (Self.folderName, SaveFolderName(full: "~/Movies/ClipCut"))
+        let line = Int(Typography.label.lineHeight)
+        for status in [
+            EditorStatus.editsNotKept(folder: long), .waiting(folder: long), .cantWrite(folder: long),
+            .savedElsewhere(skipped: long, folder: movies), .stalled,
+        ] {
+            #expect(try height(status) <= 2 * line + 2, "\(status)")
+        }
+        // The two longest name both folders and what to do. They take a third line.
+        for status in [
+            EditorStatus.notSavedElsewhere(skipped: long, folder: movies, .diskFull(needed: "140 MB")),
+            .notSavedElsewhere(skipped: long, folder: movies, .cantWrite),
+        ] {
+            #expect(try height(status) <= 3 * line + 2, "\(status)")
         }
     }
 

@@ -27,6 +27,8 @@ final class EditorWindowController: NSObject, NSWindowDelegate {
     /// What is selected on the timeline.
     let timeline: TimelineModel
     let inspector: InspectorModel
+    /// How closely the preview is looked at. It lasts as long as the window.
+    let previewZoom: PreviewZoomModel
     let window: NSWindow
     let chrome: EditorChrome
     /// The header's inset beside the window buttons, outside full screen.
@@ -40,6 +42,7 @@ final class EditorWindowController: NSObject, NSWindowDelegate {
         self.model = model
         timeline = TimelineModel(editor: model)
         inspector = InspectorModel(editor: model)
+        previewZoom = PreviewZoomModel(editor: model)
         let window = EditorWindow(
             contentRect: CGRect(origin: .zero, size: Self.defaultSize),
             styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
@@ -60,7 +63,7 @@ final class EditorWindowController: NSObject, NSWindowDelegate {
         window.delegate = self
         window.onUnhandledKey = { [weak self] event in
             guard let self else { return false }
-            return previewKey(event) || timelineKey(event)
+            return zoomKey(event) || previewKey(event) || timelineKey(event)
         }
         window.onLeavingField = { [weak self] in self?.leftField() }
         model.saver.onClose = { [weak self] in self?.saveEndedForClose() }
@@ -68,7 +71,7 @@ final class EditorWindowController: NSObject, NSWindowDelegate {
 
         let package = model.package
         let view = EditorView(
-            model: model, timeline: timeline, inspector: inspector, chrome: chrome,
+            model: model, timeline: timeline, inspector: inspector, previewZoom: previewZoom, chrome: chrome,
             onShowInFinder: { NSWorkspace.shared.activateFileViewerSelecting([package.currentURL]) },
             onShowFolder: { [weak model] in
                 guard let folder = model?.saver.folder else { return }
@@ -78,6 +81,18 @@ final class EditorWindowController: NSObject, NSWindowDelegate {
         window.center()
         // Opened while recording, it must not be in the recording even as it appears.
         NotificationCenter.default.post(name: OwnWindowSharing.windowWasMade, object: window)
+    }
+
+    /// Z, and ⌥ with an arrow, for a closer look at the preview. They come first because they
+    /// work while an MP4 saves too.
+    private func zoomKey(_ event: NSEvent) -> Bool {
+        let modifiers = event.modifierFlags.intersection([.command, .option, .control, .shift])
+        guard modifiers.isSubset(of: .option),
+            let key = PreviewZoomKey(
+                keyCode: event.keyCode, characters: event.charactersIgnoringModifiers,
+                option: modifiers.contains(.option))
+        else { return false }
+        return previewZoom.press(key, isRepeat: event.isARepeat)
     }
 
     /// Space, the arrows, Home and End for the preview, once nothing focused has taken them.
@@ -222,8 +237,18 @@ final class EditorWindow: NSWindow {
                 onLeavingField?()
             default: break
             }
+        } else if event.type == .keyDown, Self.isLook(event) {
+            keyDown(with: event)
+            return
         }
         super.sendEvent(event)
+    }
+
+    /// ⌥ with an arrow moves the preview, wherever the keyboard is. A slider or a trim handle
+    /// would take any arrow, and change the video.
+    private static func isLook(_ event: NSEvent) -> Bool {
+        event.modifierFlags.intersection([.command, .option, .control, .shift]) == .option
+            && PreviewZoomKey(keyCode: event.keyCode, characters: nil, option: true) != nil
     }
 
     override func keyDown(with event: NSEvent) {

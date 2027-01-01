@@ -41,7 +41,7 @@ enum TimelineKey: Equatable, Sendable {
     /// Whether a key typing `characters` takes the place of one the layout lacks: a dead
     /// key types nothing or its accent, and the rest are letters or marks outside ASCII,
     /// + or $.
-    private static func standsInForKey(_ characters: String?) -> Bool {
+    static func standsInForKey(_ characters: String?) -> Bool {
         guard let characters, !characters.isEmpty else { return true }
         return ["+", "$", "^", "`"].contains(characters) || !characters.unicodeScalars.allSatisfy(\.isASCII)
     }

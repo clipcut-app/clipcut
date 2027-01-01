@@ -9,6 +9,8 @@ final class EditorFocus {
     /// That editor's inspector. While a value is typed there, Undo and Redo are the
     /// field's own.
     var inspector: InspectorModel?
+    /// That editor's closer look at the preview, for the View menu.
+    var previewZoom: PreviewZoomModel?
     /// Sends Undo, or Redo when true, to the field being typed in.
     @ObservationIgnored var undoTyping: (_ redo: Bool) -> Void = { _ in }
 
@@ -49,4 +51,8 @@ final class EditorFocus {
     func zoomIn() { timeline?.zoomIn() }
     func zoomOut() { timeline?.zoomOut() }
     func fitTimeline() { timeline?.fitTimeline() }
+
+    var canZoomPreview: Bool { previewZoom?.canZoom ?? false }
+    var isPreviewZoomed: Bool { previewZoom?.zoom.isZoomed ?? false }
+    func zoomPreview() { previewZoom?.toggle() }
 }

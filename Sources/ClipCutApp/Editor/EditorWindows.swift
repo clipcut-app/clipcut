@@ -128,10 +128,12 @@ final class EditorWindows {
                     focus.model = model
                     focus.timeline = controller?.timeline
                     focus.inspector = controller?.inspector
+                    focus.previewZoom = controller?.previewZoom
                 } else if focus.model === model {
                     focus.model = nil
                     focus.timeline = nil
                     focus.inspector = nil
+                    focus.previewZoom = nil
                 }
             }
             windows[identity] = controller
@@ -298,6 +300,7 @@ final class EditorWindows {
             focus.model = nil
             focus.timeline = nil
             focus.inspector = nil
+            focus.previewZoom = nil
         }
         let key = ObjectIdentifier(model.saver)
         moves[key] = Task { [saver = model.saver, package = model.package] in

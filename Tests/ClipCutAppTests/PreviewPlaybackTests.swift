@@ -183,42 +183,47 @@ import Testing
         #expect(PreviewPlayback.spoken(.milliseconds(65_000)) == "1 minute 5 seconds")
     }
 
-    @Test func theFrameIsCentredWithItsMarginAndNeverLargerThanSaved() {
-        // Room to spare: shown at one saved pixel to one screen pixel.
-        let small = PreviewFit.frame(
-            stage: CGSize(width: 1120, height: 594), savedWidth: 1280, savedHeight: 720, scale: 2)
-        #expect(small == CGRect(x: 240, y: 117, width: 640, height: 360))
+    @Test func theFrameIsCentredWithItsMarginAndFillsTheRoom() {
+        // Also past one saved pixel to one screen pixel.
+        let small = PreviewFit(
+            stage: CGSize(width: 1120, height: 594), savedWidth: 1280, savedHeight: 720, scale: 2
+        ).frame
+        #expect(small == CGRect(x: 89, y: 32, width: 942, height: 530))
 
         // Too big for the stage: fitted inside the 32 pt margin, proportions kept.
-        let big = PreviewFit.frame(
-            stage: CGSize(width: 800, height: 600), savedWidth: 1920, savedHeight: 1080, scale: 1)
+        let big = PreviewFit(
+            stage: CGSize(width: 800, height: 600), savedWidth: 1920, savedHeight: 1080, scale: 1
+        ).frame
         #expect(big.minX == 32)
         #expect(big.width == 736)
         #expect(abs(big.height - 414) < 0.001)
         #expect(abs(big.midY - 300) < 0.001)
 
         // A tall frame on a wide stage is held by its height.
-        let tall = PreviewFit.frame(
-            stage: CGSize(width: 1000, height: 400), savedWidth: 1080, savedHeight: 1920, scale: 1)
+        let tall = PreviewFit(
+            stage: CGSize(width: 1000, height: 400), savedWidth: 1080, savedHeight: 1920, scale: 1
+        ).frame
         #expect(tall.minY == 32)
         #expect(tall.height == 336)
         #expect(abs(tall.midX - 500) <= 0.5)
 
         // Room kept under the frame for a taller readout row moves the frame up.
-        let raised = PreviewFit.frame(
-            stage: CGSize(width: 800, height: 600), savedWidth: 1920, savedHeight: 1080, scale: 2, bottomMargin: 64)
+        let raised = PreviewFit(
+            stage: CGSize(width: 800, height: 600), savedWidth: 1920, savedHeight: 1080, scale: 2, bottomMargin: 64
+        ).frame
         #expect(raised.minY >= 32)
         #expect(raised.maxY <= 536)
 
         // Every edge falls on a whole screen pixel.
-        let odd = PreviewFit.frame(
-            stage: CGSize(width: 801.3, height: 577.7), savedWidth: 1918, savedHeight: 1078, scale: 2)
+        let odd = PreviewFit(
+            stage: CGSize(width: 801.3, height: 577.7), savedWidth: 1918, savedHeight: 1078, scale: 2
+        ).frame
         for edge in [odd.minX, odd.minY, odd.width, odd.height] {
             #expect((edge * 2).rounded() == edge * 2)
         }
 
         // A stage smaller than the margins gives an empty frame in its middle.
-        let none = PreviewFit.frame(stage: CGSize(width: 40, height: 40), savedWidth: 1920, savedHeight: 1080, scale: 2)
+        let none = PreviewFit(stage: CGSize(width: 40, height: 40), savedWidth: 1920, savedHeight: 1080, scale: 2).frame
         #expect(none.width == 0)
         #expect(none.midX == 20)
     }
