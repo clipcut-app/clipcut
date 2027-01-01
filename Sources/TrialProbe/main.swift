@@ -32,6 +32,8 @@ func green(_ picture: CVPixelBuffer) -> (CGRect?, Int) {
     return box
 }
 
+@MainActor var seconds: [NSWindow] = []
+
 @MainActor func record(_ name: String, sheet: Bool, busy: Bool) async throws {
     print("== \(name)")
     let size = NSSize(width: 300, height: 240)
@@ -79,7 +81,29 @@ func green(_ picture: CVPixelBuffer) -> (CGRect?, Int) {
     other.isReleasedWhenClosed = false
     other.contentView = box(.red, other.frame.size)
     if sheet { window.beginSheet(other, completionHandler: { _ in }) } else { window.addChildWindow(other, ordered: .above) }
-    try await Task.sleep(for: .seconds(2))
+    try await Task.sleep(for: .seconds(1))
+    if !sheet {
+        print("-- moves")
+        other.setFrameOrigin(NSPoint(x: other.frame.minX - 20, y: other.frame.minY + 10))
+        try await Task.sleep(for: .seconds(1))
+        print("-- resizes")
+        for step in 1...30 {
+            var frame = window.frame
+            frame.size.width = 300 + CGFloat(step * 4)
+            window.setFrame(frame, display: true)
+            try await Task.sleep(for: .milliseconds(33))
+        }
+        try await Task.sleep(for: .seconds(1))
+        print("-- a second window opens, and stays")
+        let second = NSWindow(
+            contentRect: NSRect(x: 100, y: 100, width: 500, height: 400), styleMask: .titled, backing: .buffered,
+            defer: false)
+        second.isReleasedWhenClosed = false
+        second.orderFrontRegardless()
+        try await Task.sleep(for: .seconds(1))
+        seconds.append(second)
+    }
+    try await Task.sleep(for: .seconds(1))
     print("-- goes")
     if sheet {
         window.endSheet(other)
@@ -93,6 +117,8 @@ func green(_ picture: CVPixelBuffer) -> (CGRect?, Int) {
     ticking.cancel()
     await source.stop()
     _ = try? await watching.value
+    seconds.forEach { $0.close() }
+    seconds = []
     window.close()
     try await Task.sleep(for: .milliseconds(300))
 }

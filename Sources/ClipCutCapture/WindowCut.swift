@@ -25,6 +25,8 @@ final class WindowCut: Sendable {
             others.filter { !window.insetBy(dx: -WindowCut.slack, dy: -WindowCut.slack).contains($0.bounds) }
                 .map { Other(id: $0.id, bounds: $0.bounds.offsetBy(dx: -window.minX, dy: -window.minY)) }
         }
+
+        var known: Set<CGWindowID> { Set(others.map(\.id)) }
     }
 
     struct Other: Equatable {
@@ -42,71 +44,91 @@ final class WindowCut: Sendable {
     /// Asks the stream for a part of what is filmed, or for all of it. `answered` is called after.
     typealias Change = @Sendable (_ part: CGRect?) -> Void
 
-    private struct State {
-        var see: See?
-        var change: Change?
-        /// What the stream was last asked for, in points from the top left of all that is filmed.
+    /// What the stream is asked for.
+    struct Cut {
+        /// In points from the top left of all that is filmed, or `nil` for all of it.
         var part: CGRect?
-        /// What it filmed before that.
-        var before: CGRect?
         /// The attached windows that reached out then, and every other window of the app.
         var attached: [Other] = []
         var known: Set<CGWindowID> = []
+
+        /// Whether the part still holds the window. Once all that was attached is gone it can:
+        /// the frames say so if not.
+        func isCurrent(_ seen: Seen) -> Bool {
+            guard let part, isAbout(part.size, seen.window.size) else { return false }
+            let out = seen.reachingOut
+            guard out.allSatisfy({ known.contains($0.id) }) else { return false }
+            guard !hasLostAll(seen) else { return true }
+            return attached.allSatisfy { one in out.contains { $0.isAbout(one) } }
+        }
+
+        /// Whether none of what was attached is on screen any more.
+        func hasLostAll(_ seen: Seen) -> Bool {
+            !seen.others.contains { other in attached.contains { $0.id == other.id } }
+        }
+
+        /// The part for the same attached windows after they or the window have moved or changed
+        /// size, or `nil` if that isn't all that has happened.
+        func following(_ seen: Seen) -> Cut? {
+            let out = seen.reachingOut
+            let now = out.filter { other in attached.contains { $0.id == other.id } }
+            guard part != nil, !attached.isEmpty, now.count == attached.count,
+                out.allSatisfy({ known.contains($0.id) })
+            else { return nil }
+            return Cut(part: WindowCut.part(seen.window.size, in: now), attached: now, known: seen.known)
+        }
+    }
+
+    private struct State {
+        var hasEnded = false
+        var see: See?
+        var change: Change?
+        /// What the stream was last asked for, and what it filmed before that.
+        var cut = Cut()
+        var before = Cut()
         /// The newest part that was asked for and the size of all that was filmed then.
         var newest: (part: CGRect, filmed: CGSize)?
         /// Whether the stream has still to answer.
         var isChanging = false
+        /// Whether it was asked because the window is being resized. Its frames are only a
+        /// little behind then, as they are without a cut.
+        var isResizing = false
         /// Frames from before this show what was asked for earlier.
         var changedAt: Int64 = .min
         /// The size the last good frame showed, and one that nothing accounts for.
         var good: CGSize?
         var unexplained: CGSize?
         var lookedAt: Int64 = .min
-        var heldSince: Int64?
+        /// When frames began to be held back, and when the last one was.
+        var held: (since: Int64, last: Int64)?
         /// Until then every frame is taken as it is.
-        var givenUpUntil: Int64 = .min
+        var takesAllUntil: Int64 = .min
+        /// Until then the stream isn't asked for anything either.
+        var refusedUntil: Int64 = .min
 
-        /// Whether the part that is filmed still holds the window. Once all that was attached is
-        /// gone it can: the frames say so if not.
-        func isCurrent(_ seen: Seen) -> Bool {
-            guard let part, isAbout(part.size, seen.window.size) else { return false }
-            let out = seen.reachingOut
-            guard out.allSatisfy({ known.contains($0.id) }) else { return false }
-            let ids = Set(attached.map(\.id))
-            guard seen.others.contains(where: { ids.contains($0.id) }) else { return true }
-            return attached.allSatisfy { one in out.contains { $0.isAbout(one) } }
-        }
-
-        /// Whether the picture can still show an attached window that has gone or moved.
-        func isOutOfDate(_ seen: Seen) -> Bool {
-            guard isCurrent(seen) else { return true }
-            let ids = Set(attached.map(\.id))
-            return !ids.isEmpty && !seen.others.contains { ids.contains($0.id) }
-        }
-
-        mutating func ask(for part: CGRect?, attached: [Other], _ seen: Seen) -> () -> Void {
-            (before, self.part) = (self.part, part)
-            self.attached = attached
-            known = Set(seen.others.map(\.id))
+        mutating func ask(for cut: Cut, isResizing: Bool = false) -> () -> Void {
+            (before, self.cut) = (self.cut, cut)
+            self.isResizing = isResizing
             isChanging = true
             (good, unexplained) = (nil, nil)
-            return { [change] in change?(part) }
+            return { [change] in change?(cut.part) }
         }
 
         mutating func take(_ filmed: CGSize) -> Bool {
             good = filmed
             unexplained = nil
-            heldSince = nil
+            held = nil
             return true
         }
 
-        /// Holds a frame back, unless that has gone on for too long.
-        mutating func hold(at now: Int64) -> Bool {
-            let since = heldSince ?? now
-            heldSince = since
+        /// Whether to take a frame that isn't right: no, unless that has gone on for too long.
+        mutating func takesAnyway(at now: Int64) -> Bool {
+            guard now >= takesAllUntil else { return true }
+            let since = held.flatMap { now - $0.last > longestHold ? nil : $0.since } ?? now
+            held = (since, now)
             guard now - since > longestHold else { return false }
-            heldSince = nil
-            givenUpUntil = now + pauseAfterGivingUp
+            held = nil
+            takesAllUntil = now + pauseAfterGivingUp
             return true
         }
     }
@@ -125,66 +147,92 @@ final class WindowCut: Sendable {
 
     /// Does nothing until this is called, and after `end`.
     func start(see: @escaping See, change: @escaping Change) {
-        state.withLock { ($0.see, $0.change) = (see, change) }
+        state.withLock { if !$0.hasEnded { ($0.see, $0.change) = (see, change) } }
     }
 
     func end() {
-        state.withLock { ($0.see, $0.change) = (nil, nil) }
+        state.withLock { ($0.hasEnded, $0.see, $0.change) = (true, nil, nil) }
     }
 
     /// Whether to record a frame that shows `filmed` points, timed at `now` in nanoseconds.
     func takes(_ filmed: CGSize, at now: Int64) -> Bool {
         let (takes, change) = state.withLock { state -> (Bool, (() -> Void)?) in
-            guard let see = state.see, now >= state.givenUpUntil else { return (true, nil) }
+            guard let see = state.see, now >= state.refusedUntil else { return (true, nil) }
             let isSettled = !state.isChanging && now >= state.changedAt
             let hasJustLooked = now < state.lookedAt.addingReportingOverflow(Self.lookEvery).partialValue
             // Nothing is read while all is filmed and its size stays the same.
-            if isSettled, let good = state.good, Self.isAbout(good, filmed), state.part == nil || hasJustLooked {
+            if isSettled, let good = state.good, Self.isAbout(good, filmed), state.cut.part == nil || hasJustLooked {
                 return (true, nil)
             }
             if isSettled, hasJustLooked, let size = state.unexplained, Self.isAbout(size, filmed) {
                 return (true, nil)
             }
-            // Gone from the screen or closed.
-            guard let seen = see() else { return (true, nil) }
+            let seen = see()
             state.lookedAt = now
-            let isWindow = Self.isAbout(filmed, seen.window.size)
-            if isWindow, state.part == nil ? isSettled : state.isCurrent(seen) { return (state.take(filmed), nil) }
-            guard isSettled else { return (state.hold(at: now), nil) }
-            guard state.part == nil else {
-                // All of it again, to see how large that is now.
-                return (state.hold(at: now), state.ask(for: nil, attached: [], seen))
-            }
-            if let (part, attached) = Self.part(of: filmed, seen) {
-                state.newest = (part, filmed)
-                return (state.hold(at: now), state.ask(for: part, attached: attached, seen))
-            }
-            // After a sheet, all that is filmed can stay as large as it was.
-            if let newest = state.newest, Self.isAbout(newest.filmed, filmed),
-                Self.isAbout(newest.part.size, seen.window.size)
-            {
-                return (state.hold(at: now), state.ask(for: newest.part, attached: [], seen))
-            }
-            // Something else, such as a window that is being resized.
-            state.unexplained = filmed
-            state.heldSince = nil
-            return (true, nil)
+            return state.cut.part == nil
+                ? Self.whole(filmed, at: now, isSettled: isSettled, seen, &state)
+                : Self.part(filmed, at: now, isSettled: isSettled, seen, &state)
         }
         change?()
         return takes
+    }
+
+    /// Whether to take a frame that shows all that is filmed, and what to ask for.
+    private static func whole(
+        _ filmed: CGSize, at now: Int64, isSettled: Bool, _ seen: Seen?, _ state: inout State
+    ) -> (Bool, (() -> Void)?) {
+        guard isSettled else { return (state.takesAnyway(at: now), nil) }
+        if let seen {
+            if isAbout(filmed, seen.window.size) { return (state.take(filmed), nil) }
+            if let cut = part(of: filmed, seen) {
+                state.newest = cut.part.map { ($0, filmed) }
+                return (state.takesAnyway(at: now), state.ask(for: cut))
+            }
+            // After a sheet, all that is filmed can stay as large as it was.
+            if let newest = state.newest, isAbout(newest.filmed, filmed),
+                isAbout(newest.part.size, seen.window.size)
+            {
+                return (state.takesAnyway(at: now), state.ask(for: Cut(part: newest.part, known: seen.known)))
+            }
+        }
+        // Something else, such as a window that is being resized or one that isn't on screen.
+        state.unexplained = filmed
+        state.held = nil
+        return (true, nil)
+    }
+
+    /// Whether to take a frame that shows a part of what is filmed, and what to ask for.
+    private static func part(
+        _ filmed: CGSize, at now: Int64, isSettled: Bool, _ seen: Seen?, _ state: inout State
+    ) -> (Bool, (() -> Void)?) {
+        // A window on another Space still has the size it had.
+        let size = seen?.window.size ?? state.cut.part?.size ?? .zero
+        let isCurrent = seen.map(state.cut.isCurrent) ?? true
+        // Until the change has settled, a frame of the part before is the same size.
+        if isCurrent, isAbout(filmed, size), isSettled || state.before.part == nil {
+            return (state.take(filmed), nil)
+        }
+        guard isSettled else { return (state.isResizing || state.takesAnyway(at: now), nil) }
+        if !isCurrent, let seen, let next = state.cut.following(seen) {
+            let isResizing = !isAbout(size, state.cut.part?.size ?? .zero)
+            return (isResizing || state.takesAnyway(at: now), state.ask(for: next, isResizing: isResizing))
+        }
+        // All of it again, to see how large that is now.
+        return (state.takesAnyway(at: now), state.ask(for: Cut()))
     }
 
     /// The stream says at `now` that nothing has changed. While a part is filmed it can say so
     /// after an attached window has gone, and a still window then sends no frame without it.
     func idled(at now: Int64) {
         let change = state.withLock { state -> (() -> Void)? in
-            guard let see = state.see, state.part != nil, !state.isChanging, now >= state.changedAt,
-                now >= state.givenUpUntil,
+            guard let see = state.see, state.cut.part != nil, !state.isChanging, now >= state.changedAt,
+                now >= state.refusedUntil,
                 now >= state.lookedAt.addingReportingOverflow(Self.lookEvery).partialValue,
                 let seen = see()
             else { return nil }
             state.lookedAt = now
-            return state.isOutOfDate(seen) ? state.ask(for: nil, attached: [], seen) : nil
+            if !state.cut.isCurrent(seen) { return state.ask(for: state.cut.following(seen) ?? Cut()) }
+            return !state.cut.attached.isEmpty && state.cut.hasLostAll(seen) ? state.ask(for: Cut()) : nil
         }
         change?()
     }
@@ -196,25 +244,42 @@ final class WindowCut: Sendable {
             state.isChanging = false
             state.changedAt = now + Self.settling
             if refused {
-                state.part = state.before
-                state.heldSince = nil
-                state.givenUpUntil = now + Self.pauseAfterGivingUp
+                state.cut = state.before
+                state.held = nil
+                state.refusedUntil = now + Self.pauseAfterGivingUp
             }
-            return state.part
+            return state.cut.part
         }
     }
 
     /// The part of what is filmed that holds the window, if some of the app's windows account
-    /// for the size of it all: one, two, or all of those that reach out.
-    static func part(of filmed: CGSize, _ seen: Seen) -> (part: CGRect, attached: [Other])? {
+    /// for the size of it all: one, two, or all of those that reach out. `nil` if it could be
+    /// in more than one place.
+    static func part(of filmed: CGSize, _ seen: Seen) -> Cut? {
         let out = seen.reachingOut
-        let window = CGRect(origin: .zero, size: seen.window.size)
         let pairs = out.indices.flatMap { first in out[(first + 1)...].map { [out[first], $0] } }
+        var found: Cut?
         for attached in out.map({ [$0] }) + pairs + [out] where !attached.isEmpty {
-            let all = attached.reduce(window) { $0.union($1.bounds) }
-            if isAbout(all.size, filmed) { return (window.offsetBy(dx: -all.minX, dy: -all.minY), attached) }
+            guard isAbout(all(seen.window.size, with: attached).size, filmed) else { continue }
+            let part = part(seen.window.size, in: attached)
+            if let other = found?.part {
+                guard abs(other.minX - part.minX) <= slack, abs(other.minY - part.minY) <= slack else { return nil }
+            } else {
+                found = Cut(part: part, attached: attached, known: seen.known)
+            }
         }
-        return nil
+        return found
+    }
+
+    /// Where a window of `size` is in what is filmed of it and those attached to it.
+    private static func part(_ size: CGSize, in attached: [Other]) -> CGRect {
+        let all = all(size, with: attached)
+        return CGRect(origin: CGPoint(x: -all.minX, y: -all.minY), size: size)
+    }
+
+    /// All that is filmed, placed from the window's top left.
+    private static func all(_ size: CGSize, with attached: [Other]) -> CGRect {
+        attached.reduce(CGRect(origin: .zero, size: size)) { $0.union($1.bounds) }
     }
 
     static func isAbout(_ size: CGSize, _ other: CGSize) -> Bool {

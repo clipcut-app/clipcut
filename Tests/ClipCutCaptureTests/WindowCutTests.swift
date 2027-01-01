@@ -25,6 +25,10 @@ import Testing
 
         init(_ others: [WindowCut.Other] = []) {
             state = Mutex((WindowCut.Seen(window: window, others: others), 0, []))
+            start()
+        }
+
+        func start() {
             cut.start { [self] in
                 state.withLock {
                     $0.looks += 1
@@ -49,6 +53,8 @@ import Testing
         func takes(_ size: CGSize, at milliseconds: Int64) -> Bool {
             cut.takes(size, at: milliseconds * 1_000_000)
         }
+
+        func leavesTheScreen() { state.withLock { $0.seen = nil } }
 
         func idles(at milliseconds: Int64) { cut.idled(at: milliseconds * 1_000_000) }
 
@@ -168,7 +174,37 @@ import Testing
         child.bounds.origin.x -= 30
         screen.others = [child, Self.second]
         #expect(!screen.takes(Self.window.size, at: 500))
-        #expect(screen.asks.count == 4 && screen.asks.last == .some(nil))
+        #expect(screen.asks.count == 4 && screen.asks.last == Self.childPart.offsetBy(dx: 30, dy: 0))
+        // Frames of the part before are the same size.
+        #expect(!screen.takes(Self.window.size, at: 510))
+        screen.answers(at: 520)
+        #expect(!screen.takes(Self.window.size, at: 540))
+        #expect(screen.takes(Self.window.size, at: 580))
+        #expect(screen.asks.count == 4)
+    }
+
+    @Test func aWindowThatIsResizedWithAnotherAttachedIsRecordedAllTheWhile() {
+        let screen = Screen([Self.child])
+        #expect(!screen.takes(Self.withChild, at: 0))
+        screen.answers(at: 20)
+        #expect(screen.takes(Self.window.size, at: 30))
+        var filmed = Self.window.size
+        for step in 1..<60 {
+            let now = 100 + Int64(step) * 16
+            screen.frame = CGRect(origin: Self.window.origin, size: CGSize(width: 300 + 5 * step, height: 240))
+            #expect(screen.takes(filmed, at: now))
+            // The stream answers every other frame.
+            if step.isMultiple(of: 2), let part = screen.asks.last.flatMap({ $0 }), part.size != filmed {
+                screen.answers(at: now)
+                filmed = part.size
+            }
+        }
+        #expect(screen.takes(filmed, at: 1_200))
+        screen.answers(at: 1_210)
+        #expect(screen.takes(screen.frame.size, at: 1_300))
+        // Never all of it, which would show the window smaller.
+        #expect(screen.asks.allSatisfy { $0?.origin == Self.childPart.origin })
+        #expect(screen.asks.last??.size == screen.frame.size)
     }
 
     @Test func aWindowThatIsResizedIsRecordedAllTheWhile() {
@@ -206,10 +242,62 @@ import Testing
         #expect(WindowCut.part(of: CGSize(width: 640, height: 400), seen) == nil)
     }
 
+    @Test func aSizeThatTwoPlacesAccountForIsLeftAlone() {
+        let left = WindowCut.Other(id: 5, bounds: CGRect(x: 190, y: 300, width: 100, height: 100))
+        let right = WindowCut.Other(id: 6, bounds: CGRect(x: 510, y: 300, width: 100, height: 100))
+        let inside = WindowCut.Other(id: 7, bounds: CGRect(x: 190, y: 350, width: 80, height: 20))
+        let size = CGSize(width: 360, height: 240)
+        #expect(WindowCut.part(of: size, .init(window: Self.window, others: [right, left])) == nil)
+        // These two put the window in the same place.
+        #expect(WindowCut.part(of: size, .init(window: Self.window, others: [inside, left]))?.part?.minX == 60)
+    }
+
+    /// Only the window is filmed then, and the part reaches past it.
+    @Test func aSheetThatGoesWhileTheWindowIsOnAnotherSpaceIsNoticed() {
+        let screen = Screen([Self.sheet])
+        #expect(!screen.takes(Self.withSheet, at: 0))
+        screen.answers(at: 30)
+        #expect(screen.takes(Self.window.size, at: 40))
+        screen.leavesTheScreen()
+        #expect(screen.takes(Self.window.size, at: 200))
+        #expect(!screen.takes(CGSize(width: 50, height: 240), at: 300))
+        #expect(screen.asks == [Self.sheetPart, nil])
+        screen.answers(at: 320)
+        #expect(screen.takes(Self.window.size, at: 400))
+    }
+
+    /// A change that is refused leaves what was known of the one before.
+    @Test func aRefusedChangeIsAskedForAgain() {
+        let screen = Screen([Self.child])
+        #expect(!screen.takes(Self.withChild, at: 0))
+        screen.answers(at: 30)
+        #expect(screen.takes(Self.window.size, at: 40))
+        var child = Self.child
+        child.bounds.origin.x -= 30
+        screen.others = [child]
+        #expect(!screen.takes(Self.window.size, at: 200))
+        #expect(screen.answers(at: 220, refused: true) == Self.childPart)
+        #expect(screen.takes(Self.window.size, at: 600))
+        #expect(!screen.takes(Self.window.size, at: 1_300))
+        #expect(screen.asks.count == 3 && screen.asks.last == Self.childPart.offsetBy(dx: 30, dy: 0))
+    }
+
+    /// The frame that was held back can be the last for a while.
+    @Test func aFrameLongAfterTheLastThatWasHeldBackIsHeldToo() {
+        let screen = Screen([Self.sheet])
+        #expect(!screen.takes(Self.withSheet, at: 0))
+        screen.answers(at: 30)
+        #expect(!screen.takes(Self.withSheet, at: 10_000))
+        #expect(screen.asks == [Self.sheetPart, nil])
+    }
+
     @Test func nothingIsHeldBackAfterTheEnd() {
         let screen = Screen([Self.sheet])
         screen.cut.end()
         #expect(screen.takes(Self.withSheet, at: 0))
+        // A start that was given up can still get this far.
+        screen.start()
+        #expect(screen.takes(Self.withSheet, at: 100))
         #expect(screen.looks == 0)
     }
 }

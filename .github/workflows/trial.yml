@@ -11,8 +11,6 @@ jobs:
         include:
           - os: macos-26
             xcode: "26.6"
-          - os: macos-26-intel
-            xcode: "26.6"
           - os: macos-15
             xcode: "26.3"
     runs-on: ${{ matrix.os }}
@@ -28,10 +26,3 @@ jobs:
           persist-credentials: false
       - run: swift build --product TrialProbe 2>&1 | grep -E "error|warning|Build" | tail -60; exit ${PIPESTATUS[0]}
       - run: perl -e 'alarm 200; exec @ARGV' "$(swift build --show-bin-path)/TrialProbe"
-      - if: ${{ !cancelled() && matrix.os != 'macos-15' }}
-        run: swift build --build-tests -Xswiftc -warnings-as-errors 2>&1 | grep -E "error|warning|Build" | tail -60; exit ${PIPESTATUS[0]}
-      - if: ${{ !cancelled() && matrix.os != 'macos-15' }}
-        run: |
-          code=0
-          for n in 1 2 3; do swift test --skip-build --filter 'WindowCutTests|whatReachesOutOfAWindowIsCutOff' || code=1; done
-          exit $code

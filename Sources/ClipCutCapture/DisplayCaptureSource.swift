@@ -430,7 +430,7 @@ public final class DisplayCaptureSource: CaptureSource {
                     output.first.prepare(canShow: canShow, ask: screenshot(filter, settings(filmed), for: output))
                 }
                 // The last frame can have been held back, and a still window sends no other.
-                output.awaitPicture(from: now)
+                output.awaitPicture(from: now + WindowCut.settling)
             }
         }
     }
@@ -506,7 +506,8 @@ public final class DisplayCaptureSource: CaptureSource {
                 CVPixelBufferGetHeight(picture) == settings.height,
                 CVPixelBufferGetPixelFormatType(picture) == settings.pixelFormat
             else { return }
-            output.receiveFirst(picture, askedAt: asked, isCurrent: isCurrent)
+            output.receiveFirst(
+                picture, askedAt: asked, filmed: shot.flatMap(WindowCut.filmedSize), isCurrent: isCurrent)
         }
     }
 
@@ -556,6 +557,7 @@ public final class DisplayCaptureSource: CaptureSource {
         private struct Taken {
             let frame: CaptureFrame
             let nanoseconds: Int64
+            let filmed: CGSize?
             let isCurrent: @Sendable () -> Bool
         }
         /// From when on every picture shows the last change to what is filmed.
@@ -701,11 +703,12 @@ public final class DisplayCaptureSource: CaptureSource {
         /// silent, the recording would be that one picture for good, with no error; so it ends as
         /// one with no picture.
         func receiveFirst(
-            _ picture: CVPixelBuffer, askedAt nanoseconds: Int64, isCurrent: @escaping @Sendable () -> Bool
+            _ picture: CVPixelBuffer, askedAt nanoseconds: Int64, filmed: CGSize? = nil,
+            isCurrent: @escaping @Sendable () -> Bool
         ) {
             let taken = Taken(
                 frame: CaptureFrame(time: .zero, pixelBuffer: picture), nanoseconds: nanoseconds,
-                isCurrent: isCurrent)
+                filmed: filmed, isCurrent: isCurrent)
             queue.async { [self] in
                 let isSilent = silence.withLock { silence in
                     if !silence.isOver, isCurrent(), silence.taken?.isCurrent() != true { silence.taken = taken }
@@ -716,8 +719,9 @@ public final class DisplayCaptureSource: CaptureSource {
         }
 
         private func use(_ taken: Taken) {
+            print("SCREENSHOT", taken.nanoseconds / 1_000_000 % 1_000_000, taken.filmed as Any, taken.isCurrent(), hasPicture)
             guard taken.isCurrent(), !hasPicture else { return }
-            print("SCREENSHOT used")
+            if let filmed = taken.filmed, !cut.takes(filmed, at: taken.nanoseconds) { return }
             receive(.complete, at: taken.nanoseconds, picture: taken.frame.pixelBuffer)
         }
 
