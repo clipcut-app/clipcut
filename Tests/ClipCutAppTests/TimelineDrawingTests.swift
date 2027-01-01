@@ -156,6 +156,52 @@ import Testing
         #expect(hit(120) == nil)
     }
 
+    @Test func aPressTakesHoldOfAZoomOrOneOfItsEnds() {
+        let scale = TimelineScale(pointsPerSecond: 10, origin: 0)
+        // 30 pt and 20 pt wide.
+        let zooms = [
+            FilmZoom(id: "zoom-1", span: range(10, 13), scale: 1.6),
+            FilmZoom(id: "zoom-2", span: range(20, 22), scale: 1.6),
+        ]
+        func grip(_ x: Double) -> ZoomGrip? {
+            ZoomLaneDrawing.grip(at: x, of: zooms, selected: nil, scale: scale)?.grip
+        }
+        #expect(grip(94) == nil)
+        #expect(grip(96) == .end(.start))
+        #expect(grip(106) == .end(.start))
+        #expect(grip(108) == .whole)
+        #expect(grip(124) == .end(.end))
+        #expect(grip(134) == .end(.end))
+        #expect(grip(136) == nil)
+        // Under 24 pt an end is pressed from outside only.
+        #expect(grip(196) == .end(.start))
+        #expect(grip(201) == .whole)
+        #expect(grip(219) == .whole)
+        #expect(grip(224) == .end(.end))
+    }
+
+    @Test func aZoomsLevelIsAtItsRightEndAndTheSelectedOneHasGrips() throws {
+        let film = TimelineFilm(Timeline(sourceDuration: seconds(42)))
+        let zoom = FilmZoom(id: "zoom-1", span: range(6, 12), scale: 1.6)
+        func lane(selected: Bool) throws -> Picture {
+            let scale = TimelineScale(fitting: film, in: 1400)
+            return try Picture(
+                of: ZoomLaneDrawing(zooms: [zoom], scale: scale, selected: selected ? "zoom-1" : nil)
+                    .frame(width: 1400, height: 180)
+                    .background(Color(Palette.bench200)))
+        }
+        // The box is from 200 to 400 pt. Its lines are 2.5 pt wide, and the label is inside them.
+        let plain = try lane(selected: false)
+        let inside = (
+            left: plain.count(Palette.marker, in: 204..<300), right: plain.count(Palette.marker, in: 300..<396)
+        )
+        #expect(inside.right > inside.left + 20)
+        // 2 × 12 pt, 4 pt from each side.
+        let chosen = try lane(selected: true)
+        #expect(chosen.count(Palette.markerInk, in: 203..<207) >= 20)
+        #expect(chosen.count(Palette.markerInk, in: 393..<397) >= 20)
+    }
+
     @Test func theSelectedZoomAndTheOneWithTheKeyboardFadeOnTheirOwn() {
         let zooms = [
             FilmZoom(id: "zoom-1", span: range(6, 9), scale: 1.6),

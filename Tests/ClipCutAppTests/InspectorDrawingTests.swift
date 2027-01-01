@@ -1,5 +1,7 @@
+import AppKit
 import ClipCutCore
 import ClipCutDesign
+import CoreText
 import SwiftUI
 import Testing
 
@@ -87,6 +89,45 @@ import Testing
         let noPointer = try InspectorModelTests().makeInspector(events: nil)
         for inspector in [counted, noClicks, noPointer] {
             #expect(try Double(draw(inspector).height) <= room)
+        }
+    }
+
+    @Test func aZoomsSettingsFitTheSmallestWindow() throws {
+        let timeline = try TimelineZoomTests().makeTimeline(
+            zooms: [TimelineZoomTests().clickZoom(1, 5, 8, scale: 2), TimelineZoomTests().clickZoom(2, 20, 22)])
+        timeline.selectZoom("zoom-1")
+        func draw() throws -> Picture {
+            let view = ZoomSettingsView(
+                inspector: InspectorModel(editor: timeline.editor, timeline: timeline), timeline: timeline,
+                previewZoom: PreviewZoomModel(editor: timeline.editor))
+            return try Picture(
+                of: view.frame(width: EditorView.inspectorWidth).fixedSize(horizontal: false, vertical: true))
+        }
+        let picture = try draw()
+        // What the header and the timeline leave of 760 pt.
+        #expect(picture.height <= 454)
+        #expect(picture.count(Palette.marker) > thumb - 20)
+        // The other zoom has the same level now, and the button for that goes.
+        timeline.levelEveryZoom()
+        #expect(try draw().height <= picture.height - 30)
+        // The line under Follow the pointer had its place already.
+        let following = try draw()
+        timeline.setFollowsPointer(false)
+        #expect(try draw().height == following.height)
+    }
+
+    /// The tests draw with the system's font, which is narrower than the app's own.
+    @Test func bothLinesUnderFollowThePointerFitTheirRoomInTheAppsFont() throws {
+        let style = ZoomSettingsView.line
+        let font = try #require(
+            DesignFonts.font(DesignFonts.mono, in: DesignFontsTests.fonts, size: style.size, weight: style.weight))
+        let width = EditorView.inspectorWidth - 2 * Spacing.s6
+        for hint in [ZoomSettingsView.hints.fit, ZoomSettingsView.hints.zoomed] {
+            let text = NSAttributedString(string: hint, attributes: [.font: font as NSFont])
+            let frame = CTFramesetterCreateFrame(
+                CTFramesetterCreateWithAttributedString(text), CFRange(),
+                CGPath(rect: CGRect(x: 0, y: 0, width: width, height: 200), transform: nil), nil)
+            #expect(CFArrayGetCount(CTFrameGetLines(frame)) == ZoomSettingsView.hintLines)
         }
     }
 }

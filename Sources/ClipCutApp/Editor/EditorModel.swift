@@ -138,17 +138,21 @@ final class EditorModel {
     /// The recording has pointer events, so there is a cursor to size and follow. The
     /// project says so until the preview has read them.
     private(set) var hasPointerData: Bool
-    /// The recording has clicks to zoom in on. A project that holds zooms does. For one that
-    /// holds none it is nil until the preview has read them, since every zoom may have been
-    /// removed.
+    /// The recording has clicks to zoom in on. A project that holds zooms made from them does.
+    /// For one that holds none it is nil until the preview has read them, since every zoom may
+    /// have been removed.
     private(set) var hasClicks: Bool?
+    /// Where the pointer was, once the preview has read it: what zooms that follow it look at.
+    @ObservationIgnored private var pointer: PointerTrack?
     private(set) var status: EditorStatus?
     /// Counts each change to the trim, the cuts or the splits, by an edit, Undo or Redo. A selection
     /// made on the timeline holds only for the count it was made at. An edit to the look
     /// leaves the count, and so the selection, alone.
     private(set) var timelineChanges = 0
-    /// The same for the zooms: one removed or brought back, or all turned on or off.
+    /// The same for the zooms: one added, changed or removed, or the click zooms turned on or off.
     private(set) var zoomChanges = 0
+    /// Called at each of those changes, once the project has it.
+    @ObservationIgnored var onZoomsChange: (() -> Void)?
     /// Counts every change to the project, by an edit, Undo or Redo.
     @ObservationIgnored private(set) var edits = 0
     /// Save MP4, and what the status line says about it.
@@ -220,7 +224,7 @@ final class EditorModel {
         cutShort =
             wasCutShort ? .cutShort(length: Self.savedLength(length), spoken: PreviewPlayback.spoken(length)) : nil
         hasPointerData = opened.project.recording.events != nil
-        hasClicks = opened.project.zoom.regions.isEmpty ? nil : true
+        hasClicks = opened.project.zoom.regions.allSatisfy(\.isAdded) ? nil : true
         self.autosave = autosave ?? ProjectAutosave(write: { [package = opened.package] in try package.write($0) })
         self.folderName = folderName
         saver = MP4Saver(
@@ -366,9 +370,17 @@ final class EditorModel {
 
     /// The preview has read the recording's pointer events. `isEmpty` when it found none
     /// it can use.
-    func pointerDataRead(isEmpty: Bool, hasClicks: Bool) {
+    func pointerDataRead(isEmpty: Bool, hasClicks: Bool, track: PointerTrack? = nil) {
+        pointer = track
         hasPointerData = !isEmpty
         if self.hasClicks == nil { self.hasClicks = hasClicks }
+    }
+
+    /// The part of the recording that the video shows at a time in it, as the preview draws it.
+    func view(atOutput time: MediaTime) -> CameraView {
+        guard let source = TimelineMap(project.timeline).sourceTime(atOutput: time) else { return .whole }
+        let pointer = pointer ?? PointerTrack(events: [], recording: project.recording)
+        return ZoomCamera(project: project, pointer: pointer).view(at: source)
     }
 
     /// Edits are held while an MP4 saves, so the file matches what was on screen when
@@ -506,6 +518,7 @@ final class EditorModel {
             let film = TimelineFilm(project.timeline)
             playback?.seek(nearest: film.outputTime(at: film.position(ofSource: shown)))
         }
+        if zoomsChanged { onZoomsChange?() }
     }
 
     /// Records the movie's frame rate, read when the preview opens it.

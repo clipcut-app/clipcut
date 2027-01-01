@@ -173,6 +173,10 @@ import Testing
         #expect(PreviewZoomKey(keyCode: 124, characters: "\u{F703}", option: true) == .look(x: 1, y: 0))
         #expect(PreviewZoomKey(keyCode: 126, characters: "\u{F700}", option: true) == .look(x: 0, y: -1))
         #expect(PreviewZoomKey(keyCode: 124, characters: "\u{F703}", option: false) == nil)
+        #expect(
+            PreviewZoomKey(keyCode: 124, characters: "\u{F703}", option: true, shift: true)
+                == .look(x: 1, y: 0, isFar: true))
+        #expect(PreviewZoomKey(keyCode: 6, characters: "Z", option: false, shift: true) == nil)
     }
 
     func makeModel() throws -> PreviewZoomModel {

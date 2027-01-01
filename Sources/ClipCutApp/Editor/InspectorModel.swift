@@ -1,11 +1,14 @@
 import ClipCutCore
 import Observation
 
-/// What the inspector shows and does in one editor window. Every change goes through the
+/// What the inspector shows and does in one editor window, and the settings of the selected
+/// zoom, which take its place. Every change goes through the
 /// editor's model, and one drag of a slider is one step for Undo.
 @MainActor @Observable
 final class InspectorModel {
     let editor: EditorModel
+    /// Where the zoom that the level is for is selected.
+    @ObservationIgnored private weak var timeline: TimelineModel?
 
     /// The slider being dragged, and what it held when it was pressed.
     private struct Drag {
@@ -22,19 +25,28 @@ final class InspectorModel {
     }
     @ObservationIgnored private var drag: Drag?
 
-    /// The slider whose value is being typed.
-    private(set) var typing: InspectorSlider?
+    /// The slider whose value is being typed, and the zoom that was selected when its field
+    /// opened.
+    private var field: (slider: InspectorSlider, zoom: String?)?
+    /// The slider whose value is being typed. Nil once another zoom is selected, or none: the
+    /// field is not for that one.
+    var typing: InspectorSlider? {
+        guard let field, field.zoom == timeline?.selectedZoom?.id else { return nil }
+        return field.slider
+    }
     /// The text in that slider's field.
     var typed = ""
     /// The text the field opened with.
     @ObservationIgnored private var typedFrom = ""
 
-    @ObservationIgnored private var film: (change: Int, film: TimelineFilm)?
+    /// The scales of the click zooms that play, kept until the timeline or the zooms change.
+    @ObservationIgnored private var scales: (change: [Int], scales: [Double])?
 
     static let thumbWidth = 10.0
 
-    init(editor: EditorModel) {
+    init(editor: EditorModel, timeline: TimelineModel? = nil) {
         self.editor = editor
+        self.timeline = timeline
         editor.applyTyping = { [weak self] in self?.endTyping() }
     }
 
@@ -79,17 +91,16 @@ final class InspectorModel {
         try? editor.apply(.setZoomEnabled(isOn))
     }
 
-    /// What it found, while it is on: `6 zooms · 1.6×`. Zooms in footage that is cut or
-    /// trimmed away are not counted. Nil until it is known whether there were clicks.
+    /// What it found, while it is on: `6 zooms · 1.6×`. Only zooms made from clicks are
+    /// counted, and of those the ones that play. Nil until it is known whether there were clicks.
     var zoomLine: String? {
         guard editor.hasPointerData, isZoomOn, let hasClicks = editor.hasClicks else { return nil }
         guard hasClicks else { return "No clicks in this recording, so nothing zooms." }
-        let change = editor.timelineChanges
-        if film?.change != change { film = (change, TimelineFilm(editor.project.timeline)) }
-        guard let film = film?.film else { return nil }
-        let scales = editor.project.zoom.regions.filter { film.stretch(ofSource: $0.range) != nil }.map(\.scale)
-        guard let least = scales.min(), let most = scales.max() else { return "No zooms" }
-        // The app makes them all one scale. A project edited elsewhere may mix them.
+        let change = [editor.timelineChanges, editor.zoomChanges]
+        if scales?.change != change {
+            scales = (change, editor.project.playingZooms.filter { !$0.isAdded }.map(\.scale))
+        }
+        guard let scales = scales?.scales, let least = scales.min(), let most = scales.max() else { return "No zooms" }
         let ends = [least, most].map { "\(InspectorSlider.number($0))×" }
         let scale = ends[0] == ends[1] ? ends[0] : "\(ends[0]) to \(ends[1])"
         return "\(scales.count) zoom\(scales.count == 1 ? "" : "s") · \(scale)"
@@ -97,13 +108,28 @@ final class InspectorModel {
 
     // MARK: Sliders
 
-    func value(of slider: InspectorSlider) -> Double {
-        slider.value(ofStored: slider.stored(in: editor.project))
+    private func stored(_ slider: InspectorSlider) -> Double {
+        slider.stored(in: editor.project, zoom: slider == .level ? timeline?.selectedRegion : nil)
     }
 
-    /// The cursor's controls need the recording's pointer.
+    private func command(_ slider: InspectorSlider, stored: Double) -> EditCommand {
+        slider.command(stored: stored, zoom: slider == .level ? timeline?.selectedRegion : nil)
+    }
+
+    func value(of slider: InspectorSlider) -> Double { slider.value(ofStored: stored(slider)) }
+
+    /// The cursor's controls need the recording's pointer, and the level a zoom.
     func isEnabled(_ slider: InspectorSlider) -> Bool {
-        slider != .cursorSize || editor.hasPointerData
+        switch slider {
+        case .padding, .corners: true
+        case .cursorSize: editor.hasPointerData
+        case .level: timeline?.selectedZoom != nil
+        }
+    }
+
+    /// A new level shows where the zoom is fully close.
+    private func changed(_ slider: InspectorSlider) {
+        if slider == .level { timeline?.showClose() }
     }
 
     /// The pointer is at `x` on a ruler `width` points wide, for the first time in a drag
@@ -112,7 +138,7 @@ final class InspectorModel {
     func drag(_ slider: InspectorSlider, toX x: Double, width: Double) {
         guard editor.takesEdits, isEnabled(slider), width > 0 else { return }
         if drag?.slider != slider {
-            let stored = slider.stored(in: editor.project)
+            let stored = stored(slider)
             let value = slider.value(ofStored: stored)
             let offset = x - slider.fraction(of: value) * width
             let isOnThumb = abs(offset) <= Self.thumbWidth / 2
@@ -128,7 +154,8 @@ final class InspectorModel {
         guard target != value(of: slider) else { return }
         // Back where it began is the number the project had, which may not be a whole pixel.
         let stored = target == held.value ? held.stored : slider.stored(ofValue: target)
-        try? editor.apply(slider.command(stored: stored), mergingWithLast: held.edits == editor.edits)
+        try? editor.apply(command(slider, stored: stored), mergingWithLast: held.edits == editor.edits)
+        changed(slider)
         drag?.edits = editor.edits
     }
 
@@ -162,28 +189,34 @@ final class InspectorModel {
         guard editor.takesEdits, isEnabled(slider) else { return }
         typedFrom = InspectorSlider.number(value(of: slider))
         typed = typedFrom
-        typing = slider
+        field = (slider, timeline?.selectedZoom?.id)
     }
 
     /// Return, or leaving the field any other way but Esc, applies the text. Text that is
     /// no number changes nothing, and neither does the text it began with, which a slider
     /// can't always be set to: 1.1×.
-    func endTyping() {
-        guard let slider = typing else { return }
-        typing = nil
-        guard typed != typedFrom else { return }
-        if let value = slider.value(typed: typed) { set(slider, to: value) }
+    ///
+    /// It is dropped once another zoom is selected. `movingPlayhead` is false before a command
+    /// that works at the playhead, such as Add Zoom.
+    func endTyping(movingPlayhead: Bool = true) {
+        let slider = typing
+        field = nil
+        guard let slider, typed != typedFrom, let value = slider.value(typed: typed) else { return }
+        set(slider, to: value, movingPlayhead: movingPlayhead)
     }
 
     /// Esc leaves the value as it was.
     func cancelTyping() {
-        typing = nil
+        field = nil
     }
 
     /// Sets the slider in one step. The value it already shows is no edit.
-    private func set(_ slider: InspectorSlider, to value: Double, isRepeat: Bool = false) {
+    private func set(
+        _ slider: InspectorSlider, to value: Double, isRepeat: Bool = false, movingPlayhead: Bool = true
+    ) {
         guard isEnabled(slider), value != self.value(of: slider) else { return }
-        apply(slider.command(stored: slider.stored(ofValue: value)), isRepeat: isRepeat)
+        apply(command(slider, stored: slider.stored(ofValue: value)), isRepeat: isRepeat)
+        if movingPlayhead { changed(slider) }
     }
 }
 

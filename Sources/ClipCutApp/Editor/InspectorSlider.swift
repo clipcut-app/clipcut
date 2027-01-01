@@ -1,12 +1,13 @@
 import ClipCutCore
 import Foundation
 
-/// The inspector's sliders: what each shows for a project, and the edit that sets it.
+/// The inspector's sliders, and the one for the selected zoom's level: what each shows for a
+/// project, and the edit that sets it.
 ///
 /// A slider counts in the units people read. Padding and corners are whole pixels on a
 /// frame 450 px tall (`Style.referenceSize`), and the project keeps them as fractions.
 enum InspectorSlider: CaseIterable, Sendable {
-    case padding, corners, cursorSize
+    case padding, corners, cursorSize, level
 
     /// What the slider can set. A project may hold more: up to 128 px of padding, and a cursor
     /// from 0.5× to 4×.
@@ -15,45 +16,62 @@ enum InspectorSlider: CaseIterable, Sendable {
         case .padding: 0...64
         case .corners: 0...32
         case .cursorSize: 1...3
+        // A zoom at 1× would be none.
+        case .level: 1.1...4
         }
     }
 
-    var step: Double { self == .cursorSize ? 0.25 : 1 }
+    /// The values at the ends of the ruler, which the thumb may stop short of.
+    private var ruler: ClosedRange<Double> { self == .level ? 1...4 : range }
+
+    var step: Double {
+        switch self {
+        case .padding, .corners: 1
+        case .cursorSize: 0.25
+        case .level: 0.1
+        }
+    }
+
+    /// It counts in times, and the project has the same number.
+    private var isTimes: Bool { self == .cursorSize || self == .level }
 
     var standard: Double {
         switch self {
         case .padding: 12
         case .corners: 10
         case .cursorSize: 1
+        case .level: ZoomRules.standardLevel
         }
     }
 
     // MARK: The project
 
-    /// The project's own number.
-    func stored(in project: Project) -> Double {
+    /// The project's own number. A level is that of `zoom`.
+    func stored(in project: Project, zoom: ZoomRegion? = nil) -> Double {
         switch self {
         case .padding: project.style.padding
         case .corners: project.style.cornerRadius
         case .cursorSize: project.cursor.scale
+        case .level: zoom?.scale ?? standard
         }
     }
 
     /// `stored` as the slider shows it. A size set outside the app, or by an older version of
     /// it, may be out of range.
     func value(ofStored stored: Double) -> Double {
-        self == .cursorSize ? stored : (stored * Style.referenceSize).rounded()
+        isTimes ? stored : (stored * Style.referenceSize).rounded()
     }
 
     func stored(ofValue value: Double) -> Double {
-        self == .cursorSize ? value : value / Style.referenceSize
+        isTimes ? value : value / Style.referenceSize
     }
 
-    func command(stored: Double) -> EditCommand {
+    func command(stored: Double, zoom: ZoomRegion? = nil) -> EditCommand {
         switch self {
         case .padding: .setPadding(stored)
         case .corners: .setCornerRadius(stored)
         case .cursorSize: .setCursorScale(stored)
+        case .level: .setZoomScale(id: zoom?.id ?? "", scale: stored)
         }
     }
 
@@ -62,7 +80,7 @@ enum InspectorSlider: CaseIterable, Sendable {
     /// How far along the ruler `value` is, from 0 to 1. Beyond the range it is at the
     /// nearest end.
     func fraction(of value: Double) -> Double {
-        let along = (value - range.lowerBound) / (range.upperBound - range.lowerBound)
+        let along = (value - ruler.lowerBound) / (ruler.upperBound - ruler.lowerBound)
         return min(max(along, 0), 1)
     }
 
@@ -75,13 +93,15 @@ enum InspectorSlider: CaseIterable, Sendable {
 
     func nearestStep(toX x: Double, width: Double) -> Double {
         guard width > 0, x.isFinite else { return range.lowerBound }
-        return nearestStep(to: range.lowerBound + x / width * (range.upperBound - range.lowerBound))
+        return nearestStep(to: ruler.lowerBound + x / width * (ruler.upperBound - ruler.lowerBound))
     }
 
     /// The step nearest to `value`, inside the range.
     func nearestStep(to value: Double) -> Double {
         let inside = min(max(value, range.lowerBound), range.upperBound)
-        return range.lowerBound + ((inside - range.lowerBound) / step).rounded() * step
+        let value = range.lowerBound + ((inside - range.lowerBound) / step).rounded() * step
+        // Tenths added up are a hair off: 1.3 is one number, however it was reached.
+        return (value * 100).rounded() / 100
     }
 
     /// `steps` steps up or down from `value`, inside the range. From between two steps,
@@ -100,12 +120,12 @@ enum InspectorSlider: CaseIterable, Sendable {
 
     /// `12 px`, `1.25×`.
     func text(_ value: Double) -> String {
-        self == .cursorSize ? "\(Self.number(value))×" : "\(Self.number(value)) px"
+        isTimes ? "\(Self.number(value))×" : "\(Self.number(value)) px"
     }
 
     /// As VoiceOver reads it: `12 pixels`, `1.25 times`.
     func spoken(_ value: Double) -> String {
-        guard self != .cursorSize else { return "\(Self.number(value)) times" }
+        guard !isTimes else { return "\(Self.number(value)) times" }
         return "\(Self.number(value)) pixel\(value == 1 ? "" : "s")"
     }
 
@@ -119,7 +139,7 @@ enum InspectorSlider: CaseIterable, Sendable {
     /// typed too, and a comma stands for the point. Nil when it is not a number.
     func value(typed text: String) -> Double? {
         var digits = text.trimmingCharacters(in: .whitespaces).lowercased()
-        for unit in self == .cursorSize ? ["×", "x"] : ["px"] where digits.hasSuffix(unit) {
+        for unit in isTimes ? ["×", "x"] : ["px"] where digits.hasSuffix(unit) {
             digits = String(digits.dropLast(unit.count)).trimmingCharacters(in: .whitespaces)
             break
         }

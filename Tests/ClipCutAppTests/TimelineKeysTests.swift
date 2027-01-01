@@ -13,6 +13,10 @@ extension TimelineModelTests {
         // The letters follow the layout: C is wherever the keyboard has it.
         #expect(TimelineKey(keyCode: 8, characters: "c") == .cut)
         #expect(TimelineKey(keyCode: 34, characters: "c") == .cut)
+        // On a French keyboard A is where Q is here.
+        #expect(TimelineKey(keyCode: 12, characters: "a") == .addZoom)
+        #expect(TimelineKey(keyCode: 0, characters: "q") == nil)
+        #expect(TimelineKey(keyCode: 0, characters: "ф") == .addZoom)
         #expect(TimelineKey(keyCode: 34, characters: "I") == .markStart)
         #expect(TimelineKey(keyCode: 31, characters: "o") == .markEnd)
         #expect(TimelineKey(keyCode: 33, characters: "[") == .trimStart)
@@ -37,8 +41,8 @@ extension TimelineModelTests {
         // Dvorak types / and = there, and has the brackets on other keys.
         #expect(TimelineKey(keyCode: 33, characters: "/") == nil)
         #expect(TimelineKey(keyCode: 30, characters: "=") == nil)
-        #expect(TimelineKey(keyCode: 0, characters: "a") == nil)
-        #expect(TimelineKey(keyCode: 0, characters: nil) == nil)
+        #expect(TimelineKey(keyCode: 1, characters: "s") == nil)
+        #expect(TimelineKey(keyCode: 1, characters: nil) == nil)
     }
 
     @Test func iOAndCMarkAndCutAndDeletePutsTheSpliceBack() throws {

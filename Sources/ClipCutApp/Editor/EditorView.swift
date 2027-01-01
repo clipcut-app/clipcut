@@ -33,11 +33,28 @@ struct EditorView: View {
                 PreviewStage(
                     model: model, timeline: timeline, rename: rename, zoom: previewZoom, fullScreen: fullScreen,
                     onShowInFinder: onShowInFinder, onShowFolder: onShowFolder)
-                InspectorView(inspector: inspector)
-                    .animation(Self.dimming) { $0.opacity(held ? contrast.heldOpacity : 1) }
-                    .allowsHitTesting(!held)
-                    .frame(width: Self.inspectorWidth)
-                    .overlay(alignment: .leading) { rule(.vertical) }
+                // A selected zoom's settings take the inspector's place. What goes is gone at
+                // once, or it would fade with nothing selected to show.
+                let isZoomSelected = timeline.selectedZoom != nil
+                ZStack {
+                    if isZoomSelected {
+                        ZoomSettingsView(inspector: inspector, timeline: timeline, previewZoom: previewZoom)
+                            .transition(.asymmetric(insertion: .opacity, removal: .identity))
+                    } else {
+                        InspectorView(inspector: inspector)
+                            .transition(.asymmetric(insertion: .opacity, removal: .identity))
+                    }
+                }
+                .animation(Self.dimming, value: isZoomSelected)
+                // A field that goes with the zoom it was for isn't open again when that comes back.
+                .onChange(of: timeline.selectedZoom?.id) {
+                    if inspector.typing == nil { inspector.endTyping() }
+                }
+                .background(Color(Palette.bench100))
+                .animation(Self.dimming) { $0.opacity(held ? contrast.heldOpacity : 1) }
+                .allowsHitTesting(!held)
+                .frame(width: Self.inspectorWidth)
+                .overlay(alignment: .leading) { rule(.vertical) }
             }
             EditorTimeline(model: model, timeline: timeline)
                 .animation(Self.dimming) { $0.opacity(held ? contrast.heldOpacity : 1) }

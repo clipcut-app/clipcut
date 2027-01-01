@@ -19,8 +19,17 @@ struct FilmPart: Sendable, Identifiable {
 }
 
 extension TimelineModel {
-    /// The film's parts in the order they play. A film in one piece has no piece to go to.
+    /// The film's parts in the order they play. A film in one piece has no piece to go to. Kept
+    /// until the timeline changes: there can be thousands.
     var filmParts: [FilmPart] {
+        let change = editor.timelineChanges
+        if let partsCache, partsCache.change == change { return partsCache.parts }
+        let parts = findFilmParts()
+        partsCache = (change, parts)
+        return parts
+    }
+
+    private func findFilmParts() -> [FilmPart] {
         let film = film
         let lines =
             (film.splices.map { (id: "splice \($0.id)", part: Selection.splice($0.id), place: $0.position) }

@@ -373,6 +373,23 @@ import Testing
         #expect(inspector.zoomLine == "No zooms")
     }
 
+    @Test func theLineCountsOnlyZoomsMadeFromClicks() throws {
+        var added = zoom(2, 10_000, 12_000)
+        added.isAdded = true
+        added.scale = 3
+        let inspector = try makeInspector(zooms: [zoom(1, 2_000, 4_000), added], isZoomOn: true)
+        #expect(inspector.zoomLine == "1 zoom · 1.6×")
+        // An added zoom over the whole video plays in its place.
+        try inspector.editor.apply(.zoomWholeRecording(id: "zoom-2"))
+        #expect(inspector.zoomLine == "No zooms")
+
+        // A project with only added zooms says nothing about the recording's clicks.
+        let onlyAdded = try makeInspector(zooms: [added], isZoomOn: true)
+        #expect(onlyAdded.zoomLine == nil)
+        onlyAdded.editor.pointerDataRead(isEmpty: false, hasClicks: false)
+        #expect(onlyAdded.zoomLine == "No clicks in this recording, so nothing zooms.")
+    }
+
     @Test func aRecordingWithNoClicksSaysSo() throws {
         let inspector = try makeInspector(isZoomOn: true)
         // Not before the clicks have been read: every zoom may have been removed.
