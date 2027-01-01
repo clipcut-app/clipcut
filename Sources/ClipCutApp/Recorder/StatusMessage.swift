@@ -6,6 +6,9 @@ import Foundation
 enum StatusMessage: Equatable, Sendable {
     /// Screen Recording is not allowed for ClipCut. Lasts until access is granted.
     case permissionNeeded
+    /// The same while macOS has not asked about this copy of ClipCut yet: the button brings
+    /// up macOS's prompt, which has its own way to System Settings. Lasts until it is pressed.
+    case accessAsk
     /// Said once per Mac before ClipCut first reads the screen, because macOS then asks in
     /// words of its own. Lasts until Continue or Record is pressed, a mode change or the
     /// bar hides.
@@ -39,7 +42,7 @@ enum StatusMessage: Equatable, Sendable {
     /// `name` writes the folder, for a sentence that has one.
     func sentence(naming name: (SaveFolderName) -> String) -> String {
         switch self {
-        case .permissionNeeded, .screenRefused: "ClipCut needs Screen Recording access."
+        case .permissionNeeded, .accessAsk, .screenRefused: "ClipCut needs Screen Recording access."
         case .screenAsk, .screenAsking:
             "macOS will ask about your screen and audio. ClipCut records the screen only, never sound."
         case .screenWaiting: "Waiting for macOS to answer."
@@ -62,7 +65,7 @@ enum StatusMessage: Equatable, Sendable {
     var buttonTitle: String? {
         switch self {
         case .permissionNeeded, .screenRefused: "Open System Settings"
-        case .screenAsk: "Continue"
+        case .accessAsk, .screenAsk: "Continue"
         case .discardFailed, .saveFailed: "Show in Finder"
         case .screenAsking, .screenWaiting, .startFailed, .displayGone: nil
         }
@@ -71,7 +74,7 @@ enum StatusMessage: Equatable, Sendable {
     /// When two are true at once, the slip shows the higher one.
     var priority: Int {
         switch self {
-        case .permissionNeeded, .screenAsk, .screenAsking, .screenWaiting, .screenRefused: 4
+        case .permissionNeeded, .accessAsk, .screenAsk, .screenAsking, .screenWaiting, .screenRefused: 4
         case .discardFailed, .saveFailed: 3
         case .startFailed: 2
         case .displayGone: 1
@@ -112,7 +115,7 @@ struct StatusMessages: Equatable, Sendable {
             case .startFailed, .discardFailed, .saveFailed, .screenRefused: true
             // Record goes on from the sentence before macOS asks instead of ending it, and
             // asks macOS again while it has not answered.
-            case .permissionNeeded, .screenAsk, .screenAsking, .screenWaiting, .displayGone: false
+            case .permissionNeeded, .accessAsk, .screenAsk, .screenAsking, .screenWaiting, .displayGone: false
             }
         }
     }

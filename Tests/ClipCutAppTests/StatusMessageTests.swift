@@ -77,6 +77,8 @@ import Testing
         #expect(StatusMessage.screenWaiting.buttonTitle == nil)
         #expect(StatusMessage.permissionNeeded.sentence == "ClipCut needs Screen Recording access.")
         #expect(StatusMessage.permissionNeeded.buttonTitle == "Open System Settings")
+        #expect(StatusMessage.accessAsk.sentence == StatusMessage.permissionNeeded.sentence)
+        #expect(StatusMessage.accessAsk.buttonTitle == "Continue")
         #expect(
             StatusMessage.startFailed.sentence
                 == "Could not start filming. Try again, or restart ClipCut if it keeps happening.")
