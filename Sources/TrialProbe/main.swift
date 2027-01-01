@@ -123,16 +123,73 @@ func green(_ picture: CVPixelBuffer) -> (CGRect?, Int) {
     try await Task.sleep(for: .milliseconds(300))
 }
 
+@MainActor func open() async throws -> (NSWindow, NSBox) {
+    let window = NSWindow(
+        contentRect: NSRect(x: 260, y: 260, width: 300, height: 240), styleMask: .borderless, backing: .buffered,
+        defer: false)
+    window.isReleasedWhenClosed = false
+    let content = box(NSColor(srgbRed: 0, green: 1, blue: 0, alpha: 1), window.frame.size) as! NSBox
+    window.contentView = content
+    window.makeKeyAndOrderFront(nil)
+    try await Task.sleep(for: .milliseconds(1000))
+    return (window, content)
+}
+
+@MainActor func time() async throws {
+    let (window, _) = try await open()
+    let id = DisplayCaptureSource.Window(id: CGWindowID(window.windowNumber), processID: getpid())
+    let windows = (CGWindowListCopyWindowInfo(.optionOnScreenOnly, kCGNullWindowID) as? [[String: Any]] ?? []).count
+    let clock = ContinuousClock()
+    let times = (0..<400).map { _ in clock.measure { _ = WindowCut.look(at: id) } }.sorted()
+    print("LOOK of \(windows) windows, 400 times: median \(times[200]), 99th percentile \(times[396]), slowest \(times[399])")
+    window.close()
+}
+
+@MainActor func resize(_ name: String) async throws {
+    let (window, content) = try await open()
+    let id = DisplayCaptureSource.Window(id: CGWindowID(window.windowNumber), processID: getpid())
+    var configuration = DisplayCaptureSource.Configuration(window: id, framesPerSecond: 60)
+    configuration.allowsOwnWindow = true
+    let source = try DisplayCaptureSource(configuration)
+    let samples = try await source.start()
+    let times = Mutex<[Int64]>([])
+    let watching = Task.detached {
+        for try await sample in samples {
+            if case .frame(let frame) = sample { times.withLock { $0.append(frame.time.nanoseconds) } }
+        }
+    }
+    try await Task.sleep(for: .milliseconds(500))
+    let clock = ContinuousClock()
+    let begun = clock.now
+    var step = 0
+    while clock.now - begun < .seconds(6) {
+        step += 1
+        content.fillColor = NSColor(srgbRed: 0, green: 1, blue: step.isMultiple(of: 2) ? 0.03 : 0, alpha: 1)
+        var frame = window.frame
+        frame.size.width = 300 + CGFloat(abs(step % 400 - 200))
+        window.setFrame(frame, display: true)
+        try await Task.sleep(for: .milliseconds(16))
+    }
+    await source.stop()
+    _ = try? await watching.value
+    let all = times.withLock { $0 }
+    let gaps = zip(all.dropFirst(), all).map { ($0 - $1) / 1_000_000 }.sorted()
+    print("RESIZE \(name): \(step) steps, \(all.count) frames, gap median \(gaps[gaps.count / 2]) ms, 99th percentile \(gaps[gaps.count * 99 / 100]) ms, longest \(gaps.last ?? 0) ms")
+    window.close()
+    try await Task.sleep(for: .milliseconds(300))
+}
+
 setvbuf(stdout, nil, _IOLBF, 0)
 let app = NSApplication.shared
 app.setActivationPolicy(.regular)
 Task { @MainActor in
     do {
-        for round in 1...2 {
-            try await record("child, still, \(round)", sheet: false, busy: false)
-            try await record("child, busy, \(round)", sheet: false, busy: true)
-            try await record("sheet, still, \(round)", sheet: true, busy: false)
-            try await record("sheet, busy, \(round)", sheet: true, busy: true)
+        try await time()
+        for round in 1...3 {
+            setenv("NOCUT", "1", 1)
+            try await resize("without, \(round)")
+            unsetenv("NOCUT")
+            try await resize("with, \(round)")
         }
     } catch { print("FAILED \(error)") }
     exit(0)
