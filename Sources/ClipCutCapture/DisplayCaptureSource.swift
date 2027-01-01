@@ -630,7 +630,7 @@ public final class DisplayCaptureSource: CaptureSource {
             let status = Self.status(of: buffer)
             let trial = status == .complete ? WindowCut.filmedSize(of: buffer) : nil
             let took = trial.map { cut.takes($0, at: nanoseconds) }
-            if let trial, getenv("QUIET") == nil {
+            if let trial, WindowCut.talks {
                 print("SEEN", nanoseconds / 1_000_000 % 1_000_000, trial, took == true ? "taken" : "held")
             }
             if took == false {

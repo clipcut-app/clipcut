@@ -157,6 +157,7 @@ final class WindowCut: Sendable {
             held = (since, now)
             guard now - since > longestHold else { return false }
             held = nil
+            print("GIVEN UP", now / 1_000_000 % 1_000_000, isChanging)
             takesAllUntil = isChanging ? .max : now + pauseAfterGivingUp
             return true
         }
@@ -172,6 +173,7 @@ final class WindowCut: Sendable {
 
     init(longestHold: Int64 = WindowCut.longestHold) { state = Mutex(State(longestHold: longestHold)) }
 
+    static let talks = true
     /// Sizes and places this close are the same, in points.
     static let slack: CGFloat = 1
     /// Frames from before a change can arrive after the stream's answer.
@@ -259,6 +261,7 @@ final class WindowCut: Sendable {
                 return (state.takesAnyway(at: now), state.ask(for: newest, at: now))
             }
         }
+        print("UNEXPLAINED", now / 1_000_000 % 1_000_000, filmed, seen?.window as Any, seen?.reachingOut.map { "\($0.id) \($0.bounds)" } as Any)
         // Something else, such as a window that is being resized or one that isn't on screen.
         state.unexplained = filmed
         state.held = nil
