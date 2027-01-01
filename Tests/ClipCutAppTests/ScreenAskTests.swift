@@ -332,13 +332,17 @@ struct ScreenAskTests {
 
     /// macOS's prompt has its own way to System Settings, and stays up until one of its
     /// buttons is pressed.
-    @Test func systemSettingsOpensOnlyOnceMacOSHasAsked() {
+    @Test func systemSettingsOpensOnlyOnceMacOSHasAsked() async throws {
         let did = replaceAccess(identity: "a new build")
         turnAccessOff()
         #expect(toolbar.model.status.shown == .accessAsk)
         toolbar.pressStatusButton()
         #expect(did.steps == ["ask"])
         #expect(toolbar.model.status.shown == .permissionNeeded)
+        // The second half of a double click. Before any await, so it can't come late.
+        toolbar.pressStatusButton()
+        #expect(did.steps == ["ask"])
+        try await Task.sleep(for: .seconds(NSEvent.doubleClickInterval) + .milliseconds(50))
         toolbar.pressStatusButton()
         #expect(did.steps == ["ask", "open"])
         toolbar.hide()

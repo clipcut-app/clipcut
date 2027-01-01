@@ -1055,6 +1055,8 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
     }
 
     private var askedForAccess = false
+    /// When Continue last asked macOS for access.
+    private var askedAt: ContinuousClock.Instant?
     /// Asks macOS for access and opens its list. Tests replace it.
     var access: ScreenRecordingAccess
     /// Says that access is off, with the button that helps now.
@@ -1161,7 +1163,11 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
     /// Does what the button in the slip says.
     func pressStatusButton() {
         switch model.status.shown {
-        case .permissionNeeded: openScreenRecordingSettings()
+        case .permissionNeeded:
+            // Takes Continue's place at once: a double click there must not open the list
+            // behind macOS's prompt.
+            if let askedAt, .now - askedAt < .seconds(NSEvent.doubleClickInterval) { return }
+            openScreenRecordingSettings()
         case .accessAsk: askForAccess()
         case .screenRefused:
             openScreenRecordingSettings()
@@ -1183,6 +1189,7 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
         askedForAccess = true
         if onlyChecksAccess { endRead() }
         access.ask()
+        askedAt = .now
         model.status.set(.permissionNeeded)
         updateSlip()
     }
