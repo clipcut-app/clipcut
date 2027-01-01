@@ -5,7 +5,6 @@ import CoreVideo
 import Metal
 import OSLog
 import QuartzCore
-import SwiftUI
 
 /// Draws recording frames through the shared compositor, the same one Save MP4 uses.
 @MainActor
@@ -61,26 +60,6 @@ final class PreviewRenderer {
     }
 }
 
-/// The preview picture: a Metal layer the size of the frame, redrawn at display refresh.
-struct PreviewSurface: NSViewRepresentable {
-    let model: EditorModel
-    let playback: PreviewPlayback
-
-    func makeNSView(context: Context) -> PreviewLayerView {
-        PreviewLayerView(model: model, playback: playback)
-    }
-
-    func updateNSView(_ view: PreviewLayerView, context: Context) {
-        // Reading these here makes SwiftUI call again whenever one changes.
-        _ = (model.project, playback.pictureTime, playback.isPlaying, playback.plan)
-        view.changed()
-    }
-
-    static func dismantleNSView(_ view: PreviewLayerView, coordinator: ()) {
-        view.stop()
-    }
-}
-
 /// Keeps the movie player in step with the playhead and draws each refresh.
 @MainActor
 final class PreviewLayerView: NSView {
@@ -124,6 +103,11 @@ final class PreviewLayerView: NSView {
     /// The time in the finished video the cursor and the zoom are drawn at.
     private var place: MediaTime = .zero
     private(set) var redraw = PreviewRedraw()
+    /// The pixels to draw the frame at. The layer stretches it to the view, so a view that only
+    /// grows or moves needs no new frame. Nil for the view's own size.
+    var drawnSize: CGSize? {
+        didSet { if drawnSize != oldValue { resize() } }
+    }
     /// What the next frame is drawn into: the layer's next drawable. Tests give a texture of
     /// their own.
     var nextTarget: @MainActor (CAMetalLayer) -> (texture: any MTLTexture, drawable: (any MTLDrawable)?)? = { layer in
@@ -342,7 +326,9 @@ final class PreviewLayerView: NSView {
     private func resize() {
         let scale = window?.backingScaleFactor ?? 2
         metalLayer.contentsScale = scale
-        metalLayer.drawableSize = CGSize(width: bounds.width * scale, height: bounds.height * scale)
+        let size = drawnSize ?? CGSize(width: bounds.width * scale, height: bounds.height * scale)
+        guard size != metalLayer.drawableSize else { return }
+        metalLayer.drawableSize = size
         redraw.invalidate()
         changed()
     }

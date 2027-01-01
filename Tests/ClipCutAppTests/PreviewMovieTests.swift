@@ -632,7 +632,7 @@ import Testing
         let target = try #require(view.renderer).compositor.makeTarget(
             width: Int(size.width), height: Int(size.height))
         let still = StillPreview(
-            view: view, movie: try #require(view.movie), playback: try #require(model.playback),
+            view: view, model: model, movie: try #require(view.movie), playback: try #require(model.playback),
             plan: CompositionPlan(project: model.project, events: events), size: size,
             metrics: try await CursorBitmap.systemArrow().metrics)
         view.nextTarget = { _ in
@@ -648,6 +648,7 @@ import Testing
 
     @MainActor private final class StillPreview {
         let view: PreviewLayerView
+        let model: EditorModel
         let movie: PreviewMovie
         let playback: PreviewPlayback
         private let plan: CompositionPlan
@@ -657,10 +658,10 @@ import Testing
         var draws = 0
 
         init(
-            view: PreviewLayerView, movie: PreviewMovie, playback: PreviewPlayback, plan: CompositionPlan,
-            size: CGSize, metrics: CursorMetrics
+            view: PreviewLayerView, model: EditorModel, movie: PreviewMovie, playback: PreviewPlayback,
+            plan: CompositionPlan, size: CGSize, metrics: CursorMetrics
         ) {
-            (self.view, self.movie, self.playback) = (view, movie, playback)
+            (self.view, self.model, self.movie, self.playback) = (view, model, movie, playback)
             (self.plan, self.size, self.metrics) = (plan, size, metrics)
         }
 
@@ -718,6 +719,89 @@ import Testing
             return still.cursor == saved
         }
         still.view.stop()
+    }
+
+    @Test func zoomingAndMovingThePreviewDrawNoNewFrame() async throws {
+        let still = try await makeStillPreview()
+        let view = still.view
+        let layer = try #require(view.layer as? CAMetalLayer)
+        let pane = PreviewPane(picture: view, zoom: PreviewZoomModel(editor: still.model))
+        // The saved video is 128 pixels wide. First in less room than that, then in more.
+        let small = PreviewFit(stage: CGSize(width: 120, height: 120), savedWidth: 128, savedHeight: 128, scale: 1)
+        let large = PreviewFit(stage: CGSize(width: 900, height: 900), savedWidth: 128, savedHeight: 128, scale: 1)
+        func draws(_ show: () -> Void) -> Int {
+            let before = still.draws
+            show()
+            view.layoutSubtreeIfNeeded()
+            for _ in 0..<3 { still.refresh() }
+            return still.draws - before
+        }
+        func zoomed(_ amount: Double, _ fit: PreviewFit) -> CGRect {
+            CGRect(x: -10, y: -10 * amount, width: fit.frame.width * amount, height: fit.frame.height * amount)
+        }
+        #expect(draws { pane.show(small.frame, in: small) } == 1)
+        #expect(layer.drawableSize == CGSize(width: 56, height: 56))
+        // Past the size it was drawn at it is drawn once more, at the saved size.
+        #expect(draws { pane.show(zoomed(1.5, small), in: small) } == 1)
+        #expect(layer.drawableSize == CGSize(width: 128, height: 128))
+        #expect(draws { for step in 7...16 { pane.show(zoomed(Double(step) / 4, small), in: small) } } == 0)
+        #expect(view.frame == zoomed(4, small))
+        // With room for the saved size there is nothing to draw, fitted or not.
+        #expect(draws { pane.show(large.frame, in: large) } == 0)
+        #expect(draws { pane.show(zoomed(4, large), in: large) } == 0)
+        #expect(layer.drawableSize == CGSize(width: 128, height: 128))
+        view.stop()
+    }
+
+    @Test func aPressOnThePictureIsAClickOrADrag() throws {
+        let (view, model, _) = try makePreview()
+        let zoom = PreviewZoomModel(editor: model)
+        let pane = PreviewPane(picture: view, zoom: zoom)
+        let window = makeWindow(for: NSView())
+        window.setContentSize(NSSize(width: 800, height: 600))
+        let stage = try #require(window.contentView)
+        stage.addSubview(pane)
+        let fit = PreviewFit(stage: stage.bounds.size, savedWidth: 128, savedHeight: 128, scale: 1)
+        pane.frame = CGRect(x: 0, y: stage.bounds.height - fit.view.height, width: 800, height: fit.view.height)
+        zoom.fit = fit
+        pane.show(zoom.zoom.frame(in: fit), in: fit)
+        var clicks = 0
+        pane.click = { clicks += 1 }
+
+        // The places here are in the pane, from its top left.
+        func send(_ type: NSEvent.EventType, _ x: Double, _ y: Double) throws {
+            let event = try #require(
+                NSEvent.mouseEvent(
+                    with: type, location: pane.convert(CGPoint(x: x, y: y), to: nil), modifierFlags: [], timestamp: 0,
+                    windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
+            switch type {
+            case .leftMouseDown: pane.mouseDown(with: event)
+            case .leftMouseDragged: pane.mouseDragged(with: event)
+            default: pane.mouseUp(with: event)
+            }
+        }
+        // Beside the picture nothing is pressed.
+        #expect(stage.hitTest(pane.convert(CGPoint(x: 10, y: 300), to: stage)) !== pane)
+        #expect(stage.hitTest(pane.convert(CGPoint(x: 400, y: 300), to: stage)) === pane)
+        try send(.leftMouseDown, 400, 300)
+        try send(.leftMouseUp, 400, 300)
+        #expect(clicks == 1)
+        try send(.leftMouseDown, 400, 300)
+        try send(.leftMouseUp, 10, 300)
+        #expect(clicks == 1)
+
+        zoom.toggle()
+        let before = zoom.zoom.frame(in: fit)
+        pane.show(before, in: fit)
+        try send(.leftMouseDown, 400, 300)
+        try send(.leftMouseDragged, 420, 330)
+        let after = zoom.zoom.frame(in: fit)
+        #expect(after.minX == before.minX + 20)
+        #expect(after.minY == before.minY + 30)
+        try send(.leftMouseUp, 420, 330)
+        #expect(clicks == 1)
+        view.stop()
+        window.contentView = nil
     }
 
     /// Play at the end starts again from the first frame, whose picture takes a moment.

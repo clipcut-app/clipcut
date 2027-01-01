@@ -132,6 +132,37 @@ import Testing
         #expect(controller.model.project.timeline.cuts.isEmpty)
     }
 
+    /// Looking closer changes nothing in the video, so it goes on while an MP4 saves.
+    @Test func thePreviewsZoomKeysWorkWhileAnMP4Saves() async throws {
+        let fake = MP4SaverTests.FakeExport()
+        let controller = try savingController(fake)
+        let (zoom, playback) = (controller.previewZoom, try #require(controller.model.playback))
+        zoom.fit = PreviewFit(stage: CGSize(width: 1120, height: 594), savedWidth: 1920, savedHeight: 1080, scale: 2)
+        func press(_ code: UInt16, _ characters: String, _ modifiers: NSEvent.ModifierFlags = []) throws {
+            let event = try #require(
+                NSEvent.keyEvent(
+                    with: .keyDown, location: .zero, modifierFlags: modifiers, timestamp: 0,
+                    windowNumber: controller.window.windowNumber, context: nil, characters: characters,
+                    charactersIgnoringModifiers: characters, isARepeat: false, keyCode: code))
+            controller.window.keyDown(with: event)
+        }
+        controller.model.saveMP4()
+        try press(6, "z")
+        #expect(zoom.zoom.amount == 2)
+        let before = zoom.zoom
+        try press(124, "\u{F703}", [.option, .function, .numericPad])
+        #expect(zoom.zoom != before)
+        #expect(playback.playhead == .zero)
+        // ⌘Z is Undo's.
+        try press(6, "z", [.command])
+        #expect(zoom.zoom.isZoomed)
+        try press(6, "z")
+        #expect(!zoom.zoom.isZoomed)
+        await settle()
+        fake.end(.failure(.cancelled))
+        await settle()
+    }
+
     @Test func keysDoNothingWhileAnMP4Saves() async throws {
         let fake = MP4SaverTests.FakeExport()
         let model = EditorModel(

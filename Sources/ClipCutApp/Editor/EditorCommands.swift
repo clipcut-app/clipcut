@@ -42,7 +42,8 @@ struct EditorCommands: Commands {
                 .disabled(!focus.canTrim)
         }
 
-        // The View menu zooms the timeline of the editor in front.
+        // The View menu zooms the timeline of the editor in front, and the preview. Z has no
+        // ⌘, so the menu doesn't show it, as in the Edit menu.
         CommandGroup(before: .toolbar) {
             Button("Zoom In") { focus.zoomIn() }
                 .keyboardShortcut("=")
@@ -53,6 +54,9 @@ struct EditorCommands: Commands {
             Button("Fit Timeline") { focus.fitTimeline() }
                 .keyboardShortcut("0")
                 .disabled(!focus.canZoomOut)
+            Divider()
+            Button(focus.isPreviewZoomed ? "Fit Preview" : "Zoom Preview") { focus.zoomPreview() }
+                .disabled(!focus.canZoomPreview)
             Divider()
         }
     }

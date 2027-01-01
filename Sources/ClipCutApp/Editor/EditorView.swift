@@ -12,6 +12,7 @@ struct EditorView: View {
     let model: EditorModel
     let timeline: TimelineModel
     let inspector: InspectorModel
+    let previewZoom: PreviewZoomModel
     let chrome: EditorChrome
     let onShowInFinder: () -> Void
     let onShowFolder: () -> Void
@@ -28,7 +29,8 @@ struct EditorView: View {
                 .overlay(alignment: .bottom) { rule(.horizontal) }
             HStack(spacing: 0) {
                 PreviewStage(
-                    model: model, timeline: timeline, onShowInFinder: onShowInFinder, onShowFolder: onShowFolder)
+                    model: model, timeline: timeline, zoom: previewZoom, onShowInFinder: onShowInFinder,
+                    onShowFolder: onShowFolder)
                 InspectorView(inspector: inspector)
                     .animation(Self.dimming) { $0.opacity(held ? contrast.heldOpacity : 1) }
                     .allowsHitTesting(!held)
@@ -208,6 +210,7 @@ private struct HeaderSavePart: View {
 private struct PreviewStage: View {
     let model: EditorModel
     let timeline: TimelineModel
+    let zoom: PreviewZoomModel
     let onShowInFinder: () -> Void
     let onShowFolder: () -> Void
     /// What is under the frame, as tall as it is drawn: a wrapped status line or a second
@@ -236,13 +239,15 @@ private struct PreviewStage: View {
                 }
             } else if let playback = model.playback {
                 PreviewFrame(
-                    model: model, playback: playback, bottomMargin: rowHeight + Spacing.s4 + Spacing.s2
+                    model: model, playback: playback, zoom: zoom,
+                    bottomMargin: rowHeight + Spacing.s4 + Spacing.s2
                 )
                 .id(model.previewFailures)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        // Under the frame: what saving writes at the left, the status line at the right.
+        // Under the frame: the zoom and what saving writes at the left, the status line at the
+        // right.
         .overlay(alignment: .bottom) {
             VStack(alignment: .trailing, spacing: Spacing.s2) {
                 // Over the row, so Try again stays where it is as this comes and goes. As
@@ -252,13 +257,14 @@ private struct PreviewStage: View {
                 }
                 HStack(alignment: .center, spacing: Spacing.s4) {
                     if model.canEdit, let playback = model.playback {
+                        PreviewZoomControl(model: zoom)
                         Text(playback.readout)
                             .textStyle(Typography.mono)
                             .foregroundStyle(Color(Palette.textMuted))
                             .fixedSize()
                     }
                     Spacer(minLength: 0)
-                    if let status = timeline.status { line(status) }
+                    if let status = timeline.status { line(status, besideZoom: true) }
                 }
                 .frame(minHeight: 30)
             }
@@ -306,8 +312,10 @@ private struct PreviewStage: View {
         }
     }
 
-    private func line(_ status: EditorStatus) -> StatusLine {
-        StatusLine(status: status, retry: { Task { await model.retrySaving() } }, showFolder: onShowFolder)
+    private func line(_ status: EditorStatus, besideZoom: Bool = false) -> StatusLine {
+        StatusLine(
+            status: status, besideZoom: besideZoom, retry: { Task { await model.retrySaving() } },
+            showFolder: onShowFolder)
     }
 
     /// Has VoiceOver read `text`, not lost to what it reads of a new window itself.
@@ -319,13 +327,15 @@ private struct PreviewStage: View {
 }
 
 /// One status message, with Try again while edits can't be saved.
-private struct StatusLine: View {
+struct StatusLine: View {
     let status: EditorStatus
+    /// It shares its row with the zoom control and the saved size.
+    let besideZoom: Bool
     let retry: () -> Void
     let showFolder: () -> Void
 
     var body: some View {
-        let sentence = Self.sentence(of: status)
+        let sentence = Self.sentence(of: status, besideZoom: besideZoom)
         HStack(spacing: Spacing.s3) {
             Text(sentence.text)
                 .textStyle(Typography.label)
@@ -350,9 +360,12 @@ private struct StatusLine: View {
         .accessibilityElement(children: .contain)
     }
 
-    /// Room for two lines in the smallest window, where a long sentence wraps.
-    static func sentence(of status: EditorStatus) -> FittedSentence {
-        FittedSentence(status.sentence(naming:), in: 760, style: Typography.label)
+    /// Room for two lines in the smallest window, where a long sentence wraps. A button beside
+    /// it leaves less.
+    static func sentence(of status: EditorStatus, besideZoom: Bool) -> FittedSentence {
+        let hasButton = if case .editsNotKept = status { true } else { status.showsInFinder }
+        return FittedSentence(
+            status.sentence(naming:), in: besideZoom && hasButton ? 560 : 760, style: Typography.label)
     }
 }
 
@@ -459,55 +472,6 @@ private struct CloseWhileSavingRow: View {
                 .accessibilityHidden(true)
         }
         .onAppear { AccessibilityNotification.Announcement(question.text).post() }
-    }
-}
-
-/// The finished frame, drawn by the shared renderer, in its place on the stage.
-private struct PreviewFrame: View {
-    let model: EditorModel
-    let playback: PreviewPlayback
-    let bottomMargin: Double
-    @Environment(\.displayScale) private var displayScale
-    @Environment(\.colorSchemeContrast) private var contrast
-    @FocusState private var isFocused: Bool
-
-    var body: some View {
-        GeometryReader { stage in
-            let frame = PreviewFit.frame(
-                stage: stage.size, savedWidth: playback.plan.width, savedHeight: playback.plan.height,
-                scale: displayScale, bottomMargin: bottomMargin)
-            PreviewSurface(model: model, playback: playback)
-                .frame(width: frame.width, height: frame.height)
-                // A hair of bench-500 just outside the picture, as wide as the editor's other
-                // rules, so a background close to the stage colour still has an edge. The
-                // frame sits on whole pixels and the hair is whole points, so it stays sharp.
-                .overlay {
-                    EdgeBox(color: Palette.bench500).padding(-contrast.hairline)
-                }
-                .overlay {
-                    if isFocused {
-                        Rectangle()
-                            .strokeBorder(Color(Palette.focus), lineWidth: Strokes.focus)
-                            .padding(-(Strokes.focus + Strokes.focusOffset))
-                    }
-                }
-                .contentShape(Rectangle())
-                .onTapGesture(perform: togglePlay)
-                // In the Tab order after Save MP4. Its keys are the window's: Space, the
-                // arrows, Home and End reach the preview once nothing else takes them.
-                .focusable(interactions: .activate)
-                .focused($isFocused)
-                .position(x: frame.midX, y: frame.midY)
-                .accessibilityElement()
-                .accessibilityLabel("Preview")
-                .accessibilityValue(playback.accessibilityValue)
-                .accessibilityAction(.default, togglePlay)
-        }
-    }
-
-    private func togglePlay() {
-        guard model.canPlay else { return }
-        playback.togglePlay(clock: CACurrentMediaTime())
     }
 }
 
