@@ -61,9 +61,9 @@ import Testing
         for (index, part) in dark.enumerated() {
             #expect(Self.main.contains(part))
             #expect(!dark.dropFirst(index + 1).contains { overlap($0, part) })
-            // Dark is outside the window or under one of those in front.
-            let over = part.intersection(window)
-            #expect(!overlap(part, window) || covers.contains { $0.contains(over) })
+            // Dark is outside the window or under those in front: nothing of it is left without them.
+            let over = [part.intersection(window)].filter { $0.width > 0 && $0.height > 0 }
+            #expect(covers.reduce(over) { left, cover in left.flatMap { $0.without(cover) } }.isEmpty)
         }
     }
 
@@ -76,8 +76,10 @@ import Testing
         for (index, part) in dark.enumerated() {
             #expect(!dark.dropFirst(index + 1).contains { overlap($0, part) })
         }
-        // 200 by 120, then a strip of 5 along two sides for each of the others.
-        #expect(size(dark) == 800_000 - 120_000 + 24_000 + 29 * (5 * 200 + 5 * 115))
+        // The display without the window, then 200 by 120 and a strip of 5 along two sides for
+        // each of the others.
+        let expected: CGFloat = 680_000 + 24_000 + 29 * 1_575
+        #expect(size(dark) == expected)
     }
 
     @Test func theBracketsStayAtTheWindowsCorners() {
