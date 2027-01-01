@@ -476,10 +476,13 @@ extension EditorInFrontTests {
 
 /// The other app, in a process that runs only this.
 @Suite struct OtherAppProcess {
-    @MainActor @Test(.enabled(if: OtherApp.isThisProcess)) func anotherAppsWindow() { OtherApp.run() }
+    @MainActor @Test(.enabled(if: OtherApp.isThisProcess)) func anotherAppsWindow() async throws {
+        try await OtherApp.run()
+    }
 }
 
-/// An app with a plain blue window that moves, near the top right of the main display.
+/// An app with a plain blue window that moves, near the top right of the main display. Its blue
+/// changes a little with every step, since a window that only moves is hardly filmed.
 @MainActor final class OtherApp {
     nonisolated static let key = "CLIPCUT_TEST_OTHER_APP"
     nonisolated static var isThisProcess: Bool { ProcessInfo.processInfo.environment[key] != nil }
@@ -511,7 +514,19 @@ extension EditorInFrontTests {
 
     func quit() { if process.isRunning { kill(process.processIdentifier, SIGKILL) } }
 
-    static func run() -> Never {
+    static func run() async throws -> Never {
+        // From the run loop, so that the main queue is free: a sheet needs it to appear.
+        RunLoop.main.perform { MainActor.assumeIsolated { start() } }
+        while true { try await Task.sleep(for: .seconds(60)) }
+    }
+
+    private static func blue(more: Int = 0) -> NSColor {
+        NSColor(
+            srgbRed: CGFloat(blueGreenRed[2]) / 255, green: CGFloat(blueGreenRed[1]) / 255,
+            blue: CGFloat(blueGreenRed[0] + more) / 255, alpha: 1)
+    }
+
+    private static func start() {
         let app = NSApplication.shared
         app.setActivationPolicy(.accessory)
         let plain = { (rect: NSRect, color: NSColor) in
@@ -523,12 +538,14 @@ extension EditorInFrontTests {
         }
         let screen = NSScreen.screens[0].visibleFrame
         let home = NSPoint(x: screen.maxX - 360, y: screen.maxY - 220)
-        let window = plain(
-            NSRect(origin: home, size: size),
-            NSColor(
-                srgbRed: CGFloat(blueGreenRed[2]) / 255, green: CGFloat(blueGreenRed[1]) / 255,
-                blue: CGFloat(blueGreenRed[0]) / 255, alpha: 1))
+        let window = plain(NSRect(origin: home, size: size), blue())
         let sheet = plain(NSRect(origin: .zero, size: sheetSize), .red)
+        // macOS 26 gives a sheet a background of its own.
+        let red = NSBox(frame: NSRect(origin: .zero, size: sheetSize))
+        red.boxType = .custom
+        red.borderWidth = 0
+        red.fillColor = .red
+        sheet.contentView = red
         let palette = plain(NSRect(origin: NSPoint(x: home.x + 90, y: home.y + 20), size: paletteSize), .yellow)
         palette.level = .floating
         window.orderFrontRegardless()
@@ -536,12 +553,12 @@ extension EditorInFrontTests {
             MainActor.assumeIsolated {
                 step += 1
                 window.setFrameOrigin(NSPoint(x: home.x + 50 * sin(step / 10), y: home.y))
+                window.backgroundColor = blue(more: Int(step) % 2 * 6)
             }
         }
         RunLoop.main.add(timer, forMode: .common)
         Thread.detachNewThread {
             while let name = readLine() {
-                // The main queue is busy with the test that runs this app, but its run loop isn't.
                 RunLoop.main.perform(inModes: [.common]) {
                     MainActor.assumeIsolated {
                         if name == "sheet" { window.beginSheet(sheet) } else { palette.orderFrontRegardless() }
@@ -553,6 +570,5 @@ extension EditorInFrontTests {
             exit(0)
         }
         app.run()
-        exit(0)
     }
 }
