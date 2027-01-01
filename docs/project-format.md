@@ -1,6 +1,6 @@
 # Project format
 
-Format version 3. This document is the reference for anyone reading or writing
+Format version 4. This document is the reference for anyone reading or writing
 ClipCut projects, including other tools and scripts. The Swift types in
 `Sources/ClipCutCore` are the implementation; when the two disagree, that is a bug.
 
@@ -43,7 +43,7 @@ resolves outside the package, including through a symbolic link, is refused.
 
 ```json
 {
-  "formatVersion": 3,
+  "formatVersion": 4,
   "id": "6F1C2D3E-4A5B-4C6D-8E7F-112233445566",
   "createdAt": "2026-12-18T12:00:00Z",
   "recording": {
@@ -58,6 +58,9 @@ resolves outside the package, including through a symbolic link, is refused.
     "trim": { "start": 1000000000, "end": 28000000000 },
     "cuts": [
       { "id": "cut-1", "range": { "start": 6500000000, "end": 9000000000 } }
+    ],
+    "splits": [
+      { "id": "split-1", "time": 15500000000 }
     ]
   },
   "style": {
@@ -85,7 +88,7 @@ resolves outside the package, including through a symbolic link, is refused.
 
 | Key | Type | Notes |
 | --- | --- | --- |
-| `formatVersion` | integer | `3`. Older versions are migrated when opened. Files with a higher number are refused with a message to update ClipCut. |
+| `formatVersion` | integer | `4`. Older versions are migrated when opened. Files with a higher number are refused with a message to update ClipCut. |
 | `id` | UUID string | Stable identity of the project. |
 | `createdAt` | ISO 8601 string | When the project was created. |
 
@@ -107,9 +110,16 @@ resolves outside the package, including through a symbolic link, is refused.
 | `cuts` | array | Spans removed from inside the trim. At most 10,000. |
 | `cuts[].id` | ID | Unique among cuts. ClipCut uses `cut-1`, `cut-2` and so on. |
 | `cuts[].range` | range | Inside the recording. Cuts may overlap; overlaps are merged. |
+| `splits` | array, optional | Places where the film is cut in two with nothing removed, in any order. At most 4,000. |
+| `splits[].id` | ID | Unique among splits. ClipCut uses `split-1`, `split-2` and so on. |
+| `splits[].time` | time | Where the piece after the split starts. More than 0 and less than `sourceDuration`. No two splits have the same time. |
 
 The exported video plays the trim window with every cut removed. A project whose
 cuts remove everything is invalid.
+
+Splits only divide the film into pieces for editing. They never change the exported
+video. A split in trimmed or cut footage is kept, so it is there again when the
+footage is put back.
 
 ### `style`
 
@@ -211,3 +221,4 @@ fixture in `Tests/ClipCutCoreTests/Fixtures` that must keep opening.
 | 1 | First version. |
 | 2 | `style.cornerRadius` is a fraction of the frame's shorter side, at most 32/450; version 1 measured it against the recording's shorter side, up to 0.25. `style.padding` is at most 128/450; version 1 allowed 0.4. Migration multiplies the radius by `1 - 2 × padding`, then caps both. |
 | 3 | Adds `recording.pixelsPerPoint`. Migration leaves it out. |
+| 4 | Adds `timeline.splits`. Migration leaves them empty. |

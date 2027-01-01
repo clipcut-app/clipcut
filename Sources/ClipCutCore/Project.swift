@@ -6,7 +6,7 @@ import Foundation
 /// applied when the video is previewed or exported. See `docs/project-format.md`.
 public struct Project: Hashable, Sendable, Codable {
     /// The format version this build writes. Older versions are migrated on load.
-    public static let currentFormatVersion = 3
+    public static let currentFormatVersion = 4
 
     public var formatVersion: Int
     public var id: UUID

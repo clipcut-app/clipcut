@@ -13,11 +13,11 @@ import Testing
         try JSONSerialization.data(withJSONObject: object)
     }
 
-    func fixtureObject(_ name: String = "project-v3") throws -> [String: Any] {
+    func fixtureObject(_ name: String = "project-v4") throws -> [String: Any] {
         try #require(JSONSerialization.jsonObject(with: fixture(name)) as? [String: Any])
     }
 
-    @Test(arguments: ["project-v1", "project-v2", "project-v3"])
+    @Test(arguments: ["project-v1", "project-v2", "project-v3", "project-v4"])
     func fixturesStillOpen(_ name: String) throws {
         let project = try ProjectFile.decode(fixture(name))
         #expect(project.formatVersion == Project.currentFormatVersion)
@@ -125,7 +125,10 @@ import Testing
     /// A migration changes only what its version changed.
     @Test func migrationKeepsEverythingElseInTheProject() throws {
         let old = try ProjectFile.decode(fixture("project-v1"))
-        var current = try ProjectFile.decode(fixture("project-v3"))
+        var current = try ProjectFile.decode(fixture("project-v4"))
+        #expect(current.timeline.splits.map(\.id) == ["split-1", "split-2"])
+        current.timeline.splits = []
+        #expect(try ProjectFile.decode(fixture("project-v3")) == current)
         #expect(current.recording.pixelsPerPoint == 1.5)
         current.recording.pixelsPerPoint = nil
         #expect(try ProjectFile.decode(fixture("project-v2")) == current)
@@ -150,7 +153,7 @@ import Testing
         #expect(alone.contains(project))
     }
 
-    @Test(arguments: ["project-v2", "project-v3"])
+    @Test(arguments: ["project-v2", "project-v3", "project-v4"])
     func encodingRoundTrips(_ name: String) throws {
         let project = try ProjectFile.decode(fixture(name))
         let encoded = try ProjectFile.encode(project)
@@ -279,11 +282,11 @@ import Testing
 
     /// Every ID at its longest, paths of characters JSON escapes, times with the most digits and numbers that
     /// print as long as they can. Each cut and zoom region then takes the same number
-    /// of bytes, so two small projects give the size with every list at its limit,
+    /// of bytes, and so does each split, so small projects give the size with every list at its limit,
     /// without building it.
     @Test func theLargestValidProjectFitsTheLimit() throws {
         #expect(ProjectLimits.maxCuts == ProjectLimits.maxZoomRegions)
-        func largest(count: Int) throws -> Int {
+        func largest(count: Int, splits: Int = 1) throws -> Int {
             func id(_ prefix: String, _ index: Int) -> String {
                 let suffix = String(index)
                 let fill = ProjectLimits.maxIDLength - prefix.count - suffix.count
@@ -314,12 +317,17 @@ import Testing
                     id: id("zoom-", 10_000 + $0), range: range($0), scale: 1.0000000000000002,
                     focus: NormalizedPoint(x: long, y: 0.12345678901234568))
             }
+            project.timeline.splits = (0..<splits).map {
+                Timeline.Split(id: id("split-", 10_000 + $0), time: range($0).start)
+            }
             #expect(project.validate().isEmpty)
             return try ProjectFile.encode(project).count
         }
         let one = try largest(count: 1)
         let perPair = try largest(count: 2) - one
-        #expect(one + (ProjectLimits.maxCuts - 1) * perPair <= ProjectFile.maxSize)
+        let perSplit = try largest(count: 1, splits: 2) - one
+        let size = one + (ProjectLimits.maxCuts - 1) * perPair + (ProjectLimits.maxSplits - 1) * perSplit
+        #expect(size <= ProjectFile.maxSize)
     }
 
     @Test func colours() {

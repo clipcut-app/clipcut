@@ -18,6 +18,7 @@ public enum ProjectLimits {
     public static let maxDuration = MediaTime(nanoseconds: 24 * 60 * 60 * 1_000_000_000)
     public static let maxPixelDimension = 16_384
     public static let maxCuts = 10_000
+    public static let maxSplits = 4_000
     public static let maxZoomRegions = 10_000
     public static let maxPathLength = 255
     public static let maxIDLength = 64
@@ -77,6 +78,20 @@ extension Project {
             check(
                 cut.range.start >= .zero && cut.range.end <= source.end, "\(path).range", "must be inside the recording"
             )
+        }
+        check(
+            timeline.splits.count <= ProjectLimits.maxSplits, "timeline.splits",
+            "has more than \(ProjectLimits.maxSplits) splits")
+        var splitIDs = Set<String>()
+        var splitTimes = Set<MediaTime>()
+        for (index, split) in timeline.splits.enumerated() {
+            let path = "timeline.splits[\(index)]"
+            checkID(split.id, "\(path).id")
+            check(splitIDs.insert(split.id).inserted, "\(path).id", "is used by another split")
+            check(
+                split.time > .zero && split.time < source.end, "\(path).time",
+                "must be between the start and end of the recording")
+            check(splitTimes.insert(split.time).inserted, "\(path).time", "is the time of another split")
         }
         if issues.isEmpty {
             check(!timeline.keptSegments.isEmpty, "timeline", "cuts and trim remove the whole recording")
@@ -148,7 +163,7 @@ func rangeMessage(_ range: ClosedRange<Double>, pixels: Bool) -> String {
     return message
 }
 
-/// IDs of cuts and zoom regions: 1 to 64 ASCII letters, digits, `.`, `_` or `-`.
+/// IDs of cuts, splits and zoom regions: 1 to 64 ASCII letters, digits, `.`, `_` or `-`.
 public enum ElementID {
     public static func isValid(_ id: String) -> Bool {
         (1...ProjectLimits.maxIDLength).contains(id.utf8.count)

@@ -13,6 +13,7 @@ enum ProjectMigration {
     static let steps: [Int: Step] = [
         1: version1To2,
         2: version2To3,
+        3: version3To4,
     ]
 
     /// Version 2 measures `style.cornerRadius` against the frame's shorter side instead of
@@ -39,5 +40,10 @@ enum ProjectMigration {
     /// whatever it held is not a measurement.
     @Sendable static func version2To3(_ project: inout Project) {
         project.recording.pixelsPerPoint = nil
+    }
+
+    /// Version 4 adds `timeline.splits`. Version 3 ignored a key of that name.
+    @Sendable static func version3To4(_ project: inout Project) {
+        project.timeline.splits = []
     }
 }

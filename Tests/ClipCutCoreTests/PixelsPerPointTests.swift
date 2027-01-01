@@ -80,7 +80,8 @@ import Testing
     @Test(arguments: [1, 2])
     func olderVersionsHaveNoValue(_ version: Int) throws {
         let text = String(decoding: try file("3"), as: UTF8.self)
-        let edited = text.replacingOccurrences(of: #""formatVersion":3"#, with: #""formatVersion":\#(version)"#)
+        let edited = text.replacingOccurrences(
+            of: #""formatVersion":\#(Project.currentFormatVersion)"#, with: #""formatVersion":\#(version)"#)
         #expect(edited != text)
         #expect(try ProjectFile.decode(Data(edited.utf8)).recording.pixelsPerPoint == nil)
     }
