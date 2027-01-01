@@ -128,7 +128,7 @@ final class EditorModel {
     /// removed.
     private(set) var hasClicks: Bool?
     private(set) var status: EditorStatus?
-    /// Counts each change to the trim or the cuts, by an edit, Undo or Redo. A selection
+    /// Counts each change to the trim, the cuts or the splits, by an edit, Undo or Redo. A selection
     /// made on the timeline holds only for the count it was made at. An edit to the look
     /// leaves the count, and so the selection, alone.
     private(set) var timelineChanges = 0
@@ -261,9 +261,14 @@ final class EditorModel {
     }
 
     /// The last MP4 saved, for the header. An edit marks it as out of date, and undoing
-    /// that edit clears the mark: the file is what the window shows again.
+    /// that edit clears the mark: the file is what the window shows again. A split is no
+    /// such edit, since the video is the same with it.
     var fileChip: FileChip? {
-        saver.lastSaved.map { FileChip(file: $0, isBeforeLastEdit: saver.savedProject != project) }
+        saver.lastSaved.map {
+            var saved = saver.savedProject
+            saved?.timeline.splits = project.timeline.splits
+            return FileChip(file: $0, isBeforeLastEdit: saved != project)
+        }
     }
 
     /// Stops a save, unless the file is already being moved into place.
@@ -317,15 +322,19 @@ final class EditorModel {
         guard history.project != project else { return }
         // A trim or a cut moves every later moment of the finished video. The playhead
         // stays on the moment of the recording it shows, also through Undo and Redo, and
-        // playing stops: the film has moved under it.
+        // playing stops: the film has moved under it. A split moves nothing, so the video
+        // plays on.
         let timelineChanged = history.project.timeline != project.timeline
         let zoomsChanged = history.project.zoom != project.zoom
-        let shown = timelineChanged ? playback?.sourceTime : nil
+        var before = project.timeline
+        before.splits = history.project.timeline.splits
+        let filmMoved = history.project.timeline != before
+        let shown = filmMoved ? playback?.sourceTime : nil
         project = history.project
         edits += 1
         if timelineChanged {
             timelineChanges += 1
-            if hasPreviewFailed { openPreviewAgainSoon() }
+            if filmMoved, hasPreviewFailed { openPreviewAgainSoon() }
         }
         if zoomsChanged { zoomChanges += 1 }
         saver.clearStatus()

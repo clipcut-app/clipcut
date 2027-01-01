@@ -520,4 +520,27 @@ import Testing
         model.saveMP4()
         #expect(!model.saver.isSaving)
     }
+
+    @Test func aSplitLeavesTheVideoPlayingAndTheSavedFileUpToDate() async throws {
+        let fake = MP4SaverTests.FakeExport()
+        let model = makeSavingModel(fake)
+        model.saveMP4()
+        await settle()
+        fake.end(.success(saved()))
+        await settle()
+        let playback = try #require(model.playback)
+        playback.togglePlay(clock: 0)
+        playback.tick(clock: 5)
+        let playhead = playback.playhead
+        try model.apply(.split(at: .milliseconds(3_000)))
+        model.undo()
+        model.redo()
+        #expect(playback.isPlaying)
+        #expect(playback.playhead == playhead)
+        #expect(model.fileChip?.isBeforeLastEdit == false)
+        // Any other edit still counts, and a cut still stops the video.
+        try model.apply(.cut(range(3_000, 4_000)))
+        #expect(!playback.isPlaying)
+        #expect(model.fileChip?.isBeforeLastEdit == true)
+    }
 }

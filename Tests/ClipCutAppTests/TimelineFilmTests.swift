@@ -179,4 +179,33 @@ import Testing
         #expect(film.sourceTime(at: seconds(75), side: .earliest) == seconds(150))
         #expect(film.sourceTime(at: seconds(75), side: .latest) == seconds(150.01))
     }
+
+    @Test func splitsShowInOrderBetweenTheHandlesAndOutsideCuts() {
+        let splits = [(1, 30.0), (2, 6), (3, 1), (4, 2), (5, 10), (6, 12), (7, 14), (8, 38), (9, 40)].map {
+            Timeline.Split(id: "split-\($0)", time: seconds($1))
+        }
+        let timeline = Timeline(
+            sourceDuration: seconds(42), trim: range(2, 38), cuts: [cut("cut-1", 10, 14)], splits: splits)
+        let film = TimelineFilm(timeline)
+        // Only the two in the kept footage: on a handle or the edge of a cut there is a line already.
+        #expect(
+            film.splits == [
+                TimelineFilm.Split(id: "split-2", position: seconds(6)),
+                TimelineFilm.Split(id: "split-1", position: seconds(26)),
+            ])
+        #expect(film.lines == [seconds(6), seconds(10), seconds(26)])
+        let edges: [Double] = [2, 6, 10, 26, 34]
+        #expect(
+            film.playedPieces
+                == zip(edges, edges.dropFirst()).map { TimelineMark(start: seconds($0), end: seconds($1)) })
+        // The film is drawn as if they weren't there.
+        var plain = timeline
+        plain.splits = []
+        #expect(film.runs == TimelineFilm(plain).runs)
+    }
+
+    @Test func aFilmThatIsNotCutIsOnePiece() {
+        let film = TimelineFilm(Timeline(sourceDuration: seconds(42), trim: range(2, 38)))
+        #expect(film.playedPieces == [TimelineMark(start: seconds(2), end: seconds(38))])
+    }
 }
