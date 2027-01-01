@@ -261,11 +261,12 @@ final class EditorWindows {
     }
 
     /// Goes back to the editor from a full-screen preview: the recording toolbar or an alert would
-    /// be under it. Returns whether there was one.
-    @discardableResult func leaveFullScreenPreview() -> Bool {
-        let covered = windows.values.filter(\.fullScreen.isOn)
-        for controller in covered { controller.fullScreen.goBack(atOnce: true) }
-        return !covered.isEmpty
+    /// be under it. Returns the part of the screen that one in front of everything covered.
+    @discardableResult func leaveFullScreenPreview() -> CGRect? {
+        let previews = windows.values.map(\.fullScreen).filter(\.isOn)
+        let covered = previews.compactMap(\.window).first(where: \.isKeyWindow)?.frame
+        for preview in previews { preview.goBack(atOnce: true) }
+        return covered
     }
 
     /// Quitting while a window saves an MP4 asks that window first. Returns whether it asked.

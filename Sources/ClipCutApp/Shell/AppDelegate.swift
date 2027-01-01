@@ -139,11 +139,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         self.toolbar = toolbar
 
         let hotKeys = GlobalHotKeys { [weak self] shortcut in
-            // A toolbar that was open was under the preview, so it is not one to hide.
-            let wasCovered = self?.editors.leaveFullScreenPreview() == true
+            // A toolbar that was open under the preview is not one to hide.
+            let covered = self?.editors.leaveFullScreenPreview()
             switch shortcut {
             case .toggleToolbar:
-                if wasCovered { self?.showToolbar() } else { self?.toggleToolbar() }
+                if let covered, let bar = self?.toolbar?.panel.frame, covered.intersects(bar) {
+                    self?.showToolbar()
+                } else {
+                    self?.toggleToolbar()
+                }
             case .toggleRecording: self?.toolbar?.toggleRecording()
             }
         }

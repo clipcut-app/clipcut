@@ -250,15 +250,26 @@ import Testing
             #expect(!fullScreen.isOn)
             #expect(fullScreen.window == nil)
         }
+        // On a Russian layout the key types a W only with ⌘.
+        fullScreen.goIn()
+        let russian = try #require(fullScreen.window)
+        let close = try #require(
+            NSEvent.keyEvent(
+                with: .keyDown, location: .zero, modifierFlags: .command, timestamp: 0,
+                windowNumber: russian.windowNumber, context: nil, characters: "w", charactersIgnoringModifiers: "ц",
+                isARepeat: false, keyCode: 13))
+        #expect(russian.performKeyEquivalent(with: close))
+        #expect(!fullScreen.isOn)
+
         // The keyboard stays where it was. The button gets it back only if it had it: after a click
         // Space would press it again.
-        #expect(fullScreen.returned == .init(count: 3))
+        #expect(fullScreen.returned == .init(count: 4))
         fullScreen.goIn(keyboard: true)
         fullScreen.goBack()
-        #expect(fullScreen.returned == .init(count: 4, keyboard: true))
+        #expect(fullScreen.returned == .init(count: 5, keyboard: true))
         fullScreen.goIn()
         fullScreen.goBack()
-        #expect(fullScreen.returned == .init(count: 5))
+        #expect(fullScreen.returned == .init(count: 6))
         controller.window.close()
     }
 
@@ -392,9 +403,9 @@ import Testing
         controller.fullScreen.isStill = { false }
         controller.fullScreen.goIn()
         #expect(controller.fullScreen.isOn)
-        #expect(windows.leaveFullScreenPreview())
+        // Off screen it is not in front, so it covered nothing.
+        #expect(windows.leaveFullScreenPreview() == nil)
         #expect(!controller.fullScreen.isOn)
-        #expect(!windows.leaveFullScreenPreview())
 
         // An alert that comes by itself would be under it too.
         controller.fullScreen.goIn()

@@ -277,7 +277,9 @@ final class FullScreenPreviewWindow: EditorWindow {
     /// ⌘W, before the menus: theirs is for a window with a close button.
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
         let modifiers = event.modifierFlags.intersection([.command, .option, .control, .shift])
-        if event.type == .keyDown, modifiers == .command, event.charactersIgnoringModifiers?.lowercased() == "w" {
+        // On layouts without Latin letters only what it types with ⌘ is a W.
+        let isW = [event.charactersIgnoringModifiers, event.characters].contains { $0?.lowercased() == "w" }
+        if event.type == .keyDown, modifiers == .command, isW {
             onClose(event)
             return true
         }

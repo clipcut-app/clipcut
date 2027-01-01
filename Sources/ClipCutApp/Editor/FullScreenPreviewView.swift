@@ -46,9 +46,9 @@ struct FullScreenPreviewView: View {
         .focusEffectDisabled()
         .onAppear { fullScreen.appeared() }
         .onChange(of: isVoiceOverOn, initial: true) { _, isOn in fullScreen.strip.hold(.voiceOver, isOn) }
-        // What went wrong is said in the editor.
+        // What went wrong is said in the editor, where the picture may have no place any more.
         .onChange(of: fullScreen.canGoIn) { _, canStay in
-            if !canStay { fullScreen.goBack() }
+            if !canStay { fullScreen.goBack(atOnce: true) }
         }
     }
 }
