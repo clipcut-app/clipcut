@@ -250,11 +250,15 @@ import Testing
             #expect(!fullScreen.isOn)
             #expect(fullScreen.window == nil)
         }
-        // The keyboard stays where it was, and goes to the button only after that was pressed.
-        #expect(fullScreen.returnsToButton == 0)
-        fullScreen.goIn(fromButton: true)
+        // The keyboard stays where it was. The button gets it back only if it had it: after a click
+        // Space would press it again.
+        #expect(fullScreen.returned == .init(count: 3))
+        fullScreen.goIn(keyboard: true)
         fullScreen.goBack()
-        #expect(fullScreen.returnsToButton == 1)
+        #expect(fullScreen.returned == .init(count: 4, keyboard: true))
+        fullScreen.goIn()
+        fullScreen.goBack()
+        #expect(fullScreen.returned == .init(count: 5))
         controller.window.close()
     }
 
@@ -265,6 +269,10 @@ import Testing
         let playback = try #require(model.playback)
         let span = TimeRange(start: .milliseconds(10_000), end: .milliseconds(14_000))
         controller.timeline.markSpan(from: span.start, to: span.end)
+        controller.timeline.cut()
+        let splice = try #require(controller.timeline.film.splices.first)
+        controller.timeline.movePlayhead(to: .zero)
+        controller.timeline.markSpan(from: .milliseconds(20_000), to: .milliseconds(24_000))
         controller.fullScreen.goIn()
         let window = try #require(controller.fullScreen.window)
         window.contentView?.layoutSubtreeIfNeeded()
@@ -273,6 +281,13 @@ import Testing
             let event = try key(code, characters)
             #expect(window.onUnhandledKey?(event) == false)
         }
+        #expect(model.project == before)
+
+        // To the splice, which shows on the strip, and back to the start.
+        try press(125, "\u{F701}", [.function, .numericPad], in: window)
+        #expect(abs((playback.playhead - splice.position).seconds) < 0.1)
+        try press(126, "\u{F700}", [.function, .numericPad], in: window)
+        #expect(playback.playhead == .zero)
         #expect(model.project == before)
 
         try press(124, "\u{F703}", [.function, .numericPad], in: window)

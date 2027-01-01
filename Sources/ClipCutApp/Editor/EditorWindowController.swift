@@ -69,7 +69,7 @@ final class EditorWindowController: NSObject, NSWindowDelegate {
         }
         fullScreen.onKey = { [weak self] event in
             guard let self else { return false }
-            return zoomKey(event) || previewKey(event)
+            return zoomKey(event) || previewKey(event) || stopKey(event)
         }
         fullScreen.makeView = { [weak self] in self?.makeFullScreenView() ?? NSView() }
         window.onLeavingField = { [weak self] in self?.leftField() }
@@ -141,6 +141,12 @@ final class EditorWindowController: NSObject, NSWindowDelegate {
         // too, from the timeline itself; Pause leaves the film where it was scrolled to.
         if taken, key != .space { timeline.revealPlayhead() }
         return taken
+    }
+
+    /// Only ↑ and ↓ of the timeline's keys, which go to the splice before or after: the rest edit.
+    private func stopKey(_ event: NSEvent) -> Bool {
+        let key = TimelineKey(keyCode: event.keyCode, characters: event.charactersIgnoringModifiers)
+        return (key == .up || key == .down) && timelineKey(event)
     }
 
     /// ↑, ↓, I, O, C, ⌫, the brackets and Esc for the timeline, with no modifier held.

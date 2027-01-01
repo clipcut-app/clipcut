@@ -283,9 +283,9 @@ private struct PreviewStage: View {
             .padding(.horizontal, Spacing.s6)
             .padding(.bottom, Spacing.s4)
         }
-        .onChange(of: fullScreen.returnsToButton) {
-            isFullScreenFocused = true
-            isFullScreenSpoken = true
+        .onChange(of: fullScreen.returned) { _, returned in
+            if returned.keyboard { isFullScreenFocused = true }
+            if returned.voiceOver { isFullScreenSpoken = true }
         }
         .onChange(of: cannotPlay) { _, cannotPlay in
             if cannotPlay { Self.announce(Self.cantPlay) }
@@ -325,9 +325,9 @@ private struct PreviewStage: View {
 
     private var fullScreenButton: some View {
         Button {
-            fullScreen.goIn(fromButton: true)
+            fullScreen.goIn(keyboard: isFullScreenFocused, voiceOver: isFullScreenSpoken)
         } label: {
-            EditorIcon(glyph: .fullScreen, size: 14).frame(width: 30)
+            EditorIcon(glyph: .fullScreen, size: 14).frame(width: FullScreenPreview.buttonWidth)
         }
         .buttonStyle(EditorButtonStyle(kind: .quiet, height: 30))
         .disabled(!fullScreen.canGoIn)
@@ -385,12 +385,16 @@ struct StatusLine: View {
         .accessibilityElement(children: .contain)
     }
 
-    /// Room for two lines in the smallest window, where a long sentence wraps. A button beside
-    /// it leaves less.
+    /// As much as wraps to two lines in the smallest window.
     static func sentence(of status: EditorStatus, besideZoom: Bool) -> FittedSentence {
-        let hasButton = if case .editsNotKept = status { true } else { status.showsInFinder }
-        return FittedSentence(
-            status.sentence(naming:), in: besideZoom ? (hasButton ? 500 : 700) : 760, style: Typography.label)
+        FittedSentence(
+            status.sentence(naming:), in: besideZoom ? roomBesideZoom(for: status) : 760, style: Typography.label)
+    }
+
+    /// A button beside the sentence leaves it less.
+    private static func roomBesideZoom(for status: EditorStatus) -> Double {
+        if case .editsNotKept = status { return 490 }
+        return status.showsInFinder ? 400 : 680
     }
 }
 

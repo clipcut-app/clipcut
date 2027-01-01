@@ -17,6 +17,17 @@ final class FullScreenPreview {
         var stage = CGRect.zero
     }
 
+    /// What went back to the editor's button, which had it when it was pressed. After F, or a click,
+    /// the keyboard is where it was in the editor.
+    struct Return: Equatable {
+        var count = 0
+        var keyboard = false
+        var voiceOver = false
+    }
+
+    /// The editor's button for it, in the row under the picture.
+    static let buttonWidth = 30.0
+
     let zoom: PreviewZoomModel
     let strip: PreviewStripModel
     private(set) var isOn = false
@@ -29,10 +40,9 @@ final class FullScreenPreview {
     private(set) var housing = 0.0
     /// Tab was pressed here, so the keyboard's place is shown.
     private(set) var showsFocus = false
-    /// Counts the times it went back to the button it came from, which then gets the keyboard.
-    /// After F the keyboard is where it was in the editor.
-    private(set) var returnsToButton = 0
-    @ObservationIgnored private var cameFromButton = false
+    private(set) var returned = Return()
+    /// The button had the keyboard, or VoiceOver was on it.
+    @ObservationIgnored private var buttonHad = (keyboard: false, voiceOver: false)
 
     @ObservationIgnored private weak var editorWindow: EditorWindow?
     /// The editor's place for the picture.
@@ -44,7 +54,7 @@ final class FullScreenPreview {
 
     /// Makes what the window shows.
     @ObservationIgnored var makeView: () -> NSView = { NSView() }
-    /// The preview's keys, as in the editor.
+    /// The keys that play and look, as in the editor.
     @ObservationIgnored var onKey: (NSEvent) -> Bool = { _ in false }
     @ObservationIgnored var onKeyChange: (Bool) -> Void = { _ in }
     /// Tests keep the window off screen, and choose whether it moves.
@@ -64,7 +74,7 @@ final class FullScreenPreview {
         if isOn { goBack() } else { goIn() }
     }
 
-    func goIn(fromButton: Bool = false) {
+    func goIn(keyboard: Bool = false, voiceOver: Bool = false) {
         guard !isOn, canGoIn, let editorWindow, pane != nil,
             let screen = editorWindow.screen ?? NSScreen.main
         else { return }
@@ -73,7 +83,7 @@ final class FullScreenPreview {
         home = editorPlace(on: screen)
         isGrown = isStill()
         showsFocus = false
-        cameFromButton = fromButton
+        buttonHad = (keyboard, voiceOver)
         isOn = true
 
         let window = FullScreenPreviewWindow(frame: screen.frame)
@@ -154,7 +164,8 @@ final class FullScreenPreview {
         window.contentView = nil
         isOn = false
         isGrown = false
-        if cameFromButton { returnsToButton += 1 }
+        returned = Return(
+            count: returned.count + 1, keyboard: buttonHad.keyboard, voiceOver: buttonHad.voiceOver)
     }
 
     private func pressed(_ event: NSEvent) -> Bool {
