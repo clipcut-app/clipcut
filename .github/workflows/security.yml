@@ -5,13 +5,18 @@ on:
   push:
     branches: [main]
   merge_group:
+  # The Swift scan runs only at night and by hand. On a pull request or in the merge queue it
+  # would take a Mac for 20 minutes. A release scans its own commit, see release.yml.
   schedule:
-    - cron: "17 4 * * 1"
+    - cron: "17 4 * * *"
+  workflow_dispatch:
 
 permissions: {}
 
 concurrency:
-  group: security-${{ github.event.pull_request.number || github.ref }}
+  # By event too: a waiting run is dropped when a newer one joins its group, and a merge to
+  # main must not drop the nightly run.
+  group: security-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
@@ -54,125 +59,36 @@ jobs:
           advanced-security: false
           persona: regular
 
-  changes:
-    name: Code changed
-    # Only CodeQL asks, and it doesn't run on a pull request.
-    if: github.event_name != 'pull_request'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    permissions:
-      contents: read
-    outputs:
-      code: ${{ steps.diff.outputs.code }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-          fetch-depth: 0
-      - name: Anything besides docs and tests
-        id: diff
-        shell: bash
-        env:
-          EVENT: ${{ github.event_name }}
-          QUEUE_BASE: ${{ github.event.merge_group.base_sha }}
-        run: |
-          # Main and the weekly run always scan.
-          base="$QUEUE_BASE"
-          if [ "$EVENT" != "merge_group" ] || [ -z "$base" ]; then
-            echo "code=true" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          # Fails closed: only a diff that succeeds and lists nothing but docs and tests skips CodeQL.
-          # --no-renames lists both paths of a move, so moving code out of Sources/ counts as code.
-          if ! files=$(git diff --no-renames --name-only "$base"...HEAD); then
-            echo "::warning::Could not diff against $base, so CodeQL runs."
-            echo "code=true" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          code_files=$(printf '%s\n' "$files" | grep -Ev '^(Tests/|docs/|\.changes/)|\.md$' || true)
-          if [ -n "$code_files" ]; then
-            echo "code=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "Only docs and tests changed, so CodeQL is skipped."
-            echo "code=false" >> "$GITHUB_OUTPUT"
-          fi
-
   scan:
     name: Swift scan
-    # A full traced build takes about 20 minutes of a Mac, so a change is scanned once: in the
-    # merge queue, as the exact commit that lands. Main and the weekly run scan too. A skipped
-    # job counts as passing for a required check, so a pull request doesn't wait for one. In the
-    # queue it runs unless the filter succeeded and found only docs and tests, so a failed filter
-    # job cannot skip it.
-    needs: changes
-    if: >-
-      ${{ !cancelled() && github.event_name != 'pull_request' &&
-          needs.changes.outputs.code != 'false' }}
-    # Intel, because GitHub is often short of Apple silicon runners and this is the longest macOS
-    # job. It has the same Xcode and CodeQL, and the scan does not depend on the processor.
-    runs-on: macos-26-intel
-    # Now and then one of these Macs stops answering, in any step. A limit on a step doesn't end
-    # that, because the Mac itself keeps it. GitHub ends the job 5 minutes after this limit.
-    # Of 261 good runs, 2 took longer than this.
-    timeout-minutes: 25
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     permissions: &scan-permissions
       contents: read
       security-events: write
-    env: &scan-env
-      DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
-    steps: &scan-steps
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
-        with:
-          languages: swift
-          build-mode: manual
-          queries: security-extended
-          # The version pinned with the action. By default GitHub picks one, and its new rules
-          # could start failing changes that have nothing to do with them.
-          tools: linked
-      - name: Build
-        run: swift build
-      - uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
-        id: analyze
-        with:
-          category: /language:swift
-      # The step above passes whatever it finds, and nobody sees the scan on a pull request.
-      - name: No findings
-        env:
-          RESULTS: ${{ steps.analyze.outputs.sarif-output }}
-          SARIF_ID: ${{ steps.analyze.outputs.sarif-id }}
-        run: python3 scripts/check-scan-results.py "$RESULTS"
+    uses: $/.github/workflows/swift-scan.yml
 
   scan-again:
     name: Swift scan, second try
-    # A job that passed its limit counts as cancelled. So does one that never got a Mac. One
-    # that failed, on a finding for example, isn't tried again.
+    # A Mac that stopped answering or never came counts as cancelled. A scan that failed, on a
+    # finding for example, isn't tried again.
     needs: scan
     if: ${{ !cancelled() && needs.scan.result == 'cancelled' }}
-    runs-on: macos-26-intel
-    # No third try follows, so this leaves more room for a slow Mac.
-    timeout-minutes: 35
     permissions: *scan-permissions
-    env: *scan-env
-    steps: *scan-steps
+    uses: $/.github/workflows/swift-scan.yml
 
   codeql:
-    # The check that main requires. It always runs outside pull requests, because a skipped job
-    # counts as passing, and it passes only for a scan that did or a change with nothing to scan.
+    # Main requires a check of this name. On a pull request and in the merge queue it is skipped,
+    # which GitHub counts as passing. Without the name there, nothing could merge.
     name: CodeQL (Swift)
-    needs: [changes, scan, scan-again]
-    if: ${{ always() && github.event_name != 'pull_request' }}
+    needs: [scan, scan-again]
+    if: ${{ always() && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions: {}
     steps:
-      - name: A scan passed, or there was nothing to scan
+      - name: A scan passed
         shell: bash
         env:
-          CHANGES: ${{ needs.changes.result }}
-          CODE: ${{ needs.changes.outputs.code }}
           FIRST: ${{ needs.scan.result }}
           SECOND: ${{ needs.scan-again.result }}
         run: |
@@ -180,9 +96,40 @@ jobs:
             echo "The scan passed."
           elif [ "$FIRST" = "cancelled" ] && [ "$SECOND" = "success" ]; then
             echo "The first try did not finish. The second passed."
-          elif [ "$FIRST" = "skipped" ] && [ "$CHANGES" = "success" ] && [ "$CODE" = "false" ]; then
-            echo "Only docs and tests changed, so there was nothing to scan."
           else
             echo "::error::No scan passed. First try: $FIRST, second try: $SECOND."
             exit 1
+          fi
+
+  nightly-report:
+    name: Report a failed nightly run
+    # The scan runs nowhere else on main, so a night without a good one opens an issue.
+    needs: [secrets, workflows, codeql]
+    if: >-
+      ${{ always() && github.event_name == 'schedule' &&
+          (needs.secrets.result != 'success' || needs.workflows.result != 'success' ||
+           needs.codeql.result != 'success') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    steps:
+      - name: Open an issue, or add the run to the open one
+        # The issue is public. Like the scan's log, it never says what was found.
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          title="Nightly security run did not pass on main"
+          body="The nightly security run on main did not pass at $SHA: $RUN_URL"
+          number=$(gh api "repos/$REPO/issues?state=open&labels=lane:infra&per_page=100" |
+            jq --arg t "$title" 'map(select(.title == $t and (.pull_request | not))) | .[0].number // empty')
+          if [ -n "$number" ]; then
+            gh api "repos/$REPO/issues/$number/comments" -f body="$body" > /dev/null
+            echo "Added this run to #$number."
+          else
+            gh api "repos/$REPO/issues" -f title="$title" -f body="$body" \
+              -f "labels[]=lane:infra" -f "labels[]=type:bug" --jq '"Opened #\(.number)."'
           fi

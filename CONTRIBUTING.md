@@ -130,7 +130,8 @@ Apache-2.0, ISC, zlib, LGPL or GPL-3.0; never GPL-2.0-only) and recorded in
 ## Reviews and checks
 
 Every pull request and merge queue entry runs these, apart from what the table says is left
-to the merge queue. CI also runs nightly on main, and a failed nightly run opens an issue.
+to the merge queue. CI and the security checks also run nightly on main, and a nightly run
+that doesn't pass opens an issue.
 
 For now the two macOS jobs run on Intel Macs here, because GitHub is short of Apple
 silicon ones, and on Apple silicon in the nightly run. A maintainer can start that run
@@ -144,15 +145,20 @@ on any branch under Actions, CI, Run workflow.
 | Dependency licenses, Dependency review | License allowlist and known vulnerabilities |
 | Repository hygiene | Title format, change note, size warning, files that must not be committed |
 | Secret scan, Workflow lint | Security checks |
-| CodeQL (Swift) | Static analysis. Runs in the merge queue, on main and weekly, not on the pull request itself. A finding fails it. The scan is the job Swift scan. If its Mac stops answering, a second try starts by itself. Nothing is scanned when only docs or tests change |
 | gates | Every `requires:` label has a matching `passed:` label |
 
-A CodeQL finding takes the pull request out of the merge queue. The log is public, so it
-says only how many there are, with a link for maintainers. If the page no longer shows the
-queue's branch, `gh api "repos/clipcut-app/clipcut/code-scanning/analyses?sarif_id=<scan>"`
-finds the scan. Fix the code and queue it again. If the finding is in code that is already on
-main, handle it in a private advisory, as [SECURITY.md](SECURITY.md) says. For a false alarm,
-add its rule and file to `FALSE_ALARMS` in `scripts/check-scan-results.py`, with the reason.
+CodeQL scans the Swift code every night on main, and again in each release, which stops if
+the scan finds anything or doesn't finish. It doesn't run on a pull request or in the merge
+queue, where the check CodeQL (Swift) shows as skipped. Maintainers can start it on any branch
+under Actions, Security, Run workflow.
+
+The log of a scan is public, so it says only how many findings there are, with a link for
+maintainers. If the page no longer shows the branch,
+`gh api "repos/clipcut-app/clipcut/code-scanning/analyses?sarif_id=<scan>"` finds the scan.
+The code is already on main, so handle a finding in a private advisory, as
+[SECURITY.md](SECURITY.md) says, and don't describe it in the issue that the nightly run opened.
+For a false alarm, add its rule and file to `FALSE_ALARMS` in `scripts/check-scan-results.py`,
+with the reason.
 
 Labels are added by path. `requires:review` is on every pull request, and `gates` fails
 without it or when labelling failed. Changes to file parsing, zooms, the cursor's path,
@@ -174,11 +180,12 @@ Maintainers only. The secrets are in the `release` environment, which only `main
 1. In a pull request, set `CFBundleShortVersionString` and `CFBundleVersion` in
    `App/Info.plist`, both to the new version, such as `0.3.0`.
 2. Once it is on main, open Actions, Release, Run workflow.
-3. Approve the "Sign and notarize" job when it asks. Approve only a run you started
-   yourself, and look first that its commit is the one you mean to release. Apple takes a
-   few minutes, sometimes hours. If the job runs out of time, run the failed jobs again
-   later and approve again. An app that Apple has notarized by then is not sent again, but
-   the image is.
+3. Approve the "Sign and notarize" job when it asks, about 20 minutes later, once CodeQL has
+   scanned the commit. If the scan's Mac stopped, run the failed jobs again. Approve only a
+   run you started yourself, and look first that its commit is the one you mean to release.
+   Apple takes a few minutes, sometimes hours. If the job runs out of time, run the failed
+   jobs again later and approve again. An app that Apple has notarized by then is not sent
+   again, but the image is.
 4. The run ends in a draft under Releases. Try its `ClipCut.dmg` on a Mac and write what
    changed.
 5. Right before you publish, check two things. Download the image again and run the
