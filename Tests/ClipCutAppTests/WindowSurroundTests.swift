@@ -67,6 +67,19 @@ import Testing
         }
     }
 
+    /// It is worked out on every frame while something moves.
+    @Test func manyWindowsInFrontGiveFewDarkParts() {
+        let cascade = (0..<30).map { CGRect(x: 210 + $0 * 5, y: 160 + $0 * 5, width: 200, height: 120) }
+        let dark = surround(Self.window, under: cascade).dark
+        // Four around the window, and one for each row between two edges.
+        #expect(dark.count <= 4 + 2 * cascade.count)
+        for (index, part) in dark.enumerated() {
+            #expect(!dark.dropFirst(index + 1).contains { overlap($0, part) })
+        }
+        // 200 by 120, then a strip of 5 along two sides for each of the others.
+        #expect(size(dark) == 800_000 - 120_000 + 24_000 + 29 * (5 * 200 + 5 * 115))
+    }
+
     @Test func theBracketsStayAtTheWindowsCorners() {
         let pane = surround(Self.window).pane
         #expect(pane.arms.edges.count == 8)
@@ -78,6 +91,11 @@ import Testing
         // None at a corner off the display, and an arm ends at its edge.
         let corner = surround(CGRect(x: -100, y: -100, width: 120, height: 120)).pane.arms.edges
         #expect(corner == [CGRect(x: 0, y: 20, width: 26, height: 6), CGRect(x: 20, y: 0, width: 6, height: 26)])
+        // Nor a piece of one at the edge, when the corner is only just off it.
+        let near = surround(CGRect(x: -10, y: 150, width: 400, height: 300)).pane.arms.edges
+        #expect(near.count == 4 && near.allSatisfy { $0.minX > 350 })
+        // At the edge it is still on the display.
+        #expect(surround(CGRect(x: 0, y: 150, width: 400, height: 300)).pane.arms.edges.count == 6)
     }
 
     static func display(_ frame: CGRect, notch: CGFloat = 0) -> BarDisplay {
@@ -139,15 +157,15 @@ import Testing
             window(1, layer: 1000), window(2, layer: 101), window(3, pid: 2, layer: 20), window(4, pid: 2, layer: 18),
             // ClipCut's strip, a palette of the recorded app, another app's window and its palette.
             window(5, pid: 1, layer: 3), window(6, layer: 3), window(7, pid: 20), window(8, pid: 20, layer: 3),
-            // A sheet, then the window, and what is behind it.
-            window(9), window(10), window(11, pid: 20),
+            // One that is beside the window, ClipCut's editor, a sheet, then the window and what is behind it.
+            window(200, pid: 20), window(12, pid: 1), window(9), window(10), window(11, pid: 20),
         ]
         let place = try #require(
             WindowPlace(of: 10, ownedBy: 10, in: windows, ownProcess: 1, displays: [Self.main]))
         #expect(place.bounds.minX == 10)
-        #expect(place.covers.map(\.minX) == [7, 8])
+        #expect(place.covers.map(\.minX) == [7, 8, 12])
         // Closed, and its number another process's now.
-        #expect(WindowPlace(of: 12, ownedBy: 10, in: windows, ownProcess: 1, displays: []) == nil)
+        #expect(WindowPlace(of: 13, ownedBy: 10, in: windows, ownProcess: 1, displays: []) == nil)
         #expect(WindowPlace(of: 10, ownedBy: 20, in: windows, ownProcess: 1, displays: []) == nil)
     }
 
@@ -291,6 +309,8 @@ struct WindowSurroundTests {
     @Test func itFollowsTheWindowInTheSamePanel() async throws {
         try await record()
         let panels = surround.panels
+        // However long this takes, until it is set back.
+        toolbar.follower.settles = .infinity
         for step in 1...5 {
             let bounds = Self.bounds.offsetBy(dx: CGFloat(step) * 10, dy: 5)
             server.place = WindowPlace(bounds: bounds)
@@ -304,6 +324,7 @@ struct WindowSurroundTests {
         let bounds = try #require(server.place?.bounds)
         try await wait { surround.shown == panes(bounds, under: [cover]) }
         #expect(surround.panels == panels)
+        toolbar.follower.settles = 0.1
         // Ten times a second once it stays put, if nobody is pressing a mouse button.
         try await wait { !toolbar.follower.isFast || NSEvent.pressedMouseButtons != 0 }
         #expect(toolbar.follower.isFollowing)
@@ -356,7 +377,8 @@ struct WindowSurroundTests {
         defer { try? FileManager.default.removeItem(at: folder) }
         let app = try OtherApp()
         defer { app.quit() }
-        let real = CaptureEngine(folder: folder)
+        // Hiding this process's windows would hide those that other tests look for on screen.
+        let real = CaptureEngine(folder: folder, ownWindows: OwnWindowSharing { [] })
         toolbar.engine = real
         toolbar.follower.read = WindowFollower.find
         for _ in 0..<1500 where app.windows.isEmpty { try await Task.sleep(for: .milliseconds(20)) }
@@ -368,18 +390,16 @@ struct WindowSurroundTests {
         for _ in 0..<1500 where third.windows.isEmpty { try await Task.sleep(for: .milliseconds(20)) }
         third.show("palette")
         try await startRecording()
-        try await wait {
-            toolbar.follower.place.map { Set($0.covers.map(\.width)) } == [
-                OtherApp.size.width, OtherApp.paletteSize.width,
-            ]
-        }
+        // Other tests may have windows of this process there too.
+        let covers = { (size: CGSize) in toolbar.follower.place?.covers.filter { $0.size == size }.count ?? 0 }
+        try await wait { covers(OtherApp.size) == 1 && covers(OtherApp.paletteSize) == 1 }
         var places: Set<CGFloat> = []
         try await wait {
             if let place = toolbar.follower.place { places.insert(place.bounds.minX) }
             return places.count > 10
         }
         let moved = try #require(toolbar.follower.place)
-        #expect(moved.covers.count == 2)
+        #expect(covers(OtherApp.size) == 1 && covers(OtherApp.paletteSize) == 1)
         #expect(
             surround.shown
                 == WindowSurround.all(
@@ -402,7 +422,10 @@ struct WindowSurroundTests {
         app.show("sheet")
         try await wait { app.windows.contains { $0.bounds.size == OtherApp.sheetSize } }
         try await startRecording()
-        try await wait { toolbar.follower.place?.covers.isEmpty == true }
+        try await wait {
+            toolbar.follower.place != nil && covers(OtherApp.size) == 0 && covers(OtherApp.sheetSize) == 0
+                && covers(OtherApp.paletteSize) == 0
+        }
         try await Task.sleep(for: .seconds(1))
         toolbar.stopRecording()
         try await wait { model.phase == .idle }

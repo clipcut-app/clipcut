@@ -373,14 +373,19 @@ struct AreaSelection {
 
 extension AreaSelection {
     /// The two arms of the bracket at each corner, in the band just outside the area, or just
-    /// inside on the sides named.
-    static func bracketArms(around area: CGRect, inside: BracketSides = .none) -> [CGRect] {
+    /// inside on the sides named. A corner outside `display` has none.
+    static func bracketArms(
+        around area: CGRect, inside: BracketSides = .none, on display: CGRect = .infinite
+    ) -> [CGRect] {
         // Each corner with the direction pointing into the area.
         let corners: [(CGPoint, CGFloat, CGFloat)] = [
             (CGPoint(x: area.minX, y: area.minY), 1, 1), (CGPoint(x: area.maxX, y: area.minY), -1, 1),
             (CGPoint(x: area.minX, y: area.maxY), 1, -1), (CGPoint(x: area.maxX, y: area.maxY), -1, -1),
         ]
-        return corners.flatMap { corner, inwardX, inwardY in
+        return corners.flatMap { corner, inwardX, inwardY -> [CGRect] in
+            guard corner.x >= display.minX, corner.x <= display.maxX, corner.y >= display.minY,
+                corner.y <= display.maxY
+            else { return [] }
             let xInside = inwardX > 0 ? inside.left : inside.right
             let yInside = inwardY > 0 ? inside.bottom : inside.top
             // Where each band starts: at the edge when inside, a band's width out when outside.

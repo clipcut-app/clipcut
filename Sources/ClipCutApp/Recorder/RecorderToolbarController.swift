@@ -622,7 +622,7 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
     @objc private func spaceChanged() {
         guard follower.isFollowing else { return }
         if surround.panels.contains(where: { !$0.isOnActiveSpace }) { surround.remove() }
-        follower.look()
+        follower.look(quietly: true)
         updateSurround(fades: false)
     }
 

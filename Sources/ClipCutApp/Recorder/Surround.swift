@@ -11,9 +11,12 @@ struct AreaSurround: Equatable {
 
     /// The parts of the display outside the area, in the display's points. Each has a window of
     /// its own, so no window of ClipCut's lies over what is recorded.
-    var sides: [CGRect] { CGRect(origin: .zero, size: display.size).without(area) }
+    var sides: [CGRect] { whole.without(area) }
 
-    func arms(in side: CGRect) -> SurroundArms { SurroundArms(around: area, in: side) }
+    /// The display, in its own points.
+    private var whole: CGRect { CGRect(origin: .zero, size: display.size) }
+
+    func arms(in side: CGRect) -> SurroundArms { SurroundArms(around: area, in: side, on: whole) }
 
     /// What each side's window draws.
     var panes: [SurroundPane] {
@@ -40,15 +43,15 @@ extension CGRect {
 }
 
 /// The brackets around a recorded area or window, as far as they are in one rectangle, in that
-/// rectangle's own points. An arm past its edge is not drawn.
+/// rectangle's own points. An arm past its edge is not drawn, nor is any at a corner off the display.
 struct SurroundArms: Equatable {
     /// All of each arm, for the keyline.
     let edges: [CGRect]
     /// What is inside the keyline.
     let fills: [CGRect]
 
-    init(around recorded: CGRect, in rect: CGRect) {
-        let arms = AreaSelection.bracketArms(around: recorded)
+    init(around recorded: CGRect, in rect: CGRect, on display: CGRect) {
+        let arms = AreaSelection.bracketArms(around: recorded, on: display)
         let visible = { (rects: [CGRect]) in
             rects.map { $0.intersection(rect) }.filter { $0.width > 0 && $0.height > 0 }
                 .map { $0.offsetBy(dx: -rect.minX, dy: -rect.minY) }

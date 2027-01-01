@@ -13,7 +13,8 @@ struct WindowPlace: Equatable, Sendable {
     /// also holds its sheets and pop-overs, and nothing tells those from a second window or a
     /// palette, which it doesn't hold. What is recorded must never look as if it isn't.
     ///
-    /// Nor do ClipCut's own, and those from the Dock's layer up. Menus are there, which stay
+    /// Nor do ClipCut's own above the layer of ordinary windows, such as the strip and the dark
+    /// itself, and those from the Dock's layer up. Menus are there, which stay
     /// above the dark, and some apps keep a clear window the size of the display there. The Dock
     /// has one of its own a little lower while Mission Control opens and closes. A floating window
     /// over all of a display is taken for a clear one too: nothing tells whether it is.
@@ -23,10 +24,12 @@ struct WindowPlace: Equatable, Sendable {
         guard let index = windows.firstIndex(where: { $0.id == id }), windows[index].processID == processID
         else { return nil }
         let dock = windows.first { $0.layer == Self.dockLayer }?.processID
-        bounds = windows[index].bounds
+        let bounds = windows[index].bounds
+        self.bounds = bounds
         covers = windows[..<index].filter { window in
-            (0..<Self.dockLayer).contains(window.layer) && window.processID != ownProcess
+            (0..<Self.dockLayer).contains(window.layer) && window.bounds.intersects(bounds)
                 && window.processID != processID && window.processID != dock
+                && !(window.layer > 0 && window.processID == ownProcess)
                 && !(window.layer > 0 && displays.contains { window.bounds.contains($0) })
         }.map(\.bounds)
     }
@@ -84,20 +87,33 @@ struct WindowSurround: Equatable {
     /// other windows cover of it.
     var dark: [CGRect] {
         let bright = window.intersection(whole)
-        var dark = whole.without(bright)
-        var covered: [CGRect] = []
-        for cover in covers {
-            var parts = [cover.intersection(bright)].filter { $0.width > 0 && $0.height > 0 }
-            for other in covered { parts = parts.flatMap { $0.without(other) } }
-            covered += parts
+        return whole.without(bright) + Self.joined(covers.map { $0.intersection(bright) })
+    }
+
+    /// The space `rects` cover together, in parts that don't overlap: row by row between their
+    /// edges, so that many on top of each other still give few parts.
+    private static func joined(_ rects: [CGRect]) -> [CGRect] {
+        let rects = rects.filter { $0.width > 0 && $0.height > 0 }.sorted { $0.minX < $1.minX }
+        let edges = Set(rects.flatMap { [$0.minY, $0.maxY] }).sorted()
+        var parts: [CGRect] = []
+        for (bottom, top) in zip(edges, edges.dropFirst()) {
+            var row: [CGRect] = []
+            for rect in rects where rect.minY <= bottom && rect.maxY >= top {
+                if let last = row.last, rect.minX <= last.maxX {
+                    row[row.count - 1].size.width = max(last.maxX, rect.maxX) - last.minX
+                } else {
+                    row.append(CGRect(x: rect.minX, y: bottom, width: rect.width, height: top - bottom))
+                }
+            }
+            parts += row
         }
-        dark += covered
-        return dark
+        return parts
     }
 
     /// One window the size of the display. It lies over the window too, which is filmed alone.
     var pane: SurroundPane {
-        SurroundPane(frame: display, dark: dark, arms: SurroundArms(around: window, in: whole), staysPut: false)
+        SurroundPane(
+            frame: display, dark: dark, arms: SurroundArms(around: window, in: whole, on: whole), staysPut: false)
     }
 }
 
@@ -127,7 +143,7 @@ final class WindowFollower: NSObject {
     /// How often a window that stays where it is is read.
     static let readEvery: TimeInterval = 0.1
     /// How long after its last move it is still read on every frame.
-    static let settles: TimeInterval = 0.5
+    var settles: TimeInterval = 0.5
 
     /// Follows `window` until `stop`. Nothing changes if it does already.
     func follow(_ window: WindowChoice) {
@@ -151,18 +167,18 @@ final class WindowFollower: NSObject {
         movedAt = .distantPast
     }
 
-    /// Reads again now.
-    func look() {
+    /// Reads again now. `quietly` when whoever asks looks at `place` right after.
+    func look(quietly: Bool = false) {
         guard let window else { return }
         let now = read(window)
         if now != place {
             place = now
             movedAt = .now
-            onChange()
+            if !quietly { onChange() }
         }
         // Stopped by what it told.
         guard isFollowing else { return }
-        if place != nil, Date.now.timeIntervalSince(movedAt) < Self.settles || NSEvent.pressedMouseButtons != 0 {
+        if place != nil, Date.now.timeIntervalSince(movedAt) < settles || NSEvent.pressedMouseButtons != 0 {
             hurry()
         } else {
             slowDown()
@@ -172,6 +188,9 @@ final class WindowFollower: NSObject {
     private func hurry() {
         guard isFollowing, link == nil, let screen = screen ?? NSScreen.screens.first else { return }
         let link = screen.displayLink(target: self, selector: #selector(frame))
+        // A recording has no more frames than this. The timer goes on too: a link stops with
+        // its display.
+        link.preferredFrameRateRange = CAFrameRateRange(minimum: 30, maximum: 60, preferred: 60)
         link.add(to: .main, forMode: .common)
         self.link = link
     }
