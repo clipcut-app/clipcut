@@ -520,6 +520,12 @@ extension EditorInFrontTests {
         while true { try await Task.sleep(for: .seconds(60)) }
     }
 
+    private static func blue(more: Int = 0) -> NSColor {
+        NSColor(
+            srgbRed: CGFloat(blueGreenRed[2]) / 255, green: CGFloat(blueGreenRed[1]) / 255,
+            blue: CGFloat(blueGreenRed[0] + more) / 255, alpha: 1)
+    }
+
     private static func start() {
         let app = NSApplication.shared
         app.setActivationPolicy(.accessory)
@@ -532,12 +538,7 @@ extension EditorInFrontTests {
         }
         let screen = NSScreen.screens[0].visibleFrame
         let home = NSPoint(x: screen.maxX - 360, y: screen.maxY - 220)
-        let blue = { (more: Int) in
-            NSColor(
-                srgbRed: CGFloat(blueGreenRed[2]) / 255, green: CGFloat(blueGreenRed[1]) / 255,
-                blue: CGFloat(blueGreenRed[0] + more) / 255, alpha: 1)
-        }
-        let window = plain(NSRect(origin: home, size: size), blue(0))
+        let window = plain(NSRect(origin: home, size: size), blue())
         let sheet = plain(NSRect(origin: .zero, size: sheetSize), .red)
         let palette = plain(NSRect(origin: NSPoint(x: home.x + 90, y: home.y + 20), size: paletteSize), .yellow)
         palette.level = .floating
@@ -546,7 +547,7 @@ extension EditorInFrontTests {
             MainActor.assumeIsolated {
                 step += 1
                 window.setFrameOrigin(NSPoint(x: home.x + 50 * sin(step / 10), y: home.y))
-                window.backgroundColor = blue(Int(step) % 2 * 6)
+                window.backgroundColor = blue(more: Int(step) % 2 * 6)
             }
         }
         RunLoop.main.add(timer, forMode: .common)

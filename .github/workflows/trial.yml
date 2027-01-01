@@ -20,5 +20,36 @@ jobs:
       - run: |
           cd trial
           swiftc -O -swift-version 5 subject.swift -o subject
-          swiftc -swift-version 5 -parse-as-library film3.swift -o film
+          swiftc -swift-version 5 -parse-as-library reach.swift -o film
           ./film "$PWD/subject"
+  sheet:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-26, macos-26-intel]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    permissions:
+      contents: read
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
+      CLIPCUT_REAL_CAPTURE: "1"
+      CLIPCUT_APP_TESTS: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: swift build --build-tests -Xswiftc -warnings-as-errors
+      - run: |
+          mkdir "$RUNNER_TEMP/s"; cd "$RUNNER_TEMP/s"
+          (for i in $(seq -w 1 40); do screencapture -x -t jpg $i.jpg; sleep 0.5; done) &
+          shots=$!
+          cd "$GITHUB_WORKSPACE"; code=0
+          for n in 1 2 3; do
+            swift test --skip-build --filter EditorInFrontTests/theDarkAroundAWindowIsNotInItsRecording || code=1
+            [ $n = 1 ] && kill $shots
+          done
+          for f in "$RUNNER_TEMP"/s/*.jpg; do
+            sips -Z 420 "$f" >/dev/null 2>&1 && echo "PICTURE $(basename $f .jpg) $(base64 -i "$f" | tr -d '\n')"
+          done
+          exit $code
