@@ -73,17 +73,16 @@ public struct PointerTrack: Sendable {
 ///
 /// A zoom closes in over `zoomIn` from the start of its region and pulls back over
 /// `zoomOut` after its end, on the `ease-camera` curve. A region that runs to the end of
-/// the recording has no time left to pull back, so the recording ends zoomed in.
+/// the recording has no time left to pull back, so the recording ends zoomed in. One that
+/// reaches the first kept frame is closed in there already, so the video opens zoomed in.
 ///
 /// With no focus the view follows the pointer through a critically damped response, so
 /// it never overshoots. Before the pointer is first inside the recorded area it counts as
 /// where it first appears there, so a zoom on the first click closes in on the click.
 ///
-/// One zoom moves the view at a time: a region that starts before the one before it has
-/// finished pulling back is left out, and so is a region with a scale of 1 or less. The
-/// zoom planner never makes such regions, and leaving them out keeps the work per frame
-/// constant at the region limit. `view(at:)` is pure, so frames can be asked for in any
-/// order.
+/// One zoom moves the view at a time: only those in ``Project/playingZooms`` do, which are
+/// far enough apart to pull back in between. That keeps the work per frame constant at the
+/// region limit. `view(at:)` is pure, so frames can be asked for in any order.
 public struct ZoomCamera: Sendable {
     /// Seconds to close in, from the start of a region.
     public static let zoomIn = 0.6
@@ -99,11 +98,13 @@ public struct ZoomCamera: Sendable {
     private struct Region: Sendable {
         var start: Double
         var end: Double
+        /// Closed in from its start, with no move.
+        var isClosedIn: Bool
         var lift: Double
         var focus: NormalizedPoint?
     }
 
-    /// Regions that move the view, sorted by start, none overlapping another's pull-back.
+    /// The zooms that play, sorted by start, none overlapping another's pull-back.
     private let regions: [Region]
     private let starts: [Double]
     private let pointer: PointerTrack
@@ -119,37 +120,25 @@ public struct ZoomCamera: Sendable {
     /// A track built for a recording of another pixel size is not used: the view then
     /// centres on the middle wherever it would follow the pointer.
     public init(project: Project, pointer: PointerTrack) {
+        self.init(project: project, pointer: pointer, keptSegments: project.timeline.keptSegments)
+    }
+
+    /// For code that has the timeline's ``TimelineMap``, whose segments these are.
+    public init(project: Project, pointer: PointerTrack, keptSegments: [TimeRange]) {
         let recording = project.recording
         let sameSize = pointer.pixelWidth == recording.pixelWidth && pointer.pixelHeight == recording.pixelHeight
         self.pointer = sameSize ? pointer : PointerTrack(events: [], recording: recording)
-        guard project.zoom.isEnabled else {
-            (regions, starts) = ([], [])
-            return
+        // A zoom that reaches the first frame of the video is closed in there already, so the
+        // video opens without a move, also where its start is trimmed off.
+        let opening = keptSegments.first?.start ?? .zero
+        regions = project.zoom.playing(in: keptSegments).map { region in
+            Region(
+                start: region.range.start.seconds, end: region.range.end.seconds,
+                isClosedIn: region.range.start <= opening,
+                lift: min(region.scale, ZoomRegion.scaleRange.upperBound) - 1,
+                focus: region.focus.map { NormalizedPoint(x: unit($0.x), y: unit($0.y)) })
         }
-        let candidates = project.zoom.regions.enumerated().filter { _, region in
-            let scale = region.scale.isFinite ? region.scale : 1
-            return region.range.end > region.range.start && scale > 1
-        }.sorted { ($0.element.range.start, $0.offset) < ($1.element.range.start, $1.offset) }
-        // Compared in whole nanoseconds: planned zooms can be exactly `zoomOut` apart,
-        // and seconds as Double can round that gap below it.
-        let zoomOut = Int64((Self.zoomOut * 1_000_000_000).rounded())
-        var kept: [Region] = []
-        var lastEnd: Int64?
-        for (_, region) in candidates {
-            let start = region.range.start.nanoseconds
-            if let lastEnd {
-                let (gap, overflow) = start.subtractingReportingOverflow(lastEnd)
-                guard overflow ? start > lastEnd : gap >= zoomOut else { continue }
-            }
-            lastEnd = region.range.end.nanoseconds
-            let scale = min(region.scale, ZoomRegion.scaleRange.upperBound)
-            let focus = region.focus.map { NormalizedPoint(x: unit($0.x), y: unit($0.y)) }
-            kept.append(
-                Region(
-                    start: region.range.start.seconds, end: region.range.end.seconds, lift: scale - 1, focus: focus))
-        }
-        regions = kept
-        starts = kept.map(\.start)
+        starts = regions.map(\.start)
     }
 
     /// The view at a source time.
@@ -157,7 +146,7 @@ public struct ZoomCamera: Sendable {
         let t = time.seconds
         guard let index = lastIndex(in: starts, atOrBefore: t) else { return .whole }
         let region = regions[index]
-        let amount = region.lift * Self.progress(start: region.start, end: region.end, at: t)
+        let amount = region.lift * Self.progress(region, at: t)
         guard amount > 0 else { return .whole }
         let target = region.focus ?? followedPointer(at: t)
         let scale = 1 + amount
@@ -182,8 +171,9 @@ public struct ZoomCamera: Sendable {
     }
 
     /// Rising from 0 to 1 over `zoomIn`, falling back to 0 over `zoomOut` after the end.
-    private static func progress(start: Double, end: Double, at t: Double) -> Double {
-        let closedIn = ease((min(t, end) - start) / zoomIn)
+    private static func progress(_ region: Region, at t: Double) -> Double {
+        let end = region.end
+        let closedIn = region.isClosedIn ? 1 : ease((min(t, end) - region.start) / zoomIn)
         guard t > end else { return closedIn }
         guard t < end + zoomOut else { return 0 }
         return closedIn * (1 - ease((t - end) / zoomOut))

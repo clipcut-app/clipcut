@@ -17,8 +17,19 @@ public enum EditCommand: Hashable, Sendable, Codable {
     case setCursorScale(Double)
     case setCursorSmoothing(Double)
     case setCursorHidesWhenIdle(Bool)
+    /// Turns the zooms planned from clicks on or off. Added ones always play.
     case setZoomEnabled(Bool)
     case addZoom(range: TimeRange, scale: Double, focus: NormalizedPoint?)
+    /// Changing a zoom planned from clicks doesn't make it an added one.
+    case setZoomRange(id: String, range: TimeRange)
+    case setZoomScale(id: String, scale: Double)
+    /// With no focus the zoom follows the pointer.
+    case setZoomFocus(id: String, focus: NormalizedPoint?)
+    /// Gives every zoom one scale, also those that don't play.
+    case setEveryZoomScale(Double)
+    /// Stretches a zoom over the whole recording. It counts as added from then on, and goes
+    /// last in the list, so it plays in place of every other zoom.
+    case zoomWholeRecording(id: String)
     case removeZoom(id: String)
 }
 
@@ -75,14 +86,32 @@ extension Project {
         case .setZoomEnabled(let value):
             project.zoom.isEnabled = value
         case .addZoom(let range, let scale, let focus):
-            project.zoom.regions.append(ZoomRegion(id: nextZoomID(), range: range, scale: scale, focus: focus))
+            project.zoom.regions.append(
+                ZoomRegion(id: nextZoomID(), range: range, scale: scale, focus: focus, isAdded: true))
+        case .setZoomRange(let id, let range):
+            project.zoom.regions[try zoomIndex(id)].range = range
+        case .setZoomScale(let id, let scale):
+            project.zoom.regions[try zoomIndex(id)].scale = scale
+        case .setZoomFocus(let id, let focus):
+            project.zoom.regions[try zoomIndex(id)].focus = focus
+        case .setEveryZoomScale(let scale):
+            for index in project.zoom.regions.indices { project.zoom.regions[index].scale = scale }
+        case .zoomWholeRecording(let id):
+            var region = project.zoom.regions.remove(at: try zoomIndex(id))
+            region.range = TimeRange(start: .zero, end: timeline.sourceDuration)
+            region.isAdded = true
+            project.zoom.regions.append(region)
         case .removeZoom(let id):
-            guard let index = zoom.regions.firstIndex(where: { $0.id == id }) else { throw .unknownZoom(id) }
-            project.zoom.regions.remove(at: index)
+            project.zoom.regions.remove(at: try zoomIndex(id))
         }
         let issues = project.validate()
         guard issues.isEmpty else { throw .invalid(issues) }
         return project
+    }
+
+    private func zoomIndex(_ id: String) throws(EditError) -> Int {
+        guard let index = zoom.regions.firstIndex(where: { $0.id == id }) else { throw .unknownZoom(id) }
+        return index
     }
 
     private func nextZoomID() -> String {

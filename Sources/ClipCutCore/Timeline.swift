@@ -29,7 +29,8 @@ public struct Timeline: Hashable, Sendable, Codable {
             sourceDuration: try container.decode(MediaTime.self, forKey: .sourceDuration),
             trim: try container.decode(TimeRange.self, forKey: .trim),
             cuts: try container.decode([Cut].self, forKey: .cuts),
-            splits: try container.decodeIfPresent([Split].self, forKey: .splits) ?? [])
+            splits: decoder.reads(version: 4)
+                ? try container.decodeIfPresent([Split].self, forKey: .splits) ?? [] : [])
     }
 
     public struct Cut: Hashable, Sendable, Codable, Identifiable {

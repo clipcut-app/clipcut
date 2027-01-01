@@ -17,7 +17,7 @@ import Testing
         try #require(JSONSerialization.jsonObject(with: fixture(name)) as? [String: Any])
     }
 
-    @Test(arguments: ["project-v1", "project-v2", "project-v3", "project-v4"])
+    @Test(arguments: ["project-v1", "project-v2", "project-v3", "project-v4", "project-v4-zooms"])
     func fixturesStillOpen(_ name: String) throws {
         let project = try ProjectFile.decode(fixture(name))
         #expect(project.formatVersion == Project.currentFormatVersion)
@@ -135,6 +135,14 @@ import Testing
         #expect(abs(old.style.cornerRadius - current.style.cornerRadius) < 1e-12)
         current.style.cornerRadius = old.style.cornerRadius
         #expect(old == current)
+    }
+
+    /// Files of version 4 from before zooms could be added have only zooms planned from clicks.
+    @Test func addedZoomsAreToldFromPlannedOnes() throws {
+        #expect(try ProjectFile.decode(fixture("project-v4")).zoom.regions.map(\.isAdded) == [false])
+        let project = try ProjectFile.decode(fixture("project-v4-zooms"))
+        #expect(project.zoom.regions.map(\.isAdded) == [false, true])
+        #expect(try ProjectFile.decode(ProjectFile.encode(project)) == project)
     }
 
     @Test(arguments: [(1, 2), (2, 1), (1, 99), (99, 1)])
@@ -315,7 +323,7 @@ import Testing
             project.zoom.regions = (0..<count).map {
                 ZoomRegion(
                     id: id("zoom-", 10_000 + $0), range: range($0), scale: 1.0000000000000002,
-                    focus: NormalizedPoint(x: long, y: 0.12345678901234568))
+                    focus: NormalizedPoint(x: long, y: 0.12345678901234568), isAdded: true)
             }
             project.timeline.splits = (0..<splits).map {
                 Timeline.Split(id: id("split-", 10_000 + $0), time: range($0).start)

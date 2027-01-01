@@ -197,7 +197,7 @@ import Testing
     /// Versions 1 to 3 had no such key and ignored it, whatever it held.
     @Test(arguments: [1, 2, 3])
     func olderVersionsHaveNoSplits(_ version: Int) throws {
-        for splits in [nil, #"[{"id":"a","time":5}]"#, #"[{"id":"a","time":-5}]"#] {
+        for splits in [nil, #"[{"id":"a","time":5}]"#, #"[{"id":"a","time":-5}]"#, "3", #"[{"id":7}]"#] {
             #expect(try ProjectFile.decode(file(version: version, splits: splits)).timeline.splits.isEmpty)
         }
     }

@@ -81,6 +81,19 @@ func zoomRegion(
         #expect(CompositionPlan(project: project).view(atOutput: .zero) == .whole)
     }
 
+    @Test func aVideoThatStartsInAZoomOpensClosedIn() {
+        var project = makeZoomProject([zoomRegion(0, 10_000)])
+        for start in [Int64(0), 2000] {
+            project.timeline.trim = TimeRange(start: .milliseconds(start), end: .milliseconds(10_000))
+            let plan = CompositionPlan(project: project)
+            for milliseconds in [Int64(0), 10, 300, 600] {
+                #expect(
+                    plan.view(atOutput: .milliseconds(milliseconds)) == CameraView(scale: 2, center: lowerLeft),
+                    "trimmed \(start) ms, at \(milliseconds) ms")
+            }
+        }
+    }
+
     @Test func viewOutsideTheEditedVideoIsTheWholePicture() {
         let plan = CompositionPlan(project: makeZoomProject([zoomRegion(0, 10_000)]))
         #expect(plan.view(atOutput: .milliseconds(5000)).scale == 2)

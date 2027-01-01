@@ -95,11 +95,11 @@ import Testing
         #expect(abs(camera.view(at: .seconds(60)).scale - 1.6) < 1e-12)
     }
 
-    /// A region that starts before the one before it has pulled back is left out, so
-    /// a frame reads one region however many overlap.
+    /// Of zooms too close to pull back in between, the later in the list plays, so a frame
+    /// reads one region however many overlap.
     @Test func oneZoomMovesTheViewAtATime() {
         let camera = ZoomCamera(
-            project: project([region(1, 10), region(3, 4, scale: 3), region(10.5, 12, scale: 2)]), events: [])
+            project: project([region(3, 4, scale: 3), region(1, 10), region(10.5, 12, scale: 2)]), events: [])
         #expect(camera.regionCount == 2)
         #expect(abs(camera.view(at: .seconds(3.8)).scale - 1.6) < 1e-12)
         #expect(camera.view(at: .seconds(10.5)) == .whole)
@@ -228,6 +228,34 @@ import Testing
             let after = camera.view(at: MediaTime(nanoseconds: Int64(crossing * 1e9) + 1_000)).center.x
             #expect(abs(after - before) < 1e-6)
         }
+    }
+
+    @Test func aZoomThatReachesTheFirstKeptFrameIsClosedInThere() {
+        var whole = project([region(0, 60, scale: 2, focus: middle)])
+        let closed = CameraView(scale: 2, center: middle)
+        func views(_ project: Project, from start: Double) -> [CameraView] {
+            let camera = ZoomCamera(project: project, events: [])
+            return [0, 0.001, 0.3, 0.6, 5].map { camera.view(at: .seconds(start + $0)) }
+        }
+        #expect(views(whole, from: 0).allSatisfy { $0 == closed })
+        // With its start trimmed off, and with the start of the video cut off.
+        whole.timeline.trim.start = .seconds(20)
+        #expect(views(whole, from: 20).allSatisfy { $0 == closed })
+        whole.timeline.cuts = [Timeline.Cut(id: "cut-1", range: TimeRange(start: .seconds(15), end: .seconds(30)))]
+        #expect(views(whole, from: 30).allSatisfy { $0 == closed })
+        // A click zoom that the trim runs through, also just before its end.
+        for end in [20.01, 25] {
+            var planned = project([region(19.9, end, focus: middle)])
+            planned.timeline.trim.start = .seconds(20)
+            let camera = ZoomCamera(project: planned, events: [])
+            #expect(abs(camera.view(at: .seconds(20)).scale - 1.6) < 1e-12)
+            #expect(camera.view(at: .seconds(end + 0.5)) == .whole)
+        }
+        // One that starts a moment later closes in as always.
+        var later = project([region(20.001, 30, focus: middle)])
+        later.timeline.trim.start = .seconds(20)
+        #expect(views(later, from: 20)[0] == .whole)
+        #expect(views(later, from: 20)[2].scale < 1.6)
     }
 
     /// Random projects: views stay in frame, never jump between neighbouring

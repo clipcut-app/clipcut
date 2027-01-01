@@ -42,8 +42,7 @@ enum ProjectMigration {
         project.recording.pixelsPerPoint = nil
     }
 
-    /// Version 4 adds `timeline.splits`. Version 3 ignored a key of that name.
-    @Sendable static func version3To4(_ project: inout Project) {
-        project.timeline.splits = []
-    }
+    /// Version 4 adds `timeline.splits` and `isAdded` on zooms. Neither is read from an older
+    /// file (see `Decoder.reads(version:)`), so there is nothing to change.
+    @Sendable static func version3To4(_ project: inout Project) {}
 }

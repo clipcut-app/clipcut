@@ -44,6 +44,25 @@ import Testing
         #expect(project.timeline.cuts.map(\.id) == ["cut-1"])
     }
 
+    @Test func infoSaysWhichZoomsWereAddedAndWhichPlay() async throws {
+        defer { try? FileManager.default.removeItem(at: directory) }
+        _ = await run("new", "demo.clipcut", "--duration", "10", "--size", "1920x1080")
+        for start in ["1", "2"] { _ = await run("edit", "demo.clipcut", "zoom-add", start, "4", "2") }
+        let package = directory.appendingPathComponent("demo.clipcut")
+        var project = try ProjectFile.load(package: package)
+        let range = TimeRange(start: .milliseconds(6_000), end: .milliseconds(8_000))
+        project.zoom.regions.append(ZoomRegion(id: "zoom-3", range: range, scale: 2))
+        try ProjectFile.save(project, package: package)
+
+        let text = await run("info", "demo.clipcut").1.standardOutput
+        let lines = text.split(separator: "\n").filter { $0.localizedStandardContains("zoom") }
+        #expect(lines.first == "Click zooms off")
+        #expect(
+            lines.dropFirst().map { $0.components(separatedBy: "x  ").dropFirst().joined() } == [
+                "added  doesn't play", "added", "doesn't play",
+            ])
+    }
+
     @Test func invalidEditsLeaveTheProjectUnchanged() async throws {
         defer { try? FileManager.default.removeItem(at: directory) }
         _ = await run("new", "demo.clipcut", "--duration", "10", "--size", "1920x1080")
