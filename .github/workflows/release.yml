@@ -79,11 +79,21 @@ jobs:
           # As long as GitHub lets a failed job run again.
           retention-days: 30
 
+  scan:
+    name: Swift scan
+    # Pull requests merge without it, so the commit of the release is scanned here.
+    if: github.ref == 'refs/heads/main'
+    permissions:
+      contents: read
+      security-events: write
+    uses: $/.github/workflows/swift-scan.yml
+
   sign:
     name: Sign and notarize
     # The only job with the secrets. It waits for a maintainer's approval, and the environment
     # lets nothing but main in. It never runs the app or compiles anything.
-    needs: build
+    # A finding, or a scan that didn't finish, stops the release here.
+    needs: [build, scan]
     if: github.ref == 'refs/heads/main'
     environment: release
     runs-on: macos-26
