@@ -333,11 +333,14 @@ import Testing
         timeline.selectSplice(id)
         #expect(timeline.selection == nil)
         timeline.selectSplice(id)
+        // The film is in two pieces, so the click selects the one it is in.
         timeline.clickFilm(at: seconds(20))
-        #expect(timeline.selection == nil)
+        let piece = TimelineModel.Selection.piece(TimelineMark(start: seconds(10), end: seconds(38)))
+        #expect(timeline.selection == piece)
+        #expect(timeline.selectedSplice == nil)
         #expect(try playhead(timeline) == seconds(20))
         timeline.selectSplice("cut-99")
-        #expect(timeline.selection == nil)
+        #expect(timeline.selection == piece)
     }
 
     @Test func aCutThatLeavesTooLittleIsRefusedAndSaysWhy() throws {
@@ -357,7 +360,9 @@ import Testing
         let fake = MP4SaverTests.FakeExport()
         let timeline = try makeTimeline(exporting: fake.make())
         #expect(timeline.status == nil)
-        #expect(timeline.cutTip == "Mark a span on the film first.")
+        #expect(timeline.cutTip == "Move the playhead to where you want to cut.")
+        timeline.movePlayhead(to: seconds(20))
+        #expect(timeline.cutTip == "Cut at the playhead (C)")
         timeline.markSpan(from: seconds(0), to: seconds(41.8))
         #expect(timeline.status == .tooLittleLeft)
         #expect(timeline.cutTip == "At least 0.5 s has to stay.")
@@ -376,7 +381,7 @@ import Testing
         #expect(timeline.status == .tooLittleLeft)
         timeline.moveMark(.end, to: seconds(41))
         #expect(timeline.status == .stopped)
-        #expect(timeline.cutTip == "Cut (C)")
+        #expect(timeline.cutTip == "Cut out the marked span (C)")
     }
 
     @Test func iAndOMarkAtThePlayheadAndEscLetsGo() throws {
@@ -821,7 +826,7 @@ import Testing
         timeline.markSpan(from: seconds(10), to: seconds(14))
         timeline.keyboardReached(.zoom("zoom-2"))
         #expect(timeline.mark == nil)
-        #expect(!timeline.canCut)
+        #expect(cuts(timeline).isEmpty)
 
         try timeline.editor.apply(.cut(range(10, 12)))
         let splice = try #require(timeline.film.splices.first)
@@ -860,7 +865,6 @@ import Testing
         #expect(timeline.selectedZoom?.span == range(20, 22))
         #expect(timeline.readout.text == "Zoom, 00:18.00 to 00:20.00")
         #expect(timeline.canRemoveZoom)
-        #expect(!timeline.canCut)
         #expect(try playhead(timeline) == seconds(18))
         timeline.selectZoom("zoom-2")
         #expect(timeline.selection == nil)

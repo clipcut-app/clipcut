@@ -212,6 +212,27 @@ import Testing
         #expect(TimelineLayout.nearest(many, to: 700.03, within: 12) == 5000)
     }
 
+    @Test func aPressIsOnALineUpToAQuarterOfThePieceBesideIt() {
+        // Handles at 0 and 400, and pieces of 100, 20, 180 and 100 pt between.
+        let lines = [100.0, 120, 300]
+        func line(_ x: Double) -> Int? { TimelineLayout.line(at: x, of: lines, from: 0, to: 400, within: 12) }
+        #expect(line(89) == 0)
+        #expect(line(87) == nil)
+        // The narrow piece keeps its middle half.
+        #expect(line(105) == 0)
+        #expect(line(106) == nil)
+        #expect(line(114) == nil)
+        #expect(line(115) == 1)
+        #expect(line(131) == 1)
+        #expect(line(311) == 2)
+        #expect(line(313) == nil)
+        // A splice on the left handle can be pressed from outside it, where no piece is.
+        #expect(TimelineLayout.line(at: -8, of: [0], from: 0, to: 400, within: 12) == 0)
+        #expect(TimelineLayout.line(at: 8, of: [0], from: 0, to: 400, within: 12) == 0)
+        #expect(TimelineLayout.line(at: 8, of: [0], from: 0, to: 20, within: 12) == nil)
+        #expect(TimelineLayout.line(at: 8, of: [], from: 0, to: 20, within: 12) == nil)
+    }
+
     @Test func splicesTooCloseToTellApartShareOnePlaceToPress() {
         let places = [-40.0, 10, 12, 13.9, 14, 600, 601, 1405, 1500]
         // Each is 4 pt or more from the last one that got a place.

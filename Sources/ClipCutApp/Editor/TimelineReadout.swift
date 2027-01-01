@@ -27,7 +27,7 @@ enum TimelineReadout: Equatable, Sendable {
 
     var text: String {
         switch self {
-        case .hint: "Drag on the film to mark a span. Drag the ends to trim."
+        case .hint: "Press C to cut at the playhead, or drag across the film to mark a span."
         case .tooShort: "Too short to trim or cut."
         case .marked(let length, let from, let to):
             "\(TimelineText.length(length)) marked, \(TimelineText.timecode(from)) to \(TimelineText.timecode(to))"

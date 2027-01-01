@@ -164,16 +164,16 @@ extension TimelineModelTests {
         let timeline = try makeTimeline()
         try timeline.editor.apply(.cut(range(10, 14)))
         try timeline.editor.apply(.cut(range(20, 22)))
-        let splices = timeline.film.splices
+        let splices = timeline.filmParts.filter { !$0.isPiece }
         #expect(splices.count == 2)
-        timeline.putBack(splice: splices[1].id)
+        timeline.delete(part: splices[1])
         #expect(cuts(timeline) == [range(10, 14)])
         // One that is already chosen is not let go first.
-        let first = try #require(timeline.film.splices.first)
-        timeline.selectSplice(first.id)
-        timeline.putBack(splice: first.id)
+        timeline.selectSplice(try #require(timeline.film.splices.first).id)
+        timeline.delete(part: splices[0])
         #expect(cuts(timeline).isEmpty)
-        timeline.putBack(splice: "cut-99")
+        // One that is no longer there.
+        timeline.delete(part: splices[1])
         #expect(timeline.said?.speech.text == "Put back 4 seconds.")
     }
 

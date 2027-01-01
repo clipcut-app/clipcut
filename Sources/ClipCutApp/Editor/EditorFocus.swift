@@ -4,7 +4,7 @@ import Observation
 @MainActor @Observable
 final class EditorFocus {
     var model: EditorModel?
-    /// That editor's timeline, for the Edit menu's cut, put back, zoom and trims.
+    /// That editor's timeline, for the Edit menu's cuts, zoom and trims.
     var timeline: TimelineModel?
     /// That editor's inspector. While a value is typed there, Undo and Redo are the
     /// field's own.
@@ -42,7 +42,14 @@ final class EditorFocus {
     var canRemoveZoom: Bool { timeline?.canRemoveZoom ?? false }
     var canTrim: Bool { timeline?.takesEdits ?? false }
 
+    /// What Cut does now: a marked span goes, and otherwise the film is cut at the playhead.
+    var cutTitle: String { timeline?.mark == nil ? "Cut at Playhead" : "Cut Marked Span" }
+    var canDeletePiece: Bool { timeline?.canDeletePiece ?? false }
+    var canJoin: Bool { timeline?.canJoin ?? false }
+
     func cut() { timeline?.cut() }
+    func deletePiece() { timeline?.deletePiece() }
+    func join() { timeline?.join() }
     func putBack() { timeline?.putBack() }
     func removeZoom() { timeline?.removeZoom() }
     func trimToPlayhead(_ end: TimelineRules.End) { timeline?.trimToPlayhead(end) }

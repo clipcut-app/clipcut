@@ -113,6 +113,30 @@ import Testing
         #expect(!isBareInMark)
     }
 
+    @Test func aNarrowPiecesBoxIsOverItsLines() throws {
+        /// How much yellow there is round a piece this long, without the lines at its ends and with them.
+        func yellow(_ length: Double) throws -> (bare: Int, lined: Int) {
+            let piece = TimelineMark(start: seconds(10), end: seconds(10 + length))
+            let splits = [piece.start, piece.end].enumerated().map {
+                Timeline.Split(id: "split-\($0.offset + 1)", time: $0.element)
+            }
+            let bare = TimelineFilm(Timeline(sourceDuration: seconds(42)))
+            let lined = TimelineFilm(Timeline(sourceDuration: seconds(42), splits: splits))
+            return (
+                try draw(bare, piece: piece).count(Palette.marker), try draw(lined, piece: piece).count(Palette.marker)
+            )
+        }
+        // 4 pt, a bar, and 10 pt, a box.
+        for length in [0.12, 0.3] {
+            let narrow = try yellow(length)
+            #expect(narrow.bare > 100)
+            #expect(narrow.lined == narrow.bare)
+        }
+        // 20 pt: the lines cross the box.
+        let wide = try yellow(0.6)
+        #expect(wide.lined < wide.bare)
+    }
+
     @Test func aClickGetsTheZoomDrawnOnTop() {
         // Bars of 5 pt, 2 pt apart.
         let scale = TimelineScale(pointsPerSecond: 1, origin: 0)

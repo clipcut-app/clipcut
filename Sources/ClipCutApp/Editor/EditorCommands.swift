@@ -29,8 +29,12 @@ struct EditorCommands: Commands {
         // C, ⌫, [ and ] reach the timeline from the editor window instead.
         CommandGroup(after: .pasteboard) {
             Divider()
-            Button("Cut Marked Span") { focus.cut() }
+            Button(focus.cutTitle) { focus.cut() }
                 .disabled(!focus.canCut)
+            Button("Delete Piece") { focus.deletePiece() }
+                .disabled(!focus.canDeletePiece)
+            Button("Join") { focus.join() }
+                .disabled(!focus.canJoin)
             Button("Put Back") { focus.putBack() }
                 .disabled(!focus.canPutBack)
             Button("Remove Zoom") { focus.removeZoom() }
