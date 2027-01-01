@@ -131,7 +131,7 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
     let countdown = CountdownPanel()
     private let slip = StatusSlipPanel()
     /// The dark around the area being recorded.
-    let surround = AreaSurroundController()
+    let surround = SurroundController()
     /// The picker's dark stays up between a confirmed area and the countdown, while the screen
     /// is read.
     private var keepsPickerDark = false
@@ -585,7 +585,7 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
             display.frame.size == recordingScreenSize ?? screen.frame.size,
             let area = picker.savedFrame(on: screen, displayID: id)
         else { return surround.hide() }
-        surround.show(AreaSurround(display: display.frame, area: area), color: color, fades: fades)
+        surround.show(AreaSurround(display: display.frame, area: area).panes, color: color, fades: fades)
         setBarLevel()
     }
 
