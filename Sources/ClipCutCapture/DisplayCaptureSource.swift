@@ -61,6 +61,9 @@ public final class DisplayCaptureSource: CaptureSource {
         /// ClipCut never records its own windows. Only tests that film a window of their own
         /// turn this on.
         var allowsOwnWindow = false
+        /// How long a frame of a window that isn't right can be held back, in nanoseconds. A test
+        /// that checks every frame sets it, since a busy Mac can take longer to answer.
+        var longestHold = WindowCut.longestHold
 
         public init(
             displayID: CGDirectDisplayID? = nil, area: CGRect? = nil, window: Window? = nil,
@@ -149,7 +152,7 @@ public final class DisplayCaptureSource: CaptureSource {
         let watch = WindowWatch()
         let icons = DesktopIconWatch()
         let first = FirstPictureWatch()
-        let cut = WindowCut()
+        let cut = WindowCut(longestHold: configuration.longestHold)
         let channel = SampleChannel { [self] in
             pointer.end()
             watch.end()
@@ -422,8 +425,11 @@ public final class DisplayCaptureSource: CaptureSource {
             Task.detached {
                 // A picture asked for earlier shows another part.
                 output.first.prepare(canShow: canShow, ask: screenshot(filter, settings(part), for: output))
-                var refused = false
-                do { try await running.updateConfiguration(settings(part)) } catch { refused = true }
+                // On a busy Mac an answer can fail to come at all.
+                let updated = await Limited.run(for: DesktopIconWatch.updateLimit) {
+                    (try? await running.updateConfiguration(settings(part))) != nil
+                }
+                let refused = updated != true
                 let now = StreamOutput.now()
                 let filmed = output.cut.answered(at: now, refused: refused)
                 if refused {
