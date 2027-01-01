@@ -6,6 +6,10 @@ enum TimelineSpeech: Equatable, Sendable {
     /// A span is marked: its length, and where it starts and ends in the finished video.
     case marked(length: MediaTime, from: MediaTime, to: MediaTime, canCut: Bool)
     case cut(length: MediaTime, left: MediaTime)
+    /// The film is cut at a place in the finished video, and the piece of that length, if any,
+    /// is selected.
+    case split(at: MediaTime, selected: MediaTime?, canDelete: Bool)
+    case joined(at: MediaTime)
     case putBack(length: MediaTime)
     /// A trim is finished: how much film is outside that handle now.
     case trimmed(TimelineRules.End, length: MediaTime)
@@ -23,6 +27,13 @@ enum TimelineSpeech: Equatable, Sendable {
             return "Marked \(PreviewPlayback.spoken(length)), \(places)." + (canCut ? " Press C to cut." : "")
         case .cut(let length, let left):
             return "Cut \(PreviewPlayback.spoken(length)). \(PreviewPlayback.spoken(left)) left."
+        case .split(let place, let selected, let canDelete):
+            let done = "Cut at \(PreviewPlayback.spoken(place)). Nothing removed."
+            guard let selected else { return done }
+            let piece = " \(PreviewPlayback.spoken(selected)) selected."
+            return done + piece + (canDelete ? " Press Delete to remove it." : "")
+        case .joined(let place):
+            return "Joined at \(PreviewPlayback.spoken(place))."
         case .putBack(let length):
             return "Put back \(PreviewPlayback.spoken(length))."
         case .trimmed(let end, let length):

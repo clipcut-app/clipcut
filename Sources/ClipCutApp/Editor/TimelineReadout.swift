@@ -10,12 +10,18 @@ enum TimelineReadout: Equatable, Sendable {
     case marked(length: MediaTime, from: MediaTime, to: MediaTime)
     /// A splice is selected: what was cut there.
     case splice(removed: MediaTime)
+    /// A piece is selected: its length, and where it starts and ends in the finished video.
+    case piece(length: MediaTime, from: MediaTime, to: MediaTime)
+    /// A split is selected.
+    case split
     /// A zoom is selected: where it starts and ends in the finished video.
     case zoom(from: MediaTime, to: MediaTime)
     /// A trim handle is being dragged: how much film is outside it.
     case trimmed(TimelineRules.End, length: MediaTime)
     /// For a few seconds after a cut: what was cut and how long the finished video is now.
     case cutDone(length: MediaTime, left: MediaTime)
+    /// For a few seconds after a cut at the playhead: where it is in the finished video.
+    case splitDone(at: MediaTime)
     /// For a few seconds after a zoom is removed: how many still show.
     case zoomRemoved(left: Int)
 
@@ -26,6 +32,10 @@ enum TimelineReadout: Equatable, Sendable {
         case .marked(let length, let from, let to):
             "\(TimelineText.length(length)) marked, \(TimelineText.timecode(from)) to \(TimelineText.timecode(to))"
         case .splice(let removed): "\(TimelineText.length(removed)) cut here"
+        case .piece(let length, let from, let to):
+            "\(TimelineText.length(length)) selected, \(TimelineText.timecode(from)) to \(TimelineText.timecode(to))"
+        case .split: "Cut here, nothing removed"
+        case .splitDone(let place): "Cut at \(TimelineText.timecode(place)). Nothing removed."
         case .zoom(let from, let to): "Zoom, \(TimelineText.timecode(from)) to \(TimelineText.timecode(to))"
         case .trimmed(.start, let length): "\(TimelineText.length(length)) trimmed from the start"
         case .trimmed(.end, let length): "\(TimelineText.length(length)) trimmed from the end"
