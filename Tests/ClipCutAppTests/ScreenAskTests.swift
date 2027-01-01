@@ -394,7 +394,7 @@ struct ScreenAskTests {
         toolbar.cameToFront(ScreenRecordingAccess.systemSettings)
         toolbar.checkScreenAccess()
         try await wait { reads.count == 1 }
-        // Refused: clicks on the toolbar don't read again until the next visit.
+        // Refused: coming back from anywhere else doesn't read again.
         try await Task.sleep(for: .milliseconds(100))
         toolbar.checkScreenAccess()
         try await Task.sleep(for: .milliseconds(100))
@@ -406,6 +406,65 @@ struct ScreenAskTests {
         try await wait { toolbar.model.hasScreenAccess }
         #expect(reads.count == 2)
         #expect(toolbar.model.status.shown == nil)
+        toolbar.hide()
+    }
+
+    /// A Mac where macOS has asked, and its own answer stays "off" in the running app.
+    private func askMacOS(settingsInFront: @escaping () -> Bool = { false }) throws {
+        try seeTheSentence()
+        _ = replaceAccess(identity: "a new build")
+        toolbar.access.settingsInFront = settingsInFront
+        turnAccessOff()
+        toolbar.pressStatusButton()
+    }
+
+    @Test func aVisitBeforeMacOSAskedDoesNotCount() async throws {
+        toolbar.cameToFront(ScreenRecordingAccess.systemSettings)
+        try askMacOS()
+        toolbar.checkScreenAccess()
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(reads.count == 0)
+        toolbar.hide()
+    }
+
+    /// The toolbar takes a click without leaving System Settings, so nothing says it came back.
+    @Test func systemSettingsStillInFrontReadsAtEachClick() async throws {
+        reads.answer = .refused
+        try askMacOS(settingsInFront: { true })
+        toolbar.checkScreenAccess()
+        try await wait { reads.count == 1 }
+        try await Task.sleep(for: .milliseconds(100))
+        reads.answer = .allowed
+        toolbar.checkScreenAccess()
+        try await wait { toolbar.model.hasScreenAccess }
+        #expect(reads.count == 2)
+        toolbar.hide()
+    }
+
+    @Test func accessFoundOnStaysOn() async throws {
+        try askMacOS()
+        toolbar.cameToFront(ScreenRecordingAccess.systemSettings)
+        toolbar.checkScreenAccess()
+        try await wait { toolbar.model.hasScreenAccess }
+        // Shown again, or back from another app, without a visit in between.
+        toolbar.checkScreenAccess()
+        try await wait { reads.count == 2 && toolbar.model.hasScreenAccess }
+        #expect(toolbar.model.status.shown == nil)
+        toolbar.hide()
+    }
+
+    @Test func hidingDuringTheCheckChecksAgainLater() async throws {
+        try askMacOS()
+        reads.holds = true
+        toolbar.cameToFront(ScreenRecordingAccess.systemSettings)
+        toolbar.checkScreenAccess()
+        try await wait { reads.held.count == 1 }
+        toolbar.hide()
+        reads.held[0].resume(returning: .allowed)
+        reads.holds = false
+        toolbar.show(takingFocus: false)
+        try await wait { toolbar.model.hasScreenAccess }
+        #expect(reads.count == 2)
         toolbar.hide()
     }
 
@@ -426,7 +485,7 @@ struct ScreenAskTests {
         let did = Steps()
         toolbar.access = ScreenRecordingAccess(
             defaults: toolbar.access.defaults, identity: identity, isOn: { false },
-            askMacOS: { did.steps.append("ask") }, openList: { did.steps.append("open") })
+            settingsInFront: { false }, askMacOS: { did.steps.append("ask") }, openList: { did.steps.append("open") })
         return did
     }
 

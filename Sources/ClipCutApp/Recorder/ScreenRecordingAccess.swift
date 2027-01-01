@@ -16,6 +16,9 @@ import Security
     var identity = Self.signingRequirement
     /// Never brings up a prompt. In a running app it can stay false after access is turned on.
     var isOn: () -> Bool = { CGPreflightScreenCaptureAccess() }
+    var settingsInFront: () -> Bool = {
+        NSWorkspace.shared.frontmostApplication?.bundleIdentifier == Self.systemSettings
+    }
     var askMacOS: () -> Void = { _ = CGRequestScreenCaptureAccess() }
     var openList: () -> Void = {
         if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture") {

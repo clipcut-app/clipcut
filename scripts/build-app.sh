@@ -19,7 +19,7 @@ swift build --configuration "$configuration" --product ClipCutApp
 bin_dir="$(swift build --configuration "$configuration" --show-bin-path)"
 
 app=".build/app/ClipCut.app"
-code_hash() { codesign --display --verbose=2 "$1" 2>&1 | sed -n 's/^CDHash=//p'; }
+code_hash() { codesign --display --verbose=4 "$1" 2>&1 | sed -n 's/^CDHash=//p'; }
 last_hash="$(code_hash "$app" || true)"
 rm -rf "$app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
@@ -51,9 +51,19 @@ codesign --verify --strict "$app"
 # macOS gives Screen Recording access to one ad hoc build only. Left alone, the switch in
 # System Settings stays on for the last build, this one gets no access, and macOS asks again
 # each time it looks. Forgetting that access lets macOS ask about this build once.
-if [ "$identity" = "-" ] && [ "$(code_hash "$app")" != "$last_hash" ]; then
+this_hash="$(code_hash "$app")"
+if [ -z "$this_hash" ]; then
+    echo "error: codesign named no code hash for $app" >&2
+    exit 1
+fi
+if [ "$identity" = "-" ] && [ "$this_hash" != "$last_hash" ]; then
+    bundle_id="$(plutil -extract CFBundleIdentifier raw App/Info.plist)"
+    # Without a name, tccutil would reset every app's access.
+    : "${bundle_id:?App/Info.plist names no bundle identifier}"
     # Fails when macOS has never seen ClipCut, and then there is nothing to forget.
-    tccutil reset ScreenCapture "$(plutil -extract CFBundleIdentifier raw App/Info.plist)" > /dev/null 2>&1 || true
+    if tccutil reset ScreenCapture "$bundle_id" > /dev/null 2>&1; then
+        echo "Turned off Screen Recording for ClipCut: macOS takes this build for a new app."
+    fi
 fi
 
 echo "Built $app"
