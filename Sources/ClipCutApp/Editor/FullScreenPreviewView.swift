@@ -155,7 +155,7 @@ private struct ScrubLine: View {
                     guard film.finished > .zero else { return }
                     var splices = Path()
                     for splice in film.splices {
-                        let share = film.outputTime(at: splice.position).seconds / film.finished.seconds
+                        let share = CGFloat(film.outputTime(at: splice.position).seconds / film.finished.seconds)
                         let x = (size.width * share).rounded()
                         splices.move(to: CGPoint(x: x + 3, y: size.height / 2 - 10))
                         splices.addLine(to: CGPoint(x: x - 3, y: size.height / 2 + 10))
@@ -235,9 +235,10 @@ private struct ScrubHead: View {
 }
 
 extension TimelineModel {
-    /// How much of the finished video is before the playhead, from 0 to 1.
-    fileprivate var playedShare: Double {
+    /// How much of the finished video is before the playhead, from 0 to 1. Not a `Double`: Swift
+    /// 6.2 can't tell which `-` to use where the two are in one expression.
+    fileprivate var playedShare: CGFloat {
         guard film.finished > .zero, let playhead = editor.playback?.playhead else { return 0 }
-        return min(max(playhead.seconds / film.finished.seconds, 0), 1)
+        return CGFloat(min(max(playhead.seconds / film.finished.seconds, 0), 1))
     }
 }
