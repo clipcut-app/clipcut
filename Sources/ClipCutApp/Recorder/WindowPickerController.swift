@@ -143,7 +143,14 @@ final class WindowPickerController {
             let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
                 as? [[String: Any]]
         else { return [] }
-        return list.compactMap { info in
+        return windows(list, excluding: own)
+    }
+
+    /// What the window server's `list` says of each window. `named` also takes the app's name
+    /// and the title, which only choosing a window needs.
+    static func windows(_ list: [[String: Any]], excluding own: Set<UInt32> = [], named: Bool = true) -> [ScreenWindow]
+    {
+        list.compactMap { info in
             guard let id = info[kCGWindowNumber as String] as? UInt32, !own.contains(id),
                 let pid = info[kCGWindowOwnerPID as String] as? Int32,
                 let layer = info[kCGWindowLayer as String] as? Int,
@@ -155,8 +162,8 @@ final class WindowPickerController {
             // Titles are there only with Screen Recording access; without, the app names it.
             return ScreenWindow(
                 id: id, processID: pid, layer: layer, bounds: frame,
-                app: info[kCGWindowOwnerName as String] as? String ?? "",
-                title: info[kCGWindowName as String] as? String ?? "")
+                app: named ? info[kCGWindowOwnerName as String] as? String ?? "" : "",
+                title: named ? info[kCGWindowName as String] as? String ?? "" : "")
         }
     }
 }

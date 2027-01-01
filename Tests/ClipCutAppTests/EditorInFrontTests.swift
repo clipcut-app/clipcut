@@ -223,16 +223,7 @@ private enum RecordingApp {
     static func runInItsOwnProcess<Report: Decodable>(_ test: String = #function) async throws -> Report {
         let file = FileManager.default.temporaryDirectory.appending(path: "editor-in-front-\(UUID().uuidString).json")
         defer { try? FileManager.default.removeItem(at: file) }
-        // The same test run, with only this test in it.
-        var arguments: [String] = []
-        var rest = CommandLine.arguments.dropFirst()
-        while let argument = rest.popFirst() {
-            if argument == "--filter" { _ = rest.popFirst() } else { arguments.append(argument) }
-        }
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: CommandLine.arguments[0])
-        process.arguments = arguments + ["--filter", String(test.prefix { $0 != "(" })]
-        process.environment = ProcessInfo.processInfo.environment.merging([fileKey: file.path]) { $1 }
+        let process = TestRun.process(running: test, environment: [fileKey: file.path])
         // Kept out of the log, where its lines would read as this run's own.
         let log = file.appendingPathExtension("log")
         try Data().write(to: log)

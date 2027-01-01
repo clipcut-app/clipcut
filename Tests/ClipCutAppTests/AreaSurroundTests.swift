@@ -80,7 +80,7 @@ struct AreaSurroundTests {
     let screen: NSScreen
     let notifications = NotificationCenter()
     var model: RecorderToolbarModel { toolbar.model }
-    var surround: AreaSurroundController { toolbar.surround }
+    var surround: SurroundController { toolbar.surround }
 
     init() throws {
         _ = NSApplication.shared
@@ -124,7 +124,7 @@ struct AreaSurroundTests {
     @Test func itIsUpWhileAnAreaIsRecordedAndGoesAtStop() async throws {
         engine.holdsStop = true
         try await record()
-        #expect(surround.shown == AreaSurround(display: screen.frame, area: Self.area))
+        #expect(surround.shown == AreaSurround(display: screen.frame, area: Self.area).panes)
         #expect(color == Palette.splice)
         #expect(surround.panels.count == 4)
         for panel in surround.panels {
@@ -262,9 +262,9 @@ struct AreaSurroundTests {
 
     /// The screen can be read just after the dark began to go.
     @Test func askedForAgainWhileItFadesItDoesNotStartOver() async throws {
-        let controller = AreaSurroundController()
+        let controller = SurroundController()
         controller.reducesMotion = { false }
-        let place = AreaSurround(display: screen.frame, area: Self.area)
+        let place = AreaSurround(display: screen.frame, area: Self.area).panes
         controller.show(place, color: Palette.marker, fades: false)
         let panels = controller.panels
         controller.hide()

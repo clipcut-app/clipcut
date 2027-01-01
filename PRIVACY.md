@@ -68,7 +68,9 @@ ClipCut does not read the screen before you press Record, or before you come bac
 from turning access on, and the first time it tells you that macOS is about to ask.
 
 In Window mode, ClipCut reads the names and places of open windows so you can choose
-one, and keeps none of them after it quits.
+one, and keeps none of them after it quits. While it records a window, it goes on reading
+where that window is, and the places of the windows in front of it, to keep everything
+else dark. It reads no names for this, and keeps nothing once the recording stops.
 
 With Hide desktop icons on, ClipCut goes through the list of open windows twice a
 second while it records a display or an area. It does this to find the windows Finder

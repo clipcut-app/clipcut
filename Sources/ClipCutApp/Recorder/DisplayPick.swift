@@ -9,6 +9,8 @@ struct BarDisplay: Equatable, Sendable {
     var frame: CGRect
     /// Without the menu bar and the Dock.
     var visible: CGRect
+    /// The height of the strip beside a built-in camera, or nothing.
+    var notch: CGFloat = 0
 }
 
 /// The displays the SOURCE readout's menu lists in Display mode.
