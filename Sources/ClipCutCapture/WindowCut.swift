@@ -95,6 +95,9 @@ final class WindowCut: Sendable {
         var isResizing = false
         /// Frames from before this show what was asked for earlier.
         var changedAt: Int64 = .min
+        /// What a frame showed that was held back because the stream had only just answered. It can
+        /// be the last one a still window sends.
+        var unsettled: CGSize?
         /// The size the last good frame showed, and one that nothing accounts for.
         var good: CGSize?
         var unexplained: CGSize?
@@ -110,7 +113,7 @@ final class WindowCut: Sendable {
             (before, self.cut) = (self.cut, cut)
             self.isResizing = isResizing
             isChanging = true
-            (good, unexplained) = (nil, nil)
+            (good, unexplained, unsettled) = (nil, nil, nil)
             return { [change] in change?(cut.part) }
         }
 
@@ -159,6 +162,7 @@ final class WindowCut: Sendable {
         let (takes, change) = state.withLock { state -> (Bool, (() -> Void)?) in
             guard let see = state.see, now >= state.refusedUntil else { return (true, nil) }
             let isSettled = !state.isChanging && now >= state.changedAt
+            state.unsettled = isSettled ? nil : filmed
             let hasJustLooked = now < state.lookedAt.addingReportingOverflow(Self.lookEvery).partialValue
             // Nothing is read while all is filmed and its size stays the same.
             if isSettled, let good = state.good, Self.isAbout(good, filmed), state.cut.part == nil || hasJustLooked {
@@ -223,18 +227,26 @@ final class WindowCut: Sendable {
 
     /// The stream says at `now` that nothing has changed. While a part is filmed it can say so
     /// after an attached window has gone, and a still window then sends no frame without it.
-    func idled(at now: Int64) {
+    /// Returns whether the stream was asked for something else.
+    @discardableResult func idled(at now: Int64) -> Bool {
         let change = state.withLock { state -> (() -> Void)? in
-            guard let see = state.see, state.cut.part != nil, !state.isChanging, now >= state.changedAt,
+            guard let see = state.see, state.cut.part != nil || state.unsettled != nil,
+                !state.isChanging, now >= state.changedAt,
                 now >= state.refusedUntil,
-                now >= state.lookedAt.addingReportingOverflow(Self.lookEvery).partialValue,
-                let seen = see()
+                now >= state.lookedAt.addingReportingOverflow(Self.lookEvery).partialValue
             else { return nil }
+            let seen = see()
             state.lookedAt = now
+            if state.cut.part == nil, let filmed = state.unsettled {
+                state.unsettled = nil
+                return Self.whole(filmed, at: now, isSettled: true, seen, &state).1
+            }
+            guard let seen else { return nil }
             if !state.cut.isCurrent(seen) { return state.ask(for: state.cut.following(seen) ?? Cut()) }
             return !state.cut.attached.isEmpty && state.cut.hasLostAll(seen) ? state.ask(for: Cut()) : nil
         }
         change?()
+        return change != nil
     }
 
     /// The stream has answered at `now`. If it has refused it films what it did before, and is
