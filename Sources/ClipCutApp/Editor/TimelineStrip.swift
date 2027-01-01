@@ -4,7 +4,7 @@ import ClipCutDesign
 import SwiftUI
 
 /// The ruler, the film, and what sits on the film: the trimmed ends, splices, the mark,
-/// the trim handles and the playhead. Under the film, the zooms while they are on.
+/// the trim handles and the playhead. Under the film, the zooms.
 /// Everything is placed from the top of the strip.
 struct TimelineStrip: View {
     let timeline: TimelineModel
@@ -34,8 +34,13 @@ struct TimelineStrip: View {
     /// The pointer is over an edge of the mark, where a press takes hold of it.
     @State private var isOverMarkEdge = false
 
-    /// A click this close to a zoom's box still selects it, for one drawn as a bar.
-    private static let zoomReach = 4.0
+    /// The press on the zooms' lane in progress: where it began, there and on the film, the
+    /// zoom it is on, and whether it has become a drag. Told from a stale one as above.
+    @State private var laneDrag: (start: CGPoint, place: MediaTime, zoom: (id: String, grip: ZoomGrip)?, moved: Bool)?
+    /// True while the lane is pressed.
+    @GestureState private var isLaneHeld = false
+    /// What the pointer over the lane would take hold of.
+    @State private var gripUnderPointer: ZoomGrip?
 
     /// The press on the film in progress, with where it began in the strip and on the
     /// film. A gesture that is cancelled never ends, so the next press is told from a stale
@@ -178,6 +183,9 @@ struct TimelineStrip: View {
         .onChange(of: timeline.lastSplit?.edits) { _, number in
             if let number { drawnIn = number }
         }
+        .onChange(of: isLaneHeld) { _, held in
+            if !held { timeline.endZoomDrag() }
+        }
         .onChange(of: isFilmHeld) { _, held in
             if !held { timeline.markReleased() }
         }
@@ -212,25 +220,25 @@ struct TimelineStrip: View {
         .padding(.horizontal, Spacing.s5)
     }
 
-    /// Where the zooms are pressed: a click on one selects it, and one beside them does
-    /// what one on the film does. Last in Tab order, in the order they play.
+    /// Where the zooms are pressed: a drag moves the one it is on, or an end of it, and a click
+    /// selects it. A click beside them does what one on the film does. Last in Tab order, in
+    /// the order they play.
     @ViewBuilder private func zoomLane(scale: TimelineScale, width: Double) -> some View {
         Color.clear
             .frame(height: ZoomLaneDrawing.height)
             .contentShape(Rectangle())
             .offset(y: ZoomLaneDrawing.top)
+            .pointerStyle(lanePointer)
+            .onContinuousHover(coordinateSpace: .named(Self.space)) { phase in
+                var grip: ZoomGrip?
+                if case .active(let point) = phase { grip = zoom(atX: point.x, scale: scale)?.grip }
+                if grip != gripUnderPointer { gripUnderPointer = grip }
+            }
             .gesture(
-                SpatialTapGesture(coordinateSpace: .named(Self.space))
-                    .onEnded { tap in
-                        let hit = ZoomLaneDrawing.zoom(
-                            at: tap.location.x, of: timeline.zooms, selected: timeline.selectedZoom?.id,
-                            scale: scale, within: Self.zoomReach)
-                        if let hit {
-                            timeline.selectZoom(hit.id)
-                        } else {
-                            timeline.clickFilm(at: timeline.place(atX: tap.location.x))
-                        }
-                    })
+                DragGesture(minimumDistance: 0, coordinateSpace: .named(Self.space))
+                    .updating($isLaneHeld) { _, held, _ in held = true }
+                    .onChanged { laneDragged($0, scale: scale) }
+                    .onEnded { laneReleased($0, scale: scale) })
 
         TimelineButtons(
             kind: .zooms, timeline: timeline, viewport: timeline.restingViewport, width: width,
@@ -246,6 +254,47 @@ struct TimelineStrip: View {
                 TimelineButtons.place(of: zoom, scale: scale, width: width),
                 reach: hasRing ? ZoomLaneDrawing.ring : 0)
         }
+    }
+
+    /// A hand over a zoom, which can be moved, and the resize pointer over an end of it.
+    private var lanePointer: PointerStyle? {
+        switch timeline.zoomDrag?.grip ?? gripUnderPointer {
+        case .whole: timeline.zoomDrag == nil ? .grabIdle : .grabActive
+        case .end: .columnResize
+        case nil: nil
+        }
+    }
+
+    private func zoom(atX x: Double, scale: TimelineScale) -> (id: String, grip: ZoomGrip)? {
+        ZoomLaneDrawing.grip(at: x, of: timeline.zooms, selected: timeline.selectedZoom?.id, scale: scale)
+            .map { ($0.zoom.id, $0.grip) }
+    }
+
+    private func laneDragged(_ value: DragGesture.Value, scale: TimelineScale) {
+        let x = value.startLocation.x
+        var press =
+            laneDrag.flatMap { $0.start == value.startLocation ? $0 : nil }
+            ?? (
+                start: value.startLocation, place: timeline.place(atX: x), zoom: zoom(atX: x, scale: scale),
+                moved: false
+            )
+        defer { laneDrag = press }
+        guard press.moved || abs(value.translation.width) >= TimelineRules.clickDistance else { return }
+        if !press.moved, let zoom = press.zoom { timeline.beginZoomDrag(zoom.id, zoom.grip) }
+        press.moved = true
+        let isFree = NSEvent.modifierFlags.contains(.command)
+        timeline.dragZoom(
+            by: timeline.place(atX: value.location.x) - press.place,
+            snappingWithin: isFree ? .zero : scale.time(forPoints: TimelineRules.snapDistance))
+    }
+
+    private func laneReleased(_ value: DragGesture.Value, scale: TimelineScale) {
+        laneDragged(value, scale: scale)
+        if let press = laneDrag, !press.moved {
+            if let zoom = press.zoom { timeline.selectZoom(zoom.id) } else { timeline.clickFilm(at: press.place) }
+        }
+        laneDrag = nil
+        timeline.endZoomDrag()
     }
 
     private func part(_ id: String?) -> FilmPart? {

@@ -57,7 +57,10 @@ struct ZoomLaneDrawing: View {
     static let ring = 1 + Strokes.mark
     static func hasRing(_ box: (left: Double, right: Double)) -> Bool { box.right - box.left < 12 }
 
-    /// The zoom a click at `x` is on, or the nearest one closer than `reach`. Of several
+    /// A box at least this wide shows its grips, and its ends can be pressed inside it too.
+    static let leastWithGrips = 24.0
+
+    /// The zoom a press at `x` is on, or the nearest one closer than `reach`. Of several
     /// there, the one drawn on top: the selected one, or else the last.
     static func zoom(
         at x: Double, of zooms: [FilmZoom], selected: String?, scale: TimelineScale, within reach: Double
@@ -70,10 +73,24 @@ struct ZoomLaneDrawing: View {
         }
         return TimelineLayout.box(at: x, in: boxes, within: reach).map { zooms[$0] }
     }
+
+    /// What a press at `x` takes hold of: an end of the nearest zoom, from 5 pt outside its box
+    /// to 7 pt inside, or all of it. An end of a narrow box is pressed from outside only, or
+    /// there would be nothing left to move it by.
+    static func grip(
+        at x: Double, of zooms: [FilmZoom], selected: String?, scale: TimelineScale
+    ) -> (zoom: FilmZoom, grip: ZoomGrip)? {
+        guard let zoom = zoom(at: x, of: zooms, selected: selected, scale: scale, within: 5) else { return nil }
+        let box = box(zoom, scale: scale)
+        let inside = box.right - box.left < leastWithGrips ? 0.0 : 7
+        if x < box.left + inside { return (zoom, .end(.start)) }
+        if x > box.right - inside { return (zoom, .end(.end)) }
+        return (zoom, .whole)
+    }
 }
 
-/// A marker box for each zoom with how close it goes, `1.6×`, where it fits. A filled one
-/// too narrow for that to show has a second box round it.
+/// A marker box for each zoom with how close it goes, `1.6×`, where it fits. A filled one has
+/// a grip at each end, or a second box round it when it is too narrow for its fill to show.
 private struct ZoomBoxes: View {
     let zooms: [FilmZoom]
     let scale: TimelineScale
@@ -85,12 +102,12 @@ private struct ZoomBoxes: View {
             // An edge out of view stays out of view when a box is cut to what shows.
             let view = TimelineDrawing.Shown(
                 from: -TimelineDrawing.bleed - 4, to: size.width - TimelineDrawing.bleed + 4)
-            draw(&context, view)
+            draw(&context, view, stripWidth: Double(size.width) - 2 * TimelineDrawing.bleed)
         }
         .padding(.horizontal, -TimelineDrawing.bleed)
     }
 
-    private func draw(_ context: inout GraphicsContext, _ view: TimelineDrawing.Shown) {
+    private func draw(_ context: inout GraphicsContext, _ view: TimelineDrawing.Shown, stripWidth: Double) {
         let marker = GraphicsContext.Shading.color(Color(Palette.marker))
         var lastBar = -Double.infinity
         for zoom in zooms {
@@ -113,13 +130,21 @@ private struct ZoomBoxes: View {
                 context.fill(Path(shown), with: marker)
                 lastBar = left
             }
-            // A box that starts out of view has its label where the strip starts.
-            let start = max(left, 0)
-            guard right - start >= 44 else { continue }
+            if isFilled, right - left >= ZoomLaneDrawing.leastWithGrips {
+                for x in [left + 4, right - 6] {
+                    context.fill(
+                        Path(CGRect(x: x, y: box.midY - 6, width: 2, height: 12)),
+                        with: .color(Color(Palette.markerInk)))
+                }
+            }
+            // At the right end: the playhead rests near the left one. A box that ends out of view
+            // has its label where the strip ends.
+            let end = min(right, stripWidth)
+            guard end - left >= 50 else { continue }
             let style = TimelineDrawing.removedLabel
             let label = Text("\(InspectorSlider.number(zoom.scale))×").font(Font(style)).tracking(style.tracking)
                 .foregroundStyle(Color(isFilled ? Palette.markerInk : Palette.marker))
-            context.draw(label, at: CGPoint(x: start + Strokes.mark + 6, y: box.midY), anchor: .leading)
+            context.draw(label, at: CGPoint(x: end - 12, y: box.midY), anchor: .trailing)
         }
     }
 }
