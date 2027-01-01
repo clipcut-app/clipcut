@@ -446,6 +446,15 @@ final class PreviewLayerView: NSView {
         }
     }
 
+    /// How large the recording is in the picture, in points: the rest is padding.
+    var recordingSize: CGSize {
+        let (width, height) = (playback.plan.width, playback.plan.height)
+        let rect = plan.layout(width: width, height: height).recordingRect
+        let across = Double(rect.width) / Double(max(width, 1))
+        let down = Double(rect.height) / Double(max(height, 1))
+        return CGSize(width: Double(frame.width) * across, height: Double(frame.height) * down)
+    }
+
     private var drawn: CVPixelBuffer?
     private var drawnAt: MediaTime?
 

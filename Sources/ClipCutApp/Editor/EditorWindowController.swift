@@ -46,7 +46,7 @@ final class EditorWindowController: NSObject, NSWindowDelegate {
         timeline = TimelineModel(editor: model)
         inspector = InspectorModel(editor: model, timeline: timeline)
         rename = RenameModel(editor: model)
-        previewZoom = PreviewZoomModel(editor: model)
+        previewZoom = PreviewZoomModel(editor: model, timeline: timeline)
         let window = EditorWindow(
             contentRect: CGRect(origin: .zero, size: Self.defaultSize),
             styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
@@ -73,7 +73,7 @@ final class EditorWindowController: NSObject, NSWindowDelegate {
         }
         fullScreen.onKey = { [weak self] event in
             guard let self else { return false }
-            return zoomKey(event) || previewKey(event) || stopKey(event)
+            return zoomKey(event, isFullScreen: true) || previewKey(event) || stopKey(event)
         }
         fullScreen.makeView = { [weak self] in self?.makeFullScreenView() ?? NSView() }
         window.onLeavingField = { [weak self] in self?.leftField() }
@@ -103,14 +103,14 @@ final class EditorWindowController: NSObject, NSWindowDelegate {
 
     /// Z, and ⌥ with an arrow, for a closer look at the preview. They come first because they
     /// work while an MP4 saves too.
-    private func zoomKey(_ event: NSEvent) -> Bool {
+    private func zoomKey(_ event: NSEvent, isFullScreen: Bool = false) -> Bool {
         let modifiers = event.modifierFlags.intersection([.command, .option, .control, .shift])
-        guard modifiers.isSubset(of: .option),
+        guard modifiers.isSubset(of: [.option, .shift]),
             let key = PreviewZoomKey(
                 keyCode: event.keyCode, characters: event.charactersIgnoringModifiers,
-                option: modifiers.contains(.option))
+                option: modifiers.contains(.option), shift: modifiers.contains(.shift))
         else { return false }
-        return previewZoom.press(key, isRepeat: event.isARepeat)
+        return previewZoom.press(key, isRepeat: event.isARepeat, isFullScreen: isFullScreen)
     }
 
     /// F, for the preview over the whole display. It works while an MP4 saves too.
@@ -314,10 +314,11 @@ class EditorWindow: NSWindow {
         super.sendEvent(event)
     }
 
-    /// ⌥ with an arrow moves the preview, wherever the keyboard is. A slider or a trim handle
-    /// would take any arrow, and change the video.
+    /// ⌥ with an arrow, also with Shift, is for the picture, wherever the keyboard is. A slider,
+    /// a trim handle or a zoom would take any arrow.
     private static func isLook(_ event: NSEvent) -> Bool {
-        event.modifierFlags.intersection([.command, .option, .control, .shift]) == .option
+        let modifiers = event.modifierFlags.intersection([.command, .option, .control, .shift])
+        return modifiers.contains(.option) && modifiers.isSubset(of: [.option, .shift])
             && PreviewZoomKey(keyCode: event.keyCode, characters: nil, option: true) != nil
     }
 

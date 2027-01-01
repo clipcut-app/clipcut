@@ -328,6 +328,96 @@ import Testing
         #expect(!timeline.followsPointer)
     }
 
+    // MARK: The picture
+
+    /// A zoom held still at 2×, looking at the middle.
+    func makeStill() throws -> (TimelineModel, PreviewZoomModel) {
+        var still = clickZoom(1, 5, 8, scale: 2)
+        still.focus = NormalizedPoint(x: 0.5, y: 0.5)
+        let timeline = try makeTimeline(zooms: [still, clickZoom(2, 20, 22)])
+        let preview = PreviewZoomModel(editor: timeline.editor, timeline: timeline)
+        preview.fit = PreviewFit(
+            stage: CGSize(width: 864, height: 564), savedWidth: 1920, savedHeight: 1080, scale: 2)
+        return (timeline, preview)
+    }
+
+    func focus(_ timeline: TimelineModel) throws -> [Double] {
+        let focus = try #require(timeline.selectedRegion?.focus)
+        return [focus.x, focus.y].map { ($0 * 10_000).rounded() / 10_000 }
+    }
+
+    @Test func aDragOnThePictureChoosesWhatAStillZoomShows() throws {
+        let (timeline, preview) = try makeStill()
+        #expect(!preview.movesVideo)
+        timeline.selectZoom("zoom-1")
+        #expect(preview.movesVideo)
+        let size = CGSize(width: 800, height: 400)
+        // Under 3 pt it is a click.
+        preview.pressed(at: CGPoint(x: 400, y: 200), recording: size)
+        preview.dragged(to: CGPoint(x: 402, y: 200))
+        #expect(preview.released())
+        #expect(!timeline.editor.canUndo)
+        // A tenth of the recording on screen is a twentieth of it at 2×. What was pressed stays
+        // under the pointer.
+        preview.pressed(at: CGPoint(x: 400, y: 200), recording: size)
+        preview.dragged(to: CGPoint(x: 440, y: 200))
+        preview.dragged(to: CGPoint(x: 480, y: 160))
+        #expect(try focus(timeline) == [0.45, 0.55])
+        // It stops at the recording's edge, and comes back with the pointer.
+        preview.dragged(to: CGPoint(x: 4000, y: 200))
+        #expect(try focus(timeline) == [0.25, 0.5])
+        preview.dragged(to: CGPoint(x: 480, y: 200))
+        #expect(try focus(timeline) == [0.45, 0.5])
+        #expect(!preview.released())
+        timeline.editor.undo()
+        #expect(try focus(timeline) == [0.5, 0.5])
+        #expect(!timeline.editor.canUndo)
+        #expect(preview.zoom == PreviewZoom())
+    }
+
+    @Test func aDragOnlyLooksAroundWhileThePreviewIsZoomedInOrInFullScreen() throws {
+        let (timeline, preview) = try makeStill()
+        timeline.selectZoom("zoom-1")
+        // The full-screen preview hands over no size.
+        preview.pressed(at: CGPoint(x: 400, y: 200))
+        preview.dragged(to: CGPoint(x: 480, y: 200))
+        #expect(preview.released())
+        #expect(!preview.press(.look(x: 1, y: 0), isRepeat: false, isFullScreen: true))
+        preview.step(closer: true)
+        #expect(!preview.movesVideo)
+        preview.pressed(at: CGPoint(x: 400, y: 200), recording: CGSize(width: 800, height: 400))
+        preview.dragged(to: CGPoint(x: 480, y: 200))
+        #expect(!preview.released())
+        #expect(preview.press(.look(x: 1, y: 0), isRepeat: false))
+        let looked = preview.zoom
+        // ⇧⌥ with an arrow is taken and does nothing.
+        #expect(preview.press(.look(x: 1, y: 0, isFar: true), isRepeat: false))
+        #expect(preview.zoom == looked)
+        #expect(try focus(timeline) == [0.5, 0.5])
+        #expect(!timeline.editor.canUndo)
+    }
+
+    @Test func optionArrowsMoveWhatAStillZoomShowsInOneStepAKey() throws {
+        let (timeline, preview) = try makeStill()
+        // Nothing is selected, and then a zoom that follows the pointer.
+        #expect(!preview.press(.look(x: 1, y: 0), isRepeat: false))
+        timeline.selectZoom("zoom-2")
+        #expect(!preview.press(.look(x: 1, y: 0), isRepeat: false))
+        timeline.selectZoom("zoom-1")
+        #expect(preview.press(.look(x: 1, y: 0), isRepeat: false))
+        #expect(preview.press(.look(x: 1, y: 0), isRepeat: true))
+        #expect(try focus(timeline) == [0.52, 0.5])
+        #expect(preview.press(.look(x: 0, y: -1, isFar: true), isRepeat: false))
+        #expect(try focus(timeline) == [0.52, 0.4])
+        timeline.editor.undo()
+        timeline.editor.undo()
+        #expect(try focus(timeline) == [0.5, 0.5])
+        #expect(!timeline.editor.canUndo)
+        // At the edge there is nowhere further to look.
+        for _ in 0..<4 { #expect(preview.press(.look(x: -1, y: 0, isFar: true), isRepeat: true)) }
+        #expect(try focus(timeline) == [0.25, 0.5])
+    }
+
     // MARK: All of it
 
     @Test func wholeVideoPlaysFromEndToEndInPlaceOfTheOthers() throws {

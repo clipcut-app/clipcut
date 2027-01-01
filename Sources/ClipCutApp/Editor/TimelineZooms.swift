@@ -25,6 +25,7 @@ enum ZoomNudge: Equatable, Sendable {
     case move(id: String)
     case resize(id: String)
     case level(id: String)
+    case picture(id: String)
 }
 
 extension TimelineModel {
@@ -225,6 +226,46 @@ extension TimelineModel {
         showClose()
         let focus = follows ? nil : editor.view(atOutput: editor.playback?.playhead ?? .zero).center
         _ = applyToZooms(.setZoomFocus(id: id, focus: focus))
+    }
+
+    /// What the selected zoom shows can be chosen on the picture: it is held still.
+    var canMovePicture: Bool { editor.takesEdits && selectedRegion?.focus != nil }
+
+    /// The picture is taken hold of. The zoom shows fully close, so what moves is what it shows.
+    func beginPictureDrag() {
+        guard canMovePicture, let region = selectedRegion, let focus = region.focus else { return }
+        editor.playback?.pause()
+        showClose()
+        pictureDrag = (region.id, Self.shown(focus, at: region.scale), nil)
+    }
+
+    /// The picture follows the pointer, which has gone this far to the right and down, as a
+    /// share of the recording's size on screen. All of a drag is one step for Undo.
+    func dragPicture(byX x: Double, y: Double) {
+        guard let drag = pictureDrag, canMovePicture, let region = selectedRegion, region.id == drag.id,
+            x.isFinite, y.isFinite
+        else { return }
+        let focus = NormalizedPoint(x: drag.from.x - x / region.scale, y: drag.from.y - y / region.scale)
+        let command = EditCommand.setZoomFocus(id: region.id, focus: Self.shown(focus, at: region.scale))
+        if applyToZooms(command, mergingWithLast: drag.edits == editor.edits) { pictureDrag?.edits = editor.edits }
+    }
+
+    /// ⌥ with an arrow: the zoom looks this way by 1% of the recording, or by 10% with Shift.
+    func nudgePicture(x: Double, y: Double, isFar: Bool, isRepeat: Bool) {
+        guard canMovePicture, let region = selectedRegion, let focus = region.focus else { return }
+        showClose()
+        let step = isFar ? 0.1 : 0.01
+        let from = Self.shown(focus, at: region.scale)
+        let next = Self.shown(NormalizedPoint(x: from.x + x * step, y: from.y + y * step), at: region.scale)
+        guard next != focus else { return }
+        _ = nudge(.picture(id: region.id), .setZoomFocus(id: region.id, focus: next), isRepeat: isRepeat)
+    }
+
+    /// The middle of what a zoom on `focus` shows: it never looks past the recording's edge.
+    private static func shown(_ focus: NormalizedPoint, at scale: Double) -> NormalizedPoint {
+        let margin = 0.5 / max(scale, 1)
+        func inside(_ value: Double) -> Double { min(max(value, margin), 1 - margin) }
+        return NormalizedPoint(x: inside(focus.x), y: inside(focus.y))
     }
 
     // MARK: All of it

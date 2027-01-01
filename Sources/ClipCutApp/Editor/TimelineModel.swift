@@ -49,6 +49,9 @@ final class TimelineModel {
     private var nudged: (end: TimelineRules.End, edits: Int)?
     /// The zoom being dragged on its lane, if any.
     var zoomDrag: ZoomDrag?
+    /// The zoom whose picture is being dragged, where it looked when it was pressed, and the
+    /// editor's count of edits after the drag's last change, as in `zoomDrag`.
+    @ObservationIgnored var pictureDrag: (id: String, from: NormalizedPoint, edits: Int?)?
     /// The zoom that a key last moved or resized, and the editor's count of edits after it.
     @ObservationIgnored var nudgedZoom: (press: ZoomNudge, edits: Int)?
     @ObservationIgnored private var zoomMoves = 0

@@ -207,8 +207,13 @@ import Testing
         #expect(zoom.zoom != before)
         #expect(taker.taken == 0)
         try press([])
+        #expect(taker.taken == 1)
+        // With Shift it has no meaning while the preview is zoomed in, and the slider gets none
+        // of it.
+        let looked = zoom.zoom
         try press([.option, .shift])
-        #expect(taker.taken == 2)
+        #expect(taker.taken == 1)
+        #expect(zoom.zoom == looked)
 
         // In a field it goes to the next word.
         let field = NSTextField(string: "56 px")
