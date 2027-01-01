@@ -29,7 +29,7 @@ struct RecordingNameView: View {
             // The button keeps the keys and VoiceOver. The pointer goes to the view on top,
             // which can tell a click from the start of a drag.
             .overlay {
-                NamePressArea(press: rename.start)
+                NamePressArea(press: rename.start, tip: rename.canStart ? "Rename" : nil)
                     .padding(.vertical, -Spacing.s2)
                     .accessibilityHidden(true)
             }
@@ -40,8 +40,14 @@ struct RecordingNameView: View {
             .allowsHitTesting(rename.canStart)
             .accessibilityHidden(rename.isTyping)
             if rename.isTyping {
+                // The box is 360 pt wide, or down to 220. It starts left of the name, so that the
+                // letters stay where they are, and its right edge counts in the header.
                 NameField(rename: rename)
-                    .frame(minWidth: 220, idealWidth: 360, maxWidth: 360)
+                    .padding(.horizontal, -NameFieldView.inset)
+                    .frame(
+                        minWidth: 220 - 2 * Spacing.s2, idealWidth: 360 - 2 * Spacing.s2,
+                        maxWidth: 360 - 2 * Spacing.s2
+                    )
                     .frame(height: Typography.title.lineHeight)
                     .background {
                         Rectangle()
@@ -51,6 +57,7 @@ struct RecordingNameView: View {
                             .padding(.vertical, -(32 - Typography.title.lineHeight) / 2)
                             .allowsHitTesting(false)
                     }
+                    .padding(.trailing, Spacing.s2)
             }
         }
         .fixedSize(horizontal: false, vertical: true)
@@ -98,12 +105,13 @@ private struct NameStyle: ButtonStyle {
 /// Takes the pointer over the name.
 private struct NamePressArea: NSViewRepresentable {
     let press: () -> Void
+    let tip: String?
 
     func makeNSView(context: Context) -> NamePressView { NamePressView() }
 
     func updateNSView(_ view: NamePressView, context: Context) {
         view.onPress = press
-        view.toolTip = "Rename"
+        view.toolTip = tip
     }
 }
 
@@ -163,9 +171,10 @@ private struct NameField: NSViewRepresentable {
 
     func updateNSView(_ view: NameFieldView, context: Context) {}
 
-    /// As wide as it is given, and not as its text.
+    /// As wide as it is given, and not as its text. As high as its line, which then stands
+    /// where the name's own line does.
     func sizeThatFits(_ proposal: ProposedViewSize, nsView: NameFieldView, context: Context) -> CGSize? {
-        proposal.replacingUnspecifiedDimensions(by: CGSize(width: 360, height: Typography.title.lineHeight))
+        CGSize(width: proposal.width ?? 360, height: nsView.fittingSize.height)
     }
 }
 
@@ -176,6 +185,8 @@ final class NameFieldView: NSTextField, NSTextFieldDelegate {
     /// With true after Return, which gives the keyboard back to the name.
     var onEnd: ((Bool) -> Void)?
     var onCancel: (() -> Void)?
+    /// What AppKit leaves free on each side of a field's text.
+    static let inset = 2.0
     private let openedAt = ProcessInfo.processInfo.systemUptime
     private var usualSelection: [NSAttributedString.Key: Any]?
 
@@ -195,6 +206,9 @@ final class NameFieldView: NSTextField, NSTextFieldDelegate {
     }
 
     @available(*, unavailable) required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+    /// Its frame is placed as it is, and `inset` is taken off around it.
+    override var alignmentRectInsets: NSEdgeInsets { NSEdgeInsets() }
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()

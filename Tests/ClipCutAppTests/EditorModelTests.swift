@@ -421,6 +421,37 @@ import Testing
         #expect(model.fileChip?.name == "Signup bug.mp4")
     }
 
+    /// The MP4 is on a disk that has stopped answering. The recording is not.
+    @Test func anMP4ThatCannotBeRenamedYetHoldsUpNeitherAnotherNameNorClosing() async throws {
+        let fake = MP4SaverTests.FakeExport()
+        let answer = DispatchSemaphore(value: 0)
+        let model = try await makeSlowModel(fake, until: answer)
+        let first = model.rename(to: "Signup bug")
+        for _ in 0..<500 where model.name != "Signup bug" { try await Task.sleep(for: .milliseconds(10)) }
+        let second = model.rename(to: "Login bug")
+        for _ in 0..<500 where model.name != "Login bug" { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(model.name == "Login bug")
+
+        model.renameLimit = .milliseconds(10)
+        let closing = Task { await model.close() }
+        let limit = Task {
+            try await Task.sleep(for: .seconds(20))
+            Issue.record("closing waits for the MP4")
+            answer.signal()
+            answer.signal()
+        }
+        await closing.value
+        limit.cancel()
+        #expect(model.fileChip?.name == "Recording 2026-12-19 14.12.mp4")
+
+        // The disk is back: both happen, in order.
+        answer.signal()
+        answer.signal()
+        #expect(await first.value == .renamed(name: "Signup bug", savedFile: .renamed))
+        #expect(await second.value == .renamed(name: "Login bug", savedFile: .renamed))
+        #expect(model.fileChip?.name == "Login bug.mp4")
+    }
+
     @Test func aFileIsNotTakenForGoneWhileItIsRenamed() async throws {
         let fake = MP4SaverTests.FakeExport()
         let answer = DispatchSemaphore(value: 0)

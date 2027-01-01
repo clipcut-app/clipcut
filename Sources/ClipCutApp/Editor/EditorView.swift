@@ -82,7 +82,9 @@ private struct EditorHeader: View {
                 .accessibilityLabel(model.lengthAccessibilityLabel)
                 .fixedSize()
                 .allowsHitTesting(false)
-            Spacer(minLength: Spacing.s4)
+                // While the field needs the room, one gap before the next part is enough.
+                .padding(.trailing, rename.isTyping ? -Spacing.s4 : 0)
+            Spacer(minLength: rename.isTyping ? 0 : Spacing.s4)
                 .layoutPriority(-2)
 
             // The save row and the question about closing take the chip's place too: a narrow

@@ -56,6 +56,9 @@ import Testing
         // One letter with more accents than a name can hold.
         let accents = try #require(RecordingName.finished("a" + String(repeating: "\u{301}", count: 400)))
         #expect(accents.utf8.count <= RecordingName.longest)
+        // Cut so that it ends in an extension.
+        let long = String(repeating: "a", count: 189)
+        #expect(RecordingName.finished(long + " .mp4x") == long)
         // Cut just after a space.
         #expect(RecordingName.finished(String(repeating: "a", count: 193) + " b") == String(repeating: "a", count: 193))
     }

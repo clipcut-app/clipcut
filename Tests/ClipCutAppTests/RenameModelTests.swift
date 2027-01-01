@@ -134,6 +134,10 @@ import Testing
         for _ in 0..<500 where model.saver.isSaving { try await Task.sleep(for: .milliseconds(10)) }
         #expect(await model.rename(to: "after").value == .renamed(name: "after", savedFile: .kept))
         #expect(model.renameStatus == .keptMP4Name(file: url.lastPathComponent))
+        // It takes the place of "Saved.", which would still offer Rename above it.
+        #expect(models.line(model) == .keptMP4Name(file: url.lastPathComponent))
+        #expect(model.saver.status?.isSaved == true)
+        #expect(models.lineOfSave(model) == nil)
         try FileManager.default.moveItem(at: url, to: models.sibling("after.mp4"))
         await model.saver.checkLastSaved()
         #expect(model.renameStatus == nil)

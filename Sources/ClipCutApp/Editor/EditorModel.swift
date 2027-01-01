@@ -85,6 +85,14 @@ enum EditorStatus: Equatable {
         "This recording was cut short. Everything up to \(length) is here."
     }
 
+    /// The MP4 is there.
+    var isSaved: Bool {
+        switch self {
+        case .saved, .savedElsewhere: true
+        default: false
+        }
+    }
+
     /// The line comes with Show in Finder.
     var showsInFinder: Bool {
         switch self {
@@ -178,9 +186,13 @@ final class EditorModel {
     private(set) var renameNews: RenameNews?
     /// The newest rename, until it has ended.
     @ObservationIgnored private var renaming: Task<RenameEnding, Never>?
+    /// Its first part, the recording's own. The MP4 can be on another disk, which may answer
+    /// much later.
+    @ObservationIgnored private var renamingRecording: Task<RenameEnding, Never>?
     @ObservationIgnored private var renames = 0
-    /// How long a save waits for the rename before it, so a disk that has stopped answering
-    /// can't hold it up. The same as for other questions to the disk.
+    /// How long a save waits for the rename before it, and closing for the MP4's part of one,
+    /// so a disk that has stopped answering can't hold them up. The same as for other questions
+    /// to the disk.
     @ObservationIgnored var renameLimit = Duration.seconds(3)
 
     @ObservationIgnored private let autosave: ProjectAutosave
@@ -238,17 +250,29 @@ final class EditorModel {
 
     /// Renames the recording to what was typed, and the MP4 saved last with it. An emptied
     /// name goes back to the one from when it was recorded. Not a step for Undo, which is for
-    /// the video. Renames run one at a time, and a save or a close waits for them.
+    /// the video. Recordings are renamed one at a time, and so are MP4s. A save or a close waits
+    /// for them.
     @discardableResult
     func rename(to typed: String) -> Task<RenameEnding, Never> {
         guard canRename else { return Task { .unchanged } }
-        let earlier = renaming
+        let (earlier, earlierFile) = (renamingRecording, renaming)
         renameFailure = nil
         renames += 1
         let number = renames
-        let task = Task { () -> RenameEnding in
+        let recording = Task { () -> RenameEnding in
             _ = await earlier?.value
-            let ending = await renameNow(to: typed)
+            let ending = await renameRecording(to: typed)
+            if number == renames { renamingRecording = nil }
+            return ending
+        }
+        renamingRecording = recording
+        let task = Task { () -> RenameEnding in
+            var ending = await recording.value
+            _ = await earlierFile?.value
+            if case .renamed(let name, _) = ending {
+                let file = await saver.renameLastSaved(to: name, recordedAt: project.createdAt)
+                ending = .renamed(name: name, savedFile: file)
+            }
             // Another one is waiting: that one says how it ended.
             if number == renames {
                 tell(ending, number)
@@ -260,7 +284,7 @@ final class EditorModel {
         return task
     }
 
-    private func renameNow(to typed: String) async -> RenameEnding {
+    private func renameRecording(to typed: String) async -> RenameEnding {
         // A name set in Finder can hold what can't be typed here. It stays until it is edited.
         guard typed != name, typed != RecordingName.typed(name) else { return .unchanged }
         let wanted = RecordingName.finished(typed) ?? RecordingName.dated(project.createdAt)
@@ -273,9 +297,7 @@ final class EditorModel {
         } catch {
             return .failed
         }
-        guard name != old else { return .unchanged }
-        return .renamed(
-            name: name, savedFile: await saver.renameLastSaved(to: name, recordedAt: project.createdAt))
+        return name == old ? .unchanged : .renamed(name: name, savedFile: .none)
     }
 
     private func tell(_ ending: RenameEnding, _ number: Int) {
@@ -299,7 +321,7 @@ final class EditorModel {
     func checkName() async {
         let number = renames
         let found = await Task.detached { [package] in package.name }.value
-        guard renaming == nil, number == renames, found != name else { return }
+        guard renamingRecording == nil, number == renames, found != name else { return }
         name = found
         if renameFailure == .cantRename { renameFailure = nil }
     }
@@ -385,7 +407,7 @@ final class EditorModel {
         saver.save(project, named: name, once: renamed, to: savesTo())
     }
 
-    /// Waits for a rename to end, and no longer once the save it holds up is stopped.
+    /// Waits for a rename to end, and no longer once what it holds up is stopped.
     private static func wait(for renaming: Task<RenameEnding, Never>, atMost limit: Duration) async {
         let (ended, end) = AsyncStream.makeStream(of: Void.self)
         Task {
@@ -515,7 +537,8 @@ final class EditorModel {
         applyTyping?()
         applyName?()
         await autosave.saveNow()
-        _ = await renaming?.value
+        _ = await renamingRecording?.value
+        if let renaming { await Self.wait(for: renaming, atMost: renameLimit) }
     }
 
     /// Waits until every pending save has finished.

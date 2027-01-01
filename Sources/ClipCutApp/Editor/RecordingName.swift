@@ -23,13 +23,13 @@ enum RecordingName {
     /// nothing is left of it.
     static func finished(_ text: String, longest: Int = longest) -> String? {
         var name = String(String.UnicodeScalarView(text.unicodeScalars.compactMap(kept)))
-        // Taking one thing off an end can bring another there.
+        // Taking one thing off an end can bring another there, and so can cutting it.
         var before: String
         repeat {
             before = name
             name = trimmed(name)
+            if name.unicodeScalars.count == before.unicodeScalars.count { name = cut(name, to: longest) }
         } while name.unicodeScalars.count != before.unicodeScalars.count
-        name = trimmed(cut(name, to: longest))
         return name.isEmpty ? nil : name
     }
 

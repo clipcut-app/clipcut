@@ -248,8 +248,11 @@ final class TimelineModel {
 
     /// What the last save said, on a line over the one about edits that can't be kept or a
     /// rename that failed. What stops the edits, such as a full disk, often stops the save too.
+    /// A rename that failed takes the place of a save that went well.
     var statusOfSave: EditorStatus? {
-        editor.status == nil && editor.renameStatus == nil ? nil : editor.saver.status
+        if editor.status != nil { return editor.saver.status }
+        guard editor.renameStatus != nil, let save = editor.saver.status, !save.isSaved else { return nil }
+        return save
     }
 
     /// What the Cut button says when the pointer rests on it.
