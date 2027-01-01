@@ -8,6 +8,7 @@ struct PreviewFrame: View {
     let model: EditorModel
     let playback: PreviewPlayback
     let zoom: PreviewZoomModel
+    let fullScreen: FullScreenPreview
     let bottomMargin: Double
     @Environment(\.displayScale) private var displayScale
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -20,58 +21,95 @@ struct PreviewFrame: View {
                 scale: displayScale, bottomMargin: bottomMargin)
             let frame = zoom.zoom.frame(in: fit)
             PictureInPlace(
-                frame: frame, fit: fit, model: model, playback: playback, zoom: zoom, isFocused: isFocused,
-                click: togglePlay
+                frame: frame, stage: CGRect(origin: .zero, size: fit.view), fit: fit, model: model, playback: playback,
+                zoom: zoom, fullScreen: fullScreen, isBorrowed: false, isFocused: isFocused, click: model.togglePreview
             )
             .animation(zoom.glides && !reduceMotion ? .clamp() : nil, value: zoom.zoom)
 
             // In the Tab order after Save MP4. Its keys are the window's: Space, the arrows,
             // Home and End reach the preview once nothing else takes them.
-            let seen = fit.seen(of: frame)
-            Color.clear
-                .frame(width: seen.width, height: seen.height)
-                .focusable(interactions: .activate)
-                .focused($isFocused)
-                .accessibilityElement()
-                .accessibilityLabel("Preview")
-                .accessibilityValue(playback.accessibilityValue)
-                .accessibilityAction(.default, togglePlay)
-                .allowsHitTesting(false)
-                .position(x: seen.midX, y: seen.midY)
+            PreviewTarget(
+                seen: fit.seen(of: frame), playback: playback, press: model.togglePreview, isFocused: $isFocused)
         }
     }
+}
 
-    private func togglePlay() {
-        guard model.canPlay else { return }
-        playback.togglePlay(clock: CACurrentMediaTime())
+extension EditorModel {
+    /// Plays or pauses: a click on the picture, or the button.
+    func togglePreview() {
+        guard canPlay else { return }
+        playback?.togglePlay(clock: CACurrentMediaTime())
+    }
+}
+
+/// What the keyboard and VoiceOver find in the picture's place. The pointer goes to the picture.
+struct PreviewTarget: View {
+    let seen: CGRect
+    let playback: PreviewPlayback
+    let press: () -> Void
+    let isFocused: FocusState<Bool>.Binding
+    /// The keyboard and VoiceOver start here.
+    var startsFocused = false
+    @AccessibilityFocusState private var isSpoken: Bool
+
+    var body: some View {
+        Color.clear
+            .frame(width: seen.width, height: seen.height)
+            .focusable(interactions: .activate)
+            .focused(isFocused)
+            .accessibilityElement()
+            .accessibilityLabel("Preview")
+            .accessibilityValue(playback.accessibilityValue)
+            .accessibilityAction(.default, press)
+            .accessibilityFocused($isSpoken)
+            .allowsHitTesting(false)
+            .position(x: seen.midX, y: seen.midY)
+            .onAppear {
+                guard startsFocused else { return }
+                isFocused.wrappedValue = true
+                isSpoken = true
+            }
     }
 }
 
 /// The picture with its edge and its focus box. Where it is can be animated, so a step of the
 /// zoom lays this out again at each refresh and the rest of the stage once.
-private struct PictureInPlace: View, Animatable {
+struct PictureInPlace: View, Animatable {
     var frame: CGRect
+    /// What the picture is seen through.
+    var stage: CGRect
     let fit: PreviewFit
     let model: EditorModel
     let playback: PreviewPlayback
     let zoom: PreviewZoomModel
+    let fullScreen: FullScreenPreview
+    /// It is the editor's picture, here for now.
+    let isBorrowed: Bool
     let isFocused: Bool
     let click: () -> Void
     @Environment(\.colorSchemeContrast) private var contrast
 
     // SwiftUI may read and set this off the main actor.
-    nonisolated var animatableData: CGRect.AnimatableData {
-        get { frame.animatableData }
-        set { frame.animatableData = newValue }
+    nonisolated var animatableData: AnimatablePair<CGRect.AnimatableData, CGRect.AnimatableData> {
+        get { AnimatablePair(frame.animatableData, stage.animatableData) }
+        set {
+            frame.animatableData = newValue.first
+            stage.animatableData = newValue.second
+        }
     }
 
     var body: some View {
-        let seen = fit.seen(of: frame)
+        let (frame, view) = (self.frame.offsetBy(dx: -stage.minX, dy: -stage.minY), stage.size)
+        let part = frame.intersection(CGRect(origin: .zero, size: view))
+        let seen = part.isNull ? CGRect(origin: frame.origin, size: .zero) : part
         ZStack(alignment: .topLeading) {
-            PreviewSurface(model: model, playback: playback, zoom: zoom, fit: fit, frame: frame, click: click)
-                .frame(width: fit.view.width, height: fit.view.height)
-                .contentShape(Path(seen))
-                .pointerStyle(hand)
+            PreviewSurface(
+                model: model, playback: playback, zoom: zoom, fullScreen: fullScreen, isBorrowed: isBorrowed, fit: fit,
+                frame: frame, click: click
+            )
+            .frame(width: view.width, height: view.height)
+            .contentShape(Path(seen))
+            .pointerStyle(hand)
             // A hair of bench-500 just outside the picture, as wide as the editor's other
             // rules, so a background close to the stage colour still has an edge. The frame
             // sits on whole pixels and the hair is whole points, so it stays sharp.
@@ -81,8 +119,8 @@ private struct PictureInPlace: View, Animatable {
                 .offset(x: frame.minX, y: frame.minY)
                 // The view ends where the fitted frame can, and the hair is outside that.
                 .frame(
-                    width: fit.view.width,
-                    height: fit.view.height + (frame.maxY > fit.view.height + 0.01 ? 0 : contrast.hairline),
+                    width: view.width,
+                    height: view.height + (frame.maxY > view.height + 0.01 ? 0 : contrast.hairline),
                     alignment: .topLeading
                 )
                 .clipped()
@@ -91,7 +129,7 @@ private struct PictureInPlace: View, Animatable {
                 // Round what is seen of the picture, and never off the stage.
                 let reach = Strokes.focus + Strokes.focusOffset
                 let box = seen.insetBy(dx: -reach, dy: -reach)
-                    .intersection(CGRect(x: 0, y: 0, width: fit.view.width, height: fit.view.height + reach))
+                    .intersection(CGRect(x: 0, y: 0, width: view.width, height: view.height + reach))
                 Rectangle()
                     .strokeBorder(Color(Palette.focus), lineWidth: Strokes.focus)
                     .frame(width: box.width, height: box.height)
@@ -99,6 +137,7 @@ private struct PictureInPlace: View, Animatable {
                     .allowsHitTesting(false)
             }
         }
+        .offset(x: stage.minX, y: stage.minY)
     }
 
     /// An open hand over a picture that can be moved, closed while it is.
@@ -113,42 +152,69 @@ private struct PreviewSurface: NSViewRepresentable {
     let model: EditorModel
     let playback: PreviewPlayback
     let zoom: PreviewZoomModel
+    let fullScreen: FullScreenPreview
+    let isBorrowed: Bool
     let fit: PreviewFit
     let frame: CGRect
     let click: () -> Void
 
     func makeNSView(context: Context) -> PreviewPane {
-        PreviewPane(picture: PreviewLayerView(model: model, playback: playback), zoom: zoom)
+        if isBorrowed, let home = fullScreen.pane {
+            return PreviewPane(picture: home.picture, zoom: zoom, isBorrowed: true)
+        }
+        let pane = PreviewPane(picture: PreviewLayerView(model: model, playback: playback), zoom: zoom)
+        if !isBorrowed { fullScreen.pane = pane }
+        return pane
     }
 
     func updateNSView(_ view: PreviewPane, context: Context) {
         // Reading these here makes SwiftUI call again whenever one changes.
         _ = (model.project, playback.pictureTime, playback.isPlaying, playback.plan)
         view.click = click
-        zoom.fit = fit
         view.show(frame, in: fit)
         view.picture.changed()
     }
 
     static func dismantleNSView(_ view: PreviewPane, coordinator: ()) {
-        view.picture.stop()
+        if !view.isBorrowed { view.picture.stop() }
     }
 }
 
 /// What the picture is seen through. It cuts off what is outside, and takes the pinches,
-/// scrolls, drags and clicks on the picture.
+/// scrolls, drags and clicks on the picture. The full-screen preview has one of its own, which
+/// borrows the editor's picture.
 final class PreviewPane: NSView {
     let picture: PreviewLayerView
+    let isBorrowed: Bool
     private let zoom: PreviewZoomModel
     var click: () -> Void = {}
+    /// The room for the picture here, and its place in it. Kept while the picture is elsewhere.
+    private(set) var fit: PreviewFit?
+    private var lastPlace = CGRect.zero
 
-    init(picture: PreviewLayerView, zoom: PreviewZoomModel) {
+    init(picture: PreviewLayerView, zoom: PreviewZoomModel, isBorrowed: Bool = false) {
         self.picture = picture
         self.zoom = zoom
+        self.isBorrowed = isBorrowed
         super.init(frame: .zero)
         clipsToBounds = true
-        addSubview(picture)
         setAccessibilityElement(false)
+        // One that is borrowed comes once there is a window to show it in.
+        if !isBorrowed { take() }
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if isBorrowed, window != nil { take() }
+    }
+
+    private var hasPicture: Bool { picture.superview === self }
+
+    /// Brings the picture here, and with it what the zoom goes by.
+    func take() {
+        guard !hasPicture else { return }
+        picture.move(to: self)
+        if let fit { show(isBorrowed ? lastPlace : zoom.zoom.frame(in: fit), in: fit) }
         zoom.pointer = { [weak self] in
             guard let self, let window else { return nil }
             let place = convert(window.mouseLocationOutsideOfEventStream, from: nil)
@@ -163,11 +229,17 @@ final class PreviewPane: NSView {
     override var isFlipped: Bool { true }
 
     func show(_ frame: CGRect, in fit: PreviewFit) {
+        self.fit = fit
+        lastPlace = frame
+        guard hasPicture else { return }
+        zoom.fit = fit
         picture.drawnSize = fit.drawnSize(atWidth: frame.width)
         if picture.frame != frame { picture.frame = frame }
     }
 
-    private func holds(_ place: CGPoint) -> Bool { bounds.contains(place) && picture.frame.contains(place) }
+    private func holds(_ place: CGPoint) -> Bool {
+        hasPicture && bounds.contains(place) && picture.frame.contains(place)
+    }
 
     private func place(of event: NSEvent) -> CGPoint { convert(event.locationInWindow, from: nil) }
 

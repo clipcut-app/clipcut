@@ -111,7 +111,7 @@ private struct TimelineBar: View {
 }
 
 /// The key after a Quiet button's label: mono, quieter than the label.
-private struct ShortcutHint: View {
+struct ShortcutHint: View {
     let key: String
     @Environment(\.isEnabled) private var isEnabled
 
@@ -126,7 +126,7 @@ private struct ShortcutHint: View {
 }
 
 /// Play, or Pause while playing.
-private struct PlayIcon: View {
+struct PlayIcon: View {
     let isPlaying: Bool
 
     var body: some View {
@@ -178,7 +178,7 @@ private struct CutIcon: View {
 
 /// The one filled button in the timeline: 32 pt square, acetate-800. Disabled, it loses
 /// its fill as well as its colour.
-private struct PlayButtonStyle: ButtonStyle {
+struct PlayButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         Styled(configuration: configuration)
     }

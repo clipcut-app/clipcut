@@ -20,19 +20,36 @@ struct PreviewFit: Equatable, Sendable {
 
     /// `bottomMargin` is what the row under the frame takes up, with the gap above it.
     init(stage: CGSize, savedWidth: Int, savedHeight: Int, scale: Double, bottomMargin: Double = margin) {
-        let scale = max(scale, 1)
         let margin = Self.margin
-        view = CGSize(width: stage.width, height: max(stage.height - max(bottomMargin, margin), 0))
-        room = CGRect(
+        let view = CGSize(width: stage.width, height: max(stage.height - max(bottomMargin, margin), 0))
+        let room = CGRect(
             x: margin, y: margin, width: max(view.width - 2 * margin, 0), height: max(view.height - margin, 0))
+        self.init(
+            view: view, room: room, middle: room.height > 0 ? room.midY : stage.height / 2,
+            savedWidth: savedWidth, savedHeight: savedHeight, scale: scale)
+    }
+
+    /// A whole display. `housing` is how far the camera reaches down into it, if it has one: the
+    /// frame is in the middle of the display, or as near as that allows.
+    init(display: CGSize, housing: Double, savedWidth: Int, savedHeight: Int, scale: Double) {
+        let top = min(max(housing, 0), display.height)
+        self.init(
+            view: display, room: CGRect(x: 0, y: top, width: display.width, height: display.height - top),
+            middle: display.height / 2, savedWidth: savedWidth, savedHeight: savedHeight, scale: scale)
+    }
+
+    private init(view: CGSize, room: CGRect, middle: Double, savedWidth: Int, savedHeight: Int, scale: Double) {
+        let scale = max(scale, 1)
+        self.view = view
+        self.room = room
         saved = CGSize(width: max(savedWidth, 1), height: max(savedHeight, 1))
         self.scale = scale
         let factor = min(room.width / saved.width, room.height / saved.height)
         func pixels(_ points: Double) -> Double { (points * scale).rounded(.down) / scale }
         let size = CGSize(width: pixels(saved.width * factor), height: pixels(saved.height * factor))
-        // The room is even on the left and right, so centring on the stage is the same.
-        let x = (stage.width - size.width) / 2
-        let y = room.height > 0 ? room.minY + (room.height - size.height) / 2 : stage.height / 2
+        // The room is even on the left and right, so centring on the view is the same.
+        let x = (view.width - size.width) / 2
+        let y = room.height > 0 ? max(middle - size.height / 2, room.minY) : middle
         frame = CGRect(
             x: (x * scale).rounded() / scale, y: (y * scale).rounded() / scale, width: size.width,
             height: size.height)

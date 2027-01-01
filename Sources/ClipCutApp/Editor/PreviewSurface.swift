@@ -300,6 +300,22 @@ final class PreviewLayerView: NSView {
         movie?.letGoOfKeptFrames()
     }
 
+    /// On its way from one window to another.
+    private var isMoving = false
+
+    /// Goes to `view`, in this window or another, and plays on. Between two windows it would
+    /// stop.
+    func move(to view: NSView) {
+        isMoving = true
+        view.addSubview(self)
+        isMoving = false
+        guard window != nil else { return }
+        // Made again for the window it is in now.
+        link?.invalidate()
+        link = nil
+        changed()
+    }
+
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         let name = NSWindow.didResignKeyNotification
@@ -308,6 +324,7 @@ final class PreviewLayerView: NSView {
             NotificationCenter.default.addObserver(
                 self, selector: #selector(windowResignedKey(_:)), name: name, object: window)
         }
+        if isMoving { return }
         if window == nil { stop() } else { changed() }
     }
 

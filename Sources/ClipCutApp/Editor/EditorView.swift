@@ -13,6 +13,7 @@ struct EditorView: View {
     let timeline: TimelineModel
     let inspector: InspectorModel
     let previewZoom: PreviewZoomModel
+    let fullScreen: FullScreenPreview
     let chrome: EditorChrome
     let onShowInFinder: () -> Void
     let onShowFolder: () -> Void
@@ -29,8 +30,8 @@ struct EditorView: View {
                 .overlay(alignment: .bottom) { rule(.horizontal) }
             HStack(spacing: 0) {
                 PreviewStage(
-                    model: model, timeline: timeline, zoom: previewZoom, onShowInFinder: onShowInFinder,
-                    onShowFolder: onShowFolder)
+                    model: model, timeline: timeline, zoom: previewZoom, fullScreen: fullScreen,
+                    onShowInFinder: onShowInFinder, onShowFolder: onShowFolder)
                 InspectorView(inspector: inspector)
                     .animation(Self.dimming) { $0.opacity(held ? contrast.heldOpacity : 1) }
                     .allowsHitTesting(!held)
@@ -211,11 +212,14 @@ private struct PreviewStage: View {
     let model: EditorModel
     let timeline: TimelineModel
     let zoom: PreviewZoomModel
+    let fullScreen: FullScreenPreview
     let onShowInFinder: () -> Void
     let onShowFolder: () -> Void
     /// What is under the frame, as tall as it is drawn: a wrapped status line or a second
     /// one grows it, and the frame moves up to stay clear of it.
     @State private var rowHeight = 30.0
+    @FocusState private var isFullScreenFocused: Bool
+    @AccessibilityFocusState private var isFullScreenSpoken: Bool
 
     static let cantPlay = "ClipCut can't play the recording in this project."
     private var cannotPlay: Bool { model.isMovieUnreadable || model.hasPreviewFailed }
@@ -239,7 +243,7 @@ private struct PreviewStage: View {
                 }
             } else if let playback = model.playback {
                 PreviewFrame(
-                    model: model, playback: playback, zoom: zoom,
+                    model: model, playback: playback, zoom: zoom, fullScreen: fullScreen,
                     bottomMargin: rowHeight + Spacing.s4 + Spacing.s2
                 )
                 .id(model.previewFailures)
@@ -257,7 +261,10 @@ private struct PreviewStage: View {
                 }
                 HStack(alignment: .center, spacing: Spacing.s4) {
                     if model.canEdit, let playback = model.playback {
-                        PreviewZoomControl(model: zoom)
+                        HStack(spacing: Spacing.s2) {
+                            PreviewZoomControl(model: zoom)
+                            fullScreenButton
+                        }
                         Text(playback.readout)
                             .textStyle(Typography.mono)
                             .foregroundStyle(Color(Palette.textMuted))
@@ -275,6 +282,10 @@ private struct PreviewStage: View {
             }
             .padding(.horizontal, Spacing.s6)
             .padding(.bottom, Spacing.s4)
+        }
+        .onChange(of: fullScreen.returned) { _, returned in
+            if returned.keyboard { isFullScreenFocused = true }
+            if returned.voiceOver { isFullScreenSpoken = true }
         }
         .onChange(of: cannotPlay) { _, cannotPlay in
             if cannotPlay { Self.announce(Self.cantPlay) }
@@ -312,6 +323,20 @@ private struct PreviewStage: View {
         }
     }
 
+    private var fullScreenButton: some View {
+        Button {
+            fullScreen.goIn(keyboard: isFullScreenFocused, voiceOver: isFullScreenSpoken)
+        } label: {
+            EditorIcon(glyph: .fullScreen, size: 14).frame(width: FullScreenPreview.buttonWidth)
+        }
+        .buttonStyle(EditorButtonStyle(kind: .quiet, height: 30))
+        .disabled(!fullScreen.canGoIn)
+        .help("Full screen (F)")
+        .accessibilityLabel("Full-screen preview")
+        .focused($isFullScreenFocused)
+        .accessibilityFocused($isFullScreenSpoken)
+    }
+
     private func line(_ status: EditorStatus, besideZoom: Bool = false) -> StatusLine {
         StatusLine(
             status: status, besideZoom: besideZoom, retry: { Task { await model.retrySaving() } },
@@ -329,7 +354,7 @@ private struct PreviewStage: View {
 /// One status message, with Try again while edits can't be saved.
 struct StatusLine: View {
     let status: EditorStatus
-    /// It shares its row with the zoom control and the saved size.
+    /// It shares its row with the zoom control, the full-screen button and the saved size.
     let besideZoom: Bool
     let retry: () -> Void
     let showFolder: () -> Void
@@ -360,12 +385,16 @@ struct StatusLine: View {
         .accessibilityElement(children: .contain)
     }
 
-    /// Room for two lines in the smallest window, where a long sentence wraps. A button beside
-    /// it leaves less.
+    /// As much as wraps to two lines in the smallest window.
     static func sentence(of status: EditorStatus, besideZoom: Bool) -> FittedSentence {
-        let hasButton = if case .editsNotKept = status { true } else { status.showsInFinder }
-        return FittedSentence(
-            status.sentence(naming:), in: besideZoom && hasButton ? 560 : 760, style: Typography.label)
+        FittedSentence(
+            status.sentence(naming:), in: besideZoom ? roomBesideZoom(for: status) : 760, style: Typography.label)
+    }
+
+    /// A button beside the sentence leaves it less.
+    private static func roomBesideZoom(for status: EditorStatus) -> Double {
+        if case .editsNotKept = status { return 490 }
+        return status.showsInFinder ? 400 : 680
     }
 }
 

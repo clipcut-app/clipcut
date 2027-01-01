@@ -11,7 +11,12 @@ final class PreviewZoomModel {
     static let clickDistance = 3.0
 
     let editor: EditorModel
-    private(set) var zoom = PreviewZoom()
+    private(set) var zoom = PreviewZoom() {
+        didSet { if zoom.isZoomed != isZoomed { isZoomed = zoom.isZoomed } }
+    }
+    /// Set only when it changes. The menus read it, and would be worked out again at each step of
+    /// a pinch if they read `zoom`.
+    private(set) var isZoomed = false
     /// Whether the last change takes the clamp's time. A pinch, a scroll and a drag follow the
     /// fingers.
     private(set) var glides = false
@@ -126,6 +131,8 @@ final class PreviewZoomModel {
 
     func pressed(at place: CGPoint) {
         guard let fit else { return }
+        // The end of a drag can be lost, when the picture goes while it is held.
+        isDragging = false
         press = (place, zoom.part(at: place, in: fit))
     }
 

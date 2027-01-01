@@ -89,10 +89,11 @@ import Testing
         }
     }
 
-    /// The zoom control and the saved size take their part of the row in the smallest window.
+    /// The zoom control, the full-screen button and the saved size take their part of the row in the smallest window.
     @Test func theLongestLinesFitBesideTheZoomControl() throws {
         let readout = FittedSentence.width(of: "1920 × 1080 · 60 FPS", style: Typography.mono)
-        let room = Self.stage.width - 2 * Spacing.s6 - PreviewZoomControl.width - readout - 3 * Spacing.s4
+        let controls = PreviewZoomControl.width + Spacing.s2 + FullScreenPreview.buttonWidth
+        let room = Self.stage.width - 2 * Spacing.s6 - controls - readout - 3 * Spacing.s4
         func height(_ status: EditorStatus) throws -> Int {
             try Picture(
                 of: StatusLine(status: status, besideZoom: true, retry: {}, showFolder: {}).frame(width: room)

@@ -208,6 +208,229 @@ import Testing
         window.close()
     }
 
+    /// An editor whose full-screen preview stays off screen and comes and goes at once.
+    func lookingController(_ model: EditorModel? = nil) throws -> EditorWindowController {
+        let controller = EditorWindowController(model: try model ?? EditorModel(try EditorPackage.open(package)))
+        controller.fullScreen.showsWindow = false
+        controller.fullScreen.isStill = { true }
+        controller.window.contentView?.layoutSubtreeIfNeeded()
+        return controller
+    }
+
+    func press(
+        _ code: UInt16, _ characters: String, _ modifiers: NSEvent.ModifierFlags = [], in window: NSWindow,
+        isARepeat: Bool = false
+    ) throws {
+        let event = try #require(
+            NSEvent.keyEvent(
+                with: .keyDown, location: .zero, modifierFlags: modifiers, timestamp: 0,
+                windowNumber: window.windowNumber, context: nil, characters: characters,
+                charactersIgnoringModifiers: characters, isARepeat: isARepeat, keyCode: code))
+        if !window.performKeyEquivalent(with: event) { window.keyDown(with: event) }
+    }
+
+    @Test func fShowsThePreviewOverTheDisplayAndGoesBack() throws {
+        let controller = try lookingController()
+        let fullScreen = controller.fullScreen
+        try press(3, "f", in: controller.window)
+        #expect(fullScreen.isOn)
+        let window = try #require(fullScreen.window)
+        #expect(NSScreen.screens.contains { $0.frame == window.frame })
+        #expect(window.level.rawValue > NSWindow.Level.mainMenu.rawValue)
+        #expect(window.canBecomeKey)
+        // Holding F down neither goes back nor comes again.
+        try press(3, "f", in: window, isARepeat: true)
+        #expect(fullScreen.isOn)
+
+        for (code, characters, modifiers) in [
+            (UInt16(3), "f", NSEvent.ModifierFlags()), (53, "\u{1B}", []), (13, "w", .command),
+        ] {
+            if !fullScreen.isOn { fullScreen.goIn() }
+            try press(code, characters, modifiers, in: try #require(fullScreen.window))
+            #expect(!fullScreen.isOn)
+            #expect(fullScreen.window == nil)
+        }
+        // On a Russian layout the key types a W only with ⌘.
+        fullScreen.goIn()
+        let russian = try #require(fullScreen.window)
+        let close = try #require(
+            NSEvent.keyEvent(
+                with: .keyDown, location: .zero, modifierFlags: .command, timestamp: 0,
+                windowNumber: russian.windowNumber, context: nil, characters: "w", charactersIgnoringModifiers: "ц",
+                isARepeat: false, keyCode: 13))
+        #expect(russian.performKeyEquivalent(with: close))
+        #expect(!fullScreen.isOn)
+
+        // The keyboard stays where it was. The button gets it back only if it had it: after a click
+        // Space would press it again.
+        #expect(fullScreen.returned == .init(count: 4))
+        fullScreen.goIn(keyboard: true)
+        fullScreen.goBack()
+        #expect(fullScreen.returned == .init(count: 5, keyboard: true))
+        fullScreen.goIn()
+        fullScreen.goBack()
+        #expect(fullScreen.returned == .init(count: 6))
+        controller.window.close()
+    }
+
+    /// For looking only: what plays and what looks closer works, and nothing that edits.
+    @Test func theFullScreenPreviewTakesOnlyTheKeysForLooking() throws {
+        let controller = try lookingController()
+        let (model, zoom) = (controller.model, controller.previewZoom)
+        let playback = try #require(model.playback)
+        let span = TimeRange(start: .milliseconds(10_000), end: .milliseconds(14_000))
+        controller.timeline.markSpan(from: span.start, to: span.end)
+        controller.timeline.cut()
+        let splice = try #require(controller.timeline.film.splices.first)
+        controller.timeline.movePlayhead(to: .zero)
+        controller.timeline.markSpan(from: .milliseconds(20_000), to: .milliseconds(24_000))
+        controller.fullScreen.goIn()
+        let window = try #require(controller.fullScreen.window)
+        window.contentView?.layoutSubtreeIfNeeded()
+        let before = model.project
+        for (code, characters) in [(UInt16(8), "c"), (51, "\u{7F}"), (33, "["), (30, "]"), (34, "i"), (31, "o")] {
+            let event = try key(code, characters)
+            #expect(window.onUnhandledKey?(event) == false)
+        }
+        #expect(model.project == before)
+
+        // To the splice, which shows on the strip, and back to the start.
+        try press(125, "\u{F701}", [.function, .numericPad], in: window)
+        #expect(abs((playback.playhead - splice.position).seconds) < 0.1)
+        try press(126, "\u{F700}", [.function, .numericPad], in: window)
+        #expect(playback.playhead == .zero)
+        #expect(model.project == before)
+
+        try press(124, "\u{F703}", [.function, .numericPad], in: window)
+        #expect(playback.frameIndex == 1)
+        try press(119, "\u{F72B}", [.function], in: window)
+        #expect(playback.playhead == playback.lastFrameTime)
+        try press(115, "\u{F729}", [.function], in: window)
+        #expect(playback.playhead == .zero)
+        try press(49, " ", in: window)
+        #expect(playback.isPlaying)
+        try press(6, "z", in: window)
+        #expect(zoom.zoom.text == "2×")
+        // Both carry over.
+        controller.fullScreen.goBack()
+        #expect(playback.isPlaying)
+        #expect(zoom.zoom.text == "2×")
+        playback.pause()
+        controller.window.close()
+    }
+
+    private func key(_ code: UInt16, _ characters: String) throws -> NSEvent {
+        try #require(
+            NSEvent.keyEvent(
+                with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil,
+                characters: characters, charactersIgnoringModifiers: characters, isARepeat: false, keyCode: code))
+    }
+
+    @Test func thePictureGoesToTheDisplayAndBack() throws {
+        let controller = try lookingController()
+        let home = try #require(controller.fullScreen.pane)
+        let fit = try #require(home.fit)
+        #expect(home.picture.window === controller.window)
+        controller.fullScreen.goIn()
+        let window = try #require(controller.fullScreen.window)
+        window.contentView?.layoutSubtreeIfNeeded()
+        #expect(home.picture.window === window)
+        #expect(controller.previewZoom.fit?.view == window.frame.size)
+        // The editor keeps its own room for when the picture is back.
+        #expect(home.fit == fit)
+        controller.fullScreen.goBack()
+        #expect(home.picture.window === controller.window)
+        #expect(home.picture.frame == fit.frame)
+        #expect(controller.previewZoom.fit == fit)
+        controller.window.close()
+    }
+
+    @Test func aPreviewThatFailsInFullScreenGoesBackToTheEditor() async throws {
+        let controller = try lookingController()
+        controller.fullScreen.goIn()
+        try #require(controller.fullScreen.window).contentView?.layoutSubtreeIfNeeded()
+        #expect(controller.fullScreen.isOn)
+        controller.model.previewFailed()
+        for _ in 0..<500 where controller.fullScreen.isOn {
+            controller.fullScreen.window?.contentView?.layoutSubtreeIfNeeded()
+            turnRunLoop()
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(!controller.fullScreen.isOn)
+        #expect(controller.fullScreen.window == nil)
+        #expect(!controller.fullScreen.canGoIn)
+        controller.window.close()
+    }
+
+    @Test func escInTheFullScreenPreviewDoesNotStopASave() async throws {
+        let fake = MP4SaverTests.FakeExport()
+        let model = EditorModel(
+            try EditorPackage.open(package), exporting: fake.make(),
+            savesTo: { .folder(URL(fileURLWithPath: "/Users/someone/Movies/ClipCut"), "~/Movies/ClipCut") })
+        let controller = try lookingController(model)
+        model.saveMP4()
+        #expect(model.saver.isSaving)
+        try press(3, "f", in: controller.window)
+        try press(53, "\u{1B}", in: try #require(controller.fullScreen.window))
+        #expect(!controller.fullScreen.isOn)
+        controller.fullScreen.goIn()
+        try press(13, "w", .command, in: try #require(controller.fullScreen.window))
+        #expect(!controller.fullScreen.isOn)
+        #expect(model.saver.isSaving)
+        #expect(model.saver.closeQuestion == nil)
+        // Held a little longer, neither reaches the editor.
+        try press(13, "w", .command, in: controller.window, isARepeat: true)
+        #expect(model.saver.closeQuestion == nil)
+        controller.fullScreen.goIn()
+        try press(53, "\u{1B}", in: try #require(controller.fullScreen.window))
+        try press(53, "\u{1B}", in: controller.window, isARepeat: true)
+        #expect(model.saver.isSaving)
+        #expect(controller.window.heldKey == 53)
+        try press(124, "\u{F703}", in: controller.window)
+        #expect(controller.window.heldKey == nil)
+        await settle()
+        fake.end(.failure(.cancelled))
+        await settle()
+    }
+
+    /// With the picture over the display the menus keep what looks, and lose what edits.
+    @Test func theMenusOnlyLookWhileThePreviewIsFullScreen() throws {
+        let controller = try lookingController()
+        let focus = EditorFocus()
+        focus.set(controller, isFullScreen: false)
+        #expect(focus.canSave && focus.canTrim && focus.canShowFullScreen)
+        focus.set(controller, isFullScreen: true)
+        #expect(!focus.canSave && !focus.canTrim && !focus.canUndo && !focus.canZoomIn)
+        #expect(focus.canZoomPreview && focus.canShowFullScreen)
+        focus.showFullScreen()
+        #expect(controller.fullScreen.isOn)
+        focus.showFullScreen()
+        #expect(!controller.fullScreen.isOn)
+        focus.clear()
+        #expect(!focus.canShowFullScreen)
+        controller.window.close()
+    }
+
+    @Test func theToolbarsShortcutsGoBackFromFullScreen() async throws {
+        let windows = EditorWindows(showsWindows: false)
+        await windows.open(package)
+        let controller = try #require(windows.controller(for: package))
+        controller.window.contentView?.layoutSubtreeIfNeeded()
+        // Also while it would still be growing.
+        controller.fullScreen.isStill = { false }
+        controller.fullScreen.goIn()
+        #expect(controller.fullScreen.isOn)
+        // Off screen it is not in front, so it covered nothing.
+        #expect(windows.leaveFullScreenPreview() == nil)
+        #expect(!controller.fullScreen.isOn)
+
+        // An alert that comes by itself would be under it too.
+        controller.fullScreen.goIn()
+        windows.alerts.willShow()
+        #expect(!controller.fullScreen.isOn)
+        controller.window.close()
+    }
+
     @Test func keysDoNothingWhileAnMP4Saves() async throws {
         let fake = MP4SaverTests.FakeExport()
         let model = EditorModel(

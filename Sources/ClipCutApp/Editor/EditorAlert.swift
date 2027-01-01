@@ -112,6 +112,8 @@ struct EditorAlert: Equatable, Sendable {
     private var waitingForNone: [CheckedContinuation<Void, Never>] = []
     /// Returns once there is no countdown and no recording.
     var recordingIsOver: @MainActor () async -> Void = {}
+    /// Called before one comes to the front, where a full-screen preview would be over it.
+    var willShow: @MainActor () -> Void = {}
     private var shown: Panel?
 
     init(showsWindows: Bool = true) {
@@ -144,7 +146,7 @@ struct EditorAlert: Equatable, Sendable {
         shown?.close()
         let panel = Panel(alert, name: EditorAlert.name(ofPackageAt: path))
         shown = panel
-        if showsWindows { panel.show() }
+        show(panel)
         let answer = await panel.answer()
         if answer != .open { panel.close() }
         return answer
@@ -202,7 +204,12 @@ struct EditorAlert: Equatable, Sendable {
 
     /// The alert on screen can be behind other windows, and the next one waits for it.
     private func showAgain() {
-        if showsWindows { shown?.show() }
+        if let shown { show(shown) }
+    }
+
+    private func show(_ panel: Panel) {
+        willShow()
+        if showsWindows { panel.show() }
     }
 
     /// One alert, as a window that isn't modal.
