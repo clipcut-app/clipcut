@@ -413,8 +413,9 @@ struct WindowSurroundTests {
         try await Task.sleep(for: .seconds(1))
         toolbar.stopRecording()
         try await wait { model.phase == .idle }
-        let others = try await counts(real.package) { pixel in
-            (0..<3).contains { abs(Int(pixel[$0]) - OtherApp.blueGreenRed[$0]) > 24 }
+        let own = OtherApp.blueGreenRed.map { $0 - 24...$0 + 24 }
+        let others = try await counts(real.package) {
+            $0.width * $0.height - $0.count(blue: own[0], green: own[1], red: own[2])
         }
         print("QA recorded window: \(others.count) frames, \(others.max() ?? 0) pixels of another colour at most")
         #expect(others.count > 10)
@@ -431,7 +432,9 @@ struct WindowSurroundTests {
         try await Task.sleep(for: .seconds(1))
         toolbar.stopRecording()
         try await wait { model.phase == .idle }
-        let red = try await counts(real.package) { $0[2] > 200 && $0[1] < 70 && $0[0] < 70 }
+        let red = try await counts(real.package) {
+            $0.count(blue: 0...69, green: 0...69, red: 201...255)
+        }
         let sheet = OtherApp.sheetSize.width * OtherApp.sheetSize.height * pow(screen.backingScaleFactor, 2)
         print("QA sheet: \(red.max() ?? 0) red pixels of \(sheet)")
         #expect(CGFloat(red.max() ?? 0) > sheet * 0.8)
@@ -444,25 +447,11 @@ struct WindowSurroundTests {
         try #require(model.phase == .recording)
     }
 
-    /// How many pixels of each frame are `wanted`, given as blue, green, red and alpha.
-    func counts(_ package: URL?, _ wanted: (UnsafeRawBufferPointer) -> Bool) async throws -> [Int] {
+    /// What `count` gives for each frame.
+    func counts(_ package: URL?, _ count: (FramePixels) -> Int) async throws -> [Int] {
         let movie = AVURLAsset(url: try #require(package).appending(path: Recorder.videoPath))
         let track = try #require(try await movie.loadTracks(withMediaType: .video).first)
-        return try MovieFrames.read(track, of: movie) { buffer, _ in
-            CVPixelBufferLockBaseAddress(buffer, .readOnly)
-            defer { CVPixelBufferUnlockBaseAddress(buffer, .readOnly) }
-            let base = try #require(CVPixelBufferGetBaseAddress(buffer))
-            var count = 0
-            for y in 0..<CVPixelBufferGetHeight(buffer) {
-                let row = UnsafeRawBufferPointer(
-                    start: base + y * CVPixelBufferGetBytesPerRow(buffer), count: CVPixelBufferGetWidth(buffer) * 4)
-                for x in 0..<CVPixelBufferGetWidth(buffer)
-                where wanted(UnsafeRawBufferPointer(rebasing: row[x * 4..<x * 4 + 4])) {
-                    count += 1
-                }
-            }
-            return count
-        }
+        return try MovieFrames.read(track, of: movie) { buffer, _ in count(try FramePixels(buffer)) }
     }
 }
 

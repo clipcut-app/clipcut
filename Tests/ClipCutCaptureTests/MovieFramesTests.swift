@@ -47,4 +47,43 @@ import Testing
         fill(alpha: 0, except: 255)
         #expect(!MovieFrames.isEmpty(picture))
     }
+
+    /// Seven pixels wide, so that a row in memory is longer than its pixels.
+    @Test func pixelsAreComparedAndCounted() throws {
+        func picture(_ byte: (_ x: Int, _ y: Int, _ channel: Int) -> UInt8) throws -> FramePixels {
+            var made: CVPixelBuffer?
+            CVPixelBufferCreate(nil, 7, 5, kCVPixelFormatType_32BGRA, nil, &made)
+            let picture = try #require(made)
+            CVPixelBufferLockBaseAddress(picture, [])
+            defer { CVPixelBufferUnlockBaseAddress(picture, []) }
+            let base = try #require(CVPixelBufferGetBaseAddress(picture))
+            let row = CVPixelBufferGetBytesPerRow(picture)
+            memset(base, 99, row * 5)
+            for y in 0..<5 {
+                for x in 0..<7 {
+                    for channel in 0..<4 {
+                        let place = y * row + x * 4 + channel
+                        base.storeBytes(of: byte(x, y, channel), toByteOffset: place, as: UInt8.self)
+                    }
+                }
+            }
+            return try FramePixels(picture)
+        }
+        let plain = try picture { x, y, channel in UInt8(y * 28 + x * 4 + channel) }
+        #expect(plain.width == 7 && plain.height == 5 && plain.bytes == Array(0..<140))
+        #expect(plain.largestDifference(from: plain) == 0)
+        // In the last byte only, and either way round.
+        let other = try picture { x, y, channel in
+            (x, y, channel) == (6, 4, 3) ? 255 : UInt8(y * 28 + x * 4 + channel)
+        }
+        #expect(plain.largestDifference(from: other) == 116 && other.largestDifference(from: plain) == 116)
+
+        // Blue is 0, 4, 8 and so on. The ends of a range are in it, and each colour counts.
+        #expect(plain.count(blue: 0...255, green: 0...255, red: 0...255) == 35)
+        #expect(plain.count(blue: 4...12, green: 0...255, red: 0...255) == 3)
+        #expect(plain.count(blue: 5...11, green: 0...255, red: 0...255) == 1)
+        #expect(plain.count(blue: 0...255, green: 5...9, red: 0...255) == 2)
+        #expect(plain.count(blue: 4...12, green: 0...255, red: 10...200) == 2)
+        #expect(plain.count(blue: 200...255, green: 0...255, red: 0...255) == 0)
+    }
 }
