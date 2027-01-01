@@ -9,10 +9,11 @@ import SwiftUI
 struct TimelineStrip: View {
     let timeline: TimelineModel
 
-    /// A move made before the strip was there has landed.
+    /// A move or a split made before the strip was there has landed.
     init(timeline: TimelineModel) {
         self.timeline = timeline
         _setOff = State(initialValue: timeline.motion?.number ?? 0)
+        _drawnIn = State(initialValue: timeline.lastSplit?.edits ?? 0)
     }
 
     /// What a press on the film turned into. Until the pointer has moved far enough not
@@ -33,8 +34,6 @@ struct TimelineStrip: View {
     /// The pointer is over an edge of the mark, where a press takes hold of it.
     @State private var isOverMarkEdge = false
 
-    /// A click this close to a splice's line chooses it: half the 24 pt the line takes up.
-    private static let spliceReach = 12.0
     /// A click this close to a zoom's box still selects it, for one drawn as a bar.
     private static let zoomReach = 4.0
 
@@ -53,6 +52,8 @@ struct TimelineStrip: View {
     /// from its start, as the film was, and slides once this takes its number. Each move
     /// starts from its own beginning, also when the one before has not landed.
     @State private var setOff: Int
+    /// The same for the last split made at the playhead: its line is drawn in from the top.
+    @State private var drawnIn: Int
     /// The frames read from the recording for the film. They are kept while the window is open.
     @State private var frames = FilmFrames()
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -76,19 +77,23 @@ struct TimelineStrip: View {
             ZStack(alignment: .topLeading) {
                 FilmInMotion(
                     progress: timeline.motion.map { $0.number == setOff ? 1 : 0 } ?? 1,
+                    lineProgress: timeline.lastSplit.map { $0.edits == drawnIn ? 1 : 0 } ?? 1,
                     motion: timeline.motion?.motion, film: film, scale: scale, viewport: timeline.viewport,
-                    width: geometry.size.width, mark: timeline.mark, selectedSplice: timeline.selectedSplice?.id,
+                    width: geometry.size.width, mark: timeline.mark, piece: timeline.selectedPiece,
+                    selectedSplice: timeline.selectedSplice?.id, selectedSplit: timeline.selectedSplit?.id,
+                    newSplit: timeline.lastSplit?.id,
                     zooms: timeline.zoomSettings, selectedZoom: timeline.selectedZoom?.id, focusedZoom: focusedZoom,
                     frameAspect: timeline.frameAspect, editor: timeline.editor, frames: frames
                 )
                 // After a cut the film closes up, and after a put back it opens, over the
                 // clamp's time. With Reduce Motion it is there at once.
                 .animation(reduceMotion ? nil : .clamp(), value: setOff)
+                .animation(reduceMotion ? nil : .linear(duration: Motion.fade), value: drawnIn)
 
                 TimelineRuler(timeline: timeline, space: Self.space)
 
-                // A drag across the film marks a span. A click chooses the splice it is on,
-                // or else moves the playhead.
+                // A drag across the film marks a span. A click chooses the line it is on, or
+                // else moves the playhead and chooses the piece.
                 Color.clear
                     .frame(height: TimelineDrawing.filmHeight)
                     .contentShape(Rectangle())
@@ -168,6 +173,9 @@ struct TimelineStrip: View {
         .onChange(of: timeline.motion?.number) { _, number in
             if let number { setOff = number }
         }
+        .onChange(of: timeline.lastSplit?.edits) { _, number in
+            if let number { drawnIn = number }
+        }
         .onChange(of: isFilmHeld) { _, held in
             if !held { timeline.markReleased() }
         }
@@ -203,8 +211,8 @@ struct TimelineStrip: View {
         .padding(.horizontal, Spacing.s5)
     }
 
-    /// Where the zooms are pressed: a click on one selects it, and one beside them moves
-    /// the playhead, as on the film. Last in Tab order, in the order they play.
+    /// Where the zooms are pressed: a click on one selects it, and one beside them does
+    /// what one on the film does. Last in Tab order, in the order they play.
     @ViewBuilder private func zoomLane(scale: TimelineScale, width: Double) -> some View {
         Color.clear
             .frame(height: ZoomLaneDrawing.height)
@@ -299,7 +307,7 @@ struct TimelineStrip: View {
             }
     }
 
-    /// An edge snaps to the playhead and to splices within 6 pt, unless ⌘ is held.
+    /// An edge snaps to the playhead and to lines within 6 pt, unless ⌘ is held.
     private func snapped(_ position: MediaTime, scale: TimelineScale) -> MediaTime {
         guard !NSEvent.modifierFlags.contains(.command) else { return position }
         return timeline.snapped(position, within: scale.time(forPoints: TimelineRules.snapDistance))
@@ -336,12 +344,12 @@ struct TimelineStrip: View {
     private func filmReleased(_ value: DragGesture.Value, scale: TimelineScale) {
         let press = held(by: value, scale: scale)
         if !press.kind.moved {
-            // The film may have moved under a press that did not: the splice is looked for
+            // The film may have moved under a press that did not: the line is looked for
             // where the press began on the film, not on the screen.
-            if let splice = splice(nearX: scale.x(of: press.place), scale: scale) {
-                timeline.selectSplice(splice.id)
-            } else {
-                timeline.clickFilm(at: press.place)
+            switch timeline.line(atX: scale.x(of: press.place), scale: scale) {
+            case .splice(let id): timeline.selectSplice(id)
+            case .split(let id): timeline.selectSplit(id)
+            default: timeline.clickFilm(at: press.place)
             }
         } else if timeline.mark != press.markBefore {
             // A drag that marked a span or moved an edge: VoiceOver hears where it ended.
@@ -363,7 +371,7 @@ struct TimelineStrip: View {
     private func splice(nearX x: Double, scale: TimelineScale) -> TimelineFilm.Splice? {
         let film = timeline.film
         let place = TimelineLayout.nearest(
-            film.splices.map { scale.x(of: $0.position) }, to: x, within: Self.spliceReach)
+            film.splices.map { scale.x(of: $0.position) }, to: x, within: TimelineModel.lineReach)
         return place.map { film.splices[$0] }
     }
 
@@ -531,13 +539,18 @@ struct TimelineFocusBox: View {
 private struct FilmInMotion: View, Animatable {
     /// How far the move has come, from 0, as the film was, to 1, where it lands.
     var progress: Double
+    /// How far down the film the line of `newSplit` has come, from 0 to 1.
+    var lineProgress: Double
     let motion: TimelineMotion?
     let film: TimelineFilm
     let scale: TimelineScale
     let viewport: TimelineViewport
     let width: Double
     let mark: TimelineMark?
+    let piece: TimelineMark?
     let selectedSplice: String?
+    let selectedSplit: String?
+    let newSplit: String?
     let zooms: ZoomSettings
     let selectedZoom: String?
     let focusedZoom: String?
@@ -546,9 +559,9 @@ private struct FilmInMotion: View, Animatable {
     let frames: FilmFrames
 
     // SwiftUI may read and set this off the main actor.
-    nonisolated var animatableData: Double {
-        get { progress }
-        set { progress = newValue }
+    nonisolated var animatableData: AnimatablePair<Double, Double> {
+        get { AnimatablePair(progress, lineProgress) }
+        set { (progress, lineProgress) = (newValue.first, newValue.second) }
     }
 
     var body: some View {
@@ -561,7 +574,8 @@ private struct FilmInMotion: View, Animatable {
         let shown = motion.map { TimelineFilm($0.timeline(at: progress)) } ?? film
         let shownScale = motion == nil ? scale : viewport.scale(for: shown, in: width)
         TimelineDrawing(
-            film: shown, scale: shownScale, mark: mark, selectedSplice: selectedSplice, frameAspect: frameAspect,
+            film: shown, scale: shownScale, mark: mark, piece: piece, selectedSplice: selectedSplice,
+            selectedSplit: selectedSplit, newSplit: newSplit, newSplitLength: lineProgress, frameAspect: frameAspect,
             movingSplices: motion?.moving ?? [], movingRuns: motion?.runs(of: shown), frames: frames.pictures
         )
         .overlay {

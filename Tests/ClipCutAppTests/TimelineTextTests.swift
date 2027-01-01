@@ -31,7 +31,7 @@ import Testing
     }
 
     @Test func theReadoutNamesWhatIsSelected() {
-        #expect(TimelineReadout.hint.text == "Drag on the film to mark a span. Drag the ends to trim.")
+        #expect(TimelineReadout.hint.text == "Press C to cut at the playhead, or drag across the film to mark a span.")
         #expect(TimelineReadout.tooShort.text == "Too short to trim or cut.")
         #expect(
             TimelineReadout.marked(length: time(4.2), from: time(12.4), to: time(16.6)).text

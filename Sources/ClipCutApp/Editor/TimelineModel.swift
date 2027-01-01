@@ -55,10 +55,12 @@ final class TimelineModel {
     /// The last cut or put back as a move of the film, its number, and the count of
     /// timeline changes it left.
     private var moved: (motion: TimelineMotion, number: Int, change: Int)?
-    /// The moment of the recording last cut at the playhead, and the editor's count of edits
-    /// after it. The next such cut selects the piece between the two, unless something else
-    /// was edited since.
-    @ObservationIgnored private var lastSplit: (time: MediaTime, edits: Int)?
+    /// The last split made at the playhead, and the editor's count of edits after it, which
+    /// numbers it: the strip draws in each new one.
+    private(set) var lastSplit: (id: String, edits: Int)?
+    /// The last few splits made at the playhead, and the project as each left it. While it is
+    /// still so, or is again after Undo, the next one selects the piece between the two.
+    @ObservationIgnored private var recentSplits: [(time: MediaTime, project: Project)] = []
     /// What the readout says for a few seconds after a cut or a removed zoom.
     private var notice: (readout: TimelineReadout, number: Int, change: Int, zoomChange: Int)?
     /// How far the film is zoomed in and where along it the strip is scrolled.
@@ -199,18 +201,24 @@ final class TimelineModel {
         return TimelineRules.isTooShort(film) ? .tooShort : .hint
     }
 
-    /// Cut is on: a span is marked and cutting it leaves enough film.
+    /// Cut is on: a span is marked and cutting it leaves enough film, or nothing is marked
+    /// and the film can be cut at the playhead. While the video plays it stays on, and does
+    /// not blink at each line that goes by.
     var canCut: Bool {
-        guard takesEdits, let mark else { return false }
-        return TimelineRules.cut(mark, on: film) != nil
+        guard takesEdits else { return false }
+        if let mark { return TimelineRules.cut(mark, on: film) != nil }
+        return editor.playback?.isPlaying == true || !isLineAtPlayhead
     }
 
     /// The film is cut already, or ends, less than a frame from the playhead. The last frame
     /// counts as the right handle.
-    var isLineAtPlayhead: Bool {
+    var isLineAtPlayhead: Bool { isLineAtPlayhead(countingEnds: true) }
+
+    private func isLineAtPlayhead(countingEnds: Bool) -> Bool {
         guard let playback = editor.playback else { return true }
         let frame = MediaTime(nanoseconds: 1_000_000_000 / Int64(max(playback.plan.framesPerSecond, 1)))
-        return TimelineRules.isLine(near: playheadPlace(for: .end), frame: frame, on: film)
+        return TimelineRules.isLine(
+            near: playheadPlace(for: .end), frame: frame, on: film, countingEnds: countingEnds)
     }
 
     /// Delete is on: a piece is selected and deleting it leaves enough film.
@@ -245,8 +253,12 @@ final class TimelineModel {
 
     /// What the Cut button says when the pointer rests on it.
     var cutTip: String {
-        if mark == nil { return "Mark a span on the film first." }
-        return takesEdits && !canCut ? EditorStatus.tooLittleLeft.text : "Cut (C)"
+        let isOff = takesEdits && !canCut
+        if mark != nil { return isOff ? EditorStatus.tooLittleLeft.text : "Cut out the marked span (C)" }
+        guard isOff else { return "Cut at the playhead (C)" }
+        // At an end there is nothing to cut off.
+        return isLineAtPlayhead(countingEnds: false)
+            ? "The film is already cut here." : "Move the playhead to where you want to cut."
     }
 
     /// Put back is there: a splice is selected.
@@ -352,16 +364,27 @@ final class TimelineModel {
         editor.playback?.seek(to: film.outputTime(at: position))
     }
 
-    /// A click on the film: lets go of the selection and moves the playhead there.
+    /// What a click at `x` on the film chooses in place of a piece: the splice or the split
+    /// whose line is there.
+    func line(atX x: Double, scale: TimelineScale) -> Selection? {
+        let film = film
+        let lines =
+            (film.splices.map { ($0.position, Selection.splice($0.id)) }
+            + film.splits.map { ($0.position, Selection.split($0.id)) }).sorted { $0.0 < $1.0 }
+        let index = TimelineLayout.line(
+            at: x, of: lines.map { scale.x(of: $0.0) }, from: scale.x(of: film.start), to: scale.x(of: film.end),
+            within: Self.lineReach)
+        return index.map { lines[$0].1 }
+    }
+
+    /// A click this close to a line chooses it: half the 24 pt the line takes up.
+    static let lineReach = 12.0
+
+    /// A click on the film lets go of the selection, moves the playhead there and selects
+    /// the piece it is in. A film in one piece has none to select.
     func clickFilm(at position: MediaTime) {
         clearSelection()
         movePlayhead(to: position)
-    }
-
-    /// A click on a piece of the film moves the playhead there and selects the piece. A film
-    /// in one piece has none to select.
-    func clickPiece(at position: MediaTime) {
-        clickFilm(at: position)
         let pieces = film.playedPieces
         guard takesEdits, pieces.count > 1, position >= film.start, position <= film.end else { return }
         select((pieces.first { position < $0.end } ?? pieces.last).map(Selection.piece))
@@ -470,9 +493,10 @@ final class TimelineModel {
 
     /// C, or the Cut button: removes the marked span. The film closes up, a splice marks
     /// the join and the playhead lands on the first frame after it, the one that plays
-    /// from there.
+    /// from there. With nothing marked, the film is cut in two at the playhead.
     func cut() {
-        guard takesEdits, let mark else { return }
+        guard takesEdits else { return }
+        guard let mark else { return cutAtPlayhead() }
         takeOut(mark, by: TimelineRules.cut(mark, on: film).map(EditCommand.cut))
     }
 
@@ -501,9 +525,13 @@ final class TimelineModel {
     func cutAtPlayhead() {
         guard takesEdits, !isLineAtPlayhead else { return }
         let time = film.sourceTime(at: playhead, side: .latest)
-        let last = lastSplit.flatMap { $0.edits == editor.edits ? $0.time : nil }
+        let before = editor.project
         guard apply(.split(at: time)) else { return }
-        lastSplit = (time, editor.edits)
+        while let last = recentSplits.last, last.project != before { recentSplits.removeLast() }
+        let last = recentSplits.last?.time
+        recentSplits.append((time, editor.project))
+        if recentSplits.count > 10 { recentSplits.removeFirst() }
+        lastSplit = editor.project.timeline.splits.last.map { ($0.id, editor.edits) }
         let film = film
         let place = film.position(ofSource: time)
         note(.splitDone(at: film.outputTime(at: place)))

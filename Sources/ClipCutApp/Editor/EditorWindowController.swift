@@ -154,6 +154,8 @@ final class EditorWindowController: NSObject, NSWindowDelegate {
         guard event.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty,
             let key = TimelineKey(keyCode: event.keyCode, characters: event.charactersIgnoringModifiers)
         else { return false }
+        // A held C would cut a playing film at every repeat.
+        if key == .cut, event.isARepeat { return true }
         return timeline.press(key)
     }
 

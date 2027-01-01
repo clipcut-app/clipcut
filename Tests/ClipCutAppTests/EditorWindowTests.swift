@@ -104,12 +104,14 @@ import Testing
     @Test func keysNothingElseTookWorkTheTimeline() throws {
         let controller = EditorWindowController(model: EditorModel(try EditorPackage.open(package)))
         let timeline = controller.timeline
-        func press(_ code: UInt16, _ characters: String, _ modifiers: NSEvent.ModifierFlags = []) throws {
+        func press(
+            _ code: UInt16, _ characters: String, _ modifiers: NSEvent.ModifierFlags = [], isARepeat: Bool = false
+        ) throws {
             let event = try #require(
                 NSEvent.keyEvent(
                     with: .keyDown, location: .zero, modifierFlags: modifiers, timestamp: 0,
                     windowNumber: controller.window.windowNumber, context: nil, characters: characters,
-                    charactersIgnoringModifiers: characters, isARepeat: false, keyCode: code))
+                    charactersIgnoringModifiers: characters, isARepeat: isARepeat, keyCode: code))
             controller.window.keyDown(with: event)
         }
         let span = TimeRange(start: .milliseconds(10_000), end: .milliseconds(14_000))
@@ -130,6 +132,16 @@ import Testing
         timeline.selectSplice(try #require(timeline.film.splices.first).id)
         try press(51, "\u{7F}")
         #expect(controller.model.project.timeline.cuts.isEmpty)
+
+        // With nothing marked C cuts at the playhead, once however long it is held.
+        timeline.movePlayhead(to: span.start)
+        try press(8, "c")
+        timeline.movePlayhead(to: span.end)
+        try press(8, "c", isARepeat: true)
+        #expect(controller.model.project.timeline.splits.map(\.time) == [span.start])
+        try press(8, "c")
+        try press(51, "\u{7F}")
+        #expect(controller.model.project.timeline.cuts.map(\.range) == [span])
     }
 
     /// Looking closer changes nothing in the video, so it goes on while an MP4 saves.
