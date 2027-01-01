@@ -14,6 +14,10 @@ import ClipCutCore
 /// neither read nor heard within `longestWait`, was a click between two reads that is heard
 /// late or never. It is recorded where the pointer was when it was counted, and left out if it
 /// is heard later. The pointer's moves wait with it, so the cursor never goes back to a click.
+///
+/// A busy system can count a press, and hand it over, well after the time the press carries. So
+/// a press stands for a count that rises up to `latestCount` after it, in whichever order the
+/// two come.
 struct PointerFeed: Sendable {
     /// What was heard, and the recording time it happened at, `nil` before the first frame.
     struct Heard: Sendable {
@@ -90,8 +94,12 @@ struct PointerFeed: Sendable {
     /// time, before it is recorded without. Longer than the main thread takes to hand one over
     /// if it is not busy.
     static let longestWait = MediaTime.milliseconds(25)
-    /// Room for the count to tell of a press before or after the buttons and the monitors do.
+    /// Room for the count to tell of a press before the buttons and the monitors do.
     static let countSlack = MediaTime.milliseconds(5)
+    /// How long after a press the count may still rise for it. About 20 ms was seen on a busy
+    /// Mac. This leaves room for more, and is short enough that a press that is never counted,
+    /// as one an app posts to itself, seldom stands for the count of a later click.
+    static let latestCount = MediaTime.milliseconds(250)
     /// A count that rises by more than this between two reads says nothing about clicks.
     static let mostMissed: UInt32 = 8
     private static let allButtons: [InputEvent.MouseButton] = [.left, .right, .other]
@@ -110,8 +118,12 @@ struct PointerFeed: Sendable {
     /// Oldest first, the current one last.
     private var places: [Place] = []
     private var missed = PerButton<[Missed]>([])
+    /// When presses were counted that were given up, and are not recorded unless they are heard.
+    private var givenUp = PerButton<[Span]>([])
     /// When presses were made that were read or heard, and are not counted yet.
     private var uncounted = PerButton<[Span]>([])
+    /// When the presses were first counted. The ones made before are in that count already.
+    private var firstCount: MediaTime?
     private var lastCount: (counts: PerButton<UInt32>, time: MediaTime, pointer: (x: Double, y: Double))?
     private var lastRead = MediaTime.zero
 
@@ -200,9 +212,13 @@ struct PointerFeed: Sendable {
     /// others are waited for.
     private mutating func compare(_ counts: PerButton<UInt32>, pointer: (x: Double, y: Double), at time: MediaTime) {
         defer { lastCount = (counts, time, pointer) }
-        guard let last = lastCount else { return }
+        guard let last = lastCount, let firstCount else {
+            firstCount = time
+            return
+        }
         for button in Self.allButtons {
             let risen = counts[button] &- last.counts[button]
+            if risen > Self.mostMissed { uncounted[button] = [] }
             for _ in 0..<(risen <= Self.mostMissed ? risen : 0) {
                 if uncounted[button].isEmpty {
                     missed[button].append(
@@ -211,18 +227,20 @@ struct PointerFeed: Sendable {
                     uncounted[button].removeFirst()
                 }
             }
-            // The count tells of a press by the next read, however long that takes.
-            uncounted[button].removeAll { $0.end < last.time - Self.countSlack }
+            // Measured to the last read, so one long read doesn't use up the time a count is given.
+            uncounted[button].removeAll {
+                $0.end < last.time - ($0.end <= firstCount ? Self.countSlack : Self.latestCount)
+            }
         }
     }
 
-    /// Takes a press that was read or heard out of those missed.
+    /// Takes a press that was read or heard out of those missed, or waits for it to be counted.
     private mutating func match(pressOf button: InputEvent.MouseButton, in span: Span) {
-        if let index = Self.nearest(missed[button].map(\.span), to: span),
-            missed[button][index].span.distance(to: span) <= Self.countSlack
-        {
+        if let index = Self.count(in: missed[button].map(\.span), ofPressIn: span) {
             missed[button].remove(at: index)
-        } else if lastCount.map({ $0.time - Self.countSlack <= span.end }) ?? true {
+        } else if let index = Self.count(in: givenUp[button], ofPressIn: Span(start: span.end, end: span.end)) {
+            givenUp[button].remove(at: index)
+        } else if lastCount.map({ $0.time - Self.latestCount <= span.end }) ?? true {
             if uncounted[button].count == Self.mostEarly { uncounted[button].removeFirst() }
             uncounted[button].append(span)
         }
@@ -240,13 +258,17 @@ struct PointerFeed: Sendable {
             let click = missed[button].removeFirst()
             let isDown = down.contains(button)
             // Several buttons read as `.other`: this was one more, pressed while another is down.
-            if isDown, button == .other { continue }
+            if isDown, button == .other {
+                giveUp(click, of: button)
+                continue
+            }
             // A click can move or close the window it is on, so the place is the one before it.
             let mapping = place(at: click.span.start) ?? current
             tracker.mapping = mapping
             // The pointer crossed the edge around the click, which may have been on either
             // side. If it is heard, that tells.
             guard [click.before, click.after].allSatisfy({ mapping.contains(mapping.pixel($0.x, $0.y)) }) else {
+                giveUp(click, of: button)
                 continue
             }
             let (x, y) = click.after
@@ -258,6 +280,11 @@ struct PointerFeed: Sendable {
             }
         }
         return out
+    }
+
+    private mutating func giveUp(_ click: Missed, of button: InputEvent.MouseButton) {
+        if givenUp[button].count == Self.mostEarly { givenUp[button].removeFirst() }
+        givenUp[button].append(click.span)
     }
 
     /// The button whose first missed click is the oldest of those that are due.
@@ -277,6 +304,13 @@ struct PointerFeed: Sendable {
     private mutating func early(_ button: InputEvent.MouseButton, isPress: Bool, in span: Span) {
         if early.count == Self.mostEarly { early.removeFirst() }
         early.append(Early(button: button, isPress: isPress, span: span))
+    }
+
+    /// The nearest of the times a count rose that can be for a press made in `span`.
+    private static func count(in counts: [Span], ofPressIn span: Span) -> Int? {
+        counts.indices
+            .filter { span.start - counts[$0].end <= countSlack && counts[$0].start - span.end <= latestCount }
+            .min { counts[$0].distance(to: span) < counts[$1].distance(to: span) }
     }
 
     /// The first of the spans nearest to `span`.
