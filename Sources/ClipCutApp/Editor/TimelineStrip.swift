@@ -466,9 +466,9 @@ private struct TimelineRuler: View {
     }
 }
 
-/// The buttons of the film's parts or of the zooms, for the keyboard and VoiceOver: what shows and what
-/// the pointer presses don't use them. They are laid out for `viewport`, where the film last
-/// stood still, so a scroll or a drag leaves them as they are.
+/// The buttons of the film's parts or of the zooms, for the keyboard and VoiceOver: what
+/// shows and what the pointer presses don't use them. They are laid out for `viewport`, where
+/// the film last stood still, so a scroll or a drag leaves them as they are.
 private struct TimelineButtons: View, Equatable {
     enum Kind { case film, zooms }
 
@@ -518,8 +518,23 @@ private struct TimelineButtons: View, Equatable {
                     } delete: {
                         timeline.remove(zoom: zoom.id)
                     }
+                    .onKeyPress(keys: [.leftArrow, .rightArrow, .upArrow, .downArrow]) { press in
+                        let arrow: ZoomArrow =
+                            switch press.key {
+                            case .leftArrow: .left
+                            case .rightArrow: .right
+                            case .upArrow: .up
+                            default: .down
+                            }
+                        let isTaken = timeline.press(
+                            arrow, onZoom: zoom.id, shift: press.modifiers.contains(.shift),
+                            command: press.modifiers.contains(.command), isRepeat: press.phase == .repeat)
+                        return isTaken ? .handled : .ignored
+                    }
                     .accessibilityLabel(timeline.spokenZoom(zoom))
                     .accessibilityAddTraits(zoom.id == selected ? .isSelected : [])
+                    .accessibilityAction(named: "Remove") { timeline.remove(zoom: zoom.id) }
+                    .accessibilityAction(named: "Whole video") { timeline.zoomWholeVideo(with: zoom.id) }
                 }
             }
         }
@@ -543,9 +558,8 @@ private struct TimelineButtons: View, Equatable {
     }
 
     /// Where a part's button is: a piece's is the part of it that shows, and a line's is
-    /// 24 pt round it. One scrolled out of view waits at
-    /// the edge it is past, still in reach of Tab and VoiceOver; taking the keyboard brings
-    /// it into view.
+    /// 24 pt round it. One scrolled out of view waits at the edge it is past, still in reach
+    /// of Tab and VoiceOver; taking the keyboard brings it into view.
     static func place(of part: FilmPart, scale: TimelineScale, width: Double) -> CGRect {
         let left = min(max(scale.x(of: part.span.start), 0), width)
         guard part.isPiece else { return CGRect(x: left - 12, y: 24, width: 24, height: 108) }

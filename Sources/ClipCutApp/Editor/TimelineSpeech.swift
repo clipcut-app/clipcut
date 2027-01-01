@@ -17,6 +17,8 @@ enum TimelineSpeech: Equatable, Sendable {
     /// video.
     case zoomAdded(from: MediaTime, to: MediaTime)
     case zoomChanged(from: MediaTime, to: MediaTime)
+    /// A zoom's level was changed on the lane.
+    case zoomLevel(Double)
     /// A zoom is removed: how many still show.
     case zoomRemoved(left: Int)
 
@@ -42,6 +44,7 @@ enum TimelineSpeech: Equatable, Sendable {
             return "Trimmed \(PreviewPlayback.spoken(length)) from the \(side)."
         case .zoomAdded(let from, let to): return "Zoom added, \(Self.span(from: from, to: to))."
         case .zoomChanged(let from, let to): return "Zoom, \(Self.span(from: from, to: to))."
+        case .zoomLevel(let level): return InspectorSlider.level.spoken(level)
         case .zoomRemoved(let left):
             return TimelineReadout.zoomRemoved(left: left).text
         }
@@ -94,7 +97,9 @@ extension TimelineModel {
     /// VoiceOver's name for a zoom, which is a button.
     func spokenZoom(_ zoom: FilmZoom) -> String {
         let place = PreviewPlayback.spoken(film.outputTime(at: zoom.span.start))
-        return "Zoom at \(place), \(PreviewPlayback.spoken(zoom.span.duration)) long. Press Delete to remove it."
+        let length = PreviewPlayback.spoken(zoom.span.duration)
+        let level = InspectorSlider.level.spoken(zoom.scale)
+        return "Zoom at \(place), \(length) long, \(level). Press Delete to remove it."
     }
 
     /// ⌫ on a focused zoom removes it, chosen or not.

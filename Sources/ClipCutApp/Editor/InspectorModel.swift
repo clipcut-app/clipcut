@@ -25,8 +25,15 @@ final class InspectorModel {
     }
     @ObservationIgnored private var drag: Drag?
 
-    /// The slider whose value is being typed.
-    private(set) var typing: InspectorSlider?
+    /// The slider whose value is being typed, and the zoom that was selected when its field
+    /// opened.
+    private var field: (slider: InspectorSlider, zoom: String?)?
+    /// The slider whose value is being typed. Nil once another zoom is selected, or none: the
+    /// field is not for that one.
+    var typing: InspectorSlider? {
+        guard let field, field.zoom == timeline?.selectedZoom?.id else { return nil }
+        return field.slider
+    }
     /// The text in that slider's field.
     var typed = ""
     /// The text the field opened with.
@@ -182,29 +189,34 @@ final class InspectorModel {
         guard editor.takesEdits, isEnabled(slider) else { return }
         typedFrom = InspectorSlider.number(value(of: slider))
         typed = typedFrom
-        typing = slider
+        field = (slider, timeline?.selectedZoom?.id)
     }
 
     /// Return, or leaving the field any other way but Esc, applies the text. Text that is
     /// no number changes nothing, and neither does the text it began with, which a slider
     /// can't always be set to: 1.1×.
-    func endTyping() {
-        guard let slider = typing else { return }
-        typing = nil
-        guard typed != typedFrom else { return }
-        if let value = slider.value(typed: typed) { set(slider, to: value) }
+    ///
+    /// It is dropped once another zoom is selected. `movingPlayhead` is false before a command
+    /// that works at the playhead, such as Add Zoom.
+    func endTyping(movingPlayhead: Bool = true) {
+        let slider = typing
+        field = nil
+        guard let slider, typed != typedFrom, let value = slider.value(typed: typed) else { return }
+        set(slider, to: value, movingPlayhead: movingPlayhead)
     }
 
     /// Esc leaves the value as it was.
     func cancelTyping() {
-        typing = nil
+        field = nil
     }
 
     /// Sets the slider in one step. The value it already shows is no edit.
-    private func set(_ slider: InspectorSlider, to value: Double, isRepeat: Bool = false) {
+    private func set(
+        _ slider: InspectorSlider, to value: Double, isRepeat: Bool = false, movingPlayhead: Bool = true
+    ) {
         guard isEnabled(slider), value != self.value(of: slider) else { return }
         apply(command(slider, stored: slider.stored(ofValue: value)), isRepeat: isRepeat)
-        changed(slider)
+        if movingPlayhead { changed(slider) }
     }
 }
 

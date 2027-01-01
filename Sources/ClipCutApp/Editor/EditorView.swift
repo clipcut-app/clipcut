@@ -46,6 +46,10 @@ struct EditorView: View {
                     }
                 }
                 .animation(Self.dimming, value: isZoomSelected)
+                // A field that goes with the zoom it was for isn't open again when that comes back.
+                .onChange(of: timeline.selectedZoom?.id) {
+                    if inspector.typing == nil { inspector.endTyping() }
+                }
                 .background(Color(Palette.bench100))
                 .animation(Self.dimming) { $0.opacity(held ? contrast.heldOpacity : 1) }
                 .allowsHitTesting(!held)

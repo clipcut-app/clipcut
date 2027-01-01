@@ -159,13 +159,13 @@ final class EditorWindowController: NSObject, NSWindowDelegate {
         return (key == .up || key == .down) && timelineKey(event)
     }
 
-    /// ↑, ↓, I, O, C, ⌫, the brackets and Esc for the timeline, with no modifier held.
+    /// ↑, ↓, I, O, C, A, ⌫, the brackets and Esc for the timeline, with no modifier held.
     private func timelineKey(_ event: NSEvent) -> Bool {
         guard event.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty,
             let key = TimelineKey(keyCode: event.keyCode, characters: event.charactersIgnoringModifiers)
         else { return false }
-        // A held C would cut a playing film at every repeat.
-        if key == .cut, event.isARepeat { return true }
+        // A held C would cut a playing film at every repeat, and A is for one zoom.
+        if key == .cut || key == .addZoom, event.isARepeat { return true }
         return timeline.press(key)
     }
 

@@ -64,7 +64,8 @@ final class TimelineModel {
     /// numbers it: the strip draws in each new one.
     private(set) var lastSplit: (id: String, edits: Int)?
     /// The last few splits made at the playhead, and the project as each left it. While it is
-    /// still so, or is again after Undo, the next one selects the piece between the two.
+    /// still so, or is again after Undo, the next one selects the piece between the two. A
+    /// split made after another edit drops the ones before that edit, also for Undo.
     @ObservationIgnored private var recentSplits: [(time: MediaTime, project: Project)] = []
     /// What the readout says for a few seconds after a cut or a removed zoom.
     private var notice: (readout: TimelineReadout, number: Int, change: Int, zoomChange: Int)?
@@ -500,8 +501,9 @@ final class TimelineModel {
         chosen = nil
     }
 
-    /// The keyboard is on a part of the film or a zoom, where ⌫ is for that one. Anything else that
-    /// is selected is let go, so the bar never names one thing while ⌫ takes another.
+    /// The keyboard is on a part of the film or a zoom, where ⌫ is for that one. Anything
+    /// else that is selected is let go, so the bar never names one thing while ⌫ takes
+    /// another.
     func keyboardReached(_ part: Selection) {
         if let selection, selection != part { clearSelection() }
     }

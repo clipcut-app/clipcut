@@ -23,7 +23,9 @@ Editing, with Undo for every change:
 - Trim the ends and cut out sections on a single timeline
 - Put the recording on one of six backgrounds, and set its padding and rounded corners
 - Make the cursor larger after recording
-- Zoom in on clicks. This is off until you turn it on, and you can remove single zooms
+- Zoom in on clicks. This is off until you turn it on
+- Zoom in anywhere else too, and set where each zoom starts, how long it lasts, how close it goes
+  and what it shows
 
 Saving:
 

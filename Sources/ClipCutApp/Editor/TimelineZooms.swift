@@ -28,6 +28,12 @@ enum ZoomNudge: Equatable, Sendable {
     case picture(id: String)
 }
 
+enum ZoomArrow: Sendable {
+    case left, right, up, down
+
+    var isUpOrDown: Bool { self == .up || self == .down }
+}
+
 extension TimelineModel {
     /// The selected zoom as the project has it.
     var selectedRegion: ZoomRegion? {
@@ -201,6 +207,34 @@ extension TimelineModel {
         if let changed { zoomMoved(say: changed) }
     }
 
+    /// ↑ and ↓ change the selected zoom's level by a tenth.
+    private func nudgeLevel(by steps: Int, isRepeat: Bool) {
+        guard let region = selectedRegion else { return }
+        let level = InspectorSlider.level.value(region.scale, movedBy: steps)
+        guard level != region.scale,
+            nudge(.level(id: region.id), .setZoomScale(id: region.id, scale: level), isRepeat: isRepeat)
+        else { return }
+        showClose()
+        zoomMoved(say: .zoomLevel(level))
+    }
+
+    /// An arrow on the zoom that has the keyboard, which is selected first: ← and → move it by
+    /// a frame, or a second with Shift, and with ⌘ only its right end. Returns false for a key
+    /// that has no meaning here.
+    func press(_ arrow: ZoomArrow, onZoom id: String, shift: Bool, command: Bool, isRepeat: Bool) -> Bool {
+        guard editor.takesEdits, zooms.contains(where: { $0.id == id }) else { return false }
+        if arrow.isUpOrDown, command { return false }
+        if selection != .zoom(id) { selectZoom(id) }
+        let frames = shift ? editor.playback?.plan.framesPerSecond ?? 0 : 1
+        switch arrow {
+        case .left: nudgeZoom(frames: -frames, rightEndOnly: command, isRepeat: isRepeat)
+        case .right: nudgeZoom(frames: frames, rightEndOnly: command, isRepeat: isRepeat)
+        case .up: nudgeLevel(by: 1, isRepeat: isRepeat)
+        case .down: nudgeLevel(by: -1, isRepeat: isRepeat)
+        }
+        return true
+    }
+
     func nudge(_ press: ZoomNudge, _ command: EditCommand, isRepeat: Bool) -> Bool {
         let joins = isRepeat && nudgedZoom.map { $0 == (press, editor.edits) } ?? false
         guard applyToZooms(command, mergingWithLast: joins) else { return false }
@@ -257,7 +291,8 @@ extension TimelineModel {
         let step = isFar ? 0.1 : 0.01
         let from = Self.shown(focus, at: region.scale)
         let next = Self.shown(NormalizedPoint(x: from.x + x * step, y: from.y + y * step), at: region.scale)
-        guard next != focus else { return }
+        // What shows, not the stored focus: that may be past what this level reaches.
+        guard next != from else { return }
         _ = nudge(.picture(id: region.id), .setZoomFocus(id: region.id, focus: next), isRepeat: isRepeat)
     }
 
@@ -269,6 +304,12 @@ extension TimelineModel {
     }
 
     // MARK: All of it
+
+    /// VoiceOver's Whole video on a zoom, chosen or not.
+    func zoomWholeVideo(with id: String) {
+        if selection != .zoom(id) { selectZoom(id) }
+        if selection == .zoom(id) { zoomWholeVideo() }
+    }
 
     /// Whole video is on: the selected zoom doesn't cover the whole recording yet.
     var canZoomWholeVideo: Bool {

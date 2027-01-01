@@ -263,6 +263,47 @@ import Testing
         #expect(timeline.editor.edits == undone)
     }
 
+    @Test func arrowsChangeTheZoomWithTheKeyboard() throws {
+        let timeline = try makeTimeline(zooms: [clickZoom(1, 5, 8), clickZoom(2, 20, 22)])
+        func press(_ arrow: ZoomArrow, shift: Bool = false, command: Bool = false, isRepeat: Bool = false) -> Bool {
+            timeline.press(arrow, onZoom: "zoom-1", shift: shift, command: command, isRepeat: isRepeat)
+        }
+        // It is selected first, in place of another.
+        timeline.selectZoom("zoom-2")
+        #expect(press(.right, shift: true))
+        #expect(timeline.selection == .zoom("zoom-1"))
+        #expect(ranges(timeline)[0] == range(6, 9))
+        #expect(press(.left, shift: true, command: true))
+        #expect(ranges(timeline)[0] == range(6, 8))
+        #expect(press(.up))
+        #expect(press(.up, isRepeat: true))
+        #expect(timeline.zooms[0].scale == 1.8)
+        #expect(press(.down))
+        #expect(timeline.zooms[0].scale == 1.7)
+        timeline.zoomStoodStill(5, say: .zoomLevel(1.7))
+        #expect(timeline.said?.speech.text == "1.7 times")
+        #expect(!press(.up, command: true))
+        for _ in 0..<4 { timeline.editor.undo() }
+        #expect(!timeline.editor.canUndo)
+        #expect(timeline.editor.project.zoom.regions[0] == clickZoom(1, 5, 8))
+        #expect(!timeline.press(.up, onZoom: "zoom-9", shift: false, command: false, isRepeat: false))
+    }
+
+    @Test func aAddsAZoomAndEscLetsItGo() throws {
+        let timeline = try makeTimeline()
+        let focus = EditorFocus()
+        #expect(!focus.canAddZoom)
+        focus.timeline = timeline
+        #expect(focus.canAddZoom)
+        #expect(timeline.press(.addZoom))
+        #expect(timeline.selectedZoom != nil)
+        #expect(!focus.canAddZoom)
+        #expect(timeline.press(.escape))
+        #expect(timeline.selection == nil)
+        timeline.zoomWholeVideo(with: try #require(timeline.zooms.first).id)
+        #expect(timeline.zooms.map(\.span) == [range(0, 40)])
+    }
+
     // MARK: Settings
 
     @Test func theLevelIsTheSelectedZoomsAndADragOfItIsOneStep() throws {
@@ -416,6 +457,86 @@ import Testing
         // At the edge there is nowhere further to look.
         for _ in 0..<4 { #expect(preview.press(.look(x: -1, y: 0, isFar: true), isRepeat: true)) }
         #expect(try focus(timeline) == [0.25, 0.5])
+    }
+
+    @Test func atTheEdgeAfterALowerLevelAnArrowChangesNothing() throws {
+        let (timeline, preview) = try makeStill()
+        timeline.selectZoom("zoom-1")
+        try timeline.editor.apply(.setZoomFocus(id: "zoom-1", focus: NormalizedPoint(x: 0.875, y: 0.5)))
+        try timeline.editor.apply(.setZoomScale(id: "zoom-1", scale: 1.6))
+        let edits = timeline.editor.edits
+        #expect(preview.press(.look(x: 1, y: 0), isRepeat: false))
+        // Its place for a closer level is kept.
+        #expect(try focus(timeline) == [0.875, 0.5])
+        #expect(timeline.editor.edits == edits)
+    }
+
+    // MARK: A level being typed
+
+    func levels(_ timeline: TimelineModel) -> [Double] { timeline.editor.project.zoom.regions.map(\.scale) }
+
+    /// The editor in front, with 3 typed as the level of the first zoom and not applied yet.
+    func typeLevel() throws -> (focus: EditorFocus, timeline: TimelineModel, inspector: InspectorModel) {
+        let timeline = try makeTimeline(zooms: [clickZoom(1, 5, 8), clickZoom(2, 20, 22)])
+        let inspector = InspectorModel(editor: timeline.editor, timeline: timeline)
+        let focus = EditorFocus()
+        (focus.model, focus.timeline, focus.inspector) = (timeline.editor, timeline, inspector)
+        timeline.selectZoom("zoom-1")
+        timeline.movePlayhead(to: seconds(30))
+        inspector.beginTyping(.level)
+        inspector.typed = "3"
+        return (focus, timeline, inspector)
+    }
+
+    @Test func aTypedLevelStaysWithItsZoomWhenTheMenuAddsAnother() throws {
+        let (focus, timeline, inspector) = try typeLevel()
+        #expect(focus.canAddZoom)
+        focus.addZoom()
+        #expect(inspector.typing == nil)
+        inspector.endTyping()
+        // The new one is where the playhead was, and is the one selected.
+        #expect(levels(timeline) == [3, 1.6, 1.6])
+        #expect(timeline.selectedZoom?.span == range(29.4, 32.4))
+        timeline.editor.undo()
+        timeline.editor.undo()
+        #expect(levels(timeline) == [1.6, 1.6])
+    }
+
+    @Test func aTypedLevelIsGoneWithItsZoom() throws {
+        let (focus, timeline, inspector) = try typeLevel()
+        focus.removeZoom()
+        #expect(inspector.typing == nil)
+        timeline.selectZoom("zoom-2")
+        #expect(inspector.typing == nil)
+        inspector.endTyping()
+        #expect(timeline.zooms.map(\.scale) == [1.6])
+    }
+
+    /// As VoiceOver can, which doesn't go through the menu.
+    @Test func aFieldIsNotOpenForAnotherZoomAndItsTextIsDropped() throws {
+        let (_, timeline, inspector) = try typeLevel()
+        timeline.selectZoom("zoom-2")
+        #expect(inspector.typing == nil)
+        let playhead = try playhead(timeline)
+        inspector.endTyping()
+        #expect(levels(timeline) == [1.6, 1.6])
+        #expect(try self.playhead(timeline) == playhead)
+        timeline.selectZoom("zoom-1")
+        #expect(inspector.typing == nil)
+    }
+
+    @Test func typedPaddingIsAppliedBeforeAZoomTakesItsPlace() throws {
+        let timeline = try makeTimeline()
+        let inspector = InspectorModel(editor: timeline.editor, timeline: timeline)
+        let focus = EditorFocus()
+        (focus.model, focus.timeline, focus.inspector) = (timeline.editor, timeline, inspector)
+        timeline.movePlayhead(to: seconds(10))
+        inspector.beginTyping(.padding)
+        inspector.typed = "40"
+        focus.addZoom()
+        #expect(inspector.value(of: .padding) == 40)
+        timeline.clearSelection()
+        #expect(inspector.typing == nil)
     }
 
     // MARK: All of it

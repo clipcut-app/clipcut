@@ -44,6 +44,7 @@ final class EditorFocus {
 
     var canCut: Bool { timeline?.canCut ?? false }
     var canPutBack: Bool { timeline?.canPutBack ?? false }
+    var canAddZoom: Bool { timeline?.canAddZoom ?? false }
     var canRemoveZoom: Bool { timeline?.canRemoveZoom ?? false }
     var canTrim: Bool { timeline?.takesEdits ?? false }
 
@@ -52,12 +53,20 @@ final class EditorFocus {
     var canDeletePiece: Bool { timeline?.canDeletePiece ?? false }
     var canJoin: Bool { timeline?.canJoin ?? false }
 
-    func cut() { timeline?.cut() }
-    func deletePiece() { timeline?.deletePiece() }
-    func join() { timeline?.join() }
-    func putBack() { timeline?.putBack() }
-    func removeZoom() { timeline?.removeZoom() }
-    func trimToPlayhead(_ end: TimelineRules.End) { timeline?.trimToPlayhead(end) }
+    func cut() { edited?.cut() }
+    func deletePiece() { edited?.deletePiece() }
+    func join() { edited?.join() }
+    func putBack() { edited?.putBack() }
+    func addZoom() { edited?.addZoom() }
+    func removeZoom() { edited?.removeZoom() }
+    func trimToPlayhead(_ end: TimelineRules.End) { edited?.trimToPlayhead(end) }
+
+    /// The timeline, for a command that changes it. Unlike a click, the menu leaves the keyboard
+    /// in a field, and the value typed there comes first.
+    private var edited: TimelineModel? {
+        inspector?.endTyping(movingPlayhead: false)
+        return timeline
+    }
 
     var canZoomIn: Bool { timeline?.canZoomIn ?? false }
     var canZoomOut: Bool { timeline?.canZoomOut ?? false }
