@@ -36,11 +36,11 @@ import Testing
 
     @Test func theThumbSnapsToTheDefaultWithinThreePoints() {
         let padding = InspectorSlider.padding
-        let tick = 56.0 / 128 * width
-        #expect(padding.value(atX: tick - 2.9, width: width) == 56)
-        #expect(padding.value(atX: tick + 2.9, width: width) == 56)
-        #expect(padding.value(atX: tick + 3.1, width: width) == 57)
-        #expect(padding.value(atX: tick - 3.1, width: width) == 55)
+        let tick = 12.0 / 64 * width
+        #expect(padding.value(atX: tick - 2.9, width: width) == 12)
+        #expect(padding.value(atX: tick + 2.9, width: width) == 12)
+        #expect(padding.value(atX: tick + 3.1, width: width) == 13)
+        #expect(padding.value(atX: tick - 3.1, width: width) == 11)
     }
 
     @Test func aPlaceOnTheRulerIsTheNearestStepInsideTheRange() {
@@ -60,6 +60,9 @@ import Testing
         #expect(size.fraction(of: 0.5) == 0)
         #expect(size.text(size.value(ofStored: 4)) == "4×")
         #expect(size.fraction(of: 4) == 1)
+        let padding = InspectorSlider.padding
+        #expect(padding.text(padding.value(ofStored: 90 / Style.referenceSize)) == "90 px")
+        #expect(padding.fraction(of: 90) == 1)
     }
 
     @Test func stepsStayOnTheGridAndInsideTheRange() {
@@ -78,9 +81,9 @@ import Testing
         #expect(size.value(4, movedBy: 1) == 4)
         #expect(size.value(0.5, movedBy: -1) == 0.5)
         let padding = InspectorSlider.padding
-        #expect(padding.value(56, movedBy: 10) == 66)
+        #expect(padding.value(12, movedBy: 10) == 22)
         #expect(padding.value(4, movedBy: -10) == 0)
-        for pixels in 1...127 {
+        for pixels in 1...63 {
             #expect(padding.value(Double(pixels), movedBy: 1) == Double(pixels + 1))
             #expect(padding.value(Double(pixels), movedBy: -1) == Double(pixels - 1))
         }
@@ -91,7 +94,7 @@ import Testing
         #expect(padding.value(typed: "40") == 40)
         #expect(padding.value(typed: " 40 PX ") == 40)
         #expect(padding.value(typed: "39.6") == 40)
-        #expect(padding.value(typed: "500") == 128)
+        #expect(padding.value(typed: "500") == 64)
         #expect(padding.value(typed: "-3") == 0)
         let size = InspectorSlider.cursorSize
         #expect(size.value(typed: "1,5") == 1.5)

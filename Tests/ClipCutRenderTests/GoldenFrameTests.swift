@@ -36,10 +36,13 @@ extension GPUTests.CompositorTests {
         var style: Style {
             let ink = RGBAColor(red: 0x1B, green: 0x2A, blue: 0x41)
             let clay = RGBAColor(red: 0xD9, green: 0x7B, blue: 0x4F)
+            // Enough for the whole shadow, and the recording small enough to be shrunk.
+            let padding = 56 / Style.referenceSize
             switch self {
-            case .defaultStyle, .zoomed, .zoomClosingIn, .shrunkRecording, .cursor, .largeCursorZoomed,
-                .smoothedCursor:
+            case .defaultStyle:
                 return Style()
+            case .zoomed, .zoomClosingIn, .shrunkRecording, .cursor, .largeCursorZoomed, .smoothedCursor:
+                return Style(padding: padding)
             case .gradientAndRoundCorners:
                 return Style(
                     background: .linearGradient(from: ink, to: clay, angle: 30),
@@ -47,7 +50,7 @@ extension GPUTests.CompositorTests {
             case .noPadding:
                 return Style(background: .solid(ink), padding: 0, cornerRadius: 0, shadow: 0)
             case .tallRecording:
-                return Style(background: .linearGradient(from: clay, to: ink, angle: 90), shadow: 0.8)
+                return Style(background: .linearGradient(from: clay, to: ink, angle: 90), padding: padding, shadow: 0.8)
             }
         }
 

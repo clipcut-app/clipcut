@@ -123,7 +123,8 @@ import Testing
 
     @Test func scalesDownAndDrawsTheBackground() async throws {
         try await withTemporaryFolder { folder in
-            let recording = try await TestRecording.make(in: folder, frames: 6, rate: 30, width: 640, height: 360)
+            var recording = try await TestRecording.make(in: folder, frames: 6, rate: 30, width: 640, height: 360)
+            recording.project.style.padding = 56 / Style.referenceSize
             let movies = try destination(in: folder)
             let half = ExportSettings(maxWidth: 320, maxHeight: 180)
 
@@ -135,7 +136,7 @@ import Testing
             #expect(exported.width == 320 && exported.height == 180)
             #expect(exported.frames.count == 6)
             let frame = try #require(exported.frames.last)
-            // The default style: 56 px of #4A5233 around the recording on a 450 px frame,
+            // 56 px of #4A5233, the default background, around the recording on a 450 px frame,
             // which is 22 px here. Video compression moves a flat colour by a few levels.
             for (x, y) in [(4, 4), (315, 4), (4, 175), (315, 175), (160, 8)] {
                 let pixel = frame.pixel(x: x, y: y)
@@ -156,6 +157,7 @@ import Testing
         try await withTemporaryFolder { folder in
             var recording = try await TestRecording.make(in: folder, frames: 6, rate: 30)
             recording.project.style.background = .solid(RGBAColor(red: 128, green: 128, blue: 128))
+            recording.project.style.padding = 56 / Style.referenceSize
             let movies = try destination(in: folder)
 
             let result = try await Exporter.export(

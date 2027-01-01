@@ -34,7 +34,7 @@ import Testing
                 (0..<picture.width).count { picture.pixel($0, y, Palette.border).isColour } > 140
             }
         }
-        // Each is 2 pt thick, and past its thumb 153 pt long for Padding, 187 for Corners
+        // Each is 2 pt thick, and past its thumb 216 pt long for Padding, 187 for Corners
         // and 272 for Size, which goes back to the ticks' colour when it is off.
         let on = try lines(draw(InspectorModelTests().makeInspector()))
         let off = try lines(draw(InspectorModelTests().makeInspector(events: nil)))
@@ -59,7 +59,7 @@ import Testing
 
     @Test func aThumbIsDrawnWholeAtEitherEnd() throws {
         let start = Style(padding: 0, cornerRadius: 0)
-        let end = Style(padding: 128 / Style.referenceSize, cornerRadius: 32 / Style.referenceSize)
+        let end = Style(padding: 64 / Style.referenceSize, cornerRadius: 32 / Style.referenceSize)
         let atStart = try draw(InspectorModelTests().makeInspector(style: start)).count(Palette.marker)
         let atEnd = try draw(InspectorModelTests().makeInspector(style: end)).count(Palette.marker)
         #expect(abs(atStart - atEnd) < 40)
