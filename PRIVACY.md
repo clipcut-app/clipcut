@@ -1,22 +1,22 @@
 # Privacy
 
-ClipCut keeps your recordings on your Mac, unless you choose a folder that is on a
+Syml keeps your recordings on your Mac, unless you choose a folder that is on a
 server or is synced. This page lists everything the app touches. If the code ever does
 something not listed here, that is a bug.
 
 The app is not released yet. This page describes how version 1 is being built,
 and is kept up to date as the code lands.
 
-## What ClipCut stores
+## What Syml stores
 
-- Recordings and saved MP4s, in ~/Movies/ClipCut or in the folder you choose in
+- Recordings and saved MP4s, in ~/Movies/Syml or in the folder you choose in
   Settings. Each recording is written there from its first frame while it records, and
   Discard deletes it. When the folder you chose is not available, they go to
-  ~/Movies/ClipCut and ClipCut says so.
+  ~/Movies/Syml and Syml says so.
 - Settings, in the app's preferences. If you choose a folder, they hold its path and the
-  permission macOS gives ClipCut to use it again. Reset removes both.
-- Whether ClipCut opens at login, if you turn it on. macOS keeps this, in its list of
-  login items. At login ClipCut waits in the menu bar and doesn't read the screen until
+  permission macOS gives Syml to use it again. Reset removes both.
+- Whether Syml opens at login, if you turn it on. macOS keeps this, in its list of
+  login items. At login Syml waits in the menu bar and doesn't read the screen until
   you press Record.
 - Short notes in the Mac's own log, such as how many frames a recording has and how
   many were left out, how large a video is and how long saving it took. Never what was
@@ -33,17 +33,17 @@ Before you choose another folder:
   Drive, Dropbox, or your Desktop and Documents when iCloud keeps them.
 - A shared disk, a network share, an exFAT disk or a folder such as Public can be open to
   other people. Anyone who can read the folder can watch what you save there.
-- An MP4 whose save is cut off, because the server went away or ClipCut quit, can stay
+- An MP4 whose save is cut off, because the server went away or Syml quit, can stay
   in the folder under a hidden name, in part or whole. On a disk of this Mac a later save
-  to that folder removes it. On a network share ClipCut never does.
+  to that folder removes it. On a network share Syml never does.
 
-## What ClipCut sends over the network
+## What Syml sends over the network
 
-ClipCut itself makes one connection: an update check, and only if you allow it on first
+Syml itself makes one connection: an update check, and only if you allow it on first
 launch. It downloads a signed list of releases from GitHub and sends nothing about you
 or your recordings. You can turn it off in Settings.
 
-If you choose a folder on a network share, macOS sends what ClipCut saves there to that
+If you choose a folder on a network share, macOS sends what Syml saves there to that
 server.
 
 When you copy a saved MP4, it goes on the clipboard like any file you copy in Finder.
@@ -54,43 +54,43 @@ There is no account and no sign-in.
 
 ## What macOS asks
 
-macOS asks you two things before ClipCut can record.
+macOS asks you two things before Syml can record.
 
 - Screen Recording access, in System Settings. No app can film the screen without
   it.
-- Whether ClipCut may "bypass the system private window picker and directly access
+- Whether Syml may "bypass the system private window picker and directly access
   your screen and audio". macOS asks this of any app with its own way to choose
-  what to film, and asks again from time to time. ClipCut has its own Display,
+  what to film, and asks again from time to time. Syml has its own Display,
   Window and Area choices, so it needs a yes. The words are Apple's and mention
-  audio; ClipCut records no sound.
+  audio; Syml records no sound.
 
-ClipCut does not read the screen before you press Record, or before you come back
+Syml does not read the screen before you press Record, or before you come back
 from turning access on, and the first time it tells you that macOS is about to ask.
 
-In Window mode, ClipCut reads the names and places of open windows so you can choose
+In Window mode, Syml reads the names and places of open windows so you can choose
 one, and keeps none of them after it quits. While it records a window, it goes on reading
 where that window is, and the places of the windows in front of it, to keep everything
 else dark. It reads the places of the same app's other windows too, to keep the window's
 size in the recording when a sheet reaches past its edge. It reads no names for this, and
 keeps nothing once the recording stops.
 
-With Hide desktop icons on, ClipCut goes through the list of open windows twice a
+With Hide desktop icons on, Syml goes through the list of open windows twice a
 second while it records a display or an area. It does this to find the windows Finder
 draws the icons in, so it can leave them out. It keeps only the numbers macOS gives
 windows, and only until the recording ends. When Finder restarts or you connect a
 display, the icons can be in the recording for a moment before they are left out again.
 
-## What ClipCut records
+## What Syml records
 
 Only the display, window or area you choose, only while you are recording.
-ClipCut's own windows, toolbar and notifications are left out of recordings.
+Syml's own windows, toolbar and notifications are left out of recordings.
 
-While recording, ClipCut also records pointer position, clicks and scrolls inside
+While recording, Syml also records pointer position, clicks and scrolls inside
 what you chose, so the cursor can be drawn again at any size, hidden, or followed
-by zooms. When the pointer leaves, ClipCut notes the edge it left by and nothing
+by zooms. When the pointer leaves, Syml notes the edge it left by and nothing
 more until it comes back. Pointer data is saved with the recording, in
 `events.jsonl`, and goes nowhere else. It needs no permission beyond Screen
-Recording. ClipCut never records keystrokes, and never asks macOS for them. To catch
+Recording. Syml never records keystrokes, and never asks macOS for them. To catch
 very short clicks it asks how often each mouse button was pressed, and never asks
 the same of keys.
 

@@ -1,13 +1,14 @@
 # Project format
 
 Format version 4. This document is the reference for anyone reading or writing
-ClipCut projects, including other tools and scripts. The Swift types in
-`Sources/ClipCutCore` are the implementation; when the two disagree, that is a bug.
+Syml projects, including other tools and scripts. The Swift types in
+`Sources/SymlCore` are the implementation; when the two disagree, that is a bug.
 
 ## Package layout
 
-A project is a folder whose name ends in `.clipcut`. macOS shows it as a single
-document.
+A project is a folder whose name ends in `.syml`. macOS shows it as a single
+document. Syml was called ClipCut before its first release: folders that end in
+`.clipcut`, and events files whose header says `clipcut-events`, are still read.
 
 | Path | Required | Contents |
 | --- | --- | --- |
@@ -31,13 +32,13 @@ resolves outside the package, including through a symbolic link, is refused.
 - **IDs** are 1 to 64 characters from `A`–`Z`, `a`–`z`, `0`–`9`, `.`, `_` and `-`.
 - **Colours** are sRGB hex strings, `#RRGGBB` or `#RRGGBBAA`.
 - **Fractions** such as padding are relative sizes, so a project looks the same
-  at any export resolution. Where ClipCut shows a size in pixels, it means
+  at any export resolution. Where Syml shows a size in pixels, it means
   pixels on a frame whose shorter side is 450 px, the size the editor's design is
   drawn at.
-- ClipCut writes compact JSON with keys sorted, so the same project always gives
+- Syml writes compact JSON with keys sorted, so the same project always gives
   the same bytes and the largest valid project fits in 4 MiB. Readers must accept
   any whitespace and must not depend on key order.
-- Unknown keys are ignored when reading and dropped when ClipCut saves.
+- Unknown keys are ignored when reading and dropped when Syml saves.
 
 ## `project.json`
 
@@ -94,7 +95,7 @@ resolves outside the package, including through a symbolic link, is refused.
 
 | Key | Type | Notes |
 | --- | --- | --- |
-| `formatVersion` | integer | `4`. Older versions are migrated when opened. Files with a higher number are refused with a message to update ClipCut. |
+| `formatVersion` | integer | `4`. Older versions are migrated when opened. Files with a higher number are refused with a message to update Syml. |
 | `id` | UUID string | Stable identity of the project. |
 | `createdAt` | ISO 8601 string | When the project was created. |
 
@@ -102,10 +103,10 @@ resolves outside the package, including through a symbolic link, is refused.
 
 | Key | Type | Notes |
 | --- | --- | --- |
-| `video` | path | The recorded video. ClipCut stores sRGB values with the Rec. 709 matrix and names both in the movie. |
+| `video` | path | The recorded video. Syml stores sRGB values with the Rec. 709 matrix and names both in the movie. |
 | `events` | path, optional | The pointer event log. Without it the cursor cannot be redrawn or followed. |
 | `pixelWidth`, `pixelHeight` | integer | Size of the recording in pixels, 1 to 16384. |
-| `pixelsPerPoint` | number, optional | Recording pixels in one point of the recorded display, 1 to 4: 2 on a Retina display. It gives the cursor its recorded size. Leave it out when it is not known; the cursor is then sized as if it were 2. A value that is out of range or not a number counts as not known, and is dropped when ClipCut saves. |
+| `pixelsPerPoint` | number, optional | Recording pixels in one point of the recorded display, 1 to 4: 2 on a Retina display. It gives the cursor its recorded size. Leave it out when it is not known; the cursor is then sized as if it were 2. A value that is out of range or not a number counts as not known, and is dropped when Syml saves. |
 
 ### `timeline`
 
@@ -114,10 +115,10 @@ resolves outside the package, including through a symbolic link, is refused.
 | `sourceDuration` | time | Length of the recording. More than 0, at most 24 hours. |
 | `trim` | range | The part of the recording to keep. Must be inside `0…sourceDuration`. |
 | `cuts` | array | Spans removed from inside the trim. At most 10,000. |
-| `cuts[].id` | ID | Unique among cuts. ClipCut uses `cut-1`, `cut-2` and so on. |
+| `cuts[].id` | ID | Unique among cuts. Syml uses `cut-1`, `cut-2` and so on. |
 | `cuts[].range` | range | Inside the recording. Cuts may overlap; overlaps are merged. |
 | `splits` | array, optional | Places where the film is cut in two with nothing removed, in any order. At most 4,000. |
-| `splits[].id` | ID | Unique among splits. ClipCut uses `split-1`, `split-2` and so on. |
+| `splits[].id` | ID | Unique among splits. Syml uses `split-1`, `split-2` and so on. |
 | `splits[].time` | time | Where the piece after the split starts. More than 0 and less than `sourceDuration`. No two splits have the same time. |
 
 The exported video plays the trim window with every cut removed. A project whose
@@ -150,7 +151,7 @@ footage is put back.
 | --- | --- | --- |
 | `isEnabled` | boolean | Whether the zooms planned from clicks play. Off by default. Regions are kept either way, and added ones always play. |
 | `regions` | array | At most 10,000, in the order they were added. |
-| `regions[].id` | ID | Unique among regions. ClipCut uses `zoom-1`, `zoom-2` and so on. |
+| `regions[].id` | ID | Unique among regions. Syml uses `zoom-1`, `zoom-2` and so on. |
 | `regions[].range` | range | Source time, so a zoom stays on its moment when cuts change. |
 | `regions[].scale` | number | 1 to 4. |
 | `regions[].focus` | point, optional | `{ "x": 0…1, "y": 0…1 }` from the top left. Leave it out to follow the cursor. |
@@ -162,7 +163,7 @@ with all its footage cut or trimmed away, doesn't play and takes no room. The pi
 closes in over the first 0.6 seconds of a region and pulls back over the half second after
 it. A region that reaches the first frame of the video is closed in from that frame on.
 
-When a recording stops, ClipCut plans its zooms from the presses in its events file:
+When a recording stops, Syml plans its zooms from the presses in its events file:
 presses less than 2 seconds apart share a zoom at 1.6, from the first press to 1.5
 seconds after the last. They are saved once, with `isEnabled` off, so a zoom removed in
 the editor stays removed.
@@ -175,7 +176,7 @@ time order; events with equal times keep their file order. Blank lines are
 ignored.
 
 ```
-{"format":"clipcut-events","version":1}
+{"format":"syml-events","version":1}
 {"t":0,"type":"move","x":1204.5,"y":388}
 {"t":16000000,"type":"press","button":"left","x":1204.5,"y":388}
 {"t":92000000,"type":"release","button":"left","x":1205,"y":388}
@@ -192,16 +193,16 @@ ignored.
 
 `t` is the time in nanoseconds on the video's clock, from 0 to 24 hours. Positions
 are in recording pixels from the top left of the recorded area, and may fall
-outside it when the pointer leaves the area. ClipCut records one move to one
+outside it when the pointer leaves the area. Syml records one move to one
 pixel past the edge when the pointer leaves, and nothing more until it comes
 back, so a move outside the area means the cursor is not shown. A zoom that
 follows the cursor stays where it was last inside. Positions and scroll deltas must be
-numbers from -1,000,000 to 1,000,000. ClipCut refuses to read or write an event
+numbers from -1,000,000 to 1,000,000. Syml refuses to read or write an event
 that breaks these rules, and code that produces events can check them with
-`InputEvent.isValid`. A cursor shape name is only a key: ClipCut draws the arrow
+`InputEvent.isValid`. A cursor shape name is only a key: Syml draws the arrow
 for a name it doesn't know.
 
-The file can be written by ClipCut during recording or supplied by another tool.
+The file can be written by Syml during recording or supplied by another tool.
 Browser automation, for example, clicks without moving the real pointer, so it
 can write its own events file and still get a cursor and zooms.
 
@@ -209,25 +210,25 @@ Limits: 64 MiB per file, 4096 bytes per line including the header, 2 million
 events, and 4 million lines counting blank ones. That covers several hours of
 pointer data.
 
-While recording, ClipCut writes at most one move and one scroll per video frame,
+While recording, Syml writes at most one move and one scroll per video frame,
 and no move while the pointer is still, so a recording of any length makes a file
 within these limits. A recording that keeps the pointer moving for hours can still
-get near them. Once the file is nearly full, by size or by count, ClipCut stops
+get near them. Once the file is nearly full, by size or by count, Syml stops
 recording moves and scrolls and keeps presses, releases and cursor changes. In
 place of the first move it leaves out it records one to -1, -1, so the cursor is
 not shown where the pointer no longer is. A press or release after that shows the
 cursor where it happened, until the pointer moves again and another move to -1, -1
 follows. When the file is full, one last move to -1, -1 stands for the next event
-with a position, and ClipCut records no more pointer events. The video goes on
+with a position, and Syml records no more pointer events. The video goes on
 either way. The file is written as the recording runs, so a recording that is cut
 short keeps the pointer data up to its last whole line.
 
 ## Versions and migration
 
-When the format changes, `formatVersion` goes up by one, and ClipCut gains a
+When the format changes, `formatVersion` goes up by one, and Syml gains a
 migration from the previous version. Old projects are migrated in memory when
 opened and written in the new version when saved. Every released version has a
-fixture in `Tests/ClipCutCoreTests/Fixtures` that must keep opening.
+fixture in `Tests/SymlCoreTests/Fixtures` that must keep opening.
 
 | Version | Change |
 | --- | --- |

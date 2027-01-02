@@ -14,7 +14,7 @@ body:
     attributes:
       label: Steps to reproduce
       placeholder: |
-        1. Open ClipCut
+        1. Open Syml
         2. Choose Area and drag a region
         3. ...
     validations:
@@ -22,8 +22,8 @@ body:
   - type: input
     id: version
     attributes:
-      label: ClipCut version
-      placeholder: "clipcut version, or About ClipCut"
+      label: Syml version
+      placeholder: "syml version, or About Syml"
     validations:
       required: true
   - type: input

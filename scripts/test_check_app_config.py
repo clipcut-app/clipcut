@@ -26,8 +26,8 @@ ENTITLEMENTS = {
 }
 
 INFO = {
-    "CFBundleExecutable": "ClipCut",
-    "CFBundleIdentifier": "io.github.clipcut-app.ClipCut",
+    "CFBundleExecutable": "Syml",
+    "CFBundleIdentifier": "io.github.syml-app.Syml",
     "CFBundleIconFile": "AppIcon",
     "CFBundleIconName": "AppIcon",
     "CFBundlePackageType": "APPL",
@@ -54,6 +54,12 @@ class CheckAppConfigTests(unittest.TestCase):
 
     def test_matching_files_pass(self):
         self.assertEqual(self.run_check(), [])
+
+    def test_recordings_from_before_the_new_name_still_open(self):
+        info = plistlib.loads((SCRIPT.parent.parent / "App" / "Info.plist").read_bytes())
+        tags = info["UTExportedTypeDeclarations"][0]["UTTypeTagSpecification"]
+        # The first is the one new recordings get.
+        self.assertEqual(tags["public.filename-extension"], ["syml", "clipcut"])
 
     def test_entitlement_missing_from_security_fails(self):
         extra = dict(ENTITLEMENTS, **{"com.apple.security.device.audio-input": True})
@@ -201,9 +207,9 @@ class CheckPermissionApisTests(unittest.TestCase):
         self.assertEqual(
             self.run_check(
                 {
-                    "ClipCutCapture/PointerListener.swift": "NSEvent.addGlobalMonitorForEvents(matching: Self.eventsOfInterest) {}",
-                    "ClipCutApp/Keys.swift": "NSEvent.addLocalMonitorForEvents(matching: .keyDown) { $0 }",
-                    "ClipCutApp/Post.swift": "NotificationCenter.default.post(name: .done, object: nil)",
+                    "SymlCapture/PointerListener.swift": "NSEvent.addGlobalMonitorForEvents(matching: Self.eventsOfInterest) {}",
+                    "SymlApp/Keys.swift": "NSEvent.addLocalMonitorForEvents(matching: .keyDown) { $0 }",
+                    "SymlApp/Post.swift": "NotificationCenter.default.post(name: .done, object: nil)",
                 }
             ),
             [],
@@ -234,20 +240,20 @@ class CheckPermissionApisTests(unittest.TestCase):
             "GetCurrentKeyModifiers()",
         ):
             with self.subTest(call):
-                found = self.run_check({"ClipCutApp/A.swift": f"import AppKit\nlet a = {call}\n"})
+                found = self.run_check({"SymlApp/A.swift": f"import AppKit\nlet a = {call}\n"})
                 self.assertEqual(len(found), 1, found)
-                self.assertIn("ClipCutApp/A.swift:2:", found[0])
+                self.assertIn("SymlApp/A.swift:2:", found[0])
 
     def test_other_languages_are_read(self):
         self.assertTrue(self.run_check({"Shim/tap.m": "CGEventTapCreate();"}))
 
     def test_a_global_monitor_elsewhere_fails(self):
-        self.assertTrue(self.run_check({"ClipCutApp/A.swift": "NSEvent.addGlobalMonitorForEvents(matching: .any) {}"}))
+        self.assertTrue(self.run_check({"SymlApp/A.swift": "NSEvent.addGlobalMonitorForEvents(matching: .any) {}"}))
 
     def test_a_global_monitor_with_another_mask_fails(self):
         good = "NSEvent.addGlobalMonitorForEvents(matching: Self.eventsOfInterest) {}\n"
         keys = "NSEvent.addGlobalMonitorForEvents(matching: .keyDown) {}\n"
-        self.assertTrue(self.run_check({"ClipCutCapture/PointerListener.swift": good + keys}))
+        self.assertTrue(self.run_check({"SymlCapture/PointerListener.swift": good + keys}))
 
     def test_a_count_of_other_events_fails(self):
         good = (
@@ -255,11 +261,11 @@ class CheckPermissionApisTests(unittest.TestCase):
             "            counts[button] = CGEventSource.counterForEventType(.combinedSessionState, eventType: type)\n"
         )
         keys = "CGEventSource.counterForEventType(.combinedSessionState, eventType: .keyDown)\n"
-        listener = "ClipCutCapture/PointerListener.swift"
+        listener = "SymlCapture/PointerListener.swift"
         self.assertEqual(self.run_check({listener: good}), [])
         self.assertTrue(self.run_check({listener: good + keys}))
         self.assertTrue(self.run_check({listener: good.replace("Self.countedPresses", "countedPresses")}))
-        self.assertTrue(self.run_check({"ClipCutApp/A.swift": good}))
+        self.assertTrue(self.run_check({"SymlApp/A.swift": good}))
         self.assertTrue(self.run_check({"Shim/a.c": "CGEventSourceCounterForEventType(0, kCGEventKeyDown);"}))
 
     def test_no_sources_fails(self):

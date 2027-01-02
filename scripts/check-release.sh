@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# Checks a ClipCut.dmg the way someone who downloads it meets it: the image and the app in
+# Checks a Syml.dmg the way someone who downloads it meets it: the image and the app in
 # it are signed with a Developer ID and notarized, both carry their ticket, and the app opens.
 #
-# Usage: scripts/check-release.sh path/to/ClipCut.dmg
+# Usage: scripts/check-release.sh path/to/Syml.dmg
 set -euo pipefail
 dmg="$(cd "$(dirname "$1")" && pwd)/$(basename "$1")"
 cd "$(dirname "$0")/.."
@@ -23,14 +23,14 @@ spctl --assess --type open --context context:primary-signature "$dmg"
 
 mkdir "$scratch/image"
 hdiutil attach -quiet -nobrowse -readonly -mountpoint "$scratch/image" "$dmg"
-if [ "$(ls -A "$scratch/image")" != $'Applications\nClipCut.app' ] || [ "$(readlink "$scratch/image/Applications")" != /Applications ]; then
-    echo "::error::The image must hold ClipCut.app and a link to Applications, nothing else."
+if [ "$(ls -A "$scratch/image")" != $'Applications\nSyml.app' ] || [ "$(readlink "$scratch/image/Applications")" != /Applications ]; then
+    echo "::error::The image must hold Syml.app and a link to Applications, nothing else."
     exit 1
 fi
-ditto "$scratch/image/ClipCut.app" "$scratch/ClipCut.app"
+ditto "$scratch/image/Syml.app" "$scratch/Syml.app"
 identifier="$(plutil -extract CFBundleIdentifier raw -o - App/Info.plist)"
 codesign --verify --strict --verbose=2 --check-notarization \
-    -R="identifier \"$identifier\" and $developer_id" "$scratch/ClipCut.app"
-xcrun stapler validate "$scratch/ClipCut.app"
-spctl --assess --type execute "$scratch/ClipCut.app"
-scripts/check-app.sh "$scratch/ClipCut.app"
+    -R="identifier \"$identifier\" and $developer_id" "$scratch/Syml.app"
+xcrun stapler validate "$scratch/Syml.app"
+spctl --assess --type execute "$scratch/Syml.app"
+scripts/check-app.sh "$scratch/Syml.app"

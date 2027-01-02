@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# Signs a built ClipCut.app with a Developer ID, has Apple notarize it, and puts it in a
-# notarized ClipCut.dmg. The release workflow runs this in the `release` environment, the
+# Signs a built Syml.app with a Developer ID, has Apple notarize it, and puts it in a
+# notarized Syml.dmg. The release workflow runs this in the `release` environment, the
 # only place that has the secrets. Nothing from the app is run here.
 #
-# Usage: scripts/sign-release.sh [--without-notarizing] path/to/ClipCut.app output-folder
+# Usage: scripts/sign-release.sh [--without-notarizing] path/to/Syml.app output-folder
 #
 # DEVELOPER_ID_KEY          the certificate's private key, PEM
 # DEVELOPER_ID_CERTIFICATE  the certificate Apple issued (.cer), in base64
@@ -22,7 +22,7 @@ if [ "${1:-}" = "--without-notarizing" ]; then
     shift
 fi
 if [ $# -ne 2 ]; then
-    echo "usage: $0 [--without-notarizing] path/to/ClipCut.app output-folder" >&2
+    echo "usage: $0 [--without-notarizing] path/to/Syml.app output-folder" >&2
     exit 64
 fi
 app="$(cd "$1" && pwd)"
@@ -126,7 +126,7 @@ notarize() {
 
 # Everything inside the app is signed before the app itself. Today that is nothing: the
 # bundle has one executable. codesign fails here if unsigned code is added.
-sign --options runtime --entitlements App/ClipCut.entitlements "$app"
+sign --options runtime --entitlements App/Syml.entitlements "$app"
 codesign --verify --strict --verbose=2 "$app"
 if "$notarizing"; then
     # The app carries its own ticket, so it opens without a network once it left the image.
@@ -135,18 +135,18 @@ if "$notarizing"; then
     if xcrun stapler staple "$app" > /dev/null 2>&1; then
         echo "Apple has notarized this app already."
     else
-        ditto -c -k --keepParent "$app" "$work/ClipCut.zip"
-        notarize "$work/ClipCut.zip"
+        ditto -c -k --keepParent "$app" "$work/Syml.zip"
+        notarize "$work/Syml.zip"
         retry xcrun stapler staple "$app"
     fi
 fi
 
 mkdir "$work/image"
-ditto "$app" "$work/image/ClipCut.app"
+ditto "$app" "$work/image/Syml.app"
 ln -s /Applications "$work/image/Applications"
 chmod -R go=u-w "$work/image"
-dmg="$out/ClipCut.dmg"
-retry hdiutil create -ov -volname ClipCut -srcfolder "$work/image" -fs HFS+ -format UDZO "$dmg"
+dmg="$out/Syml.dmg"
+retry hdiutil create -ov -volname Syml -srcfolder "$work/image" -fs HFS+ -format UDZO "$dmg"
 hdiutil verify -quiet "$dmg"
 sign "$dmg"
 if "$notarizing"; then

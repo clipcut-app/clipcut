@@ -5,7 +5,7 @@ SECURITY.md holds the one list of entitlements in an ```entitlements block. The
 entitlements file must grant exactly those keys, each set to true, so an entitlement
 cannot be added or removed without changing SECURITY.md in the same pull request.
 
-The Info.plist must not carry any *UsageDescription key: ClipCut never asks for the
+The Info.plist must not carry any *UsageDescription key: Syml never asks for the
 microphone, camera or anything else that needs one. Screen Recording has no
 usage-description key on macOS.
 
@@ -27,7 +27,7 @@ import sys
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 
 REQUIRED_INFO = {
-    "CFBundleExecutable": "ClipCut",
+    "CFBundleExecutable": "Syml",
     # actool writes Assets.car (macOS 26) and AppIcon.icns (macOS 15) under this name.
     "CFBundleIconFile": "AppIcon",
     "CFBundleIconName": "AppIcon",
@@ -46,7 +46,7 @@ PERMISSION_APIS = re.compile(
 )
 # A global monitor hears other apps, and macOS counts their events, keys included. So each
 # stays in the one file whose tests check that it asks for no key events, as this one call.
-ONE_CALL_FILE = "ClipCutCapture/PointerListener.swift"
+ONE_CALL_FILE = "SymlCapture/PointerListener.swift"
 ONE_CALLS = {
     re.compile("addGlobalMonitorForEvents"): "addGlobalMonitorForEvents(matching: Self.eventsOfInterest)",
     re.compile("counterForEventType", re.IGNORECASE): (
@@ -90,7 +90,7 @@ def problems(security: pathlib.Path, entitlements_path: pathlib.Path, info_path:
     if not info.get("CFBundleIdentifier"):
         found.append("Info.plist CFBundleIdentifier is missing")
     for key in sorted(k for k in info if k.endswith("UsageDescription")):
-        found.append(f"Info.plist {key}: ClipCut does not ask for this permission")
+        found.append(f"Info.plist {key}: Syml does not ask for this permission")
 
     return found
 
@@ -183,7 +183,7 @@ def permission_problems(sources: pathlib.Path) -> list[str]:
 
 
 def main() -> int:
-    found = problems(ROOT / "SECURITY.md", ROOT / "App" / "ClipCut.entitlements", ROOT / "App" / "Info.plist")
+    found = problems(ROOT / "SECURITY.md", ROOT / "App" / "Syml.entitlements", ROOT / "App" / "Info.plist")
     found += icon_problems(ROOT / "App" / "AppIcon.icon")
     found += permission_problems(ROOT / "Sources")
     for problem in found:

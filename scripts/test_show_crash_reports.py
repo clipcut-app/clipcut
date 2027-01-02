@@ -18,7 +18,7 @@ HEADER = json.dumps({"app_name": "swiftpm-testing-helper", "bug_type": "309"})
 BODY = {
     "exception": {"type": "EXC_BAD_ACCESS", "signal": "SIGSEGV", "subtype": "KERN_INVALID_ADDRESS at 0x0"},
     "faultingThread": 1,
-    "usedImages": [{"name": "libsystem_kernel.dylib"}, {"name": "ClipCutPackageTests"}],
+    "usedImages": [{"name": "libsystem_kernel.dylib"}, {"name": "SymlPackageTests"}],
     "threads": [
         {"frames": [{"imageIndex": 0, "imageOffset": 4096}]},
         {
@@ -37,7 +37,7 @@ class SummarizeTests(unittest.TestCase):
         text = crash.summarize(HEADER + "\n" + json.dumps(BODY))
         self.assertIn("EXC_BAD_ACCESS SIGSEGV KERN_INVALID_ADDRESS at 0x0", text)
         self.assertIn("Crashed thread 1 com.apple.root.default-qos", text)
-        self.assertIn("ClipCutPackageTests", text)
+        self.assertIn("SymlPackageTests", text)
         self.assertIn("MovieWriter.append(_:) + 52", text)
         self.assertIn("?", text.splitlines()[-1])
         self.assertNotIn("libsystem_kernel", text)
@@ -56,7 +56,7 @@ class FindReportsTests(unittest.TestCase):
             directory = pathlib.Path(tmp)
             names = [
                 "swiftpm-testing-helper-2026-12-19-152016.ips",
-                "ClipCutPackageTests-2026-12-19-152016.ips",
+                "SymlPackageTests-2026-12-19-152016.ips",
                 "Safari-2026-12-19-152016.ips",
                 "swiftpm-testing-helper-2026-12-19-100000.ips",
                 "swiftpm-testing-helper-notes.txt",

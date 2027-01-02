@@ -110,8 +110,8 @@ class TrackerTests(unittest.TestCase):
     def test_xctest_cases_are_not_listed(self):
         unfinished = self.feed(
             "Test Suite 'All tests' started at 2026-12-20 00:05:13.684.",
-            "Test Case '-[ClipCutTests.Old testOne]' started.",
-            "Test Case '-[ClipCutTests.Old testOne]' passed (0.001 seconds).",
+            "Test Case '-[SymlTests.Old testOne]' started.",
+            "Test Case '-[SymlTests.Old testOne]' passed (0.001 seconds).",
         )
         self.assertEqual(unfinished, [])
 

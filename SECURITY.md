@@ -1,15 +1,15 @@
 # Security
 
-ClipCut can see everything on your screen, so security problems are taken
+Syml can see everything on your screen, so security problems are taken
 seriously and handled privately until a fix ships.
 
 ## Reporting a vulnerability
 
 Report it through GitHub's private vulnerability reporting:
-[open a private advisory](https://github.com/clipcut-app/clipcut/security/advisories/new).
+[open a private advisory](https://github.com/syml-app/syml/security/advisories/new).
 Please do not open a public issue, pull request or discussion about it.
 
-Include what you found, how to reproduce it, the ClipCut and macOS versions, and
+Include what you found, how to reproduce it, the Syml and macOS versions, and
 what an attacker could do with it. A proof of concept helps but is not required.
 
 What to expect:
@@ -33,28 +33,28 @@ In scope:
 - Recording or keeping anything the user did not ask to record
 - Any network traffic other than the update check the user turned on
 - Weaknesses in the update feed, code signing or release process
-- Anything that lets another process control ClipCut or read its recordings
+- Anything that lets another process control Syml or read its recordings
 
 Out of scope: problems that need an attacker who already has full control of
 the user's account, and bugs in macOS itself (report those to Apple).
 
 ## What the app is allowed to do
 
-ClipCut asks for as little as possible. The app is not released yet; this is what
+Syml asks for as little as possible. The app is not released yet; this is what
 version 1 is designed to ask for.
 
 | Permission or entitlement | Why | When |
 | --- | --- | --- |
 | Screen Recording | To record the screen | When you first record |
-| Movies folder, read and write | To save recordings and MP4s in ~/Movies/ClipCut. macOS grants the whole Movies folder; ClipCut only uses ~/Movies/ClipCut | Always |
-| User-selected files, read and write | To open projects, and to save in the folder you choose in Settings. macOS lets ClipCut remember that folder until you choose another or press Reset. If something was saved there, access lasts until ClipCut quits | Always |
-| Login item | To open ClipCut when you log in | Only if you turn on Open at login |
+| Movies folder, read and write | To save recordings and MP4s in ~/Movies/Syml. macOS grants the whole Movies folder; Syml only uses ~/Movies/Syml | Always |
+| User-selected files, read and write | To open projects, and to save in the folder you choose in Settings. macOS lets Syml remember that folder until you choose another or press Reset. If something was saved there, access lasts until Syml quits | Always |
+| Login item | To open Syml when you log in | Only if you turn on Open at login |
 | Outgoing network | To check for updates | Only if you allow update checks |
 
 No microphone, camera, contacts, location or other access.
 
-While recording, ClipCut also records pointer position, clicks and scrolls, so the
-cursor can be drawn again. That needs no permission beyond Screen Recording. ClipCut
+While recording, Syml also records pointer position, clicks and scrolls, so the
+cursor can be drawn again. That needs no permission beyond Screen Recording. Syml
 never asks for key events, and does not use Input Monitoring or Accessibility: CI
 fails if the code calls anything that needs either. It also asks macOS how often each
 mouse button was pressed, to catch very short clicks, and never how often keys were.
@@ -62,7 +62,7 @@ mouse button was pressed, to catch very short clicks, and never how often keys w
 ### Entitlements
 
 The app runs in the App Sandbox with the Hardened Runtime. Screen Recording is a
-permission macOS asks you for, not an entitlement. The entitlements file, `App/ClipCut.entitlements`, grants exactly the keys below,
+permission macOS asks you for, not an entitlement. The entitlements file, `App/Syml.entitlements`, grants exactly the keys below,
 each set to true, and CI fails if the two differ. The network entitlement is
 added together with the update check; until then the app cannot reach the
 network at all.
@@ -75,11 +75,11 @@ com.apple.security.files.user-selected.read-write
 
 ### The command-line tool
 
-`clipcut` is built from source and is not part of the app. It runs without the
+`syml` is built from source and is not part of the app. It runs without the
 sandbox, with the same access as the terminal that starts it.
 
 ## Project files are untrusted
 
-Project packages can come from anyone. ClipCut limits their size, checks every
+Project packages can come from anyone. Syml limits their size, checks every
 field, refuses paths that leave the package, and decodes media only through
 Apple's frameworks. Bugs in that handling are in scope.

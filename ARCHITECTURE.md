@@ -1,13 +1,13 @@
 # Architecture
 
-ClipCut records raw media plus a log of pointer events, keeps every edit in a
+Syml records raw media plus a log of pointer events, keeps every edit in a
 small JSON file, and draws each output frame from those two things. Nothing is
 baked into the video until export.
 
 ```
  record                      edit                         preview / export
 ┌──────────────┐   media   ┌───────────────┐  project   ┌──────────────────┐
-│ Capture      │──────────▶│ demo.clipcut/ │───────────▶│ Render           │──▶ screen
+│ Capture      │──────────▶│ demo.syml/    │───────────▶│ Render           │──▶ screen
 │ screen video │  events   │  project.json │            │ one Metal graph  │
 │ pointer log  │──────────▶│  media/       │            └────────┬─────────┘
 └──────────────┘           │  events.jsonl │                     │ frames
@@ -26,7 +26,7 @@ baked into the video until export.
   `project.json`. Undo is cheap and nothing is lost.
 - **The cursor is data.** The real cursor is hidden from capture. It is redrawn
   from the event log, so its size can change after recording.
-- **Every edit is a command.** The editor, the `clipcut` tool and any later
+- **Every edit is a command.** The editor, the `syml` tool and any later
   automation all go through `EditCommand`, so there is one code path to test.
 - **Project files are untrusted input.** They may come from someone else. Decoding
   is size-limited, versioned, validated, and paths may not leave the package.
@@ -37,21 +37,21 @@ All modules live in one Swift package (`Package.swift`).
 
 | Module | Status | Contents | Builds on Linux |
 | --- | --- | --- | --- |
-| `ClipCutCore` | in place | Project model, format versions and validation, timeline maths, event log format, edit commands | Yes |
-| `ClipCutCommandLine`, `clipcut` | in place | The command-line tool | Yes, except `export` |
-| `ClipCutRender` | in place | The compositor: background, shadow, rounded corners, zooms and cursor, drawn with Metal | No |
-| `ClipCutCapture` | in place | ScreenCaptureKit display, window and area capture, pointer events, crash-safe writer | No |
-| `ClipCutExport` | in place | MP4 export: plans size and frame times, reads the recording's frames, draws each one through the compositor and encodes H.264 | No |
-| `ClipCutDesign` | in place | Design tokens as plain values: colours, type, spacing, shapes, motion | No |
-| `ClipCutApp` | in place, not released | The app: floating toolbar, recording controls, editor window, timeline. Bundled by `scripts/build-app.sh` | No |
+| `SymlCore` | in place | Project model, format versions and validation, timeline maths, event log format, edit commands | Yes |
+| `SymlCommandLine`, `syml` | in place | The command-line tool | Yes, except `export` |
+| `SymlRender` | in place | The compositor: background, shadow, rounded corners, zooms and cursor, drawn with Metal | No |
+| `SymlCapture` | in place | ScreenCaptureKit display, window and area capture, pointer events, crash-safe writer | No |
+| `SymlExport` | in place | MP4 export: plans size and frame times, reads the recording's frames, draws each one through the compositor and encodes H.264 | No |
+| `SymlDesign` | in place | Design tokens as plain values: colours, type, spacing, shapes, motion | No |
+| `SymlApp` | in place, not released | The app: floating toolbar, recording controls, editor window, timeline. Bundled by `scripts/build-app.sh` | No |
 
-`ClipCutCore` imports only Foundation. Anything that needs an Apple media or UI
+`SymlCore` imports only Foundation. Anything that needs an Apple media or UI
 framework goes in another module, so the core keeps building and testing on Linux.
 The macOS-only modules are declared inside `#if os(macOS)` in `Package.swift`.
 
 Dependencies point one way: `Core` ← `Capture`, `Render` ← `Export` ← `App`.
 Only `App` imports SwiftUI. `Capture` and `Render` use AppKit in a few places: to
-follow the pointer, to keep ClipCut's own windows and Finder's desktop icons out of a
+follow the pointer, to keep Syml's own windows and Finder's desktop icons out of a
 recording, and to get the system's arrow.
 
 ## Time
@@ -65,10 +65,10 @@ until the timeline changes; its lookups are a binary search with no allocation.
 
 ## The project package
 
-A project is a folder with the `.clipcut` extension:
+A project is a folder with the `.syml` extension:
 
 ```
-demo.clipcut/
+demo.syml/
   project.json      edits and settings, versioned
   media/screen.mov  the recording
   events.jsonl      pointer events, if recorded
@@ -89,4 +89,4 @@ demo.clipcut/
 
 Capture sits behind a protocol, so most tests feed the pipeline from a synthetic
 source and need no permission. The tests that record the real screen run only when
-`CLIPCUT_REAL_CAPTURE` is set, as it is on CI, where macOS already lets them.
+`SYML_REAL_CAPTURE` is set, as it is on CI, where macOS already lets them.

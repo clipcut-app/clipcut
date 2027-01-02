@@ -1,6 +1,6 @@
 # Fonts
 
-ClipCut's two typefaces, copied unchanged into `ClipCut.app/Contents/Resources/Fonts`
+Syml's two typefaces, copied unchanged into `Syml.app/Contents/Resources/Fonts`
 by `scripts/build-app.sh`. The app builds each face straight from its bundled file,
 so a copy installed on the Mac is never used and nothing is registered with the system.
 
