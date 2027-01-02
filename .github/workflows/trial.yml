@@ -22,19 +22,17 @@ jobs:
         with:
           persist-credentials: false
       - run: swift build --build-tests 2>&1 | grep -E "error|Build" | tail -60; exit ${PIPESTATUS[0]}
-      - name: The sheet test on a busy Mac
+      - name: The sheet test with the fix
         if: matrix.run == 'load'
         run: |
-          sysctl -n hw.ncpu
-          TRACE_ALL=1 swift test --skip-build --filter whatReachesOutOfAWindowIsCutOff || true
-          for load in 4 8 16 32; do
-            for n in $(seq $load); do yes > /dev/null & done
-            for i in 1 2 3 4 5 6 7 8 9 10; do
-              echo "load $load run $i"
-              swift test --skip-build --filter whatReachesOutOfAWindowIsCutOff || true
-            done
-            kill $(jobs -p) || true
-          done
+          for i in 1 2 3 4 5 6 7 8; do swift test --skip-build --filter whatReachesOutOfAWindowIsCutOff || true; done
+      - name: The sheet test without the fix
+        if: matrix.run == 'load'
+        run: |
+          git fetch -q --depth 1 https://github.com/clipcut-app/clipcut main
+          git checkout -q FETCH_HEAD -- Sources/ClipCutCapture/WindowCut.swift
+          swift build --build-tests 2>&1 | grep -E "error|Build" | tail; echo WITHOUT
+          for i in 1 2 3 4 5 6 7 8; do swift test --skip-build --filter whatReachesOutOfAWindowIsCutOff || true; done
       - name: All tests, three times
         if: matrix.run == 'suite'
         run: for i in 1 2 3; do swift test --skip-build || true; done

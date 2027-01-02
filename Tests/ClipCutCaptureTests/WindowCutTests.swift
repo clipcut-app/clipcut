@@ -201,6 +201,61 @@ import Testing
         #expect(screen.takesPicture(at: 290))
     }
 
+    /// A window that opens has all filmed again. The attached one closes just then, and what is
+    /// filmed seems to have stayed as large as it was, so the part before is asked for.
+    static func afterAnAttachedWindowClosedAsAnotherOpened() -> Screen {
+        let screen = Screen([child])
+        #expect(!screen.takes(withChild, at: 0))
+        screen.answers(at: 30)
+        #expect(screen.takes(window.size, at: 100))
+        screen.others = [child, second]
+        #expect(screen.idles(at: 300))
+        #expect(!screen.takes(withChild, at: 320))
+        screen.answers(at: 330)
+        screen.others = [second]
+        #expect(screen.idles(at: 390))
+        #expect(screen.asks == [childPart, nil, childPart])
+        return screen
+    }
+
+    /// It was larger for a moment only. The one frame that shows it comes before the stream's
+    /// answer has settled, and a still window sends no other.
+    @Test(arguments: [true, false]) func aPartThatTurnsOutWrongIsGivenUpInAStillWindow(_ isIdle: Bool) {
+        let screen = Self.afterAnAttachedWindowClosedAsAnotherOpened()
+        // What is left of the window from 200, 160 on.
+        #expect(!screen.takes(CGSize(width: 100, height: 80), at: 400))
+        screen.answers(at: 410)
+        if isIdle {
+            #expect(screen.idles(at: 470))
+        } else {
+            #expect(!screen.takesPicture(at: 470))
+        }
+        #expect(screen.asks == [Self.childPart, nil, Self.childPart, nil])
+        #expect(!screen.takes(Self.window.size, at: 480))
+        screen.answers(at: 490)
+        #expect(screen.takesPicture(at: 750))
+    }
+
+    /// Nothing on screen says that it is the right part, and a picture doesn't either.
+    @Test func aPictureOfAPartThatNothingAccountsForIsNotTaken() {
+        let screen = Self.afterAnAttachedWindowClosedAsAnotherOpened()
+        screen.answers(at: 410)
+        #expect(!screen.takesPicture(at: 660))
+        #expect(screen.takes(Self.window.size, at: 700))
+        #expect(!screen.takesPicture(at: 900))
+        #expect(screen.asks == [Self.childPart, nil, Self.childPart])
+    }
+
+    /// A frame from before the change is larger than the part, and says nothing about it.
+    @Test func aFrameFromBeforeThePartDoesNotEndIt() {
+        let screen = Screen([Self.child])
+        #expect(!screen.takes(Self.withChild, at: 0))
+        #expect(!screen.takes(Self.withChild, at: 20))
+        screen.answers(at: 30)
+        #expect(!screen.idles(at: 100))
+        #expect(screen.takesPicture(at: 290))
+    }
+
     @Test func aWindowWithNothingAttachedIsNotLookedAtWhileItIsStill() {
         let screen = Screen([Self.second])
         #expect(screen.takes(Self.window.size, at: 0))

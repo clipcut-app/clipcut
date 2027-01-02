@@ -296,9 +296,10 @@ struct OwnWindowCaptureTests {
 
     /// A window attached to the recorded one, as a sheet is, reaches past its left edge and its
     /// top, and a part of it is inside. The window keeps its size and place, which is also where
-    /// pointer positions put it, and what is inside is recorded.
-    @Test(.enabled(if: RealCapture.isAllowed)) func whatReachesOutOfAWindowIsCutOff() async throws {
-        WindowCut.trace.withLock { $0 = [] }
+    /// pointer positions put it, and what is inside is recorded. Also when it closes just after
+    /// another window of the app has opened, which has all that is filmed measured again.
+    @Test(.enabled(if: RealCapture.isAllowed), arguments: [nil, 60, 90, 120, 150, 180])
+    func whatReachesOutOfAWindowIsCutOff(afterAnotherOpened milliseconds: Int?) async throws {
         let marker = await MarkerWindow(on: CGMainDisplayID())
         let window = DisplayCaptureSource.Window(id: CGWindowID(await marker.window.windowNumber), processID: getpid())
         try await Self.waitUntilListed(window)
@@ -312,9 +313,6 @@ struct OwnWindowCaptureTests {
             for try await sample in samples {
                 guard case .frame(let frame) = sample else { continue }
                 let picture = (MarkerPicture(frame.pixelBuffer), Self.markerSamples(in: frame.pixelBuffer))
-                WindowCut.log(
-                    "TEST \(Unmanaged.passUnretained(frame.pixelBuffer).toOpaque()) \(frame.time) "
-                        + "\(picture.0.marker.map { "\($0)" } ?? "none") \(picture.1)")
                 pictures.withLock { $0.append(picture) }
             }
         }
@@ -337,7 +335,18 @@ struct OwnWindowCaptureTests {
         try await Task.sleep(for: .milliseconds(500))
         let bounds = try #require(DisplayCaptureSource.windowBounds(window))
         let during = pictures.withLock { $0 }
-        WindowCut.log("TEST closes the attached window")
+        let other = await MainActor.run { () -> NSWindow? in
+            guard milliseconds != nil else { return nil }
+            let frame = marker.window.frame
+            let other = NSWindow(
+                contentRect: NSRect(x: frame.maxX - 20, y: frame.minY - 60, width: 100, height: 70),
+                styleMask: .borderless, backing: .buffered, defer: false)
+            other.isReleasedWhenClosed = false
+            other.orderFrontRegardless()
+            CATransaction.flush()
+            return other
+        }
+        if let milliseconds { try await Task.sleep(for: .milliseconds(milliseconds)) }
         await MainActor.run {
             marker.window.removeChildWindow(attached)
             attached.close()
@@ -346,6 +355,7 @@ struct OwnWindowCaptureTests {
         try await Self.wait { pictures.withLock { ($0.last?.marked ?? 0) >= whole * 999 / 1000 } }
         try await Task.sleep(for: .milliseconds(500))
         await source.stop()
+        await other?.close()
         await marker.close()
         try await watching.value
         // From when the window was first in a frame.
@@ -354,11 +364,6 @@ struct OwnWindowCaptureTests {
         print(
             "QA attached window: \(during.count) then \(all.count) frames, \(wrong.count) with the window elsewhere, "
                 + "last \(all.last as Any)")
-        WindowCut.log("TEST end")
-        let lines = WindowCut.trace.withLock { $0 }
-        for line in lines where !wrong.isEmpty || ProcessInfo.processInfo.environment["TRACE_ALL"] != nil {
-            print("TRACE \(line)")
-        }
         #expect((during.last?.marked ?? whole) < whole * 99 / 100, "the attached window is not in the recording")
         #expect((all.last?.marked ?? 0) >= whole * 999 / 1000, "the attached window is still in the recording")
         #expect(wrong.isEmpty, "\(wrong.first as Any)")

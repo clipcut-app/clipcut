@@ -24,6 +24,15 @@ swift test
 swift format lint --strict --recursive Package.swift Sources Tests Fuzz
 ```
 
+On a slow or busy Mac, run the tests as CI does, 24 at a time:
+
+```sh
+SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH=24 swift test
+```
+
+Without that all of them start at once and wait for the one main thread. Time limits run
+meanwhile, so tests that take two seconds by themselves can fail after sixty.
+
 `swift format` ships with the Swift toolchain. To fix formatting in place:
 
 ```sh

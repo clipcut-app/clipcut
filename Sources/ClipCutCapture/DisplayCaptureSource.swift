@@ -505,7 +505,6 @@ public final class DisplayCaptureSource: CaptureSource {
         nonisolated(unsafe) let settings = settings
         return { isCurrent in
             let asked = StreamOutput.now()
-            WindowCut.log("SHOT asked, part \(settings.sourceRect)")
             let shot = try? await SCScreenshotManager.captureSampleBuffer(
                 contentFilter: filter, configuration: settings)
             // A picture of another size or format would end the recording at the stream's next one.
@@ -513,9 +512,6 @@ public final class DisplayCaptureSource: CaptureSource {
                 CVPixelBufferGetHeight(picture) == settings.height,
                 CVPixelBufferGetPixelFormatType(picture) == settings.pixelFormat
             else { return }
-            WindowCut.log(
-                "SHOT arrived, asked \(WindowCut.ms(asked)), part \(settings.sourceRect) current=\(isCurrent()) "
-                    + "\(Unmanaged.passUnretained(picture).toOpaque())")
             output.receiveFirst(picture, askedAt: asked, isCurrent: isCurrent)
         }
     }
@@ -629,15 +625,6 @@ public final class DisplayCaptureSource: CaptureSource {
             guard buffer.isValid, buffer.presentationTimeStamp.isNumeric else { return endSilence() }
             let nanoseconds = Self.nanoseconds(buffer.presentationTimeStamp)
             let status = Self.status(of: buffer)
-            if status == .complete {
-                let all = CMSampleBufferGetSampleAttachmentsArray(buffer, createIfNecessary: false)
-                let info = (all as? [[SCStreamFrameInfo: Any]])?.first
-                WindowCut.log(
-                    "SAMPLE \(WindowCut.ms(nanoseconds)) size=\(WindowCut.filmedSize(of: buffer).map { "\($0)" } ?? "NONE") "
-                        + "content=\(info?[.contentRect] ?? "-") scale=\(info?[.contentScale] ?? "-") "
-                        + "\(buffer.imageBuffer.map { "\(Unmanaged.passUnretained($0).toOpaque())" } ?? "no picture")"
-                        .replacingOccurrences(of: "\n", with: " "))
-            }
             if status == .complete, let filmed = WindowCut.filmedSize(of: buffer), !cut.takes(filmed, at: nanoseconds) {
                 // The picture from before stays.
                 return receive(.idle, at: nanoseconds, picture: nil)

@@ -1,4 +1,3 @@
-import Foundation
 import CoreGraphics
 import CoreMedia
 import ScreenCaptureKit
@@ -137,7 +136,6 @@ final class WindowCut: Sendable {
         var longestHold = WindowCut.longestHold
 
         mutating func ask(for cut: Cut, at now: Int64, isResizing: Bool = false) -> () -> Void {
-            WindowCut.log("ASK \(WindowCut.ms(now)) \(cut.part.map { "\($0)" } ?? "all")")
             (before, self.cut) = (self.cut, cut)
             if cut.part != nil { newest = cut }
             // Given up once is enough until the stream has answered.
@@ -175,21 +173,6 @@ final class WindowCut: Sendable {
 
     private let state: Mutex<State>
 
-    static let trace = Mutex<[String]>([])
-    static func log(_ line: String) {
-        let now = CMClockGetTime(CMClockGetHostTimeClock()).seconds
-        trace.withLock { $0.append(String(format: "%.4f ", now) + line) }
-    }
-    static func ms(_ nanoseconds: Int64) -> String {
-        nanoseconds == .min ? "min" : nanoseconds == .max ? "max" : String(format: "%.4f", Double(nanoseconds) / 1e9)
-    }
-    private static func text(_ state: State) -> String {
-        "cut=\(state.cut.part.map { "\($0)" } ?? "all") before=\(state.before.part.map { "\($0)" } ?? "all") "
-            + "changing=\(state.isChanging) resizing=\(state.isResizing) changedAt=\(ms(state.changedAt)) looked=\(ms(state.lookedAt)) "
-            + "good=\(state.good.map { "\($0)" } ?? "-") unexplained=\(state.unexplained.map { "\($0)" } ?? "-") "
-            + "unsettled=\(state.unsettled.map { "\($0)" } ?? "-") takesAll=\(ms(state.takesAllUntil)) refused=\(ms(state.refusedUntil)) failures=\(state.failures)"
-    }
-
     init(longestHold: Int64 = WindowCut.longestHold) { state = Mutex(State(longestHold: longestHold)) }
 
     /// Sizes and places this close are the same, in points.
@@ -204,12 +187,7 @@ final class WindowCut: Sendable {
 
     /// Does nothing until this is called, and after `end`.
     func start(see: @escaping See, change: @escaping Change) {
-        let logged: See = {
-            let seen = see()
-            WindowCut.log("  SEEN \(seen.map { "\($0.window) others \($0.others.map { "\($0.id):\($0.bounds)" })" } ?? "nothing")")
-            return seen
-        }
-        state.withLock { if !$0.hasEnded { ($0.see, $0.change) = (logged, change) } }
+        state.withLock { if !$0.hasEnded { ($0.see, $0.change) = (see, change) } }
     }
 
     func end() {
@@ -227,9 +205,7 @@ final class WindowCut: Sendable {
     /// Whether to record a frame that shows `filmed` points, timed at `now` in nanoseconds.
     func takes(_ filmed: CGSize, at now: Int64) -> Bool {
         let (takes, change) = state.withLock { state -> (Bool, (() -> Void)?) in
-            let old = Self.text(state)
             let answer = Self.takes(filmed, at: now, &state)
-            Self.log("FRAME \(Self.ms(now)) filmed=\(filmed) takes=\(answer.0) asks=\(answer.1 != nil) | \(old) | then \(Self.text(state))")
             if answer.0, let window = state.window, !Self.isAbout(filmed, window) { state.odd += 1 }
             return answer
         }
@@ -339,22 +315,17 @@ final class WindowCut: Sendable {
     /// Whether to record a picture that was asked for and has come at `now`. It doesn't say how
     /// much it shows, as the stream's own do, so the app's windows are always looked at afresh.
     /// Not while something else is being asked for or that has only just been answered, nor after
-    /// all was until a frame has shown how much that is.
+    /// all was until a frame has shown how much that is, nor of a part that no window on screen
+    /// accounts for: only the stream's frames say whether that one is right.
     func takesPicture(at now: Int64) -> Bool {
-        let old = state.withLock { Self.text($0) }
-        let answer = takesPictureReally(at: now)
-        Self.log("PICTURE \(Self.ms(now)) takes=\(answer) | \(old)")
-        return answer
-    }
-
-    private func takesPictureReally(at now: Int64) -> Bool {
         if let change = look(at: now, isAfresh: true) {
             change()
             return false
         }
         return state.withLock { state in
             guard state.newest != nil, now >= state.refusedUntil else { return true }
-            let isKnown = state.cut.part != nil || state.good != nil || state.unexplained != nil
+            let isKnown =
+                state.cut.part == nil ? state.good != nil || state.unexplained != nil : !state.cut.attached.isEmpty
             return !state.isChanging && now >= state.changedAt && isKnown
         }
     }
@@ -374,6 +345,14 @@ final class WindowCut: Sendable {
             }
             guard let seen else { return nil }
             if !state.cut.isCurrent(seen) { return state.ask(for: state.cut.following(seen) ?? Cut(), at: now) }
+            // A frame of the part that was held back. One from before the change is larger.
+            if let filmed = state.unsettled, let part = state.cut.part, !state.isResizing,
+                !Self.isAbout(filmed, part.size), filmed.width <= part.width + Self.slack,
+                filmed.height <= part.height + Self.slack
+            {
+                state.unsettled = nil
+                return Self.part(filmed, at: now, isSettled: true, seen, &state).1
+            }
             return !state.cut.attached.isEmpty && state.cut.hasLostAll(seen) ? state.ask(for: Cut(), at: now) : nil
         }
     }
@@ -382,7 +361,6 @@ final class WindowCut: Sendable {
     /// what it did before, and is not asked again for a while. Returns what it films.
     func answered(at now: Int64, refused: Bool) -> CGRect? {
         state.withLock { state in
-            Self.log("ANSWER \(Self.ms(now)) refused=\(refused)")
             state.isChanging = false
             state.changedAt = refused ? now : now + Self.settling
             if state.takesAllUntil == .max { state.takesAllUntil = state.changedAt }

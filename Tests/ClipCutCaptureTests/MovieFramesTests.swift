@@ -82,6 +82,11 @@ import Testing
         #expect(plain.count(blue: 0...255, green: 0...255, red: 0...255) == 35)
         #expect(plain.count(blue: 4...12, green: 0...255, red: 0...255) == 3)
         #expect(plain.count(blue: 5...11, green: 0...255, red: 0...255) == 1)
+        // In some of the columns: 4, 8 and 12 are in columns 1 to 3 of the first row.
+        #expect(plain.count(4...12, 0...255, 0...255, in: 2..<Int.max) == 2)
+        #expect(plain.count(4...12, 0...255, 0...255, in: 0..<2) == 1)
+        #expect(plain.count(0...255, 0...255, 0...255, in: 5..<9) == 10)
+        #expect(plain.count(0...255, 0...255, 0...255, in: 7..<9) == 0)
         #expect(plain.count(blue: 0...255, green: 5...9, red: 0...255) == 2)
         #expect(plain.count(blue: 4...12, green: 0...255, red: 10...200) == 2)
         #expect(plain.count(blue: 200...255, green: 0...255, red: 0...255) == 0)
