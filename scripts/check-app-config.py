@@ -33,6 +33,9 @@ REQUIRED_INFO = {
     "CFBundleIconName": "AppIcon",
     "CFBundlePackageType": "APPL",
     "LSMinimumSystemVersion": "15.0",
+    # Without it macOS 26 offers codes from messages in every text field. Syml has no use for
+    # them, and the window macOS makes for them can end the app as an editor closes.
+    "NSAutoFillRequiresTextContentTypeForOneTimeCodeOnMac": True,
 }
 
 # Event taps, HID access, posting events to other apps, other apps' accessibility elements,

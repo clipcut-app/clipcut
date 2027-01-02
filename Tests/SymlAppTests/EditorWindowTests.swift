@@ -547,6 +547,8 @@ import Testing
         let first = try field()
         #expect(first.string == "12")
         #expect(first.selectedRange().length == 2)
+        // Without a type macOS 26 would offer a code from a message here.
+        #expect((first.delegate as? NSTextField)?.contentType == .syml)
         try press(29, "0")
         #expect(first.string == "0")
         #expect(inspector.value(of: .padding) == 12)

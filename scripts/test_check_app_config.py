@@ -32,6 +32,7 @@ INFO = {
     "CFBundleIconName": "AppIcon",
     "CFBundlePackageType": "APPL",
     "LSMinimumSystemVersion": "15.0",
+    "NSAutoFillRequiresTextContentTypeForOneTimeCodeOnMac": True,
 }
 
 ICON = {
@@ -94,6 +95,11 @@ class CheckAppConfigTests(unittest.TestCase):
     def test_missing_icon_file_fails(self):
         info = {k: v for k, v in INFO.items() if k != "CFBundleIconFile"}
         self.assertTrue(any("CFBundleIconFile" in p for p in self.run_check(info=info)))
+
+    def test_codes_offered_in_every_field_fail(self):
+        key = "NSAutoFillRequiresTextContentTypeForOneTimeCodeOnMac"
+        for info in [{k: v for k, v in INFO.items() if k != key}, dict(INFO, **{key: False})]:
+            self.assertTrue(any(key in p for p in self.run_check(info=info)))
 
 
 class CheckIconTests(unittest.TestCase):
