@@ -84,7 +84,7 @@ import Testing
         #expect(try names() == ["Signup.syml"])
         let file = try saved("signup.mp4")
         #expect(try file.renamed(to: "Signup", usesExclusiveRename: exclusive)?.fileName == "Signup.mp4")
-        #expect(try names() == ["Signup.syml", "Signup.mp4"])
+        #expect(try names() == ["Signup.mp4", "Signup.syml"])
         #expect(try contents("Signup.mp4") == "video")
     }
 
