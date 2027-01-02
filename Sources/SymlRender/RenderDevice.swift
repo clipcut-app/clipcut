@@ -1,5 +1,5 @@
-import SymlCore
 import Metal
+import SymlCore
 
 public enum RenderError: Error, CustomStringConvertible {
     case noMetalDevice

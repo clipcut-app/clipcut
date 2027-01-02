@@ -1,10 +1,10 @@
 import AVFoundation
-import SymlCore
 import CoreGraphics
 import CoreMedia
 import CoreVideo
 import Foundation
 import ScreenCaptureKit
+import SymlCore
 import Synchronization
 import Testing
 

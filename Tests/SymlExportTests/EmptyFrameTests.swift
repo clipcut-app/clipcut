@@ -1,9 +1,9 @@
+import Foundation
+import Metal
 import SymlCapture
 import SymlCore
 import SymlRender
 import SymlTestSupport
-import Foundation
-import Metal
 import Synchronization
 import Testing
 

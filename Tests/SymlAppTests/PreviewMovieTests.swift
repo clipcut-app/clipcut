@@ -1,11 +1,11 @@
 import AVFoundation
 import AppKit
+import CoreVideo
+import Metal
 import SymlCore
 import SymlExport
 import SymlRender
 import SymlTestSupport
-import CoreVideo
-import Metal
 import Synchronization
 import Testing
 

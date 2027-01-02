@@ -1,5 +1,5 @@
-import SymlCore
 import Metal
+import SymlCore
 
 /// Turns a decoded recording frame into a finished output frame: background,
 /// shadow, and the recording scaled into the padded area with rounded corners.

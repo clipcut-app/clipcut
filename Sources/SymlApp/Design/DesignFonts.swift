@@ -1,8 +1,8 @@
 import AppKit
-import SymlDesign
 import CoreText
 import Foundation
 import SwiftUI
+import SymlDesign
 import Synchronization
 import os
 

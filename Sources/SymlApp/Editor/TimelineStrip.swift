@@ -1,7 +1,7 @@
 import AppKit
+import SwiftUI
 import SymlCore
 import SymlDesign
-import SwiftUI
 
 /// The ruler, the film, and what sits on the film: the trimmed ends, splices, the mark,
 /// the trim handles and the playhead. Under the film, the zooms.

@@ -1,9 +1,9 @@
 import AVFoundation
 import AppKit
+import Foundation
 import SymlCapture
 import SymlDesign
 import SymlTestSupport
-import Foundation
 import Testing
 
 @testable import SymlApp

@@ -1,5 +1,5 @@
-import SymlDesign
 import SwiftUI
+import SymlDesign
 
 /// The selected zoom's settings, in the inspector's place: how close it goes, what it shows,
 /// and the same for all of the video. Removing it is in the timeline's bar.

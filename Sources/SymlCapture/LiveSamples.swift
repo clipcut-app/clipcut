@@ -1,5 +1,5 @@
-import SymlCore
 import CoreVideo
+import SymlCore
 import Synchronization
 
 /// How many frames of a recording got how far, to tell which stage left some out.

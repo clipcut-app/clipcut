@@ -1,6 +1,6 @@
 import AVFoundation
-import SymlCore
 import Foundation
+import SymlCore
 
 public enum ExportError: Error, Equatable, Sendable, CustomStringConvertible {
     /// The project has problems that `Project.validate()` reports. Nothing is exported from it.

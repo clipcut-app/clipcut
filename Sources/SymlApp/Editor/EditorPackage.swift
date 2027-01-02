@@ -1,5 +1,5 @@
-import SymlCore
 import Foundation
+import SymlCore
 
 #if canImport(Darwin)
     import Darwin

@@ -1,5 +1,5 @@
-import SymlDesign
 import SwiftUI
+import SymlDesign
 
 /// The inspector: the background, the frame around the recording, and the cursor. It
 /// never scrolls: its sections fit the smallest window.

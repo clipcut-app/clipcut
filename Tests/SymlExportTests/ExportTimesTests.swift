@@ -1,6 +1,6 @@
-import SymlCore
 import Foundation
 import OSLog
+import SymlCore
 import Testing
 
 @testable import SymlExport

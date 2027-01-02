@@ -1,6 +1,6 @@
-import SymlDesign
 import QuartzCore
 import SwiftUI
+import SymlDesign
 
 /// The editor window's layout: header across the top, preview in the middle, inspector on
 /// the right and the timeline along the bottom. Only the preview grows with the window.

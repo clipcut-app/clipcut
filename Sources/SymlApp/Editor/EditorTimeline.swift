@@ -1,6 +1,6 @@
-import SymlDesign
 import QuartzCore
 import SwiftUI
+import SymlDesign
 
 /// The timeline along the bottom of the editor: a bar of controls, then the ruler and the
 /// film under it.

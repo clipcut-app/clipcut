@@ -1,7 +1,7 @@
-import SymlDesign
-import SymlTestSupport
 import CoreGraphics
 import SwiftUI
+import SymlDesign
+import SymlTestSupport
 import Testing
 
 /// A view drawn off screen, as sRGB pixels at one pixel a point.

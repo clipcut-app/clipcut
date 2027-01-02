@@ -1,5 +1,5 @@
-import SymlTestSupport
 import CoreVideo
+import SymlTestSupport
 import Testing
 
 @Suite struct MovieFramesTests {

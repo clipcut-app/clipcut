@@ -1,6 +1,6 @@
 import AppKit
-import SymlDesign
 import SwiftUI
+import SymlDesign
 
 /// One sentence under the toolbar, with a button only for Screen Recording access.
 struct StatusSlipView: View {

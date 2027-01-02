@@ -1,6 +1,6 @@
 import AVFoundation
-import SymlCore
 import CoreVideo
+import SymlCore
 
 /// The recording as the finished video plays it: the kept spans of the movie joined end to
 /// end, so playback skips trimmed ends and cut spans with no pause at a splice.

@@ -1,5 +1,5 @@
-import SymlDesign
 import SwiftUI
+import SymlDesign
 
 /// What the toolbar becomes while recording: grip, the word RECORDING over the time, Stop,
 /// Discard and Hide, or the Discard confirm row. It has the toolbar's body and height; its

@@ -1,6 +1,6 @@
+import Foundation
 import SymlCore
 import SymlRender
-import Foundation
 
 /// What moves over a frame of the recording: the zoom, and where the cursor is drawn.
 struct PreviewMotion: Equatable, Sendable {

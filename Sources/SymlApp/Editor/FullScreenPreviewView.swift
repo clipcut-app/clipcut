@@ -1,7 +1,7 @@
-import SymlCore
-import SymlDesign
 import QuartzCore
 import SwiftUI
+import SymlCore
+import SymlDesign
 
 /// The picture over the whole display, with one strip near the bottom.
 struct FullScreenPreviewView: View {

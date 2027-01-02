@@ -1,5 +1,5 @@
-import SymlCore
 import CoreVideo
+import SymlCore
 
 /// Something that records the screen: a display, a window, an area, or a synthetic
 /// source in tests.

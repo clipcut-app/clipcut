@@ -1,5 +1,5 @@
-import SymlCore
 import Foundation
+import SymlCore
 
 /// The one sentence the StatusSlip under the toolbar can show. Never under the strip:
 /// while recording, notices stay on the strip.

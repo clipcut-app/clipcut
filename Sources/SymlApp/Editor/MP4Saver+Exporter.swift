@@ -1,6 +1,6 @@
+import Foundation
 import SymlCore
 import SymlExport
-import Foundation
 
 extension MP4Saver.Destination {
     /// ~/Movies/Syml, with no setting.

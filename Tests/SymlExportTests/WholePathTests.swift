@@ -1,7 +1,7 @@
 import AVFoundation
+import Foundation
 import SymlCapture
 import SymlCore
-import Foundation
 import Testing
 
 @testable import SymlExport

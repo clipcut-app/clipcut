@@ -1,7 +1,7 @@
 import AppKit
+import SwiftUI
 import SymlCapture
 import SymlDesign
-import SwiftUI
 
 /// The Settings window. It is made the first time it opens, and kept.
 @MainActor

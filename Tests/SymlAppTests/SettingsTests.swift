@@ -1,7 +1,7 @@
 import AppKit
+import Foundation
 import SymlCapture
 import SymlDesign
-import Foundation
 import Testing
 
 @testable import SymlApp

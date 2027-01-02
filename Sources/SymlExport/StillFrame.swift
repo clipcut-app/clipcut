@@ -1,9 +1,9 @@
-import SymlCore
-import SymlRender
 import CoreGraphics
 import CoreVideo
 import Foundation
 import ImageIO
+import SymlCore
+import SymlRender
 
 /// A picture of one frame of a video, as it was saved.
 public struct StillFrame: Hashable, Sendable {

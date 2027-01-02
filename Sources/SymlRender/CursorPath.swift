@@ -1,5 +1,5 @@
-import SymlCore
 import Foundation
+import SymlCore
 
 /// Where the pointer was at each moment of a recording, for drawing the cursor.
 ///

@@ -1,6 +1,6 @@
+import SwiftUI
 import SymlCore
 import SymlDesign
-import SwiftUI
 import Testing
 
 @testable import SymlApp

@@ -1,5 +1,5 @@
-import SymlCore
 import Foundation
+import SymlCore
 
 /// The part of a display a recording keeps, and its size in pixels: the whole display, or
 /// an area of it.

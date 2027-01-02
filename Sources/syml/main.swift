@@ -1,5 +1,5 @@
-import SymlCommandLine
 import Foundation
+import SymlCommandLine
 
 /// Returns the error number, or 0 once everything is written.
 @discardableResult @Sendable func write(_ text: String, to file: Int32) -> Int32 {

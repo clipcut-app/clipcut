@@ -1,6 +1,6 @@
 import AppKit
-import SymlDesign
 import SwiftUI
+import SymlDesign
 
 /// Three leader frames, 3 2 1, in the middle of the display being recorded. The marker box
 /// jumps to the current one on the beat; after 1 the whole row shows splice red for one

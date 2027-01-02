@@ -1,5 +1,5 @@
-import SymlCore
 import Foundation
+import SymlCore
 import Synchronization
 
 /// The folders of a package that is being recorded, held open from the moment they are made.

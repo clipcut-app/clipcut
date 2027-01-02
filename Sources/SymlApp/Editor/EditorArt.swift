@@ -1,5 +1,5 @@
-import SymlDesign
 import SwiftUI
+import SymlDesign
 
 /// The editor's own glyphs, drawn from the design system's 24 pt grid with square caps.
 struct EditorIcon: View {

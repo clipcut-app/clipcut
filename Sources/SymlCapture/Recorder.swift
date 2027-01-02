@@ -1,6 +1,6 @@
-import SymlCore
 import CoreVideo
 import Foundation
+import SymlCore
 import os
 
 public enum RecordingError: Error, Equatable, Sendable, CustomStringConvertible {

@@ -1,7 +1,7 @@
 import AppKit
+import Foundation
 import SymlCapture
 import SymlCore
-import Foundation
 import Synchronization
 import Testing
 

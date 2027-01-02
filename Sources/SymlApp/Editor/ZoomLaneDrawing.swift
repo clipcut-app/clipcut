@@ -1,6 +1,6 @@
+import SwiftUI
 import SymlCore
 import SymlDesign
-import SwiftUI
 
 /// Draws the zooms on their lane under the film. Nothing here takes input. The selected
 /// zoom's fill is laid over the lane, so it fades on its own and nothing else is touched.

@@ -1,9 +1,9 @@
 import AppKit
-import SymlCapture
-import SymlDesign
 import Observation
 import QuartzCore
 import SwiftUI
+import SymlCapture
+import SymlDesign
 
 /// Window state the header lays itself out around.
 @MainActor @Observable

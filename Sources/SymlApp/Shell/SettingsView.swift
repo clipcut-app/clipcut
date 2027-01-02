@@ -1,6 +1,6 @@
 import AppKit
-import SymlDesign
 import SwiftUI
+import SymlDesign
 
 /// The Settings window's content: the folder, and a row each for what is on or off.
 struct SettingsView: View {

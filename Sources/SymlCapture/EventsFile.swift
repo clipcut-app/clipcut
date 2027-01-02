@@ -1,5 +1,5 @@
-import SymlCore
 import Foundation
+import SymlCore
 
 /// Writes a recording's events file as the events arrive, so the pointer data is on disk
 /// with the movie if the recording is cut short, and the stop only has to write what is

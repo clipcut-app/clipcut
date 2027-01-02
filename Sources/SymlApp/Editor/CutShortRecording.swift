@@ -1,7 +1,7 @@
 import AVFoundation
+import Foundation
 import SymlCapture
 import SymlCore
-import Foundation
 
 /// A recording that was cut short, by a crash or a full disk: a package with its movie and
 /// no project. This only looks. `RecordingRecovery` makes the project, once the person who

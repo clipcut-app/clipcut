@@ -1,5 +1,5 @@
-import SymlCore
 import Metal
+import SymlCore
 import Testing
 
 @testable import SymlRender

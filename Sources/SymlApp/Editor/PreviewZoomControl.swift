@@ -1,5 +1,5 @@
-import SymlDesign
 import SwiftUI
+import SymlDesign
 
 /// Minus, the amount and plus, joined in one row under the preview. One stop for Tab and one
 /// part for VoiceOver: the arrows step it, and Space does what the amount does.

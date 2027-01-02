@@ -1,10 +1,10 @@
 import AppKit
 import Carbon
+import Foundation
+import SwiftUI
 import SymlCapture
 import SymlCore
 import SymlExport
-import Foundation
-import SwiftUI
 import Testing
 
 @testable import SymlApp

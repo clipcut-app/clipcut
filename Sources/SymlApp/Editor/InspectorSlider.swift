@@ -1,5 +1,5 @@
-import SymlCore
 import Foundation
+import SymlCore
 
 /// The inspector's sliders, and the one for the selected zoom's level: what each shows for a
 /// project, and the edit that sets it.

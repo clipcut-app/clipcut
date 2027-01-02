@@ -1,8 +1,8 @@
 import AVFoundation
-import SymlCore
-import SymlRender
 import CoreVideo
 import Metal
+import SymlCore
+import SymlRender
 
 /// Gives the recording's picture at a source time, as a texture the compositor can read.
 ///

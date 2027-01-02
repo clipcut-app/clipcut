@@ -1,9 +1,9 @@
 import AVFoundation
-import SymlCapture
-import SymlCore
 import CoreVideo
 import Foundation
 import Metal
+import SymlCapture
+import SymlCore
 import Testing
 
 @testable import SymlExport

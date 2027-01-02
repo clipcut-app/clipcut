@@ -1,8 +1,8 @@
 import AppKit
-import SymlCore
 import CoreGraphics
 import CoreMedia
 import Foundation
+import SymlCore
 import Synchronization
 import Testing
 

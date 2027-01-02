@@ -1,5 +1,5 @@
-import SymlCore
 import Foundation
+import SymlCore
 
 /// The rules for a recording's name, which names its package and every MP4 saved from it.
 ///

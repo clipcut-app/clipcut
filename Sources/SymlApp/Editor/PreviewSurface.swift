@@ -1,10 +1,10 @@
 import AppKit
-import SymlCore
-import SymlRender
 import CoreVideo
 import Metal
 import OSLog
 import QuartzCore
+import SymlCore
+import SymlRender
 
 /// Draws recording frames through the shared compositor, the same one Save MP4 uses.
 @MainActor

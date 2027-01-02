@@ -1,8 +1,8 @@
 import AppKit
-import SymlCore
-import SymlDesign
 import CoreText
 import SwiftUI
+import SymlCore
+import SymlDesign
 import Testing
 
 @testable import SymlApp

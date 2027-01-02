@@ -1,7 +1,7 @@
-import SymlCapture
-import SymlCore
 import Foundation
 import OSLog
+import SymlCapture
+import SymlCore
 import Testing
 
 extension ExporterTests {

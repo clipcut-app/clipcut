@@ -1,5 +1,5 @@
-import SymlDesign
 import SwiftUI
+import SymlDesign
 
 /// Off and On side by side, the chosen one filled. One stop for Tab: the arrows move and
 /// choose in one press.

@@ -1,7 +1,7 @@
 import AppKit
+import ScreenCaptureKit
 import SymlCapture
 import SymlCore
-import ScreenCaptureKit
 
 /// What a recording films.
 enum RecordingTarget: Equatable, Sendable {

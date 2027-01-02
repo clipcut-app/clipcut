@@ -1,5 +1,5 @@
-import SymlCore
 import Foundation
+import SymlCore
 
 /// Writes the project half a second after the last edit, so the editor has no Save for
 /// the project and nothing is lost when the window closes.

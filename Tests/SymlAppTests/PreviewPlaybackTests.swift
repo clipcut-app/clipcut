@@ -1,6 +1,6 @@
+import Foundation
 import SymlCore
 import SymlExport
-import Foundation
 import Testing
 
 @testable import SymlApp

@@ -1,5 +1,5 @@
-import SymlCore
 import Foundation
+import SymlCore
 
 /// How far the timeline is zoomed in and where along the film it is scrolled. The whole
 /// film fits the width until it is zoomed, and again whenever zooming out reaches the fit.

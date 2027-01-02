@@ -1,5 +1,5 @@
-import SymlCore
 import Observation
+import SymlCore
 
 /// What the inspector shows and does in one editor window, and the settings of the selected
 /// zoom, which take its place. Every change goes through the

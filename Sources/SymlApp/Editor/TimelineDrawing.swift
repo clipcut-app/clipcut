@@ -1,6 +1,6 @@
+import SwiftUI
 import SymlCore
 import SymlDesign
-import SwiftUI
 
 /// Draws the strip. Nothing here takes input.
 struct TimelineDrawing: View {

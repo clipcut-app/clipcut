@@ -1,6 +1,6 @@
 import AVFoundation
-import SymlCore
 import Foundation
+import SymlCore
 
 /// A project's recording, opened for reading, with what the movie says about itself.
 ///

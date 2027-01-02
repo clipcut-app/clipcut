@@ -1,5 +1,5 @@
-import SymlCore
 import Foundation
+import SymlCore
 
 /// The `syml` command: create, inspect, edit and export projects without the app.
 ///

@@ -1,7 +1,7 @@
 import AppKit
-import SymlDesign
 import QuartzCore
 import SwiftUI
+import SymlDesign
 
 /// The finished frame, drawn by the shared renderer, in its place on the stage.
 struct PreviewFrame: View {

@@ -1,5 +1,5 @@
-import SymlDesign
 import SwiftUI
+import SymlDesign
 
 extension ColorSchemeContrast {
     /// How wide a hairline is: wider with Increase Contrast.

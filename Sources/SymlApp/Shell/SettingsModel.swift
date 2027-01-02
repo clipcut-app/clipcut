@@ -1,6 +1,6 @@
 import AppKit
-import SymlDesign
 import Observation
+import SymlDesign
 
 /// What the Settings window shows and changes.
 @MainActor @Observable

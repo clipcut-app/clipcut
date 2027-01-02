@@ -1,5 +1,5 @@
-import SymlCore
 import Foundation
+import SymlCore
 import Testing
 
 @testable import SymlRender

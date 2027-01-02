@@ -1,6 +1,6 @@
+import Foundation
 import SymlCore
 import SymlExport
-import Foundation
 import Testing
 
 /// `Exporter.loadPointerEvents`, called the way the editor calls it: from another module.

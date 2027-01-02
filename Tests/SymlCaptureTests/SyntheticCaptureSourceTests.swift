@@ -1,6 +1,6 @@
 import AVFoundation
-import SymlCore
 import CoreVideo
+import SymlCore
 import Synchronization
 import Testing
 

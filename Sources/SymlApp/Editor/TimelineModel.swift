@@ -1,6 +1,6 @@
-import SymlCore
 import Foundation
 import Observation
+import SymlCore
 
 /// A zoom as it shows on the film.
 struct FilmZoom: Equatable, Identifiable, Sendable {

@@ -1,8 +1,8 @@
-import SymlCore
 import CoreGraphics
 import CoreVideo
 import Foundation
 import ScreenCaptureKit
+import SymlCore
 import Synchronization
 import Testing
 

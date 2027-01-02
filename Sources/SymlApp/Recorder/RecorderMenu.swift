@@ -1,6 +1,6 @@
 import AppKit
-import SymlDesign
 import SwiftUI
+import SymlDesign
 
 /// The menu bar menu. Everything people can set is in Settings.
 struct RecorderMenu: View {

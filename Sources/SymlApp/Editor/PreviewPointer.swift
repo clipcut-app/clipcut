@@ -1,8 +1,8 @@
+import Foundation
+import OSLog
 import SymlCore
 import SymlExport
 import SymlRender
-import Foundation
-import OSLog
 
 /// What the preview keeps of a recording's pointer. It is read once when the recording
 /// opens and used for every plan after that, so an edit never reads the events again.

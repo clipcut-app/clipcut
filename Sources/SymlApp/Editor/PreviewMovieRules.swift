@@ -1,5 +1,5 @@
-import SymlCore
 import Foundation
+import SymlCore
 
 /// One kept span of the recording, placed in the preview's joined video.
 struct PlacedSpan: Equatable, Sendable {

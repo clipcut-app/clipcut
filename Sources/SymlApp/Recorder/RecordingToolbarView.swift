@@ -1,6 +1,6 @@
 import AppKit
-import SymlDesign
 import SwiftUI
+import SymlDesign
 
 /// The floating bar: grip, close, Settings, the three modes, the source readout and Record.
 struct RecordingToolbarView: View {

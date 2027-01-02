@@ -1,8 +1,8 @@
-import SymlCapture
-import SymlCore
 import CoreVideo
 import Foundation
 import ImageIO
+import SymlCapture
+import SymlCore
 import Testing
 
 @testable import SymlExport

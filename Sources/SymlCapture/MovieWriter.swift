@@ -1,7 +1,7 @@
 import AVFoundation
-import SymlCore
 import CoreVideo
 import Foundation
+import SymlCore
 import Synchronization
 
 /// Encodes frames as HEVC into a QuickTime movie that is written in fragments.

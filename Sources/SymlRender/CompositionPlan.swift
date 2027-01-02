@@ -1,5 +1,5 @@
-import SymlCore
 import Foundation
+import SymlCore
 
 /// Everything the compositor needs from a project, worked out once.
 ///

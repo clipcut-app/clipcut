@@ -1,7 +1,7 @@
 import AppKit
-import SymlDesign
 import ScreenCaptureKit
 import SwiftUI
+import SymlDesign
 
 /// A borderless panel that floats over every app, full-screen ones included, without
 /// taking focus from the app in front.

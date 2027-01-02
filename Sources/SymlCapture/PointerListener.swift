@@ -1,6 +1,6 @@
 import AppKit
-import SymlCore
 import Foundation
+import SymlCore
 import Synchronization
 
 /// Follows the pointer for one recording and offers what it does as pointer events.

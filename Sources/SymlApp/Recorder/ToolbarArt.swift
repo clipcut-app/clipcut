@@ -1,5 +1,5 @@
-import SymlDesign
 import SwiftUI
+import SymlDesign
 
 /// The toolbar's icons and ornaments, drawn from the design system's 24 pt grid with
 /// square caps and mitre joins.

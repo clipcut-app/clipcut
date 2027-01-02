@@ -1,7 +1,7 @@
 import AppKit
-import SymlCore
 import CoreText
 import Metal
+import SymlCore
 import Testing
 
 @testable import SymlRender

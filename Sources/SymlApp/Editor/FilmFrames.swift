@@ -1,6 +1,6 @@
 import AVFoundation
-import SymlCore
 import Observation
+import SymlCore
 
 /// A frame read for the film.
 struct FilmPicture {

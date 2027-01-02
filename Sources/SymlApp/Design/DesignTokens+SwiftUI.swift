@@ -1,6 +1,6 @@
 import AppKit
-import SymlDesign
 import SwiftUI
+import SymlDesign
 
 extension Color {
     init(_ color: DesignColor, opacity: Double = 1) {

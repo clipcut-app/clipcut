@@ -1,6 +1,6 @@
 import AppKit
-import SymlDesign
 import SwiftUI
+import SymlDesign
 
 /// The last saved MP4, in the header: drag it into another app, click it to see it in
 /// Finder, or press ⌘C with it focused to copy the file.

@@ -1,6 +1,6 @@
-import SymlCore
 import CoreVideo
 import IOSurface
+import SymlCore
 import Synchronization
 
 /// A capture source that draws `SyntheticPattern` frames and plays back a pointer script,

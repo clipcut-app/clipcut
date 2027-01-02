@@ -1,6 +1,6 @@
-import SymlCore
 import CoreVideo
 import Metal
+import SymlCore
 import Testing
 
 @testable import SymlRender

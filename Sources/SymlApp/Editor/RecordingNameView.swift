@@ -1,6 +1,6 @@
 import AppKit
-import SymlDesign
 import SwiftUI
+import SymlDesign
 
 /// The recording's name in the header: a press opens a field in its place, and a drag moves
 /// the window as it does beside it.

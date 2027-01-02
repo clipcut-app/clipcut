@@ -1,9 +1,9 @@
 import AVFoundation
+import CoreVideo
+import Foundation
 import SymlCapture
 import SymlCore
 import SymlTestSupport
-import CoreVideo
-import Foundation
 import Synchronization
 import Testing
 

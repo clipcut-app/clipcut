@@ -1,9 +1,9 @@
 import AppKit
-import SymlCapture
-import SymlDesign
 import Observation
 import QuartzCore
 import SwiftUI
+import SymlCapture
+import SymlDesign
 
 /// The preview over the whole display, for looking only. It is a window over everything else
 /// there, so it comes at once and in the Space the editor is in. The picture is the editor's

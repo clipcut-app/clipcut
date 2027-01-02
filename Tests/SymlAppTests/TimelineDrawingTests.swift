@@ -1,7 +1,7 @@
-import SymlCore
-import SymlDesign
 import CoreGraphics
 import SwiftUI
+import SymlCore
+import SymlDesign
 import Testing
 
 @testable import SymlApp
