@@ -465,10 +465,10 @@ import Testing
     }
 
     @Test func onlyWhatARecoveryTakesIsOffered() async throws {
-        let upper = folder.appendingPathComponent("Other.SYML")
-        try FileManager.default.moveItem(at: package, to: upper)
-        #expect(await CutShortRecording.state(of: upper) == nil)
-        try FileManager.default.moveItem(at: upper, to: package)
+        let other = folder.appendingPathComponent("Other.mov")
+        try FileManager.default.moveItem(at: package, to: other)
+        #expect(await CutShortRecording.state(of: other) == nil)
+        try FileManager.default.moveItem(at: other, to: package)
         let elsewhere = folder.appendingPathComponent("elsewhere.mov")
         try FileManager.default.moveItem(at: movie, to: elsewhere)
         try FileManager.default.createSymbolicLink(at: movie, withDestinationURL: elsewhere)
