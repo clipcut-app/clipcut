@@ -1,8 +1,9 @@
 # Syml
 
-A screen recorder and editor for macOS. Record a display, a window or part of the
-screen, cut out the slow parts, put it on a background, and save an MP4 you can
-drop into a chat.
+*syml* (SIM-ul), Welsh for simple
+
+**Screen recording made simple.** Record your screen, make quick edits, and save a
+video. Free and open source, for Mac.
 
 Syml does one job and keeps everything on your Mac, unless you choose to save on a
 server or in a synced folder. There is no account, no telemetry and no upload.
