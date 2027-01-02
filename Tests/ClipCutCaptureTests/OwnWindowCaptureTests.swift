@@ -298,6 +298,7 @@ struct OwnWindowCaptureTests {
     /// top, and a part of it is inside. The window keeps its size and place, which is also where
     /// pointer positions put it, and what is inside is recorded.
     @Test(.enabled(if: RealCapture.isAllowed)) func whatReachesOutOfAWindowIsCutOff() async throws {
+        WindowCut.trace.withLock { $0 = [] }
         let marker = await MarkerWindow(on: CGMainDisplayID())
         let window = DisplayCaptureSource.Window(id: CGWindowID(await marker.window.windowNumber), processID: getpid())
         try await Self.waitUntilListed(window)
@@ -311,6 +312,9 @@ struct OwnWindowCaptureTests {
             for try await sample in samples {
                 guard case .frame(let frame) = sample else { continue }
                 let picture = (MarkerPicture(frame.pixelBuffer), Self.markerSamples(in: frame.pixelBuffer))
+                WindowCut.log(
+                    "TEST \(Unmanaged.passUnretained(frame.pixelBuffer).toOpaque()) \(frame.time) "
+                        + "\(picture.0.marker.map { "\($0)" } ?? "none") \(picture.1)")
                 pictures.withLock { $0.append(picture) }
             }
         }
@@ -333,6 +337,7 @@ struct OwnWindowCaptureTests {
         try await Task.sleep(for: .milliseconds(500))
         let bounds = try #require(DisplayCaptureSource.windowBounds(window))
         let during = pictures.withLock { $0 }
+        WindowCut.log("TEST closes the attached window")
         await MainActor.run {
             marker.window.removeChildWindow(attached)
             attached.close()
@@ -349,6 +354,11 @@ struct OwnWindowCaptureTests {
         print(
             "QA attached window: \(during.count) then \(all.count) frames, \(wrong.count) with the window elsewhere, "
                 + "last \(all.last as Any)")
+        WindowCut.log("TEST end")
+        let lines = WindowCut.trace.withLock { $0 }
+        for line in lines where !wrong.isEmpty || ProcessInfo.processInfo.environment["TRACE_ALL"] != nil {
+            print("TRACE \(line)")
+        }
         #expect((during.last?.marked ?? whole) < whole * 99 / 100, "the attached window is not in the recording")
         #expect((all.last?.marked ?? 0) >= whole * 999 / 1000, "the attached window is still in the recording")
         #expect(wrong.isEmpty, "\(wrong.first as Any)")
