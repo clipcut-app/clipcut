@@ -177,6 +177,18 @@ import Testing
         #expect(screen.asks == [Self.childPart, nil, Self.childPart])
     }
 
+    /// On a busy Mac a picture can take a while, and show the cut of a sheet that has gone since.
+    @Test func aPictureIsNotTakenOnTheWordOfTheLastLook() {
+        let screen = Screen([Self.sheet])
+        #expect(!screen.takes(Self.withSheet, at: 0))
+        screen.answers(at: 30)
+        #expect(screen.takes(Self.window.size, at: 40))
+        #expect(!screen.idles(at: 300))
+        screen.others = []
+        #expect(!screen.takesPicture(at: 310))
+        #expect(screen.asks == [Self.sheetPart, nil])
+    }
+
     @Test func aWindowWithNothingAttachedIsNotLookedAtWhileItIsStill() {
         let screen = Screen([Self.second])
         #expect(screen.takes(Self.window.size, at: 0))

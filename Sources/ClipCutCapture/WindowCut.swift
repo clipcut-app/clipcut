@@ -312,11 +312,12 @@ final class WindowCut: Sendable {
     /// after an attached window has gone, and a still window then sends no frame without it.
     func idled(at now: Int64) { look(at: now)?() }
 
-    /// Whether to record a picture that was asked for at `now`, which doesn't say how much it
-    /// shows, as the stream's own do. Not while something else is being asked for, nor after all
-    /// was until a frame has shown how much that is.
+    /// Whether to record a picture that was asked for and has come at `now`. It doesn't say how
+    /// much it shows, as the stream's own do, so the app's windows are always looked at afresh.
+    /// Not while something else is being asked for, nor after all was until a frame has shown how
+    /// much that is.
     func takesPicture(at now: Int64) -> Bool {
-        if let change = look(at: now) {
+        if let change = look(at: now, isAfresh: true) {
             change()
             return false
         }
@@ -327,12 +328,12 @@ final class WindowCut: Sendable {
         }
     }
 
-    private func look(at now: Int64) -> (() -> Void)? {
+    private func look(at now: Int64, isAfresh: Bool = false) -> (() -> Void)? {
         state.withLock { state in
             guard let see = state.see, state.cut.part != nil || state.unsettled != nil,
                 !state.isChanging, now >= state.changedAt,
                 now >= state.refusedUntil,
-                now >= state.lookedAt.addingReportingOverflow(Self.lookEvery).partialValue
+                isAfresh || now >= state.lookedAt.addingReportingOverflow(Self.lookEvery).partialValue
             else { return nil }
             let seen = see()
             state.lookedAt = now

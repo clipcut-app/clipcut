@@ -718,7 +718,8 @@ public final class DisplayCaptureSource: CaptureSource {
 
         private func use(_ taken: Taken) {
             guard taken.isCurrent(), !hasPicture else { return }
-            guard cut.takesPicture(at: taken.nanoseconds) else { return }
+            // It can have been on its way for a while, and the app's windows are as they are now.
+            guard cut.takesPicture(at: Self.now()) else { return }
             receive(.complete, at: taken.nanoseconds, picture: taken.frame.pixelBuffer)
         }
 
