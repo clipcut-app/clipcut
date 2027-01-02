@@ -422,10 +422,23 @@ jobs:
         shell: bash
         run: |
           canary="$RUNNER_TEMP/race"
+          # Two threads that wait for each other before they count. Work handed to a queue can all
+          # run on one thread on a busy Mac, and then there is no race to find.
           cat > "$canary.swift" <<'SWIFT'
-          import Dispatch
+          import Foundation
           nonisolated(unsafe) var counter = 0
-          DispatchQueue.concurrentPerform(iterations: 8) { _ in for _ in 0..<10_000 { counter += 1 } }
+          let here = [DispatchSemaphore(value: 0), DispatchSemaphore(value: 0)]
+          let done = DispatchSemaphore(value: 0)
+          for me in 0..<2 {
+            Thread.detachNewThread {
+              here[1 - me].signal()
+              here[me].wait()
+              for _ in 0..<10_000 { counter += 1 }
+              done.signal()
+            }
+          }
+          done.wait()
+          done.wait()
           print(counter)
           SWIFT
           xcrun swiftc -sanitize=thread "$canary.swift" -o "$canary"
