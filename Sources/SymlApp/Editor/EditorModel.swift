@@ -101,6 +101,14 @@ enum EditorStatus: Equatable {
         }
     }
 
+    /// The line comes with Report…: Syml failed, and there is nothing the person can put right.
+    var offersReport: Bool {
+        switch self {
+        case .encoderFailed, .recordingUnreadable, .stalled: true
+        default: false
+        }
+    }
+
     /// How a save into `folder` ended, when it went there because `skipped` was not available.
     /// The line names both folders where the ending has to do with them.
     func instead(of skipped: SaveFolderName, in folder: SaveFolderName) -> EditorStatus {
@@ -185,7 +193,17 @@ final class EditorModel {
         if case .keptMP4Name(let file) = renameFailure, file != saver.lastSaved?.fileName { return nil }
         return renameFailure
     }
-    private var renameFailure: EditorStatus?
+    private var renameFailure: EditorStatus? {
+        didSet { if let error = renameFailure.flatMap(ReportedError.init) { onError?(error) } }
+    }
+    /// Called with each error this window shows, from the one it opens with.
+    @ObservationIgnored var onError: (@MainActor (ReportedError) -> Void)? {
+        didSet {
+            saver.onError = onError
+            if isMediaMissing { onError?(.movieMissing) }
+            if cutShort != nil { onError?(.cutShort) }
+        }
+    }
     /// What VoiceOver reads about it.
     private(set) var renameNews: RenameNews?
     /// The newest rename, until it has ended.
@@ -339,6 +357,7 @@ final class EditorModel {
             previewFailed()
         } else {
             isMovieUnreadable = true
+            onError?(.cantPlay)
             playback?.pause()
         }
     }
@@ -347,6 +366,7 @@ final class EditorModel {
     func previewFailed() {
         hasPreviewFailed = true
         previewFailures += 1
+        onError?(.cantPlay)
         playback?.pause()
     }
 
@@ -562,6 +582,7 @@ final class EditorModel {
     private func savingFailed(_ failing: Bool) {
         if failing {
             status = .editsNotKept(folder: folderName ?? EditorPackage.folderName(of: package.currentURL))
+            onError?(.editsNotKept)
             isNewsOfRetry = false
             statusNews += 1
         } else if case .editsNotKept = status {

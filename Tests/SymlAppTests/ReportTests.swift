@@ -14,6 +14,8 @@ import Testing
         var copied: [String] = []
         var opened: [URL] = []
         var opens = true
+        /// Runs while a link is being opened.
+        var meanwhile: () -> Void = {}
 
         init(_ details: ReportDetails) { self.details = details }
 
@@ -22,6 +24,7 @@ import Testing
                 details: { self.details }, copy: { self.copied.append($0) },
                 open: {
                     self.opened.append($0)
+                    self.meanwhile()
                     return self.opens
                 })
         }
@@ -32,7 +35,7 @@ import Testing
         displays: [
             .init(width: 3456, height: 2234, scale: 2, framesPerSecond: 120),
             .init(width: 2560, height: 1440, scale: 1, framesPerSecond: 100),
-        ])
+        ], lastError: .encoderFailed)
 
     let mac = Mac(details)
 
@@ -56,10 +59,13 @@ import Testing
             Self.details.rows.map(\.spoken) == [
                 "Syml, 1.0 (214)", "macOS, 26.2 (25C56)", "Mac, Mac15,7, Apple M3 Pro",
                 "Displays, 3456 × 2234 at 2×, 120 Hz, 2560 × 1440 at 1×, 100 Hz",
+                "Last error, Save stopped: the video could not be encoded.",
             ])
         var none = Self.details
         none.displays = []
-        #expect(none.rows.last?.lines == ["None"])
+        none.lastError = nil
+        #expect(none.rows.suffix(2).map(\.lines) == [["None"], ["None"]])
+        #expect(none.text.hasSuffix("Displays: None\nLast error: None"))
         #expect(ReportDetails.Display(width: 800, height: 600, scale: 1.5).text == "800 × 600 at 1.5×")
     }
 
@@ -72,7 +78,7 @@ import Testing
 
     @Test func thisMacIsDescribedWithoutNames() {
         _ = NSApplication.shared
-        let details = ReportDetails.ofThisMac()
+        let details = ReportDetails.ofThisMac(lastError: nil)
         print("QA report: \(details.text)")
         #expect(details.system.wholeMatch(of: /\d+\.\d+(\.\d+)? \(\w+\)/) != nil)
         // The model and the chip.
@@ -98,6 +104,7 @@ import Testing
             try Self.items(of: link) == [
                 "template": "bug.yml", "version": "1.0 (214)", "macos": "26.2 (25C56), Mac15,7, Apple M3 Pro",
                 "displays": "3456 × 2234 at 2×, 120 Hz\n2560 × 1440 at 1×, 100 Hz",
+                "last-error": "Save stopped: the video could not be encoded.",
             ])
     }
 
@@ -148,6 +155,7 @@ import Testing
                 macOS 26.2 (25C56)
                 Mac15,7, Apple M3 Pro
                 Displays: 3456 × 2234 at 2×, 120 Hz; 2560 × 1440 at 1×, 100 Hz
+                Last error: Save stopped: the video could not be encoded.
                 """.replacing("\n", with: "\r\n"))
         // The address people have for other reports.
         #expect(try Self.file("CODE_OF_CONDUCT.md").contains(ReportRoute.address))
@@ -192,6 +200,10 @@ import Testing
         await model.writeEmail()
         model.closed()
         #expect(model.failure == nil)
+        // A mail app that takes a while to fail, and the window closes before that.
+        mac.meanwhile = { model.closed() }
+        await model.writeEmail()
+        #expect(model.failure == nil)
     }
 
     // MARK: The window
@@ -215,8 +227,8 @@ import Testing
         let before = window.frame
         let content = window.contentRect(forFrameRect: before)
         #expect(content.width == 560)
-        // 24, Copy, 16, four details with two displays, 16, a line, 24, and two rows of about 99 and 121.
-        #expect((430...475).contains(content.height), "\(content.height)")
+        // 24, Copy, 16, five details with two displays, 16, a line, 24, and two rows of about 99 and 121.
+        #expect((455...505).contains(content.height), "\(content.height)")
         try keep(window, as: "report")
 
         mac.opens = false

@@ -11,6 +11,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
     private var picker: NSOpenPanel?
     /// A folder macOS would not keep, until the window has said so.
     private(set) var refused: URL?
+    var onError: @MainActor (ReportedError) -> Void = { _ in }
     private var disks: [any NSObjectProtocol] = []
 
     init(model: SettingsModel, recorder: RecorderToolbarModel, loginItem: LoginItem) {
@@ -114,6 +115,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
     private func showRefusal() {
         guard let folder = refused, let window, window.isVisible else { return }
         refused = nil
+        onError(.folderNotKept)
         refusal(of: folder).beginSheetModal(for: window)
     }
 

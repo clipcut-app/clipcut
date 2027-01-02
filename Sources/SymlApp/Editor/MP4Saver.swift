@@ -102,7 +102,13 @@ final class MP4Saver {
 
     private(set) var state = State.idle
     /// What the status line says about saving, until the next save or edit clears it.
-    private(set) var status: EditorStatus?
+    private(set) var status: EditorStatus? {
+        didSet {
+            if status != oldValue, let error = status.flatMap(ReportedError.init) { onError?(error) }
+        }
+    }
+    /// Called with each error that a save ends with.
+    @ObservationIgnored var onError: (@MainActor (ReportedError) -> Void)?
     /// The last file saved from this window, for the file chip. Nil once it has been moved
     /// or deleted.
     private(set) var lastSaved: Saved?
@@ -356,11 +362,11 @@ final class MP4Saver {
         }
     }
 
-    /// An edit makes the last line about saving out of date. One with Show in Finder stays
-    /// until the next save: pressing that button may be what applies a value being typed,
+    /// An edit makes the last line about saving out of date. One with Show in Finder or Report…
+    /// stays until the next save: pressing that button may be what applies a value being typed,
     /// and the button must not go from under the press.
     func clearStatus() {
-        guard !isSaving, status?.showsInFinder != true else { return }
+        guard !isSaving, status?.showsInFinder != true, status?.offersReport != true else { return }
         status = nil
     }
 

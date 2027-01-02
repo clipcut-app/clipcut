@@ -19,7 +19,7 @@ final class ReportModel {
 
     /// What the window asks of macOS. Tests replace it.
     struct System {
-        var details: @MainActor () -> ReportDetails = { .ofThisMac() }
+        var details: @MainActor () -> ReportDetails
         var copy: @MainActor (String) -> Void = { text in
             NSPasteboard.general.clearContents()
             NSPasteboard.general.setString(text, forType: .string)
@@ -34,8 +34,10 @@ final class ReportModel {
     private(set) var isCopied = false
     private(set) var failure: Failure?
     @ObservationIgnored private let system: System
+    /// The last press, until the window closes. Only that one may still say that nothing opened.
+    @ObservationIgnored private var press = 0
 
-    init(system: System = System()) {
+    init(system: System) {
         self.system = system
         details = system.details()
     }
@@ -59,13 +61,16 @@ final class ReportModel {
     func closed() {
         isCopied = false
         failure = nil
+        press += 1
     }
 
     private func hand(_ link: URL?, or failure: Failure) async {
         self.failure = nil
+        press += 1
+        let own = press
         var isOpened = false
         if let link { isOpened = await system.open(link) }
-        if !isOpened { self.failure = failure }
+        if !isOpened, press == own { self.failure = failure }
     }
 
     private static func open(_ link: URL) async -> Bool {

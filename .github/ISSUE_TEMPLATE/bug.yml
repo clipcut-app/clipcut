@@ -43,3 +43,8 @@ body:
     attributes:
       label: Displays
       placeholder: "3456 × 2234 at 2×, 120 Hz"
+  - type: input
+    id: last-error
+    attributes:
+      label: Last error
+      placeholder: "The last one Syml showed, if any"

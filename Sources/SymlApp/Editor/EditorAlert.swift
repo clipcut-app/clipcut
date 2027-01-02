@@ -21,6 +21,8 @@ struct EditorAlert: Equatable, Sendable {
     /// Nobody has just asked for something that it answers, so it takes no keyboard: a Return
     /// meant for another window would press its button unread.
     private(set) var comesByItself = false
+    /// What a report calls it, when it is about an error.
+    private(set) var error: ReportedError?
     /// Whether it gets the keyboard, when Syml is the active app or not and another window
     /// of it has the keyboard or not.
     func takesKeyboard(isActive: Bool, isAnotherKey: Bool) -> Bool {
@@ -58,12 +60,14 @@ struct EditorAlert: Equatable, Sendable {
         case .unreadable:
             self.init("Syml can’t read this project. The recording inside it is untouched.", .ok, .showInFinder)
         }
+        error = ReportedError(failure)
     }
 
     /// A finished MP4 could not be put into `folder`, and the window that saved it has closed.
     init(couldNotMoveMP4To folder: SaveFolderName) {
         self.init("Could not write to \(folder.full). The MP4 was not saved.", .ok)
         comesByItself = true
+        error = .notMoved
     }
 
     /// `folder` is where the recording is, as a sentence names it. `isRecording` when Syml
@@ -97,6 +101,7 @@ struct EditorAlert: Equatable, Sendable {
         case .notTrashed:
             self.init("Could not move the recording to the Trash.", .ok, .showInFinder)
         }
+        error = ReportedError(state)
     }
 }
 
@@ -115,6 +120,8 @@ struct EditorAlert: Equatable, Sendable {
     /// Called before one comes to the front, where a full-screen preview would be over it.
     var willShow: @MainActor () -> Void = {}
     private var shown: Panel?
+    /// Called with the error that an alert is about, as it is shown.
+    var onError: @MainActor (ReportedError) -> Void = { _ in }
 
     init(showsWindows: Bool = true) {
         self.showsWindows = showsWindows
@@ -146,6 +153,7 @@ struct EditorAlert: Equatable, Sendable {
         shown?.close()
         let panel = Panel(alert, name: EditorAlert.name(ofPackageAt: path))
         shown = panel
+        if let error = alert.error { onError(error) }
         show(panel)
         let answer = await panel.answer()
         if answer != .open { panel.close() }

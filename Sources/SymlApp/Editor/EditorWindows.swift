@@ -16,6 +16,12 @@ final class EditorWindows {
     /// Whether Syml records into the package at a URL now.
     var isRecording: @MainActor (URL) async -> Bool = { _ in false }
 
+    /// Called with each error an editor window or an alert shows.
+    var onError: @MainActor (ReportedError) -> Void = { _ in }
+    /// Report… was pressed beside an error, and whether it can be now.
+    var onReport: @MainActor (ReportedError) -> Void = { _ in }
+    var canReport: @MainActor () -> Bool = { true }
+
     /// Makes a window's editor. Tests put a stand-in for the disk under it.
     private let makeModel: @MainActor (EditorPackage.Opened, _ wasCutShort: Bool) -> EditorModel
 
@@ -38,6 +44,7 @@ final class EditorWindows {
         self.makeModel = makeModel
         self.askAboutCutShort = askAboutCutShort
         alerts.willShow = { [weak self] in self?.leaveFullScreenPreview() }
+        alerts.onError = { [weak self] in self?.onError($0) }
         focus.undoTyping = { [weak self] redo in
             guard let self, let controller = windows.values.first(where: { $0.model === focus.model }) else { return }
             controller.undoTyping(redo: redo)
@@ -121,7 +128,10 @@ final class EditorWindows {
                 return
             }
             let model = makeModel(opened, wasCutShort)
+            model.onError = { [weak self] in self?.onError($0) }
             let controller = EditorWindowController(model: model)
+            controller.onReport = { [weak self] in self?.onReport($0) }
+            controller.canReport = { [weak self] in self?.canReport() ?? false }
             controller.onClose = { [weak self] in self?.closed(identity, model) }
             controller.onKeyChange = { [weak self, weak controller] isKey in
                 guard let self, let controller else { return }

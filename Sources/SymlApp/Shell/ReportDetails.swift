@@ -9,7 +9,7 @@ enum ReportRoute {
 }
 
 /// What a report says about Syml and this Mac. The window shows all of it, and nothing else
-/// goes with a report. It holds no name of a display, a computer or a person.
+/// goes with a report. It holds no name of a display, a folder, a computer or a person.
 struct ReportDetails: Equatable, Sendable {
     struct Display: Equatable, Sendable {
         var width: Int
@@ -33,6 +33,10 @@ struct ReportDetails: Equatable, Sendable {
     /// `Mac15,7, Apple M3 Pro`
     var mac: String
     var displays: [Display]
+    /// The last one since Syml opened, if there was any.
+    var lastError: ReportedError?
+
+    private var error: String { lastError?.sentence ?? "None" }
 
     /// One detail, as the window lists it.
     struct Row: Equatable, Identifiable {
@@ -50,20 +54,22 @@ struct ReportDetails: Equatable, Sendable {
             Row(name: "macOS", lines: [system]),
             Row(name: "Mac", lines: [mac]),
             Row(name: "Displays", lines: displays.isEmpty ? ["None"] : displays.map(\.text)),
+            Row(name: "Last error", lines: [error]),
         ]
     }
 
     /// For the clipboard and an email, a line for each detail.
     var text: String {
         let displays = displays.isEmpty ? "None" : displays.map(\.text).joined(separator: "; ")
-        return ["Syml \(version)", "macOS \(system)", mac, "Displays: \(displays)"].joined(separator: "\n")
+        return ["Syml \(version)", "macOS \(system)", mac, "Displays: \(displays)", "Last error: \(error)"]
+            .joined(separator: "\n")
     }
 
     /// What the link fills in on the bug form, by the ids of its fields.
     var fields: [(id: String, value: String)] {
         [
             ("version", version), ("macos", "\(system), \(mac)"),
-            ("displays", displays.map(\.text).joined(separator: "\n")),
+            ("displays", displays.map(\.text).joined(separator: "\n")), ("last-error", error),
         ]
     }
 
@@ -100,7 +106,7 @@ struct ReportDetails: Equatable, Sendable {
 
 extension ReportDetails {
     /// Read now: displays come and go.
-    @MainActor static func ofThisMac() -> ReportDetails {
+    @MainActor static func ofThisMac(lastError: ReportedError?) -> ReportDetails {
         let info = Bundle.main.infoDictionary
         let system = ProcessInfo.processInfo.operatingSystemVersion
         let patch = system.patchVersion == 0 ? "" : ".\(system.patchVersion)"
@@ -117,7 +123,7 @@ extension ReportDetails {
                 return Display(
                     width: Int(pixels.width.rounded()), height: Int(pixels.height.rounded()),
                     scale: screen.backingScaleFactor, framesPerSecond: rate > 0 ? rate : nil)
-            })
+            }, lastError: lastError)
     }
 
     /// `1.0 (214)`, and the number alone when the build has the same one, as in a release.

@@ -40,6 +40,9 @@ final class EditorWindowController: NSObject, NSWindowDelegate {
     var onClose: (() -> Void)?
     /// Called when the window becomes, or stops being, the one the keyboard goes to.
     var onKeyChange: ((Bool) -> Void)?
+    /// Report… was pressed beside an error, and whether it can be: not while something is recorded.
+    var onReport: (ReportedError) -> Void = { _ in }
+    var canReport: () -> Bool = { true }
 
     init(model: EditorModel) {
         self.model = model
@@ -88,7 +91,8 @@ final class EditorWindowController: NSObject, NSWindowDelegate {
             onShowFolder: { [weak model] in
                 guard let folder = model?.saver.folder else { return }
                 NSWorkspace.shared.activateFileViewerSelecting([folder])
-            })
+            },
+            onReport: { [weak self] in self?.onReport($0) }, canReport: { [weak self] in self?.canReport() ?? false })
         window.contentView = NSHostingView(rootView: view)
         window.center()
         // Opened while recording, it must not be in the recording even as it appears.

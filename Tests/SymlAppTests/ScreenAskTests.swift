@@ -184,6 +184,18 @@ struct ScreenAskTests {
         toolbar.hide()
     }
 
+    @Test func reportTakesTheSentenceAwayAndOpensTheReport() async throws {
+        var reports: [ReportedError] = []
+        toolbar.onReport = { reports.append($0) }
+        toolbar.toggleRecording()
+        toolbar.toggleRecording()
+        try await wait { toolbar.model.status.shown == .startFailed }
+        toolbar.pressStatusButton()
+        #expect(toolbar.model.status.shown == nil)
+        #expect(reports == [.startFailed])
+        toolbar.hide()
+    }
+
     /// As on a Mac where the sentence before macOS asks has been seen.
     func seeTheSentence() throws {
         try #require(!toolbar.model.mayReadScreen() && toolbar.model.mayReadScreen())
