@@ -34,7 +34,7 @@ REQUIRED_INFO = {
     "CFBundlePackageType": "APPL",
     "LSMinimumSystemVersion": "15.0",
     # Without it macOS 26 offers codes from messages in every text field. Syml has no use for
-    # them, and the window macOS makes for them can end the app as an editor closes.
+    # them, and a test run crashed in what macOS does to offer them.
     "NSAutoFillRequiresTextContentTypeForOneTimeCodeOnMac": True,
 }
 

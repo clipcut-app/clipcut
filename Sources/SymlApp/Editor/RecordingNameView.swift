@@ -180,8 +180,8 @@ private struct NameField: NSViewRepresentable {
 
 extension NSTextContentType {
     /// What every text field of Syml holds. macOS 26 offers codes from messages in a field that
-    /// doesn't say what it holds, and its window for that can end the app if the field's window
-    /// closes meanwhile. The app's Info.plist turns that off too, but tests run without one.
+    /// doesn't say what it holds, and ended a test run as its window for that came after the field's
+    /// window had gone. The app's Info.plist turns that off too, but tests run without one.
     static let syml = NSTextContentType(rawValue: "io.github.syml-app.text")
 }
 
