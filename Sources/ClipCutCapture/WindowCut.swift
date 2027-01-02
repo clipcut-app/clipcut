@@ -315,17 +315,26 @@ final class WindowCut: Sendable {
     /// Whether to record a picture that was asked for and has come at `now`. It doesn't say how
     /// much it shows, as the stream's own do, so the app's windows are always looked at afresh.
     /// Not while something else is being asked for or that has only just been answered, nor after
-    /// all was until a frame has shown how much that is.
+    /// all was until a frame has shown how much that is, nor of a part that no window on screen
+    /// accounts for: only the stream's frames say whether that one is right.
     func takesPicture(at now: Int64) -> Bool {
         if let change = look(at: now, isAfresh: true) {
             change()
             return false
         }
-        return state.withLock { state in
-            guard state.newest != nil, now >= state.refusedUntil else { return true }
-            let isKnown = state.cut.part != nil || state.good != nil || state.unexplained != nil
-            return !state.isChanging && now >= state.changedAt && isKnown
+        let (takes, change) = state.withLock { state -> (Bool, (() -> Void)?) in
+            guard state.newest != nil, now >= state.refusedUntil else { return (true, nil) }
+            guard !state.isChanging, now >= state.changedAt else { return (false, nil) }
+            let hasShown = state.good != nil || state.unexplained != nil
+            guard state.cut.part != nil else { return (hasShown, nil) }
+            guard state.cut.attached.isEmpty else { return (true, nil) }
+            if hasShown { return (false, nil) }
+            // The frame that should have shown it is lost.
+            state.fail(at: now)
+            return (false, state.ask(for: Cut(), at: now))
         }
+        change?()
+        return takes
     }
 
     private func look(at now: Int64, isAfresh: Bool = false) -> (() -> Void)? {
@@ -343,6 +352,15 @@ final class WindowCut: Sendable {
             }
             guard let seen else { return nil }
             if !state.cut.isCurrent(seen) { return state.ask(for: state.cut.following(seen) ?? Cut(), at: now) }
+            // A frame of the part that was held back, not one from before the change.
+            if let filmed = state.unsettled, let part = state.cut.part, !state.isResizing,
+                !Self.isAbout(filmed, part.size), filmed.width <= part.width + Self.slack,
+                filmed.height <= part.height + Self.slack,
+                !(state.before.part.map { Self.isAbout(filmed, $0.size) } ?? false)
+            {
+                state.unsettled = nil
+                return Self.part(filmed, at: now, isSettled: true, seen, &state).1
+            }
             return !state.cut.attached.isEmpty && state.cut.hasLostAll(seen) ? state.ask(for: Cut(), at: now) : nil
         }
     }
