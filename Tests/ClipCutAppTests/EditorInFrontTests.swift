@@ -62,7 +62,11 @@ import Testing
         }
         let seen: MenusApp.Seen = try await RecordingApp.runInItsOwnProcess()
         print("QA File menu: \(seen)")
-        #expect(seen.items == ["Close ⌘w", "Close All ⌥⌘w", "Save MP4 ⌘s", "Show MP4 in Finder ⇧⌘r"])
+        // Rename… has no key.
+        #expect(
+            seen.items == [
+                "Close ⌘w", "Close All ⌥⌘w", "Rename… ", "Save MP4 ⌘s", "Show MP4 in Finder ⇧⌘r",
+            ])
         // Both ask the window first, as its close button does.
         #expect(seen.askedByClose == 1)
         #expect(seen.askedByCloseAll == 1)

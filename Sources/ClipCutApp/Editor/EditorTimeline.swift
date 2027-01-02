@@ -26,7 +26,8 @@ struct EditorTimeline: View {
     }
 }
 
-/// Play, the timecode, one line about what is selected, then what ⌫ does with it, and Cut.
+/// Play, the timecode, one line about what is selected, then what ⌫ does with it, Add zoom and
+/// Cut.
 private struct TimelineBar: View {
     let model: EditorModel
     let timeline: TimelineModel
@@ -84,6 +85,19 @@ private struct TimelineBar: View {
             } else if timeline.canRemoveZoom {
                 deleteButton("Remove zoom", action: timeline.removeZoom)
             }
+
+            Button(action: timeline.addZoom) {
+                HStack(spacing: Spacing.s2) {
+                    AddZoomIcon()
+                    Text("Add zoom").textStyle(Typography.label)
+                    ShortcutHint(key: "A")
+                }
+                .padding(.horizontal, Spacing.s3)
+            }
+            .buttonStyle(EditorButtonStyle(kind: .quiet, height: 30))
+            .fixedSize()
+            .disabled(!timeline.canAddZoom)
+            .help(timeline.addZoomTip)
 
             Button(action: timeline.cut) {
                 HStack(spacing: Spacing.s2) {
@@ -148,6 +162,37 @@ struct PlayIcon: View {
             context.fill(path, with: .foreground)
         }
         .frame(width: 12, height: 12)
+        .accessibilityHidden(true)
+    }
+}
+
+/// The corners of a frame and a plus in it, which is marker yellow while Add zoom is on: the
+/// colour of the zooms on their lane.
+private struct AddZoomIcon: View {
+    @Environment(\.isEnabled) private var isEnabled
+
+    var body: some View {
+        Canvas { context, size in
+            context.scaleBy(x: size.width / 24, y: size.height / 24)
+            let style = StrokeStyle(lineWidth: 2, lineCap: .square)
+            var corners = Path()
+            for corner in [
+                [(3, 8), (3, 3), (8, 3)], [(16, 3), (21, 3), (21, 8)], [(21, 16), (21, 21), (16, 21)],
+                [(8, 21), (3, 21), (3, 16)],
+            ] {
+                corners.addLines(corner.map { CGPoint(x: $0.0, y: $0.1) })
+            }
+            context.stroke(corners, with: .foreground, style: style)
+            var plus = Path()
+            plus.addLines([CGPoint(x: 12, y: 8), CGPoint(x: 12, y: 16)])
+            plus.addLines([CGPoint(x: 8, y: 12), CGPoint(x: 16, y: 12)])
+            if isEnabled {
+                context.stroke(plus, with: .color(Color(Palette.marker)), style: style)
+            } else {
+                context.stroke(plus, with: .foreground, style: style)
+            }
+        }
+        .frame(width: 16, height: 16)
         .accessibilityHidden(true)
     }
 }

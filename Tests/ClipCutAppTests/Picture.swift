@@ -28,8 +28,13 @@ struct Picture {
 
     /// How many pixels are within a few steps of a colour, from `left` on.
     func count(_ colour: DesignColor, from left: Int = 0) -> Int {
+        count(colour, in: left..<Int.max)
+    }
+
+    /// The same in some of the columns.
+    func count(_ colour: DesignColor, in columns: Range<Int>) -> Int {
         var count = 0
-        for pixel in stride(from: 0, to: bytes.count, by: 4) where pixel / 4 % width >= left {
+        for pixel in stride(from: 0, to: bytes.count, by: 4) where columns.contains(pixel / 4 % width) {
             let near =
                 abs(Int(bytes[pixel]) - Int(colour.red)) <= 8 && abs(Int(bytes[pixel + 1]) - Int(colour.green)) <= 8
                 && abs(Int(bytes[pixel + 2]) - Int(colour.blue)) <= 8

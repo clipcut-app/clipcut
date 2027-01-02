@@ -54,6 +54,28 @@ import Testing
         #expect(size.value(atX: .nan, width: width) == 1)
     }
 
+    @Test func theLevelsRulerStartsAtOneAndItsThumbStopsJustAfter() {
+        let level = InspectorSlider.level
+        #expect(level.value(atX: 0, width: width) == 1.1)
+        #expect(level.fraction(of: 1.1) > 0.03)
+        #expect(level.fraction(of: 4) == 1)
+        #expect(level.value(atX: width, width: width) == 4)
+        // The default's tick is a fifth of the way along.
+        #expect(level.value(atX: 0.2 * width + 2.9, width: width) == 1.6)
+        // Each tenth is the number it is written as.
+        for tenths in 11...40 {
+            let value = Double(tenths) / 10
+            #expect(level.value(atX: level.fraction(of: value) * width, width: width) == value)
+            #expect(level.value(typed: "\(value)×") == value)
+        }
+        #expect(level.value(1.6, movedBy: 1) == 1.7)
+        #expect(level.value(1.6, movedBy: -10) == 1.1)
+        #expect(level.value(typed: "9") == 4)
+        #expect(level.value(typed: "1") == 1.1)
+        #expect(level.text(1.6) == "1.6×")
+        #expect(level.spoken(2) == "2 times")
+    }
+
     @Test func aSizeBeyondTheRangeIsShownAsItIsWithTheThumbAtTheEnd() {
         let size = InspectorSlider.cursorSize
         #expect(size.text(size.value(ofStored: 0.5)) == "0.5×")

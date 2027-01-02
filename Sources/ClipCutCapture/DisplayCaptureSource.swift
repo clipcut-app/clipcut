@@ -422,7 +422,6 @@ public final class DisplayCaptureSource: CaptureSource {
         nonisolated(unsafe) let filter = filter
         output.cut.start(see: { WindowCut.look(at: window) }) { [weak output] part in
             guard let output else { return }
-            print("ASKS", StreamOutput.now() / 1_000_000 % 1_000_000, part as Any)
             // A picture asked for earlier shows another part. Not in the task, which can be late.
             output.first.prepare(canShow: canShow, ask: screenshot(filter, settings(part), for: output))
             Task.detached {
@@ -433,7 +432,6 @@ public final class DisplayCaptureSource: CaptureSource {
                 let refused = updated != true
                 let now = StreamOutput.now()
                 let filmed = output.cut.answered(at: now, refused: refused)
-                print("ANSWERED", now / 1_000_000 % 1_000_000, refused)
                 if refused {
                     output.first.prepare(canShow: canShow, ask: screenshot(filter, settings(filmed), for: output))
                 }
@@ -627,12 +625,7 @@ public final class DisplayCaptureSource: CaptureSource {
             guard buffer.isValid, buffer.presentationTimeStamp.isNumeric else { return endSilence() }
             let nanoseconds = Self.nanoseconds(buffer.presentationTimeStamp)
             let status = Self.status(of: buffer)
-            let trial = status == .complete ? WindowCut.filmedSize(of: buffer) : nil
-            let took = trial.map { cut.takes($0, at: nanoseconds) }
-            if let trial {
-                print("SEEN", nanoseconds / 1_000_000 % 1_000_000, trial, took == true ? "taken" : "held")
-            }
-            if took == false {
+            if status == .complete, let filmed = WindowCut.filmedSize(of: buffer), !cut.takes(filmed, at: nanoseconds) {
                 // The picture from before stays.
                 return receive(.idle, at: nanoseconds, picture: nil)
             }
@@ -725,8 +718,8 @@ public final class DisplayCaptureSource: CaptureSource {
 
         private func use(_ taken: Taken) {
             guard taken.isCurrent(), !hasPicture else { return }
-            guard cut.takesPicture(at: taken.nanoseconds) else { return print("SCREENSHOT refused") }
-            print("SCREENSHOT used", taken.nanoseconds / 1_000_000 % 1_000_000)
+            // It can have been on its way for a while, and the app's windows are as they are now.
+            guard cut.takesPicture(at: Self.now()) else { return }
             receive(.complete, at: taken.nanoseconds, picture: taken.frame.pixelBuffer)
         }
 

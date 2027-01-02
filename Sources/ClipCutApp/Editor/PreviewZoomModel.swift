@@ -3,6 +3,9 @@ import Observation
 
 /// The zoom of one editor's preview, and what the control, the keys, the menu and the pointer
 /// do to it. It works while an MP4 saves too, since it changes nothing in the video.
+///
+/// At Fit there is nowhere to look, and a drag or ⌥ with an arrow goes to the selected zoom on
+/// the timeline instead, if that is held still: it chooses what the video shows.
 @MainActor @Observable
 final class PreviewZoomModel {
     /// How far ⌥ with an arrow moves the picture, in points.
@@ -11,6 +14,7 @@ final class PreviewZoomModel {
     static let clickDistance = 3.0
 
     let editor: EditorModel
+    @ObservationIgnored private weak var timeline: TimelineModel?
     private(set) var zoom = PreviewZoom() {
         didSet { if zoom.isZoomed != isZoomed { isZoomed = zoom.isZoomed } }
     }
@@ -29,14 +33,18 @@ final class PreviewZoomModel {
     @ObservationIgnored var pointer: () -> CGPoint? = { nil }
     /// Where the picture was pressed, and the part of it that is there.
     @ObservationIgnored private var press: (place: CGPoint, part: CGPoint)?
+    /// How large the recording is in the picture that was pressed, in points, when the drag is
+    /// for the video.
+    @ObservationIgnored private var pressedRecording: CGSize?
     /// What a pinch or a scroll keeps under the pointer, for as long as nothing else changes.
     @ObservationIgnored private var anchor: (place: CGPoint, part: CGPoint, zoom: PreviewZoom, fit: PreviewFit)?
     /// The scroll under way zooms.
     @ObservationIgnored private var scrollZooms = false
     @ObservationIgnored private var wheelTurnsBack = false
 
-    init(editor: EditorModel) {
+    init(editor: EditorModel, timeline: TimelineModel? = nil) {
         self.editor = editor
+        self.timeline = timeline
     }
 
     /// Off while there is no picture to look at.
@@ -55,14 +63,24 @@ final class PreviewZoomModel {
         change(gliding: true) { $0.toggle(around: place, in: $1) }
     }
 
-    /// Returns false where the key does nothing, so it goes on as usual.
-    func press(_ key: PreviewZoomKey, isRepeat: Bool) -> Bool {
+    /// A drag on the picture, or ⌥ with an arrow, changes what the video shows.
+    var movesVideo: Bool { canZoom && !isZoomed && timeline?.canMovePicture == true }
+
+    /// Returns false where the key does nothing, so it goes on as usual. In the full-screen
+    /// preview no key changes the video.
+    func press(_ key: PreviewZoomKey, isRepeat: Bool, isFullScreen: Bool = false) -> Bool {
         guard canZoom else { return false }
         switch key {
         case .toggle:
             if !isRepeat { toggle(atPointer: true) }
-        case .look(let x, let y):
-            guard zoom.isZoomed else { return false }
+        case .look(let x, let y, let isFar):
+            guard zoom.isZoomed else {
+                guard movesVideo, !isFullScreen else { return false }
+                timeline?.nudgePicture(x: x, y: y, isFar: isFar, isRepeat: isRepeat)
+                return true
+            }
+            // With Shift it has no meaning here, and nothing else may take it for its own.
+            guard !isFar else { return true }
             // The view goes the arrow's way, so the picture goes the other.
             let distance = CGSize(width: -x * Self.keyDistance, height: -y * Self.keyDistance)
             change(gliding: true) { $0.move(by: distance, in: $1) }
@@ -129,8 +147,11 @@ final class PreviewZoomModel {
         return true
     }
 
-    func pressed(at place: CGPoint) {
+    /// `recording` is how large the recording is in the picture, or nil where a drag may not
+    /// change the video.
+    func pressed(at place: CGPoint, recording: CGSize? = nil) {
         guard let fit else { return }
+        pressedRecording = movesVideo ? recording : nil
         // The end of a drag can be lost, when the picture goes while it is held.
         isDragging = false
         press = (place, zoom.part(at: place, in: fit))
@@ -138,10 +159,18 @@ final class PreviewZoomModel {
 
     /// What was pressed stays under the pointer.
     func dragged(to place: CGPoint) {
-        guard canZoom, zoom.isZoomed, let press else { return }
+        guard canZoom, zoom.isZoomed || pressedRecording != nil, let press else { return }
         if !isDragging {
             guard hypot(place.x - press.place.x, place.y - press.place.y) >= Self.clickDistance else { return }
             isDragging = true
+            if pressedRecording != nil { timeline?.beginPictureDrag() }
+        }
+        if let size = pressedRecording {
+            guard size.width > 0, size.height > 0 else { return }
+            timeline?.dragPicture(
+                byX: Double(place.x - press.place.x) / Double(size.width),
+                y: Double(place.y - press.place.y) / Double(size.height))
+            return
         }
         change(gliding: false) { $0.put(press.part, at: place, in: $1) }
     }
@@ -150,6 +179,7 @@ final class PreviewZoomModel {
     func released() -> Bool {
         let isClick = press != nil && !isDragging
         press = nil
+        pressedRecording = nil
         isDragging = false
         return isClick
     }
@@ -169,18 +199,19 @@ final class PreviewZoomModel {
 enum PreviewZoomKey: Equatable, Sendable {
     /// Z: zoom in, or fit.
     case toggle
-    /// ⌥ with an arrow: look this way, right and down counted as 1.
-    case look(x: Double, y: Double)
+    /// ⌥ with an arrow: look this way, right and down counted as 1. With Shift, further.
+    case look(x: Double, y: Double, isFar: Bool = false)
 
     /// Z goes by what the key types, and by its place on a US keyboard on layouts without
     /// Latin letters, as the timeline's I, O and C do.
-    init?(keyCode: UInt16, characters: String?, option: Bool) {
+    init?(keyCode: UInt16, characters: String?, option: Bool, shift: Bool = false) {
         switch (keyCode, option) {
-        case (123, true): self = .look(x: -1, y: 0)
-        case (124, true): self = .look(x: 1, y: 0)
-        case (125, true): self = .look(x: 0, y: 1)
-        case (126, true): self = .look(x: 0, y: -1)
+        case (123, true): self = .look(x: -1, y: 0, isFar: shift)
+        case (124, true): self = .look(x: 1, y: 0, isFar: shift)
+        case (125, true): self = .look(x: 0, y: 1, isFar: shift)
+        case (126, true): self = .look(x: 0, y: -1, isFar: shift)
         case (_, true): return nil
+        case (_, false) where shift: return nil
         default:
             guard characters?.lowercased() == "z" || keyCode == 6 && TimelineKey.standsInForKey(characters) else {
                 return nil

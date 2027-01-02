@@ -44,7 +44,7 @@ def count_findings(folder):
 
 
 def where():
-    """Where a maintainer finds the results. The queue deletes its branch when a check fails, so
+    """Where a maintainer finds the results. A branch scanned by hand can be gone by then, so
     the scan's id is there too."""
     query = urllib.parse.urlencode({"query": f"is:open ref:{os.environ.get('GITHUB_REF', '')}"})
     page = f"https://github.com/{os.environ.get('GITHUB_REPOSITORY', '')}/security/code-scanning?{query}"

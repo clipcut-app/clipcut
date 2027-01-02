@@ -111,7 +111,8 @@ final class WindowCut: Sendable {
         /// Frames from before this show what was asked for earlier.
         var changedAt: Int64 = .min
         /// What a frame showed that was held back because the stream had only just answered, or
-        /// taken without a look. It can be the last one a still window sends.
+        /// taken without a look. It can be the last one a still window sends. Also what all that
+        /// is filmed showed when a part of it was refused.
         var unsettled: CGSize?
         /// The size the last good frame showed, and one that nothing accounts for.
         var good: CGSize?
@@ -130,6 +131,8 @@ final class WindowCut: Sendable {
         var refusedUntil: Int64 = .min
         /// Changes in a row that were refused or didn't help. Each makes the next wait longer.
         var failures = 0
+        /// Whether the stream can still film a part that it seemed to refuse, if it was only late.
+        var canBeLate = false
         var longestHold = WindowCut.longestHold
 
         mutating func ask(for cut: Cut, at now: Int64, isResizing: Bool = false) -> () -> Void {
@@ -211,8 +214,13 @@ final class WindowCut: Sendable {
     }
 
     private static func takes(_ filmed: CGSize, at now: Int64, _ state: inout State) -> (Bool, (() -> Void)?) {
-        guard let see = state.see, now >= state.refusedUntil else { return (true, nil) }
+        guard let see = state.see else { return (true, nil) }
         let isSettled = !state.isChanging && now >= state.changedAt
+        guard now >= state.refusedUntil else {
+            // Kept for when the wait is over.
+            state.unsettled = state.cut.part == nil ? filmed : nil
+            return (isSettled || state.takesAnyway(at: now), nil)
+        }
         state.unsettled = isSettled ? nil : filmed
         let hasJustLooked = now < state.lookedAt.addingReportingOverflow(lookEvery).partialValue
         // Nothing is read while all is filmed and its size stays the same.
@@ -231,6 +239,9 @@ final class WindowCut: Sendable {
             }
         } else if !isSettled, state.isResizing {
             return (true, nil)
+        } else if !isSettled, hasJustLooked, let part = state.cut.part {
+            let isPart = state.before.part == nil && isAbout(filmed, part.size)
+            return (isPart ? state.take(filmed) : state.takesAnyway(at: now), nil)
         }
         let seen = see()
         state.lookedAt = now
@@ -258,6 +269,10 @@ final class WindowCut: Sendable {
                 (newest.attached, newest.known) = ([], seen.known)
                 return (state.takesAnyway(at: now), state.ask(for: newest, at: now))
             }
+            if state.canBeLate, filmed.width < seen.window.width - slack || filmed.height < seen.window.height - slack {
+                state.canBeLate = false
+                return (state.takesAnyway(at: now), state.ask(for: Cut(), at: now))
+            }
         }
         // Something else, such as a window that is being resized or one that isn't on screen.
         state.unexplained = filmed
@@ -282,11 +297,13 @@ final class WindowCut: Sendable {
             let isResizing = !isAbout(size, state.cut.part?.size ?? .zero)
             return (isResizing || state.takesAnyway(at: now), state.ask(for: next, at: now, isResizing: isResizing))
         }
-        // All of it again, to see how large that is now. A part that never showed just the window
-        // was the wrong one, and asking for it again at once would go on for good.
-        if isCurrent, state.good == nil, !state.isResizing {
+        // All of it again, to see how large that is now. A part that never showed just the window,
+        // with all that was attached still there, was the wrong one. Asking for it again at once
+        // would go on for good.
+        if isCurrent, let seen, state.good == nil, !state.isResizing,
+            state.cut.attached.isEmpty || !state.cut.hasLostAll(seen)
+        {
             state.fail(at: now)
-            return (true, state.ask(for: Cut(), at: now))
         }
         return (state.takesAnyway(at: now), state.ask(for: Cut(), at: now))
     }
@@ -295,11 +312,12 @@ final class WindowCut: Sendable {
     /// after an attached window has gone, and a still window then sends no frame without it.
     func idled(at now: Int64) { look(at: now)?() }
 
-    /// Whether to record a picture that was asked for at `now`, which doesn't say how much it
-    /// shows, as the stream's own do. Not while something else is being asked for, nor after all
-    /// was until a frame has shown how much that is.
+    /// Whether to record a picture that was asked for and has come at `now`. It doesn't say how
+    /// much it shows, as the stream's own do, so the app's windows are always looked at afresh.
+    /// Not while something else is being asked for, nor after all was until a frame has shown how
+    /// much that is.
     func takesPicture(at now: Int64) -> Bool {
-        if let change = look(at: now) {
+        if let change = look(at: now, isAfresh: true) {
             change()
             return false
         }
@@ -310,12 +328,12 @@ final class WindowCut: Sendable {
         }
     }
 
-    private func look(at now: Int64) -> (() -> Void)? {
+    private func look(at now: Int64, isAfresh: Bool = false) -> (() -> Void)? {
         state.withLock { state in
             guard let see = state.see, state.cut.part != nil || state.unsettled != nil,
                 !state.isChanging, now >= state.changedAt,
                 now >= state.refusedUntil,
-                now >= state.lookedAt.addingReportingOverflow(Self.lookEvery).partialValue
+                isAfresh || now >= state.lookedAt.addingReportingOverflow(Self.lookEvery).partialValue
             else { return nil }
             let seen = see()
             state.lookedAt = now
@@ -334,9 +352,11 @@ final class WindowCut: Sendable {
     func answered(at now: Int64, refused: Bool) -> CGRect? {
         state.withLock { state in
             state.isChanging = false
-            state.changedAt = now + Self.settling
+            state.changedAt = refused ? now : now + Self.settling
             if state.takesAllUntil == .max { state.takesAllUntil = state.changedAt }
             if refused {
+                if state.before.part == nil { state.unsettled = state.cut.all }
+                state.canBeLate = state.cut.part != nil
                 state.cut = state.before
                 state.fail(at: now)
             }
@@ -352,8 +372,11 @@ final class WindowCut: Sendable {
         let pairs = out.indices.flatMap { first in out[(first + 1)...].map { [out[first], $0] } }
         var found: Cut?
         for attached in out.map({ [$0] }) + pairs + [out] where !attached.isEmpty {
+            // The size first, since an app can have many windows.
+            let all = attached.reduce(CGRect(origin: .zero, size: seen.window.size)) { $0.union($1.bounds) }
+            guard isAbout(all.size, filmed) else { continue }
             let cut = Cut(seen, attached: attached)
-            guard let part = cut.part, let all = cut.all, isAbout(all, filmed) else { continue }
+            guard let part = cut.part else { continue }
             if let other = found?.part {
                 guard abs(other.minX - part.minX) <= slack, abs(other.minY - part.minY) <= slack else { return nil }
             } else {

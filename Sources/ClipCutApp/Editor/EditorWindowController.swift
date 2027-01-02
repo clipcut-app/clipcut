@@ -27,6 +27,8 @@ final class EditorWindowController: NSObject, NSWindowDelegate {
     /// What is selected on the timeline.
     let timeline: TimelineModel
     let inspector: InspectorModel
+    /// The recording's name while it is typed.
+    let rename: RenameModel
     /// How closely the preview is looked at. It lasts as long as the window.
     let previewZoom: PreviewZoomModel
     let fullScreen: FullScreenPreview
@@ -42,8 +44,9 @@ final class EditorWindowController: NSObject, NSWindowDelegate {
     init(model: EditorModel) {
         self.model = model
         timeline = TimelineModel(editor: model)
-        inspector = InspectorModel(editor: model)
-        previewZoom = PreviewZoomModel(editor: model)
+        inspector = InspectorModel(editor: model, timeline: timeline)
+        rename = RenameModel(editor: model)
+        previewZoom = PreviewZoomModel(editor: model, timeline: timeline)
         let window = EditorWindow(
             contentRect: CGRect(origin: .zero, size: Self.defaultSize),
             styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
@@ -55,9 +58,8 @@ final class EditorWindowController: NSObject, NSWindowDelegate {
         super.init()
         window.titlebarAppearsTransparent = true
         window.titleVisibility = .hidden
-        // The title still names the window in the Window menu and Mission Control.
-        window.title = model.name
-        window.setAccessibilityTitle("ClipCut editor, \(model.name)")
+        nameWindow()
+        model.onNameChange = { [weak self] in self?.nameWindow() }
         window.contentMinSize = Self.minimumSize
         window.backgroundColor = NSColor(Color(Palette.bench100))
         window.isReleasedWhenClosed = false
@@ -65,11 +67,13 @@ final class EditorWindowController: NSObject, NSWindowDelegate {
         window.delegate = self
         window.onUnhandledKey = { [weak self] event in
             guard let self else { return false }
+            // For the name's field, which has not got the keyboard yet.
+            if rename.isTyping { return true }
             return zoomKey(event) || fullScreenKey(event) || previewKey(event) || timelineKey(event)
         }
         fullScreen.onKey = { [weak self] event in
             guard let self else { return false }
-            return zoomKey(event) || previewKey(event) || stopKey(event)
+            return zoomKey(event, isFullScreen: true) || previewKey(event) || stopKey(event)
         }
         fullScreen.makeView = { [weak self] in self?.makeFullScreenView() ?? NSView() }
         window.onLeavingField = { [weak self] in self?.leftField() }
@@ -78,7 +82,7 @@ final class EditorWindowController: NSObject, NSWindowDelegate {
 
         let package = model.package
         let view = EditorView(
-            model: model, timeline: timeline, inspector: inspector, previewZoom: previewZoom,
+            model: model, timeline: timeline, inspector: inspector, rename: rename, previewZoom: previewZoom,
             fullScreen: fullScreen, chrome: chrome,
             onShowInFinder: { NSWorkspace.shared.activateFileViewerSelecting([package.currentURL]) },
             onShowFolder: { [weak model] in
@@ -91,16 +95,22 @@ final class EditorWindowController: NSObject, NSWindowDelegate {
         NotificationCenter.default.post(name: OwnWindowSharing.windowWasMade, object: window)
     }
 
+    /// The title is hidden. It still names the window in the Window menu and Mission Control.
+    private func nameWindow() {
+        window.title = model.name
+        window.setAccessibilityTitle("ClipCut editor, \(model.name)")
+    }
+
     /// Z, and ⌥ with an arrow, for a closer look at the preview. They come first because they
     /// work while an MP4 saves too.
-    private func zoomKey(_ event: NSEvent) -> Bool {
+    private func zoomKey(_ event: NSEvent, isFullScreen: Bool = false) -> Bool {
         let modifiers = event.modifierFlags.intersection([.command, .option, .control, .shift])
-        guard modifiers.isSubset(of: .option),
+        guard modifiers.isSubset(of: [.option, .shift]),
             let key = PreviewZoomKey(
                 keyCode: event.keyCode, characters: event.charactersIgnoringModifiers,
-                option: modifiers.contains(.option))
+                option: modifiers.contains(.option), shift: modifiers.contains(.shift))
         else { return false }
-        return previewZoom.press(key, isRepeat: event.isARepeat)
+        return previewZoom.press(key, isRepeat: event.isARepeat, isFullScreen: isFullScreen)
     }
 
     /// F, for the preview over the whole display. It works while an MP4 saves too.
@@ -149,13 +159,13 @@ final class EditorWindowController: NSObject, NSWindowDelegate {
         return (key == .up || key == .down) && timelineKey(event)
     }
 
-    /// ↑, ↓, I, O, C, ⌫, the brackets and Esc for the timeline, with no modifier held.
+    /// ↑, ↓, I, O, C, A, ⌫, the brackets and Esc for the timeline, with no modifier held.
     private func timelineKey(_ event: NSEvent) -> Bool {
         guard event.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty,
             let key = TimelineKey(keyCode: event.keyCode, characters: event.charactersIgnoringModifiers)
         else { return false }
-        // A held C would cut a playing film at every repeat.
-        if key == .cut, event.isARepeat { return true }
+        // A held C would cut a playing film at every repeat, and A is for one zoom.
+        if key == .cut || key == .addZoom, event.isARepeat { return true }
         return timeline.press(key)
     }
 
@@ -186,8 +196,10 @@ final class EditorWindowController: NSObject, NSWindowDelegate {
         window.makeKeyAndOrderFront(nil)
     }
 
-    /// The typed value is applied, and the slider's thumb clamps to its new place.
+    /// The typed value is applied, and the slider's thumb clamps to its new place. A typed name
+    /// is given to the recording.
     private func leftField() {
+        rename.end()
         let isStill = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         withAnimation(isStill ? nil : .clamp()) { inspector.endTyping() }
     }
@@ -206,6 +218,7 @@ final class EditorWindowController: NSObject, NSWindowDelegate {
         fullScreen.goBack(atOnce: true)
         // Before its field goes with the views.
         inspector.endTyping()
+        rename.end()
         // A closed window keeps its views; take them down so the preview's display link,
         // player and GPU objects stop with the window.
         window.contentView = nil
@@ -218,6 +231,8 @@ final class EditorWindowController: NSObject, NSWindowDelegate {
         fullScreen.goBack(atOnce: true)
         // The saved MP4 may have been moved or deleted while another window was in front.
         Task { [saver = model.saver] in await saver.checkLastSaved() }
+        // The recording may have been renamed in Finder.
+        Task { [model] in await model.checkName() }
     }
 
     func windowDidResignKey(_ notification: Notification) {
@@ -299,10 +314,11 @@ class EditorWindow: NSWindow {
         super.sendEvent(event)
     }
 
-    /// ⌥ with an arrow moves the preview, wherever the keyboard is. A slider or a trim handle
-    /// would take any arrow, and change the video.
+    /// ⌥ with an arrow, also with Shift, is for the picture, wherever the keyboard is. A slider,
+    /// a trim handle or a zoom would take any arrow.
     private static func isLook(_ event: NSEvent) -> Bool {
-        event.modifierFlags.intersection([.command, .option, .control, .shift]) == .option
+        let modifiers = event.modifierFlags.intersection([.command, .option, .control, .shift])
+        return modifiers.contains(.option) && modifiers.isSubset(of: [.option, .shift])
             && PreviewZoomKey(keyCode: event.keyCode, characters: nil, option: true) != nil
     }
 

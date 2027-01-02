@@ -45,7 +45,7 @@ struct InspectorView: View {
 }
 
 /// A group of controls under its edge label, with what is chosen at the row's right.
-private struct InspectorSection<Content: View>: View {
+struct InspectorSection<Content: View>: View {
     let title: String
     var detail: String?
     @ViewBuilder let content: Content
@@ -131,7 +131,7 @@ private struct SwatchPicker: View {
 
 /// A slider drawn as a ruler: its label and value above, the default marked by a taller
 /// tick, and the marker block as the thumb.
-private struct RulerSlider: View {
+struct RulerSlider: View {
     let inspector: InspectorModel
     let slider: InspectorSlider
     let label: String

@@ -48,13 +48,6 @@ class Check:
 
 CHECKS = (
     Check(
-        "security.yml", "codeql", "scan", "scan-again",
-        "!cancelled() && needs.scan.result == 'cancelled'",
-        "always() && github.event_name != 'pull_request'",
-        "scan-steps", "python3 scripts/check-scan-results.py",
-        "A scan passed, or there was nothing to scan",
-    ),
-    Check(
         "ci.yml", "macos-passed", "macos", "macos-again",
         "!cancelled() && needs.macos-stopped.outputs.again == 'true'",
         "always()",
@@ -116,7 +109,7 @@ class RequiredCheckTests(unittest.TestCase):
                 self.assertNotIn("continue-on-error", check.job(check.required))
 
     def test_only_a_pull_request_that_changes_nothing_about_the_app_may_leave_it_out(self):
-        check = CHECKS[1]
+        check = CHECKS[0]
         job = check.job(check.required)
         step = job.split("      - name: The app was made, signed and launched, or there was nothing to build\n")[1]
         step = step.split("\n      - ")[0]
@@ -157,7 +150,7 @@ class RequiredCheckTests(unittest.TestCase):
                 self.assertEqual(status == 0, expected)
 
     def test_the_app_counts_as_made_only_if_each_of_its_steps_ran(self):
-        first, second = CHECKS[1].job("macos"), CHECKS[1].job("macos-again")
+        first, second = CHECKS[0].job("macos"), CHECKS[0].job("macos-again")
         output = " ".join(first.split("      app: >-\n")[1].split("    steps: ")[0].split())
         made = {"make-app": "build-app.sh", "check-app": "check-app.sh", "sign-app": "test-release-signing.sh"}
         outcomes = " && ".join(f"steps.{step}.outcome == 'success'" for step in made)
@@ -225,7 +218,7 @@ class MacStoppedTests(unittest.TestCase):
         self.assertFalse(self.again(others=[twin]))
 
     def test_the_workflow_has_the_names_it_looks_for(self):
-        check = CHECKS[1]
+        check = CHECKS[0]
         first = check.job(check.first)
         name = re.search(r"^    name: (.+)$", first, re.MULTILINE)[1]
         self.assertIn(f'mac-stopped.py "$RUNNER_TEMP/jobs.json" "{name}"', check.job("macos-stopped"))

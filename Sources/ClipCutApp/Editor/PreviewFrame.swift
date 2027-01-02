@@ -142,7 +142,7 @@ struct PictureInPlace: View, Animatable {
 
     /// An open hand over a picture that can be moved, closed while it is.
     private var hand: PointerStyle? {
-        guard zoom.zoom.isZoomed else { return nil }
+        guard zoom.zoom.isZoomed || zoom.movesVideo && !isBorrowed else { return nil }
         return zoom.isDragging ? .grabActive : .grabIdle
     }
 }
@@ -248,7 +248,9 @@ final class PreviewPane: NSView {
         holds(convert(point, from: superview)) ? self : nil
     }
 
-    override func mouseDown(with event: NSEvent) { zoom.pressed(at: place(of: event)) }
+    override func mouseDown(with event: NSEvent) {
+        zoom.pressed(at: place(of: event), recording: isBorrowed ? nil : picture.recordingSize)
+    }
 
     override func mouseDragged(with event: NSEvent) { zoom.dragged(to: place(of: event)) }
 

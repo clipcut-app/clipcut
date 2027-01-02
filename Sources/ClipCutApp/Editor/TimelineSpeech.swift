@@ -13,6 +13,12 @@ enum TimelineSpeech: Equatable, Sendable {
     case putBack(length: MediaTime)
     /// A trim is finished: how much film is outside that handle now.
     case trimmed(TimelineRules.End, length: MediaTime)
+    /// A zoom is added, or one is moved or resized: where it starts and ends in the finished
+    /// video.
+    case zoomAdded(from: MediaTime, to: MediaTime)
+    case zoomChanged(from: MediaTime, to: MediaTime)
+    /// A zoom's level was changed on the lane.
+    case zoomLevel(Double)
     /// A zoom is removed: how many still show.
     case zoomRemoved(left: Int)
 
@@ -36,6 +42,9 @@ enum TimelineSpeech: Equatable, Sendable {
             let side = end == .start ? "start" : "end"
             guard length >= .milliseconds(50) else { return "Nothing is trimmed from the \(side)." }
             return "Trimmed \(PreviewPlayback.spoken(length)) from the \(side)."
+        case .zoomAdded(let from, let to): return "Zoom added, \(Self.span(from: from, to: to))."
+        case .zoomChanged(let from, let to): return "Zoom, \(Self.span(from: from, to: to))."
+        case .zoomLevel(let level): return InspectorSlider.level.spoken(level)
         case .zoomRemoved(let left):
             return TimelineReadout.zoomRemoved(left: left).text
         }
@@ -88,7 +97,9 @@ extension TimelineModel {
     /// VoiceOver's name for a zoom, which is a button.
     func spokenZoom(_ zoom: FilmZoom) -> String {
         let place = PreviewPlayback.spoken(film.outputTime(at: zoom.span.start))
-        return "Zoom at \(place), \(PreviewPlayback.spoken(zoom.span.duration)) long. Press Delete to remove it."
+        let length = PreviewPlayback.spoken(zoom.span.duration)
+        let level = InspectorSlider.level.spoken(zoom.scale)
+        return "Zoom at \(place), \(length) long, \(level). Press Delete to remove it."
     }
 
     /// ⌫ on a focused zoom removes it, chosen or not.

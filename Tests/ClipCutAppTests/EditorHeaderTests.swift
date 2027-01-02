@@ -14,7 +14,7 @@ import Testing
 
     init() async throws {
         folder = FileManager.default.temporaryDirectory.appendingPathComponent("EditorHeaderTests-\(UUID().uuidString)")
-        let package = folder.appendingPathComponent("Recording 2026-12-19 14.12.clipcut")
+        let package = folder.appendingPathComponent(Self.package)
         let project = Project(
             recording: Recording(video: "media/screen.mov", pixelWidth: 1920, pixelHeight: 1080),
             duration: .milliseconds(2_000))
@@ -22,10 +22,18 @@ import Testing
         let media = package.appendingPathComponent("media")
         try FileManager.default.createDirectory(at: media, withIntermediateDirectories: true)
         try await PreviewMovieTests.writeMovie(to: media.appendingPathComponent("screen.mov"))
-        controller = EditorWindowController(
+        controller = try Self.controller(of: package, in: folder, fake)
+    }
+
+    static let package = "Recording 2026-12-19 14.12.clipcut"
+
+    static func controller(
+        of package: URL, in folder: URL, _ fake: MP4SaverTests.FakeExport
+    ) throws -> EditorWindowController {
+        EditorWindowController(
             model: EditorModel(
                 try EditorPackage.open(package), exporting: fake.make(),
-                savesTo: { [folder] in .folder(folder, "~/Movies/ClipCut") }))
+                savesTo: { .folder(folder, "~/Movies/ClipCut") }))
     }
 
     func settle() async {
@@ -36,7 +44,7 @@ import Testing
         RunLoop.main.run(until: Date(timeIntervalSinceNow: seconds))
     }
 
-    func saveMP4(as name: String = "recording-2026-12-19-14-12.mp4") async {
+    func saveMP4(as name: String = "Recording 2026-12-19 14.12.mp4") async {
         controller.model.saveMP4()
         await settle()
         fake.end(.success(MP4SaverTests().saved(name)))
@@ -44,7 +52,8 @@ import Testing
     }
 
     /// The header in a window of `width`, once its parts have faded in.
-    func picture(width: Double) throws -> NSBitmapImageRep {
+    func picture(width: Double, of other: EditorWindowController? = nil) throws -> NSBitmapImageRep {
+        let controller = other ?? controller
         controller.window.setContentSize(NSSize(width: width, height: 760))
         let view = try #require(controller.window.contentView)
         view.layoutSubtreeIfNeeded()
@@ -111,8 +120,8 @@ import Testing
     }
 
     /// The left and right edges of Undo, the first part left of Save MP4's fill.
-    func undoEdges(width: Int) throws -> [Int] {
-        let drawn = try sides(try picture(width: Double(width)), width: width)
+    func undoEdges(width: Int, of other: EditorWindowController? = nil) throws -> [Int] {
+        let drawn = try sides(try picture(width: Double(width), of: other), width: width)
         var save = try #require(drawn.last)
         while drawn.contains(save - 1) { save -= 1 }
         #expect(save < width - 100, "Save MP4 starts at \(save)")
@@ -132,6 +141,77 @@ import Testing
         try controller.model.apply(.cut(TimeRange(start: .milliseconds(600), end: .milliseconds(900))))
         #expect(controller.model.fileChip?.isBeforeLastEdit == true)
         #expect(try undoEdges(width: width) == edges)
+    }
+
+    /// The field is open in the smallest window, beside a file from before the last edit. The
+    /// system's font is narrower here than the design's: a longer length and size make up for it.
+    @Test func undoStaysPutAsTheNameIsTyped() async throws {
+        let package = folder.appendingPathComponent("Long.clipcut")
+        try FileManager.default.copyItem(at: folder.appendingPathComponent(Self.package), to: package)
+        var project = try ProjectFile.load(package: package)
+        project = Project(recording: project.recording, duration: .milliseconds(60_042_000))
+        try ProjectFile.save(project, package: package)
+        let long = try Self.controller(of: package, in: folder, fake)
+        defer { long.window.close() }
+        let edges = try undoEdges(width: 1120, of: long)
+        long.model.saveMP4()
+        await settle()
+        fake.end(
+            .success(
+                .init(
+                    url: folder.appendingPathComponent("Why the login page loads twice.mp4"), width: 1920,
+                    height: 1080, duration: .milliseconds(60_042_000), bytes: 1_234_000_000_000)))
+        await settle()
+        try long.model.apply(.cut(TimeRange(start: .milliseconds(600), end: .milliseconds(4_600))))
+        #expect(long.model.lengthReadout == "1000:42 → 1000:38")
+        #expect(long.model.fileChip?.detail == "1234 GB · before last edit")
+        #expect(try undoEdges(width: 1120, of: long) == edges)
+        #expect(long.rename.canStart)
+        long.rename.start()
+        #expect(try undoEdges(width: 1120, of: long) == edges)
+        try keep(picture(width: 1120, of: long), as: "typed")
+    }
+
+    /// Puts a picture where CI keeps the frames that differ from their golden ones.
+    func keep(_ picture: NSBitmapImageRep, as name: String) throws {
+        guard let path = ProcessInfo.processInfo.environment["CLIPCUT_GOLDEN_FAILURES"] else { return }
+        let folder = URL(filePath: path)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let data = try #require(picture.representation(using: .png, properties: [:]))
+        try data.write(to: folder.appending(path: "header-\(name).actual.png"))
+    }
+
+    /// Where the letters are drawn from `left` on: the first column, and the first and last row.
+    func letters(_ picture: NSBitmapImageRep, from left: Int) throws -> [Int] {
+        let text = try #require(NSColor(Palette.text).usingColorSpace(picture.colorSpace))
+        var (columns, rows): ([Int], [Int]) = ([], [])
+        for x in left - 6..<left + 100 {
+            for y in 17..<39 where try distance(picture, x: x, y: y, from: text) < 0.4 {
+                columns.append(x)
+                rows.append(y)
+            }
+        }
+        return try [#require(columns.min()), #require(rows.min()), #require(rows.max())]
+    }
+
+    @Test func theLettersStayWhereTheyAreAsTheFieldOpens() throws {
+        let rest = try picture(width: 1440)
+        let ground = try #require(rest.colorAt(x: 2, y: 2))
+        let drawn = try (0..<400).filter { x in
+            try (18..<38).contains { try distance(rest, x: x, y: $0, from: ground) > 0.2 }
+        }
+        // The name comes after the first gap, right of the mark.
+        let gap = try #require(zip(drawn, drawn.dropFirst()).first { $1 - $0 >= 13 })
+        controller.rename.start()
+        turnRunLoop(0.1)
+        let field = try #require(controller.window.firstResponder as? NSTextView)
+        field.setSelectedRange(NSRange(location: field.string.utf16.count, length: 0))
+        let open = try picture(width: 1440)
+        try keep(rest, as: "name")
+        try keep(open, as: "field")
+        let (before, after) = (try letters(rest, from: gap.1), try letters(open, from: gap.1))
+        #expect(zip(before, after).allSatisfy { abs($0 - $1) <= 1 }, "\(before) at rest, \(after) in the field")
+        controller.rename.cancel()
     }
 
     /// The save row is still coming in when Save MP4 is back.

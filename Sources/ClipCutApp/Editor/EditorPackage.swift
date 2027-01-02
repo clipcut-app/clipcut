@@ -105,6 +105,12 @@ final class EditorPackage: Sendable {
         return Opened(package: package, project: project, isMediaMissing: !package.hasFile(at: project.recording.video))
     }
 
+    /// Opens the folder the package is in, whatever its path is by now. Fails where the
+    /// sandbox lets ClipCut into the package only.
+    func openParent() -> Int32 {
+        openat(root, "..", O_RDONLY | O_DIRECTORY | O_NONBLOCK | O_CLOEXEC)
+    }
+
     /// Writes `project.json`: a new file under another name first, then a rename, so the
     /// project on disk is always whole. Each write has a name of its own, so two writers on
     /// one package never rename each other's half-written file into place.

@@ -319,8 +319,9 @@ struct AreaSurroundTests {
         toolbar.engine = real
         // Another app's window can come or go in between, so a pair that differs is taken again.
         // Anything of the dark or the brackets in the picture would be in every pair.
-        var changed = 1
-        for _ in 0..<2 where changed > 0 {
+        // 24 is more than the encoder changes.
+        var difference = Int.max
+        for _ in 0..<2 where difference > 24 {
             try #require(await real.start(.area(Self.area, on: try #require(screen.displayNumber))))
             try await Task.sleep(for: .seconds(1))
             _ = await real.stop()
@@ -333,25 +334,17 @@ struct AreaSurroundTests {
             toolbar.stopRecording()
             try await wait { model.phase == .idle }
             let frames = try await pictures(real.package)
-            try #require(!frames.isEmpty && frames.allSatisfy { $0.count == plain.count })
-            changed = frames.map { zip($0, plain).count { abs(Int($0) - Int($1)) > 24 } }.max() ?? 0
+            try #require(!frames.isEmpty)
+            try #require(frames.allSatisfy { $0.width == plain.width && $0.height == plain.height })
+            difference = try #require(frames.map { $0.largestDifference(from: plain) }.max())
         }
-        #expect(changed == 0)
+        #expect(difference <= 24)
         toolbar.hide()
     }
 
-    /// Each frame's pixels, without the padding at the end of a row.
-    func pictures(_ package: URL?) async throws -> [[UInt8]] {
+    func pictures(_ package: URL?) async throws -> [FramePixels] {
         let movie = AVURLAsset(url: try #require(package).appending(path: Recorder.videoPath))
         let track = try #require(try await movie.loadTracks(withMediaType: .video).first)
-        return try MovieFrames.read(track, of: movie) { buffer, _ in
-            CVPixelBufferLockBaseAddress(buffer, .readOnly)
-            defer { CVPixelBufferUnlockBaseAddress(buffer, .readOnly) }
-            let base = try #require(CVPixelBufferGetBaseAddress(buffer))
-            return (0..<CVPixelBufferGetHeight(buffer)).flatMap { row in
-                UnsafeRawBufferPointer(
-                    start: base + row * CVPixelBufferGetBytesPerRow(buffer), count: CVPixelBufferGetWidth(buffer) * 4)
-            }
-        }
+        return try MovieFrames.read(track, of: movie) { buffer, _ in try FramePixels(buffer) }
     }
 }
