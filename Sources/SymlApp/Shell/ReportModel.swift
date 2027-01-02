@@ -28,7 +28,8 @@ final class ReportModel {
         var open: @MainActor (URL) async -> Bool = { await ReportModel.open($0) }
     }
 
-    /// What is shown is what is handed over, so it is read only as the window is asked for.
+    /// What is shown is what is handed over, so it is read only as the window is asked for and
+    /// as the last error changes.
     private(set) var details: ReportDetails
     /// Until the window closes, or has other details.
     private(set) var isCopied = false

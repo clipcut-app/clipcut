@@ -55,6 +55,16 @@ struct ReportButton: View {
     }
 }
 
+/// The Help menu: there is no help book, so a report takes the place of macOS's own item.
+struct HelpCommands: Commands {
+    let model: RecorderToolbarModel
+    let showReport: () -> Void
+
+    var body: some Commands {
+        CommandGroup(replacing: .help) { ReportButton(model: model, show: showReport) }
+    }
+}
+
 /// Syml in the menu bar. Red while recording, so there is a sign of it when the strip is
 /// put away. No time: its width would change and move the icons beside it.
 struct MenuBarLabel: View {

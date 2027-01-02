@@ -208,11 +208,14 @@ import Testing
             engine: CaptureEngine(folder: folder), editors: EditorWindows(showsWindows: false),
             defaults: try #require(UserDefaults(suiteName: "ReportedErrorTests-\(UUID().uuidString)")))
         #expect(app.lastError == nil)
+        // The window stays open from here on, and what it shows is what its buttons hand over.
+        let window = app.report.makeWindow()
+        defer { window.close() }
         #expect(app.report.model.details.rows.last?.lines == ["None"])
 
         app.toolbarModel.status.set(.startFailed)
-        app.report.model.refresh()
         #expect(app.report.model.details.rows.last?.lines == ["Could not start filming."])
+        #expect(try ReportTests.items(of: app.report.model.details.form)["last-error"] == "Could not start filming.")
 
         await app.editors.open(package)
         let controller = try #require(app.editors.controller(for: package))
@@ -220,7 +223,6 @@ import Testing
         #expect(app.lastError == .movieMissing)
         controller.model.previewFailed()
         #expect(app.lastError == .cantPlay)
-        app.report.model.refresh()
         #expect(app.report.model.details.lastError == .cantPlay)
 
         // Another window's error came after the one that the button is beside. Nothing opens while a

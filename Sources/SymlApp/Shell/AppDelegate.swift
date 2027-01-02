@@ -14,7 +14,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private(set) lazy var report = ReportWindowController(
         model: ReportModel(system: .init(details: { [weak self] in .ofThisMac(lastError: self?.lastError) })))
     /// The last error shown, for a report. It is written nowhere and gone when Syml quits.
-    private(set) var lastError: ReportedError?
+    private(set) var lastError: ReportedError? {
+        // The window may be open, while what failed is tried again.
+        didSet { if lastError != oldValue { report.model.refresh() } }
+    }
     private let engine: CaptureEngine
     private let defaults: UserDefaults
     private let onlyCopy: OnlyCopy?

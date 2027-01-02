@@ -244,6 +244,24 @@ import Testing
         try keep(window, as: "report-no-browser")
     }
 
+    /// An error comes while the window is open, and its sentence takes two lines.
+    @Test func theWindowGrowsForALongError() async throws {
+        _ = NSApplication.shared
+        mac.details.lastError = nil
+        let report = ReportWindowController(model: ReportModel(system: mac.system))
+        let window = report.makeWindow()
+        let before = window.frame
+        mac.details.lastError = .recordingUnreadable
+        report.model.refresh()
+        for _ in 0..<100 where window.frame.height == before.height {
+            window.contentView?.layoutSubtreeIfNeeded()
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        #expect((12...24).contains(window.frame.height - before.height), "\(window.frame) after \(before)")
+        #expect(window.frame.maxY == before.maxY)
+        try keep(window, as: "report-long-error")
+    }
+
     /// Return does nothing until a button has the keyboard, and the address is not typed in.
     @Test func theAddressCanBeSelectedAndNothingIsADefaultButton() throws {
         _ = NSApplication.shared

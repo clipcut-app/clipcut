@@ -22,9 +22,7 @@ struct SymlApplication: App {
             CommandGroup(replacing: .appSettings) {
                 SettingsButton(model: appDelegate.toolbarModel) { appDelegate.showSettings() }
             }
-            CommandGroup(replacing: .help) {
-                ReportButton(model: appDelegate.toolbarModel) { appDelegate.showReport() }
-            }
+            HelpCommands(model: appDelegate.toolbarModel) { appDelegate.showReport() }
             EditorCommands(focus: appDelegate.editors.focus)
         }
     }

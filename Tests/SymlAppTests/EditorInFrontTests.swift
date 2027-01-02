@@ -42,6 +42,9 @@ import Testing
         #expect(seen.otherAppInFront)
         #expect(seen.editorAfterStoppingByItself)
         #expect(!seen.isActiveAfterStoppingByItself)
+        // Report a problem closes as a recording starts.
+        #expect(seen.reportOpened)
+        #expect(!seen.reportAtRecord)
     }
 
     @Test(.enabled(if: isAskedFor), .timeLimit(.minutes(1)))
@@ -71,6 +74,8 @@ import Testing
         #expect(seen.askedByClose == 1)
         #expect(seen.askedByCloseAll == 1)
         #expect(seen.staysOpenWhenItSaysNo)
+        // In place of the standard item, which would open an empty help book.
+        #expect(seen.helpItems == ["Report a Problem…"])
         // Syml's menu in the menu bar, by what the recorder is doing.
         let idle = "Show Recording Toolbar ⇧⌘1"
         #expect(seen.recorderMenus["Idle"]?.dropLast() == [idle, "Settings… ⌘,", "Report a Problem… "])
@@ -97,6 +102,7 @@ import Testing
 private struct MenusApp: App {
     struct Seen: Codable, Sendable {
         var items: [String] = []
+        var helpItems: [String] = []
         var recorderMenus: [String: [String]] = [:]
         var askedByClose = 0
         var askedByCloseAll = 0
@@ -131,6 +137,9 @@ private struct MenusApp: App {
             file?.update()
             let items = (file?.items ?? []).filter { !$0.isSeparatorItem }
             seen.items = items.map { "\($0.title) \(Self.keys(of: $0))" }
+            let help = NSApp.mainMenu?.items.first { $0.title == "Help" }?.submenu
+            help?.update()
+            seen.helpItems = (help?.items ?? []).filter { !$0.isSeparatorItem }.map(\.title)
             for title in ["Idle", "Recording", "Strip hidden"] {
                 let menu = NSApp.mainMenu?.items.first { $0.title == title }?.submenu
                 menu?.update()
@@ -168,6 +177,7 @@ private struct MenusApp: App {
     var body: some Scene {
         MenuBarExtra("Menus") { EmptyView() }
             .commands {
+                HelpCommands(model: RecorderToolbarModel(), showReport: {})
                 EditorCommands(focus: focus)
                 CommandMenu("Idle") { menu(.idle) }
                 CommandMenu("Recording") { menu(.recording) }
@@ -208,6 +218,8 @@ private enum RecordingApp {
         var otherAppInFront = false
         var editorAfterStoppingByItself = false
         var isActiveAfterStoppingByItself = true
+        var reportOpened = false
+        var reportAtRecord = true
     }
 
     struct SeenAtLogin: Codable, Sendable {
@@ -317,6 +329,8 @@ private enum RecordingApp {
         editor?.close()
         _ = app.applicationShouldHandleReopen(NSApp, hasVisibleWindows: false)
         seen.toolbarAfterDockClickWithoutEditor = toolbar.isVisible
+        app.showReport()
+        seen.reportOpened = app.report.window?.isVisible == true
 
         let finder = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.finder").first
         finder?.activate()
@@ -325,6 +339,7 @@ private enum RecordingApp {
         seen.otherAppInFront = !NSApp.isActive
         note("recording again")
         toolbar.toggleRecording()
+        seen.reportAtRecord = app.report.window?.isVisible != false
         await wait { editor != nil }
         // Longer than activating takes, had it been asked for.
         try await Task.sleep(for: .milliseconds(500))

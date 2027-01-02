@@ -1581,7 +1581,7 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
         updateArea()
         // This says why a start failed.
         model.status.clear { $0 == .startFailed }
-        for message in leftBehind { model.status.set(message) }
+        model.putBack(leftBehind)
         sayDisplayGone(switchedTo: main.name)
         return true
     }

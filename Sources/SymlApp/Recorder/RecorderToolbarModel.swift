@@ -305,11 +305,18 @@ final class RecorderToolbarModel {
     var status = StatusMessages() {
         didSet {
             if !tabParts.contains(where: { $0 == keyFocus }) { keyFocus = nil }
-            for message in status.all where !oldValue.all.contains(message) {
+            for message in status.all where !isPuttingBack && !oldValue.all.contains(message) {
                 if let error = ReportedError(message) { onError(error) }
             }
         }
     }
+    /// Shows `messages` again that were only taken down on the way: they are no new errors.
+    func putBack(_ messages: [StatusMessage]) {
+        isPuttingBack = true
+        defer { isPuttingBack = false }
+        for message in messages { status.set(message) }
+    }
+    @ObservationIgnored private var isPuttingBack = false
     /// Called with each error the toolbar or the strip shows.
     @ObservationIgnored var onError: @MainActor (ReportedError) -> Void = { _ in }
     /// Whether macOS lets Syml record the screen. Record is off without it.

@@ -101,7 +101,7 @@ struct ReportView: View {
                         AddressText(address: address).frame(minHeight: Self.line)
                     }
                 }
-                Spacer(minLength: 0)
+                .frame(maxWidth: .infinity, alignment: .leading)
                 QuietButton(title: button) { Task { await press() } }
             }
             .padding(.vertical, 18)
