@@ -314,8 +314,8 @@ final class WindowCut: Sendable {
 
     /// Whether to record a picture that was asked for and has come at `now`. It doesn't say how
     /// much it shows, as the stream's own do, so the app's windows are always looked at afresh.
-    /// Not while something else is being asked for, nor after all was until a frame has shown how
-    /// much that is.
+    /// Not while something else is being asked for or that has only just been answered, nor after
+    /// all was until a frame has shown how much that is.
     func takesPicture(at now: Int64) -> Bool {
         if let change = look(at: now, isAfresh: true) {
             change()
@@ -324,7 +324,7 @@ final class WindowCut: Sendable {
         return state.withLock { state in
             guard state.newest != nil, now >= state.refusedUntil else { return true }
             let isKnown = state.cut.part != nil || state.good != nil || state.unexplained != nil
-            return !state.isChanging && isKnown
+            return !state.isChanging && now >= state.changedAt && isKnown
         }
     }
 
