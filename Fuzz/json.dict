@@ -1,4 +1,4 @@
-# Words of ClipCut's files, for the fuzzer to put together.
+# Words of Syml's files, for the fuzzer to put together.
 "\"formatVersion\":"
 "\"id\":"
 "\"createdAt\":"
@@ -39,7 +39,7 @@
 "\"focus\":"
 "\"isAdded\":"
 "\"format\":"
-"\"clipcut-events\""
+"\"syml-events\""
 "\"version\":"
 "\"t\":"
 "\"type\":"

@@ -3,7 +3,7 @@
 
 Usage: show-crash-reports.py MARKER OUT_DIR
 
-Looks for reports from ClipCutPackageTests or swiftpm-testing-helper that are newer than the
+Looks for reports from SymlPackageTests or swiftpm-testing-helper that are newer than the
 MARKER file, waiting up to a minute for them, copies them to OUT_DIR and prints the crashing
 thread of each. Always exits 0: it runs after a failed test step and must not change the
 job's result.
@@ -15,7 +15,7 @@ import shutil
 import sys
 import time
 
-PROCESSES = ("ClipCutPackageTests", "swiftpm-testing-helper")
+PROCESSES = ("SymlPackageTests", "swiftpm-testing-helper")
 REPORT_DIRS = (
     pathlib.Path.home() / "Library/Logs/DiagnosticReports",
     pathlib.Path("/Library/Logs/DiagnosticReports"),

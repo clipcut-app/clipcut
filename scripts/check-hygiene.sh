@@ -12,7 +12,7 @@ if matches=$(git ls-files | grep -E "$forbidden_paths"); then
     status=1
 fi
 
-forbidden_text='claude\.ai/(artifact|code/project)|/mnt/project-files|clipcut-internal'
+forbidden_text='claude\.ai/(artifact|code/project)|/mnt/project-files|syml-internal'
 if matches=$(git grep -nIE "$forbidden_text" -- ':!scripts/check-hygiene.sh'); then
     echo "$matches" | while IFS=: read -r path line _; do
         echo "::error file=$path,line=$line::Link to private material."

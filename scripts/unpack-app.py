@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Unpack ClipCut.app from the build job's archive, and nothing else.
+"""Unpack Syml.app from the build job's archive, and nothing else.
 
 The job that calls this has the signing key, and the archive comes from one that ran a whole
 build. So nothing in it may land outside the app: no other folder, no `..` and no links. The
@@ -13,7 +13,7 @@ import stat
 import sys
 import zipfile
 
-APP = "ClipCut.app"
+APP = "Syml.app"
 LIMIT = 500_000_000
 
 

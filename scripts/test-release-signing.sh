@@ -3,7 +3,7 @@
 # without Apple's notary service. For the macOS job in CI. It changes the user's keychain
 # search list, so don't run it on a Mac you use.
 #
-# Usage: scripts/test-release-signing.sh path/to/ClipCut.app
+# Usage: scripts/test-release-signing.sh path/to/Syml.app
 set -euo pipefail
 app="$(cd "$1" && pwd)"
 cd "$(dirname "$0")/.."
@@ -33,10 +33,10 @@ sign() { # key, certificate, options for sign-release.sh
     shift 2
     # The way the app travels from the build job to the signing job.
     rm -rf "$scratch/app"
-    ditto -c -k --norsrc --noextattr --keepParent "$app" "$scratch/ClipCut.zip"
-    scripts/unpack-app.py "$scratch/ClipCut.zip" "$scratch/app"
+    ditto -c -k --norsrc --noextattr --keepParent "$app" "$scratch/Syml.zip"
+    scripts/unpack-app.py "$scratch/Syml.zip" "$scratch/app"
     DEVELOPER_ID_KEY="$(cat "$key")" DEVELOPER_ID_CERTIFICATE="$(base64 -i "$certificate")" \
-        scripts/sign-release.sh "$@" "$scratch/app/ClipCut.app" "$scratch/out" > "$scratch/log" 2>&1
+        scripts/sign-release.sh "$@" "$scratch/app/Syml.app" "$scratch/out" > "$scratch/log" 2>&1
 }
 refuses() { # what, the words expected in the log, the command
     local what="$1" words="$2"
@@ -64,13 +64,13 @@ if grep -qF -- "$(sed -n 2p "$scratch/good.key")" "$scratch/log"; then
 fi
 
 mkdir "$scratch/image"
-hdiutil attach -quiet -nobrowse -readonly -mountpoint "$scratch/image" "$scratch/out/ClipCut.dmg"
-if [ "$(ls -A "$scratch/image")" != $'Applications\nClipCut.app' ]; then
+hdiutil attach -quiet -nobrowse -readonly -mountpoint "$scratch/image" "$scratch/out/Syml.dmg"
+if [ "$(ls -A "$scratch/image")" != $'Applications\nSyml.app' ]; then
     ls -lA "$scratch/image"
-    echo "::error::The image holds something besides ClipCut.app and a link to Applications."
+    echo "::error::The image holds something besides Syml.app and a link to Applications."
     exit 1
 fi
-for signed in "$scratch/out/ClipCut.dmg" "$scratch/image/ClipCut.app"; do
+for signed in "$scratch/out/Syml.dmg" "$scratch/image/Syml.app"; do
     codesign --verify --strict "$signed"
     if ! grep -qF "Authority=Developer ID Application: Throwaway (TEST)" <<< "$(codesign --display --verbose=2 "$signed" 2>&1)"; then
         echo "::error::$(basename "$signed") is not signed with the certificate it was given."
@@ -80,7 +80,7 @@ done
 hdiutil detach -quiet -force "$scratch/image"
 
 # sign-release.sh counts on this to find the ticket of an earlier run.
-code_hash() { codesign --display --verbose=4 "$scratch/app/ClipCut.app" 2>&1 | sed -n 's/^CDHash=//p'; }
+code_hash() { codesign --display --verbose=4 "$scratch/app/Syml.app" 2>&1 | sed -n 's/^CDHash=//p'; }
 first="$(code_hash)"
 if ! sign good good --without-notarizing; then
     cat "$scratch/log"
@@ -91,7 +91,7 @@ if [ -z "$first" ] || [ "$first" != "$(code_hash)" ]; then
     exit 1
 fi
 
-if scripts/check-release.sh "$scratch/out/ClipCut.dmg" > "$scratch/log" 2>&1 || ! grep -qF "failed to satisfy" "$scratch/log"; then
+if scripts/check-release.sh "$scratch/out/Syml.dmg" > "$scratch/log" 2>&1 || ! grep -qF "failed to satisfy" "$scratch/log"; then
     cat "$scratch/log"
     echo "::error::check-release.sh did not refuse an image that Apple neither signed nor notarized."
     exit 1

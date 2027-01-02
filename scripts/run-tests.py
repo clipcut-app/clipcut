@@ -41,7 +41,7 @@ EVENT = re.compile(
 RUN_STARTED = re.compile(r"(?<![\w.])Test run started\.")
 RUN_PASSED = re.compile(r"(?<![\w.])Test run with (\d+) tests? (?:in \d+ suites? )?passed after ")
 # Processes worth sampling, by the start of their name. `ps` cuts long names short.
-TEST_PROCESSES = ("swiftpm-testing", "xctest", "ClipCutPackageTe")
+TEST_PROCESSES = ("swiftpm-testing", "xctest", "SymlPackageTe")
 MAX_SAMPLE_LINES = 700
 # Sampling must leave the step time to kill the processes and exit before its own limit.
 SAMPLING_SECONDS = 120

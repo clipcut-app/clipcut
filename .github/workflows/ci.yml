@@ -55,7 +55,7 @@ jobs:
           persist-credentials: false
       - name: Ten minutes for each decoder
         # Don't upload the inputs or logs in .build/fuzz: an input that fails can be a way to
-        # attack ClipCut, and artifacts here are public. The seed is enough to find it again.
+        # attack Syml, and artifacts here are public. The seed is enough to find it again.
         run: scripts/in-swift-image.sh scripts/fuzz.sh 600
 
   macos:
@@ -66,7 +66,7 @@ jobs:
     if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
     # Temporary (#290): pull requests and the merge queue use Intel, because GitHub is often
     # short of Apple silicon runners and drops the job. It has the same macOS and Xcode, and
-    # runs the same tests. ClipCut ships for Apple silicon, so nightly runs and those started
+    # runs the same tests. Syml ships for Apple silicon, so nightly runs and those started
     # by hand stay on it. Go back to macos-26 for all of them, here and in the ThreadSanitizer
     # job, once those runners start promptly again. GitHub ends Intel Macs in fall 2027.
     runs-on: &mac-runner ${{ (github.event_name == 'pull_request' || github.event_name == 'merge_group') && 'macos-26-intel' || 'macos-26' }}
@@ -76,7 +76,7 @@ jobs:
     env: &mac-env
       DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
       # Runs the real-screen capture tests. Only this job and the ThreadSanitizer job set it.
-      CLIPCUT_REAL_CAPTURE: "1"
+      SYML_REAL_CAPTURE: "1"
     outputs: &mac-outputs
       # A step that was skipped has not succeeded, so this says whether the app was really made.
       app: >-
@@ -108,7 +108,7 @@ jobs:
           # experimental: check at each Xcode change that it still works.
           SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH: "24"
           # A rendered frame that differs from its golden picture is written here.
-          CLIPCUT_GOLDEN_FAILURES: ${{ runner.temp }}/golden-failures
+          SYML_GOLDEN_FAILURES: ${{ runner.temp }}/golden-failures
         run: >-
           python3 scripts/run-tests.py --limit 480 --keep "$RUNNER_TEMP/crash-reports" --
           swift test --skip-build
@@ -119,7 +119,7 @@ jobs:
         timeout-minutes: 5
         shell: bash
         env:
-          CLIPCUT_APP_TESTS: "1"
+          SYML_APP_TESTS: "1"
         run: |
           python3 scripts/run-tests.py --limit 180 --keep "$RUNNER_TEMP/crash-reports" -- \
             swift test --skip-build --filter EditorInFrontTests | tee "$RUNNER_TEMP/editor-in-front.log"
@@ -146,20 +146,20 @@ jobs:
       # A pull request leaves the app itself to the merge queue, which saves it about four
       # minutes, unless it changes how the app is made or signed. macos-passed checks that the
       # app was made where it has to be.
-      - name: Build ClipCut.app
+      - name: Build Syml.app
         id: make-app
         if: github.event_name != 'pull_request' || needs.changes.outputs.app != 'false'
         run: scripts/build-app.sh release
       - name: Check the app's signature, entitlements and launch
         id: check-app
         if: github.event_name != 'pull_request' || needs.changes.outputs.app != 'false'
-        run: scripts/check-app.sh .build/app/ClipCut.app
+        run: scripts/check-app.sh .build/app/Syml.app
       - name: Sign and package it as a release does, with a throwaway certificate
         id: sign-app
         if: github.event_name != 'pull_request' || needs.changes.outputs.app != 'false'
         # The release workflow only runs on main and with the real secrets, so this is where a
         # change to its scripts shows that they still work.
-        run: scripts/test-release-signing.sh .build/app/ClipCut.app
+        run: scripts/test-release-signing.sh .build/app/Syml.app
       - name: Show crash reports from the tests
         if: failure()
         run: python3 scripts/show-crash-reports.py "$RUNNER_TEMP/tests-started" "$RUNNER_TEMP/crash-reports"
@@ -239,7 +239,7 @@ jobs:
           echo "$version"
           sw_vers
           grep -qF "Apple Swift version 6.2." <<< "$version"
-      - name: Build ClipCut.app
+      - name: Build Syml.app
         run: scripts/build-app.sh release
 
   swift-62-again:
@@ -366,7 +366,7 @@ jobs:
             echo "::warning::Could not diff against $base, so every macOS job runs."
             run_all
           fi
-          # Git quotes a path with unusual characters, as in "Sources/ClipCutCapture/\303\251.swift".
+          # Git quotes a path with unusual characters, as in "Sources/SymlCapture/\303\251.swift".
           # Here-strings, not pipes: under pipefail, grep -q closing a pipe early could fail the test.
           # Only docs/, change notes and top-level Markdown. Markdown elsewhere can be read by a
           # check, as App/Fonts/README.md is by check-app.sh.
@@ -386,7 +386,7 @@ jobs:
             echo "Nothing about how the app is made or signed changed, so a pull request doesn't make it."
             echo "app=false" >> "$GITHUB_OUTPUT"
           fi
-          capture='^"?(Sources/(ClipCutCapture|ClipCutCore)/|Tests/ClipCutCaptureTests/|Package\.(swift|resolved)"?$|scripts/run-tests\.py"?$|\.github/workflows/ci\.yml"?$)'
+          capture='^"?(Sources/(SymlCapture|SymlCore)/|Tests/SymlCaptureTests/|Package\.(swift|resolved)"?$|scripts/run-tests\.py"?$|\.github/workflows/ci\.yml"?$)'
           if grep -Eq "$capture" <<< "$files"; then
             echo "capture=true" >> "$GITHUB_OUTPUT"
           else
@@ -413,7 +413,7 @@ jobs:
       # Any report fails the run, and the first one stops it.
       TSAN_OPTIONS: halt_on_error=1
       # The real-screen tests are the only ones that drive ScreenCaptureKit's own queues.
-      CLIPCUT_REAL_CAPTURE: "1"
+      SYML_REAL_CAPTURE: "1"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -459,9 +459,9 @@ jobs:
         run: |
           bin="$(swift build --show-bin-path --sanitize=thread)"
           # SwiftPM names the test binary after the package, inside an .xctest bundle or not.
-          binaries="$(find "$bin" -name ClipCutPackageTests -type f -perm -u+x)"
+          binaries="$(find "$bin" -name SymlPackageTests -type f -perm -u+x)"
           if [ -z "$binaries" ]; then
-            echo "::error::No ClipCutPackageTests binary under $bin."
+            echo "::error::No SymlPackageTests binary under $bin."
             exit 1
           fi
           while IFS= read -r binary; do
@@ -478,14 +478,14 @@ jobs:
         timeout-minutes: 10
         run: >-
           python3 scripts/run-tests.py --limit 360 --keep "$RUNNER_TEMP/crash-reports" --
-          swift test --skip-build --sanitize=thread --filter ClipCutCaptureTests
+          swift test --skip-build --sanitize=thread --filter SymlCaptureTests
       - name: Clicks on the desktop while recording
         # In a step of its own: each click sweeps every window aside, and the tests above look
         # for theirs on screen. A test that is skipped passes too, so the log must name it.
         timeout-minutes: 5
         shell: bash
         env:
-          CLIPCUT_DESKTOP_CLICKS: "1"
+          SYML_DESKTOP_CLICKS: "1"
         run: |
           python3 scripts/run-tests.py --limit 120 --keep "$RUNNER_TEMP/crash-reports" -- \
             swift test --skip-build --sanitize=thread --filter DesktopClickTests | tee "$RUNNER_TEMP/desktop-clicks.log"

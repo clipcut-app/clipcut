@@ -8,7 +8,7 @@
 #   scripts/fuzz.sh 600 12345        with the seed of another run, to find the same again
 #   scripts/fuzz.sh project <file>   one input again, with the reason it fails
 #
-# CI logs are public and an input that fails can be a way to attack ClipCut, so this prints
+# CI logs are public and an input that fails can be a way to attack Syml, so this prints
 # only which target failed, how, and the seed. The input is kept in .build/fuzz/found and
 # libFuzzer's own output, which can hold it too, in .build/fuzz/<target>.log.
 set -euo pipefail
@@ -26,7 +26,7 @@ mkdir -p "$out/found"
 build() { # target, optimisation
   # Built with Core in one module, so all of it reports which code an input reached.
   swiftc "$2" -g -swift-version 6 -parse-as-library -sanitize=fuzzer,address -use-ld=lld \
-    -module-name "Fuzz_$1" Sources/ClipCutCore/*.swift "Fuzz/$1.swift" -o "$out/$1"
+    -module-name "Fuzz_$1" Sources/SymlCore/*.swift "Fuzz/$1.swift" -o "$out/$1"
 }
 
 fuzz() { # target seconds seed files
@@ -70,7 +70,7 @@ case "${1:-}" in
     build events -O
     status=0
     # Both run, also when the first finds something.
-    fuzz project "$1" "$seed" Tests/ClipCutCoreTests/Fixtures || status=1
+    fuzz project "$1" "$seed" Tests/SymlCoreTests/Fixtures || status=1
     fuzz events "$1" "$seed" Fuzz/Seeds/events || status=1
     if [ "$status" != 0 ]; then
       echo "To find it again on Linux: scripts/fuzz.sh $1 $seed (more seconds on a slower machine)"

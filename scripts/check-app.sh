@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
-# Checks a built ClipCut.app: valid signature, Hardened Runtime, the signed
-# entitlements are exactly App/ClipCut.entitlements, the icon is compiled, the design
+# Checks a built Syml.app: valid signature, Hardened Runtime, the signed
+# entitlements are exactly App/Syml.entitlements, the icon is compiled, the design
 # fonts are bundled, the app launches to its recording toolbar and nothing else, and a
 # second copy of it quits.
 #
-# Usage: scripts/check-app.sh [path/to/ClipCut.app]
+# Usage: scripts/check-app.sh [path/to/Syml.app]
 set -euo pipefail
 repo="$(cd "$(dirname "$0")/.." && pwd)"
 # Resolve the argument before changing directory, so a relative path means the caller's.
-app="$(cd "${1:-$repo/.build/app/ClipCut.app}" && pwd)"
+app="$(cd "${1:-$repo/.build/app/Syml.app}" && pwd)"
 cd "$repo"
 scratch="$(mktemp -d)"
 pid=""
@@ -24,24 +24,24 @@ codesign --verify --strict --verbose=2 "$app"
 # Read codesign's output in full first: grep -q under pipefail could cut it off and fail.
 signature="$(codesign --display --verbose=2 "$app" 2>&1)"
 if ! grep -Eq '^CodeDirectory .*flags=0x[0-9a-f]+\([^)]*runtime' <<< "$signature"; then
-    echo "::error::ClipCut.app is not signed with the Hardened Runtime."
+    echo "::error::Syml.app is not signed with the Hardened Runtime."
     exit 1
 fi
 echo "Hardened Runtime is on."
 
 codesign --display --entitlements - --xml "$app" > "$scratch/signed.plist" 2>/dev/null
-python3 - "$scratch/signed.plist" App/ClipCut.entitlements <<'PY'
+python3 - "$scratch/signed.plist" App/Syml.entitlements <<'PY'
 import plistlib, sys
 signed, expected = (plistlib.load(open(path, "rb")) for path in sys.argv[1:])
 if signed != expected:
-    print(f"::error::Signed entitlements {signed} differ from App/ClipCut.entitlements {expected}")
+    print(f"::error::Signed entitlements {signed} differ from App/Syml.entitlements {expected}")
     sys.exit(1)
-print("Signed entitlements match App/ClipCut.entitlements.")
+print("Signed entitlements match App/Syml.entitlements.")
 PY
 
 for icon in Assets.car AppIcon.icns; do
     if [ ! -s "$app/Contents/Resources/$icon" ]; then
-        echo "::error::ClipCut.app has no Contents/Resources/$icon."
+        echo "::error::Syml.app has no Contents/Resources/$icon."
         exit 1
     fi
 done
@@ -64,13 +64,13 @@ fi
 for file in SchibstedGrotesk-Variable.ttf MartianMono-Variable.ttf OFL-SchibstedGrotesk.txt OFL-MartianMono.txt; do
     bundled="$app/Contents/Resources/Fonts/$file"
     if [ -L "$bundled" ] || [ ! -f "$bundled" ] || ! cmp -s "$bundled" "App/Fonts/$file"; then
-        echo "::error::ClipCut.app has no Contents/Resources/Fonts/$file matching App/Fonts/$file."
+        echo "::error::Syml.app has no Contents/Resources/Fonts/$file matching App/Fonts/$file."
         exit 1
     fi
 done
 echo "Design fonts and their licenses are bundled."
 
-"$app/Contents/MacOS/ClipCut" &
+"$app/Contents/MacOS/Syml" &
 pid=$!
 
 cat > "$scratch/windows.swift" <<'SWIFT'
@@ -78,7 +78,7 @@ import CoreGraphics
 import Foundation
 
 // Window owner and layer are readable without the Screen Recording permission. The
-// toolbar floats on the floating layer; ordinary windows are on layer 0, and ClipCut opens
+// toolbar floats on the floating layer; ordinary windows are on layer 0, and Syml opens
 // none at launch.
 let pid = Int(CommandLine.arguments[1])!
 let toolbarLayer = Int(CGWindowLevelForKey(.floatingWindow))
@@ -100,26 +100,26 @@ SWIFT
 status=0
 xcrun swift "$scratch/windows.swift" "$pid" || status=$?
 if [ "$status" -eq 1 ]; then
-    echo "::error::ClipCut launched but its toolbar did not appear within 10 seconds."
+    echo "::error::Syml launched but its toolbar did not appear within 10 seconds."
     exit 1
 elif [ "$status" -eq 2 ]; then
-    echo "::error::ClipCut opened a window at launch; it should show only its toolbar."
+    echo "::error::Syml opened a window at launch; it should show only its toolbar."
     exit 1
 elif [ "$status" -ne 0 ]; then
     echo "::error::The window check itself failed (exit status $status)."
     exit 1
 fi
 if ! kill -0 "$pid" 2>/dev/null; then
-    echo "::error::ClipCut quit after showing its toolbar."
+    echo "::error::Syml quit after showing its toolbar."
     exit 1
 fi
-echo "ClipCut launched to its toolbar and no other window."
+echo "Syml launched to its toolbar and no other window."
 
 # macOS mixes up the recordings of two copies of an app, so a second one hands over to the
 # first and quits. A copy in another folder counts too.
 cp -R "$app" "$scratch/Other.app"
 for other in "$app" "$scratch/Other.app"; do
-    "$other/Contents/MacOS/ClipCut" &
+    "$other/Contents/MacOS/Syml" &
     second=$!
     for _ in $(seq 1 40); do
         if ! kill -0 "$second" 2>/dev/null; then break; fi
@@ -127,31 +127,31 @@ for other in "$app" "$scratch/Other.app"; do
     done
     if kill -0 "$second" 2>/dev/null; then
         kill "$second" 2>/dev/null || true
-        echo "::error::A second copy of ClipCut kept running beside the first."
+        echo "::error::A second copy of Syml kept running beside the first."
         exit 1
     fi
     status=0
     wait "$second" || status=$?
     if [ "$status" -ne 0 ]; then
-        echo "::error::A second copy of ClipCut ended with status $status instead of quitting."
+        echo "::error::A second copy of Syml ended with status $status instead of quitting."
         exit 1
     fi
     if ! kill -0 "$pid" 2>/dev/null; then
-        echo "::error::The first copy of ClipCut quit when a second one was opened."
+        echo "::error::The first copy of Syml quit when a second one was opened."
         exit 1
     fi
 done
-echo "A second copy of ClipCut quits and leaves the first running."
+echo "A second copy of Syml quits and leaves the first running."
 
 # A first copy that crashed leaves its process number behind. The next one opens all the same.
 kill -9 "$pid"
 wait "$pid" 2>/dev/null || true
-"$app/Contents/MacOS/ClipCut" &
+"$app/Contents/MacOS/Syml" &
 pid=$!
 status=0
 xcrun swift "$scratch/windows.swift" "$pid" || status=$?
 if [ "$status" -ne 0 ]; then
-    echo "::error::ClipCut did not open to its toolbar after a copy of it was killed (exit status $status)."
+    echo "::error::Syml did not open to its toolbar after a copy of it was killed (exit status $status)."
     exit 1
 fi
-echo "ClipCut opens after a copy of it was killed."
+echo "Syml opens after a copy of it was killed."

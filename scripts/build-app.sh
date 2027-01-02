@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Builds .build/app/ClipCut.app from the Swift package and signs it with the
-# Hardened Runtime and the entitlements in App/ClipCut.entitlements.
+# Builds .build/app/Syml.app from the Swift package and signs it with the
+# Hardened Runtime and the entitlements in App/Syml.entitlements.
 #
 # Usage: scripts/build-app.sh [release|debug]
 # CODESIGN_IDENTITY picks the signing identity. The default, "-", signs ad hoc,
@@ -15,16 +15,16 @@ case "$configuration" in
 esac
 identity="${CODESIGN_IDENTITY:--}"
 
-swift build --configuration "$configuration" --product ClipCutApp
+swift build --configuration "$configuration" --product SymlApp
 bin_dir="$(swift build --configuration "$configuration" --show-bin-path)"
 
-app=".build/app/ClipCut.app"
+app=".build/app/Syml.app"
 code_hash() { codesign --display --verbose=4 "$1" 2>&1 | sed -n 's/^CDHash=//p'; }
 last_hash="$(code_hash "$app" || true)"
 rm -rf "$app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp App/Info.plist "$app/Contents/Info.plist"
-cp "$bin_dir/ClipCutApp" "$app/Contents/MacOS/ClipCut"
+cp "$bin_dir/SymlApp" "$app/Contents/MacOS/Syml"
 
 # Compiles the Icon Composer file into Assets.car for macOS 26 and AppIcon.icns for
 # macOS 15. Needs Xcode 26 or later.
@@ -45,7 +45,7 @@ done
 timestamp=--timestamp
 if [ "$identity" = "-" ]; then timestamp=--timestamp=none; fi
 codesign --force --sign "$identity" "$timestamp" --options runtime \
-    --entitlements App/ClipCut.entitlements "$app"
+    --entitlements App/Syml.entitlements "$app"
 codesign --verify --strict "$app"
 
 # macOS gives Screen Recording access to one ad hoc build only. Left alone, the switch in
@@ -60,9 +60,9 @@ if [ "$identity" = "-" ] && [ "$this_hash" != "$last_hash" ]; then
     bundle_id="$(plutil -extract CFBundleIdentifier raw App/Info.plist)"
     # Without a name, tccutil would reset every app's access.
     : "${bundle_id:?App/Info.plist names no bundle identifier}"
-    # Fails when macOS has never seen ClipCut, and then there is nothing to forget.
+    # Fails when macOS has never seen Syml, and then there is nothing to forget.
     if tccutil reset ScreenCapture "$bundle_id" > /dev/null 2>&1; then
-        echo "Turned off Screen Recording for ClipCut: macOS takes this build for a new app."
+        echo "Turned off Screen Recording for Syml: macOS takes this build for a new app."
     fi
 fi
 

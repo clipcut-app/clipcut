@@ -31,7 +31,7 @@ class PathFilterTests(unittest.TestCase):
         self.addCleanup(folder.cleanup)
         self.root = pathlib.Path(folder.name)
         self.git("init", "-q")
-        self.commit({"docs/a.md": "one\n", "Sources/ClipCutCapture/A.swift": "one\n"})
+        self.commit({"docs/a.md": "one\n", "Sources/SymlCapture/A.swift": "one\n"})
         self.opened_from = self.git("rev-parse", "HEAD")
 
     def git(self, *arguments):
@@ -75,11 +75,11 @@ class PathFilterTests(unittest.TestCase):
         return dict(line.split("=") for line in output.read_text().splitlines())
 
     def test_code_others_merged_meanwhile_starts_no_job(self):
-        self.merge({"docs/a.md": "two\n"}, meanwhile={"Sources/ClipCutCapture/A.swift": "two\n"})
+        self.merge({"docs/a.md": "two\n"}, meanwhile={"Sources/SymlCapture/A.swift": "two\n"})
         self.assertEqual(self.run_filter(), {"code": "false", "app": "false", "capture": "false"})
 
     def test_its_own_code_does(self):
-        self.merge({"Sources/ClipCutCapture/A.swift": "two\n"}, meanwhile={"docs/a.md": "two\n"})
+        self.merge({"Sources/SymlCapture/A.swift": "two\n"}, meanwhile={"docs/a.md": "two\n"})
         self.assertEqual(self.run_filter(), {"code": "true", "app": "false", "capture": "true"})
 
     def test_what_the_thread_sanitizer_job_runs_starts_it(self):
@@ -106,9 +106,9 @@ class PathFilterTests(unittest.TestCase):
 
     def test_code_that_undoes_what_others_merged_does(self):
         # Seen from the commit it was opened from, nothing but docs changed.
-        self.commit({"Sources/ClipCutCapture/A.swift": "two\n"})
+        self.commit({"Sources/SymlCapture/A.swift": "two\n"})
         self.git("checkout", "-qb", "undo")
-        self.commit({"Sources/ClipCutCapture/A.swift": "one\n", "docs/a.md": "two\n"})
+        self.commit({"Sources/SymlCapture/A.swift": "one\n", "docs/a.md": "two\n"})
         self.git("checkout", "-q", "-")
         self.git("merge", "-q", "--no-ff", "-m", "merge", "undo")
         self.assertEqual(self.run_filter(), {"code": "true", "app": "false", "capture": "true"})

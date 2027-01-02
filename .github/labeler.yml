@@ -13,43 +13,43 @@
               - "**/Package.resolved"
               - scripts/**
               - Fuzz/**
-              - Sources/ClipCutCore/Project.swift
-              - Sources/ClipCutCore/ProjectFile.swift
-              - Sources/ClipCutCore/ProjectMigration.swift
-              - Sources/ClipCutCore/ProjectValidation.swift
-              - Sources/ClipCutCore/InputEvents.swift
-              - Sources/ClipCutCore/BoundedFile.swift
+              - Sources/SymlCore/Project.swift
+              - Sources/SymlCore/ProjectFile.swift
+              - Sources/SymlCore/ProjectMigration.swift
+              - Sources/SymlCore/ProjectValidation.swift
+              - Sources/SymlCore/InputEvents.swift
+              - Sources/SymlCore/BoundedFile.swift
               # They work through the pointer events and zooms of a file anyone could have made.
-              - Sources/ClipCutCore/ZoomCamera.swift
-              - Sources/ClipCutCore/ZoomPlanner.swift
-              - Sources/ClipCutRender/CursorPath.swift
-              - Sources/ClipCutRender/CompositionPlan.swift
-              - Sources/ClipCutCommandLine/**
-              - Sources/ClipCutCapture/**
-              - Sources/ClipCutExport/**
+              - Sources/SymlCore/ZoomCamera.swift
+              - Sources/SymlCore/ZoomPlanner.swift
+              - Sources/SymlRender/CursorPath.swift
+              - Sources/SymlRender/CompositionPlan.swift
+              - Sources/SymlCommandLine/**
+              - Sources/SymlCapture/**
+              - Sources/SymlExport/**
               # The editor opens recording packages that anyone could have made, so all
               # of it is reviewed, whatever a file is called.
-              - Sources/ClipCutApp/Editor/**
+              - Sources/SymlApp/Editor/**
               # The recorder reads the window list, with each window's app name and title,
               # and the pointer's position, registers global hot keys and writes recordings,
               # so all of it is reviewed too.
-              - Sources/ClipCutApp/Recorder/**
+              - Sources/SymlApp/Recorder/**
               # Outside the editor: code that opens a package; the save folder setting,
               # which keeps a security-scoped bookmark and picks where recordings are written;
               # the app delegate, which decides which files from Finder are opened, and the
               # code that hands them to the copy already running. Globs are case-sensitive, so
               # each word is given with a small first letter too.
-              - Sources/ClipCutApp/Shell/AppDelegate.swift
-              - Sources/ClipCutApp/Shell/OnlyCopy.swift
-              - Sources/ClipCutApp/**/*[Pp]ackage*.swift
-              - Sources/ClipCutApp/**/*[Ss]ave[Ff]older*.swift
-              - Sources/ClipCutApp/**/*[Bb]ookmark*.swift
+              - Sources/SymlApp/Shell/AppDelegate.swift
+              - Sources/SymlApp/Shell/OnlyCopy.swift
+              - Sources/SymlApp/**/*[Pp]ackage*.swift
+              - Sources/SymlApp/**/*[Ss]ave[Ff]older*.swift
+              - Sources/SymlApp/**/*[Bb]ookmark*.swift
               # App code that opens a recording's movie or its pointer events, or
               # otherwise handles a recording, and the code that writes one.
-              - Sources/ClipCutApp/**/*[Mm]ovie*.swift
-              - Sources/ClipCutApp/**/*[Ee]vents*.swift
-              - Sources/ClipCutApp/**/*[Rr]ecording*.swift
-              - Sources/ClipCutApp/**/*[Cc]apture*.swift
+              - Sources/SymlApp/**/*[Mm]ovie*.swift
+              - Sources/SymlApp/**/*[Ee]vents*.swift
+              - Sources/SymlApp/**/*[Rr]ecording*.swift
+              - Sources/SymlApp/**/*[Cc]apture*.swift
               - "**/*.entitlements"
               - "**/Info.plist"
               - SECURITY.md
@@ -65,42 +65,42 @@
 "requires:design":
   - any:
       - changed-files:
-          - any-glob-to-any-file: Sources/ClipCutDesign/**
+          - any-glob-to-any-file: Sources/SymlDesign/**
       - changed-files:
           - all-globs-to-any-file:
-              - Sources/ClipCutApp/**
-              - "!Sources/ClipCutApp/Shell/**"
+              - Sources/SymlApp/**
+              - "!Sources/SymlApp/Shell/**"
 
 "requires:perf":
   - changed-files:
       - any-glob-to-any-file:
-          - Sources/ClipCutCapture/**
-          - Sources/ClipCutRender/**
-          - Sources/ClipCutExport/**
+          - Sources/SymlCapture/**
+          - Sources/SymlRender/**
+          - Sources/SymlExport/**
 
 "lane:core":
   - changed-files:
-      - any-glob-to-any-file: [Sources/ClipCutCore/**, Tests/ClipCutCoreTests/**]
+      - any-glob-to-any-file: [Sources/SymlCore/**, Tests/SymlCoreTests/**]
 
 "lane:capture":
   - changed-files:
-      - any-glob-to-any-file: [Sources/ClipCutCapture/**, Tests/ClipCutCaptureTests/**]
+      - any-glob-to-any-file: [Sources/SymlCapture/**, Tests/SymlCaptureTests/**]
 
 "lane:render":
   - changed-files:
-      - any-glob-to-any-file: [Sources/ClipCutRender/**, Tests/ClipCutRenderTests/**]
+      - any-glob-to-any-file: [Sources/SymlRender/**, Tests/SymlRenderTests/**]
 
 "lane:export":
   - changed-files:
-      - any-glob-to-any-file: [Sources/ClipCutExport/**, Tests/ClipCutExportTests/**]
+      - any-glob-to-any-file: [Sources/SymlExport/**, Tests/SymlExportTests/**]
 
 "lane:shell":
   - changed-files:
       - any-glob-to-any-file:
-          - Sources/ClipCutCommandLine/**
-          - Sources/clipcut/**
-          - Tests/ClipCutCommandLineTests/**
-          - Sources/ClipCutApp/Shell/**
+          - Sources/SymlCommandLine/**
+          - Sources/syml/**
+          - Tests/SymlCommandLineTests/**
+          - Sources/SymlApp/Shell/**
 
 "lane:infra":
   - changed-files:

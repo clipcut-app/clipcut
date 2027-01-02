@@ -1,6 +1,6 @@
 # Contributing
 
-Thanks for looking. ClipCut is small on purpose, so the most useful
+Thanks for looking. Syml is small on purpose, so the most useful
 contributions make the one workflow it covers faster, more reliable or easier to
 understand. If you want to add a feature, open an issue first so we can agree it
 belongs.
@@ -16,7 +16,7 @@ report a problem in private, email
 - macOS 26.2 or a later macOS 26 with Xcode 26.6 (Swift 6.3), as CI has, for the full
   package. The app itself runs on macOS 15 and also builds with Swift 6.2.4, but the tests
   don't. CI checks that build in the merge queue. Xcode 27 hasn't been tried yet.
-- Or any Linux with Swift 6.3 for `ClipCutCore` and the command-line tool.
+- Or any Linux with Swift 6.3 for `SymlCore` and the command-line tool.
 
 ```sh
 swift build
@@ -50,28 +50,28 @@ the same Swift version. When one comes, check whether CI should move to a newer 
 
 ### Building the app
 
-There is no Xcode project. The app is the `ClipCutApp` executable in
+There is no Xcode project. The app is the `SymlApp` executable in
 `Package.swift`, and a script wraps it in an app bundle:
 
 ```sh
 scripts/build-app.sh            # or: scripts/build-app.sh debug
-open .build/app/ClipCut.app
+open .build/app/Syml.app
 scripts/check-app.sh            # signature, entitlements, launches to the toolbar only
 ```
 
 The script copies `App/Info.plist` into the bundle and signs it ad hoc with the
-Hardened Runtime and `App/ClipCut.entitlements`. Set `CODESIGN_IDENTITY` to sign
+Hardened Runtime and `App/Syml.entitlements`. Set `CODESIGN_IDENTITY` to sign
 with your own certificate. Keeping the build in the package means one source of
 truth for targets, plain-text files to review, and no project file to merge. You
 can still open `Package.swift` in Xcode to edit and debug; run the bundle from the
 script when you need the sandbox and entitlements to apply.
 
 macOS takes each new ad hoc build for another app, so you turn on Screen Recording for
-ClipCut again after a build that changed it. The script removes ClipCut's entry from
+Syml again after a build that changed it. The script removes Syml's entry from
 that list, because its switch would stay on and do nothing. macOS keeps one entry for all
-copies of ClipCut, so an installed release asks again too.
+copies of Syml, so an installed release asks again too.
 
-Only one copy of ClipCut runs at a time, wherever it is on the disk. Quit the one you
+Only one copy of Syml runs at a time, wherever it is on the disk. Quit the one you
 use before you open your build, or your build hands over to it and quits.
 
 The entitlements must match the list in [SECURITY.md](SECURITY.md), and the
@@ -82,7 +82,7 @@ Input Monitoring or Accessibility, such as an event tap, or that reads which key
 pressed.
 
 Read [ARCHITECTURE.md](ARCHITECTURE.md) before changing code. The short version:
-`ClipCutCore` must not import anything but Foundation, every edit goes through
+`SymlCore` must not import anything but Foundation, every edit goes through
 `EditCommand`, and preview and export share one renderer.
 
 ## Making a change
@@ -104,7 +104,7 @@ test is wrong, fix the test in its own commit and say why.
 Anything that changes what `project.json` or `events.jsonl` can contain needs:
 
 - a `formatVersion` bump and a migration from the previous version,
-- a new fixture in `Tests/ClipCutCoreTests/Fixtures`, keeping the old ones,
+- a new fixture in `Tests/SymlCoreTests/Fixtures`, keeping the old ones,
 - an update to [docs/project-format.md](docs/project-format.md).
 
 ### Fuzzing the file decoders
@@ -125,13 +125,13 @@ seed, because the log is public. Report the input in private, as
 ### Changes to how frames look
 
 Render tests compare whole frames with the pictures in
-`Tests/ClipCutRenderTests/Goldens`. If a change alters a frame on purpose, record the
-new pictures as that folder's [README](Tests/ClipCutRenderTests/Goldens/README.md)
+`Tests/SymlRenderTests/Goldens`. If a change alters a frame on purpose, record the
+new pictures as that folder's [README](Tests/SymlRenderTests/Goldens/README.md)
 says, and show the before and after in the pull request.
 
 ### Dependencies
 
-ClipCut has no third-party dependencies yet and aims to keep it that way. A new
+Syml has no third-party dependencies yet and aims to keep it that way. A new
 one needs an issue first. Its license must be compatible with GPL-3.0 (MIT, BSD,
 Apache-2.0, ISC, zlib, LGPL or GPL-3.0; never GPL-2.0-only) and recorded in
 `scripts/dependency-licenses.json`. Versions are pinned exactly.
@@ -163,7 +163,7 @@ under Actions, Security, Run workflow.
 
 The log of a scan is public, so it says only how many findings there are, with a link for
 maintainers. If the page no longer shows the branch,
-`gh api "repos/clipcut-app/clipcut/code-scanning/analyses?sarif_id=<scan>"` finds the scan.
+`gh api "repos/syml-app/syml/code-scanning/analyses?sarif_id=<scan>"` finds the scan.
 The code is already on main, so handle a finding in a private advisory, as
 [SECURITY.md](SECURITY.md) says, and don't describe it in the issue that the nightly run opened.
 For a false alarm, add its rule and file to `FALSE_ALARMS` in `scripts/check-scan-results.py`,
@@ -195,7 +195,7 @@ Maintainers only. The secrets are in the `release` environment, which only `main
    Apple takes a few minutes, sometimes hours. If the job runs out of time, run the failed
    jobs again later and approve again. An app that Apple has notarized by then is not sent
    again, but the image is.
-4. The run ends in a draft under Releases. Try its `ClipCut.dmg` on a Mac and write what
+4. The run ends in a draft under Releases. Try its `Syml.dmg` on a Mac and write what
    changed.
 5. Right before you publish, check two things. Download the image again and run the
    `gh attestation verify` command from the draft's text on it: anything that may write to

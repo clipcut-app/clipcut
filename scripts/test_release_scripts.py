@@ -87,7 +87,7 @@ class ReleaseEnvironmentTests(unittest.TestCase):
 
 
 class UnpackAppTests(unittest.TestCase):
-    GOOD = (("ClipCut.app/Contents/MacOS/ClipCut", stat.S_IFREG | 0o755), ("ClipCut.app/Contents/Info.plist", stat.S_IFREG | 0o644))
+    GOOD = (("Syml.app/Contents/MacOS/Syml", stat.S_IFREG | 0o755), ("Syml.app/Contents/Info.plist", stat.S_IFREG | 0o644))
 
     def unpack(self, *entries):
         """The files and their modes, by path."""
@@ -104,8 +104,8 @@ class UnpackAppTests(unittest.TestCase):
             return {path.relative_to(root / "out").as_posix(): stat.S_IMODE(path.stat().st_mode) for path in files}
 
     def test_the_app_is_unpacked_with_its_executable_bit(self):
-        folders = (("ClipCut.app/", stat.S_IFDIR | 0o755), ("ClipCut.app/Contents/", stat.S_IFDIR | 0o755))
-        want = {"ClipCut.app/Contents/MacOS/ClipCut": 0o755, "ClipCut.app/Contents/Info.plist": 0o644}
+        folders = (("Syml.app/", stat.S_IFDIR | 0o755), ("Syml.app/Contents/", stat.S_IFDIR | 0o755))
+        want = {"Syml.app/Contents/MacOS/Syml": 0o755, "Syml.app/Contents/Info.plist": 0o644}
         self.assertEqual(self.unpack(*folders, *self.GOOD), want)
         self.assertEqual(self.unpack(*self.GOOD), want)
 
@@ -114,16 +114,16 @@ class UnpackAppTests(unittest.TestCase):
         for entry in (
             ("/etc/x", file),
             ("scripts/sign-release.sh", file),
-            ("ClipCut.app", file | 0o111 | stat.S_IFLNK),
-            ("ClipCut.app/../scripts/sign-release.sh", file),
-            ("ClipCut.app/./x", file),
-            ("ClipCut.app//x", file),
-            ("ClipCut.app/..\\x", file),
-            ("ClipCut.app/a\nb", file),
-            ("ClipCut.app/link", stat.S_IFLNK | 0o755),
-            ("ClipCut.app/pipe", stat.S_IFIFO | 0o644),
-            ("ClipCut.app/contents/info.plist", file),
-            ("__MACOSX/ClipCut.app/x", file),
+            ("Syml.app", file | 0o111 | stat.S_IFLNK),
+            ("Syml.app/../scripts/sign-release.sh", file),
+            ("Syml.app/./x", file),
+            ("Syml.app//x", file),
+            ("Syml.app/..\\x", file),
+            ("Syml.app/a\nb", file),
+            ("Syml.app/link", stat.S_IFLNK | 0o755),
+            ("Syml.app/pipe", stat.S_IFIFO | 0o644),
+            ("Syml.app/contents/info.plist", file),
+            ("__MACOSX/Syml.app/x", file),
         ):
             with self.subTest(entry), self.assertRaises(ValueError):
                 self.unpack(*self.GOOD, entry)
