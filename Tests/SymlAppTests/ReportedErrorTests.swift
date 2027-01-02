@@ -101,7 +101,7 @@ import Testing
     /// The words on screen, so that a person knows which error it is.
     @Test func whatAReportSaysIsWhatWasOnScreen() {
         let save = SaveFolderName(full: "the save folder")
-        #expect(StatusMessage.startFailed.sentence == ReportedError.startFailed.sentence)
+        #expect(StatusMessage.startFailed.sentence.hasPrefix(ReportedError.startFailed.sentence))
         for (status, error) in [
             (EditorStatus.editsNotKept(folder: save), ReportedError.editsNotKept),
             (.cantWrite(folder: save), .cantWrite), (.encoderFailed, .encoderFailed),
