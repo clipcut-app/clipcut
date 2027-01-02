@@ -10,6 +10,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var hotKeys: GlobalHotKeys?
     let editors: EditorWindows
     let settings: SettingsWindowController
+    /// Made when it is first asked for, as it then reads what this Mac is.
+    private(set) lazy var report = ReportWindowController(model: ReportModel())
     private let engine: CaptureEngine
     private let defaults: UserDefaults
     private let onlyCopy: OnlyCopy?
@@ -134,7 +136,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             guard let self, let package = engine.package else { return }
             openInFront(package, takingKeyboard: wasPressed, wasCutShort: wasCutShort)
         }
-        toolbar.onWillRecord = { [weak self] in self?.settings.close() }
+        toolbar.onWillRecord = { [weak self] in
+            self?.settings.close()
+            self?.report.close()
+        }
         toolbar.onShowSettings = { [weak self] in self?.showSettings() }
         if !openedAtLogin { toolbar.show(takingFocus: false) }
         self.toolbar = toolbar
@@ -258,16 +263,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if toolbar.isVisible { toolbar.focus() } else { toolbar.show(takingFocus: true) }
     }
 
-    /// Off from Record until the toolbar is back.
-    var canShowSettings: Bool { toolbarModel.phase == .idle }
+    func showSettings() { showWindow(settings.show) }
 
-    func showSettings() {
-        guard canShowSettings, otherCopy == nil else { return }
+    func showReport() { showWindow(report.show) }
+
+    /// Shows Settings or Report a problem. Not from Record until the toolbar is back.
+    private func showWindow(_ show: (_ toolbar: CGRect?) -> Void) {
+        guard toolbarModel.phase == .idle, otherCopy == nil else { return }
         // A picker would cover the window.
         toolbar?.cancelPickers()
         // From the menu bar or the toolbar Syml may not be the app in front.
         NSApp.activate(ignoringOtherApps: true)
-        settings.show(clearOf: toolbar?.coveredFrame)
+        show(toolbar?.coveredFrame)
     }
 
     /// Closing the last editor window leaves Syml running with the toolbar.

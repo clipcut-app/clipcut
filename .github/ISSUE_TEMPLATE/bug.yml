@@ -1,7 +1,14 @@
 name: Bug
 description: Something does not work as described.
 labels: ["type:bug"]
+# Report a Problem in the app fills in fields by their ids, see ReportDetails.swift.
 body:
+  - type: markdown
+    attributes:
+      value: |
+        **This is public.** Don't attach a recording or picture with anything private in it.
+
+        For a security problem, use a [private report](https://github.com/syml-app/syml/security/advisories/new) instead.
   - type: textarea
     id: what
     attributes:
@@ -12,13 +19,11 @@ body:
   - type: textarea
     id: steps
     attributes:
-      label: Steps to reproduce
+      label: Steps to make it happen again, if you can
       placeholder: |
         1. Open Syml
         2. Choose Area and drag a region
         3. ...
-    validations:
-      required: true
   - type: input
     id: version
     attributes:
@@ -29,12 +34,12 @@ body:
   - type: input
     id: macos
     attributes:
-      label: macOS version and Mac model
-      placeholder: "macOS 26.2, MacBook Pro M3"
+      label: macOS and Mac
+      placeholder: "26.2, MacBook Pro M3"
     validations:
       required: true
   - type: textarea
-    id: extra
+    id: displays
     attributes:
-      label: Anything else
-      description: Display setup, logs, or a short recording. Leave out anything private on screen.
+      label: Displays
+      placeholder: "3456 × 2234 at 2×, 120 Hz"

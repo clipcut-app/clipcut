@@ -46,6 +46,13 @@ or your recordings. You can turn it off in Settings.
 If you choose a folder on a network share, macOS sends what Syml saves there to that
 server.
 
+Report a Problem shows a few details about this Mac: the versions of Syml and macOS, the
+Mac's model and chip, and the size, scale and refresh rate of its displays. Syml sends none
+of it. Open GitHub puts the details in a link and opens it in your browser, so GitHub gets
+them as the page opens, before you post anything. What you post there is public. Write email
+puts them in a draft in your mail app, and nothing is sent to us until you send it. Copy puts
+them on the clipboard.
+
 When you copy a saved MP4, it goes on the clipboard like any file you copy in Finder.
 Other apps can read it there, and with Handoff on, macOS lets you paste it on your
 other Apple devices.

@@ -73,7 +73,7 @@ import Testing
         #expect(seen.staysOpenWhenItSaysNo)
         // Syml's menu in the menu bar, by what the recorder is doing.
         let idle = "Show Recording Toolbar ⇧⌘1"
-        #expect(seen.recorderMenus["Idle"]?.dropLast() == [idle, "Settings… ⌘,"])
+        #expect(seen.recorderMenus["Idle"]?.dropLast() == [idle, "Settings… ⌘,", "Report a Problem… "])
         // Without its key here: the app's own menu, in the same menu bar, has ⌘Q already.
         #expect(seen.recorderMenus["Idle"]?.last == "Quit Syml ⌘")
         #expect(seen.recorderMenus["Recording"]?.prefix(2) == ["Stop Recording ⇧⌘2", "Hide Recording Strip ⇧⌘1"])
@@ -180,7 +180,7 @@ private struct MenusApp: App {
         model.phase = phase
         model.stripIsHidden = stripIsHidden
         return RecorderMenu(
-            model: model, showToolbar: {}, toggleStrip: {}, stopRecording: {}, showSettings: {})
+            model: model, showToolbar: {}, toggleStrip: {}, stopRecording: {}, showSettings: {}, showReport: {})
     }
 
     @MainActor static func run(savingTo file: URL) async throws -> Never {
