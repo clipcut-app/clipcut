@@ -55,8 +55,10 @@ import Testing
         #expect(await CutShortRecording.state(of: package) == nil)
     }
 
-    @Test func aMovieFromBeforeTheNewNameIsOfferedToo() async throws {
-        let old = folder.appendingPathComponent("Old.clipcut")
+    /// As is one with capitals in its ending, which macOS opens too.
+    @Test(arguments: ["Old.clipcut", "Old.CLIPCUT", "Old.SYML"])
+    func aMovieFromBeforeTheNewNameIsOfferedToo(name: String) async throws {
+        let old = folder.appendingPathComponent(name)
         try FileManager.default.moveItem(at: package, to: old)
         guard case .recoverable(let length) = await CutShortRecording.state(of: old) else {
             Issue.record("not recoverable")
