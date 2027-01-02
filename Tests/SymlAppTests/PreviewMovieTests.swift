@@ -955,14 +955,18 @@ import Testing
     @Test func theCursorIsNeverAheadOfALatePicture() async throws {
         let still = try await makeStillPreview()
         let (movie, playback) = (still.movie, still.playback)
-        movie.sendSeek = { player, time, _ in
-            player.seek(to: time, toleranceBefore: .zero, toleranceAfter: .zero, completionHandler: { _ in })
-        }
+        var held: (player: AVPlayer, time: CMTime)?
+        movie.sendSeek = { player, time, _ in held = (player, time) }
         playback.seek(to: .milliseconds(1_000))
         let place = playback.playhead
         still.refresh()
         movie.sendSeek = { _, _, _ in }
         playback.seek(to: .milliseconds(2_000))
+        still.refresh()
+        // The player starts on the first one only now, so its picture can't come too early.
+        let first = try #require(held)
+        first.player.seek(
+            to: first.time, toleranceBefore: .zero, toleranceAfter: .zero, completionHandler: { _ in })
         try await wait {
             still.refresh()
             return (movie.frame?.time ?? .zero) > .milliseconds(20)
