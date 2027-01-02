@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 import SymlDesign
 
-/// One sentence under the toolbar, with a button only for Screen Recording access.
+/// One sentence under the toolbar, with a button where the next step is elsewhere.
 struct StatusSlipView: View {
     let model: RecorderToolbarModel
     let message: StatusMessage

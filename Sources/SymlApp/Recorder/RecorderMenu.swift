@@ -10,6 +10,7 @@ struct RecorderMenu: View {
     let toggleStrip: () -> Void
     let stopRecording: () -> Void
     let showSettings: () -> Void
+    let showReport: () -> Void
 
     var body: some View {
         // Shown in the menu's shortcut column. The global hot keys do the work: they take the
@@ -25,6 +26,7 @@ struct RecorderMenu: View {
         }
         Divider()
         SettingsButton(model: model, show: showSettings)
+        ReportButton(model: model, show: showReport)
         Button("Quit Syml") { NSApp.terminate(nil) }
             .keyboardShortcut("q")
     }
@@ -39,6 +41,27 @@ struct SettingsButton: View {
         Button("Settings…", action: show)
             .keyboardShortcut(",")
             .disabled(model.phase != .idle)
+    }
+}
+
+/// Report a Problem… in Syml's menu and the Help menu, off while recording.
+struct ReportButton: View {
+    let model: RecorderToolbarModel
+    let show: () -> Void
+
+    var body: some View {
+        Button("Report a Problem…", action: show)
+            .disabled(model.phase != .idle)
+    }
+}
+
+/// The Help menu: there is no help book, so a report takes the place of macOS's own item.
+struct HelpCommands: Commands {
+    let model: RecorderToolbarModel
+    let showReport: () -> Void
+
+    var body: some Commands {
+        CommandGroup(replacing: .help) { ReportButton(model: model, show: showReport) }
     }
 }
 

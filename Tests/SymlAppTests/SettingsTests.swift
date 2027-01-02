@@ -255,7 +255,7 @@ import Testing
 
     @Test func opensInTheMiddleOfItsDisplay() {
         #expect(
-            SettingsWindowController.origin(
+            SmallWindow.origin(
                 of: CGSize(width: 560, height: 170), in: CGRect(x: 1440, y: 25, width: 1920, height: 1055),
                 clearOf: nil)
                 == CGPoint(x: 2120, y: 468))
@@ -277,7 +277,7 @@ import Testing
         let area = CGRect(x: 0, y: 25, width: 1440, height: 922)
         let toolbar = CGRect(x: 320, y: toolbarY, width: 800, height: 92)
         let size = CGSize(width: 560, height: 410)
-        let origin = SettingsWindowController.origin(of: size, in: area, clearOf: toolbar)
+        let origin = SmallWindow.origin(of: size, in: area, clearOf: toolbar)
         #expect(origin == CGPoint(x: 440, y: y))
     }
 }

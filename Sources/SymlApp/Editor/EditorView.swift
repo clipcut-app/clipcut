@@ -18,6 +18,8 @@ struct EditorView: View {
     let chrome: EditorChrome
     let onShowInFinder: () -> Void
     let onShowFolder: () -> Void
+    let onReport: (ReportedError) -> Void
+    let canReport: () -> Bool
     @Environment(\.colorSchemeContrast) private var contrast
 
     var body: some View {
@@ -32,7 +34,8 @@ struct EditorView: View {
             HStack(spacing: 0) {
                 PreviewStage(
                     model: model, timeline: timeline, rename: rename, zoom: previewZoom, fullScreen: fullScreen,
-                    onShowInFinder: onShowInFinder, onShowFolder: onShowFolder)
+                    onShowInFinder: onShowInFinder, onShowFolder: onShowFolder, onReport: onReport,
+                    canReport: canReport)
                 // A selected zoom's settings take the inspector's place. What goes is gone at
                 // once, or it would fade with nothing selected to show.
                 let isZoomSelected = timeline.selectedZoom != nil
@@ -230,6 +233,8 @@ private struct PreviewStage: View {
     let fullScreen: FullScreenPreview
     let onShowInFinder: () -> Void
     let onShowFolder: () -> Void
+    let onReport: (ReportedError) -> Void
+    let canReport: () -> Bool
     /// What is under the frame, as tall as it is drawn: a wrapped status line or a second
     /// one grows it, and the frame moves up to stay clear of it.
     @State private var rowHeight = 30.0
@@ -364,7 +369,8 @@ private struct PreviewStage: View {
             }
         return StatusLine(
             status: status, besideZoom: besideZoom, retry: { Task { await model.retrySaving() } },
-            showInFinder: showInFinder, rename: rename.isOffered ? { rename.start() } : nil)
+            showInFinder: showInFinder, rename: rename.isOffered ? { rename.start() } : nil,
+            report: { if let error = ReportedError(status) { onReport(error) } }, canReport: canReport())
     }
 
     /// Has VoiceOver read `text`, not lost to what it reads of a new window itself.
@@ -375,7 +381,7 @@ private struct PreviewStage: View {
     }
 }
 
-/// One status message, with Try again while edits can't be saved.
+/// One status message, and a button where there is something to do about it.
 struct StatusLine: View {
     let status: EditorStatus
     /// It shares its row with the zoom control, the full-screen button and the saved size.
@@ -384,6 +390,9 @@ struct StatusLine: View {
     let showInFinder: () -> Void
     /// Offered after a save, while the recording has only its date for a name.
     var rename: (() -> Void)?
+    var report: () -> Void = {}
+    /// Off while something is recorded, as in the menus.
+    var canReport = true
 
     var body: some View {
         let sentence = Self.sentence(of: status, besideZoom: besideZoom)
@@ -406,6 +415,13 @@ struct StatusLine: View {
                     Text("Show in Finder").textStyle(Typography.label).padding(.horizontal, Spacing.s3)
                 }
                 .buttonStyle(EditorButtonStyle(kind: .quiet, height: 30))
+            }
+            if status.offersReport {
+                Button(action: report) {
+                    Text("Report…").textStyle(Typography.label).padding(.horizontal, Spacing.s3)
+                }
+                .buttonStyle(EditorButtonStyle(kind: .quiet, height: 30))
+                .disabled(!canReport)
             }
             if case .saved = status, let rename {
                 Button(action: rename) {

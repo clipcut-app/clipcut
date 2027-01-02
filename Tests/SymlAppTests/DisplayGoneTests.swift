@@ -89,9 +89,12 @@ struct DisplayGoneTests {
     @Test func aRecordingThatCouldNotBeDeletedIsStillNamed() {
         let left = StatusMessage.discardFailed(URL(filePath: "/tmp/a.syml"), moved: false)
         toolbar.model.mode = .area
+        var errors: [ReportedError] = []
+        toolbar.model.onError = { errors.append($0) }
         toolbar.model.status.set(left)
         toolbar.barDisplay = "unplugged"
         displaysChange()
+        #expect(errors == [.notDeleted], "told of once")
         #expect(toolbar.model.status.all.contains(left))
         #expect(toolbar.model.status.all.contains(gone))
         toolbar.hide()

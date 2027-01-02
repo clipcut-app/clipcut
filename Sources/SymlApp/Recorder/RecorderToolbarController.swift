@@ -111,6 +111,8 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
     var onWillRecord: () -> Void = {}
     /// The cog was pressed.
     var onShowSettings: () -> Void = {}
+    /// Report… was pressed, beside a start that failed.
+    var onReport: (ReportedError) -> Void = { _ in }
     /// Called as the countdown starts and ends, to hold Esc as a hot key while it runs.
     var onCountdown: (Bool) -> Void = { _ in }
     private let positions: ToolbarPositions
@@ -1413,7 +1415,11 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
             let shown = model.status.shown
             model.status.clear { $0 == shown }
             updateSlip()
-        case .screenAsking, .screenWaiting, .startFailed, .displayGone, nil: break
+        case .startFailed:
+            model.status.clear { $0 == .startFailed }
+            updateSlip()
+            onReport(.startFailed)
+        case .screenAsking, .screenWaiting, .displayGone, nil: break
         }
     }
 
@@ -1575,7 +1581,7 @@ final class RecorderToolbarController: NSObject, NSWindowDelegate {
         updateArea()
         // This says why a start failed.
         model.status.clear { $0 == .startFailed }
-        for message in leftBehind { model.status.set(message) }
+        model.putBack(leftBehind)
         sayDisplayGone(switchedTo: main.name)
         return true
     }

@@ -82,7 +82,7 @@ import Testing
         #expect(
             StatusMessage.startFailed.sentence
                 == "Could not start filming. Try again, or restart Syml if it keeps happening.")
-        #expect(StatusMessage.startFailed.buttonTitle == nil)
+        #expect(StatusMessage.startFailed.buttonTitle == "Report…")
         let package = URL(filePath: "/tmp/a.syml")
         #expect(
             StatusMessage.discardFailed(package, moved: false).sentence

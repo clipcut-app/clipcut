@@ -4,7 +4,7 @@ import SymlDesign
 
 /// The Settings window's content: the folder, and a row each for what is on or off.
 struct SettingsView: View {
-    static let width = 560.0
+    static let width = SmallWindow.width
 
     let model: SettingsModel
     @Bindable var recorder: RecorderToolbarModel
@@ -27,7 +27,7 @@ struct SettingsView: View {
                 isOn: Binding(get: { loginItem.state == .on }, set: { loginItem.set($0) })
             ) {
                 if isHeldBack {
-                    button("Allow in System Settings…", in: Palette.acetate800) { loginItem.set(true) }
+                    QuietButton(title: "Allow in System Settings…") { loginItem.set(true) }
                         .padding(.top, Spacing.s2)
                 }
             }
@@ -35,7 +35,7 @@ struct SettingsView: View {
         .padding(.horizontal, Spacing.s6)
         .frame(width: Self.width, alignment: .leading)
         .fixedSize(horizontal: false, vertical: true)
-        .focusEffectDisabled()  // SettingsButtonStyle and OffOnToggle draw the design's focus box instead.
+        .focusEffectDisabled()  // QuietButtonStyle and OffOnToggle draw the design's focus box instead.
         .background(Color(Palette.bench100))
         .onGeometryChange(for: Double.self) {
             $0.size.height
@@ -103,14 +103,14 @@ struct SettingsView: View {
                         .padding(.horizontal, Spacing.s3)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                .buttonStyle(SettingsButtonStyle(fill: Palette.bench300))
+                .buttonStyle(QuietButtonStyle(fill: Palette.bench300))
                 .help(model.folder.full)
                 .accessibilityLabel("Save recordings to, \(model.folder.full)")
                 .accessibilityHint("Shows the folder in Finder")
                 if model.isChosen {
-                    button("Reset", in: Palette.acetate600, action: model.reset)
+                    QuietButton(title: "Reset", color: Palette.acetate600, action: model.reset)
                 }
-                button("Choose…", in: Palette.acetate800, action: choose)
+                QuietButton(title: "Choose…", action: choose)
             }
             Text(note.text)
                 .textStyle(Typography.label)
@@ -119,17 +119,6 @@ struct SettingsView: View {
                 .help(note.tooltip ?? "")
                 .accessibilityLabel(model.note.sentence(naming: \.full))
         }
-    }
-
-    private func button(_ title: String, in color: DesignColor, action: @escaping @MainActor () -> Void) -> some View {
-        Button(action: action) {
-            Text(title)
-                .textStyle(Typography.bodyStrong)
-                .foregroundStyle(Color(color))
-                .padding(.horizontal, Spacing.s4)
-        }
-        .buttonStyle(SettingsButtonStyle(fill: nil))
-        .fixedSize()
     }
 
     /// Two lines, less what the first can lose where it wraps.
@@ -143,36 +132,5 @@ struct SettingsView: View {
         }
         let folder = model.folder
         return FittedSentence({ name in name(folder) }, in: room, style: Typography.mono)
-    }
-}
-
-/// 36 pt tall with a solid edge. Pressed, it fills.
-private struct SettingsButtonStyle: ButtonStyle {
-    let fill: DesignColor?
-
-    func makeBody(configuration: Configuration) -> some View {
-        Styled(configuration: configuration, fill: fill)
-    }
-
-    private struct Styled: View {
-        let configuration: Configuration
-        let fill: DesignColor?
-        @Environment(\.isFocused) private var isFocused
-
-        var body: some View {
-            let fill = configuration.isPressed ? Palette.bench400 : fill
-            configuration.label
-                .frame(height: 36)
-                .background(fill.map { Color($0) } ?? Color.clear)
-                .overlay { EdgeBox(color: Palette.border) }
-                .contentShape(Rectangle())
-                .overlay {
-                    if isFocused {
-                        Rectangle()
-                            .strokeBorder(Color(Palette.focus), lineWidth: Strokes.focus)
-                            .padding(-(Strokes.focus + Strokes.focusOffset))
-                    }
-                }
-        }
     }
 }

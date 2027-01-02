@@ -21,8 +21,8 @@ enum StatusMessage: Equatable, Sendable {
     /// The person turned macOS's prompt down. Reads as `permissionNeeded`, but Record stays
     /// on so a press can bring the prompt back. Lasts as `startFailed` does.
     case screenRefused
-    /// Capture could not start. Lasts until the next Record press, a mode change or the
-    /// bar hides.
+    /// Capture could not start. Lasts until its button or Record is pressed, a mode change or
+    /// the bar hides.
     case startFailed
     /// Discard could not delete the recording at this package, or left it alone because it
     /// was `moved` out of the folder it was recorded in. Lasts until its button is pressed,
@@ -68,7 +68,8 @@ enum StatusMessage: Equatable, Sendable {
         case .permissionNeeded, .screenRefused: "Open System Settings"
         case .accessAsk, .screenAsk: "Continue"
         case .discardFailed, .saveFailed: "Show in Finder"
-        case .screenAsking, .screenWaiting, .startFailed, .displayGone: nil
+        case .startFailed: "Report…"
+        case .screenAsking, .screenWaiting, .displayGone: nil
         }
     }
 

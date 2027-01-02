@@ -13,7 +13,8 @@ struct SymlApplication: App {
             RecorderMenu(
                 model: appDelegate.toolbarModel, showToolbar: { appDelegate.showToolbar() },
                 toggleStrip: { appDelegate.toggleToolbar() },
-                stopRecording: { appDelegate.toolbar?.stopRecording() }, showSettings: { appDelegate.showSettings() })
+                stopRecording: { appDelegate.toolbar?.stopRecording() }, showSettings: { appDelegate.showSettings() },
+                showReport: { appDelegate.showReport() })
         } label: {
             MenuBarLabel(model: appDelegate.toolbarModel)
         }
@@ -21,6 +22,7 @@ struct SymlApplication: App {
             CommandGroup(replacing: .appSettings) {
                 SettingsButton(model: appDelegate.toolbarModel) { appDelegate.showSettings() }
             }
+            HelpCommands(model: appDelegate.toolbarModel) { appDelegate.showReport() }
             EditorCommands(focus: appDelegate.editors.focus)
         }
     }

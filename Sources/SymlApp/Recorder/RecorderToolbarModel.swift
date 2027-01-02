@@ -125,13 +125,18 @@ final class RecorderToolbarModel {
     var recordingStoppedAt: Date?
     /// Why capture stopped by itself, shown on the strip in place of its time and buttons.
     var stopNotice: StopNotice? {
-        didSet { if !tabParts.contains(where: { $0 == keyFocus }) { keyFocus = defaultFocus } }
+        didSet {
+            if !tabParts.contains(where: { $0 == keyFocus }) { keyFocus = defaultFocus }
+            if stopNotice != oldValue, let error = stopNotice.flatMap({ ReportedError($0.reason) }) { onError(error) }
+        }
     }
     /// Set while the disk recordings go to has less than 2 GB free: the strip's time turns
     /// marker and this sentence shows under it.
     var diskWarning: DiskWarning?
     /// Says for a moment under the strip's time that the chosen folder is not available.
-    var folderNotice: FolderNotice?
+    var folderNotice: FolderNotice? {
+        didSet { if folderNotice != nil, oldValue == nil { onError(.folderMissing) } }
+    }
     /// Hide waits while that shows, so there is room for the folder's name. ⇧⌘1 works all along.
     var offersHide: Bool { folderNotice == nil }
     /// The word RECORDING shows on the strip once the toolbar has folded into it, until Stop.
@@ -298,8 +303,22 @@ final class RecorderToolbarModel {
 
     /// Notices for the StatusSlip under the toolbar.
     var status = StatusMessages() {
-        didSet { if !tabParts.contains(where: { $0 == keyFocus }) { keyFocus = nil } }
+        didSet {
+            if !tabParts.contains(where: { $0 == keyFocus }) { keyFocus = nil }
+            for message in status.all where !isPuttingBack && !oldValue.all.contains(message) {
+                if let error = ReportedError(message) { onError(error) }
+            }
+        }
     }
+    /// Shows `messages` again that were only taken down on the way: they are no new errors.
+    func putBack(_ messages: [StatusMessage]) {
+        isPuttingBack = true
+        defer { isPuttingBack = false }
+        for message in messages { status.set(message) }
+    }
+    @ObservationIgnored private var isPuttingBack = false
+    /// Called with each error the toolbar or the strip shows.
+    @ObservationIgnored var onError: @MainActor (ReportedError) -> Void = { _ in }
     /// Whether macOS lets Syml record the screen. Record is off without it.
     var hasScreenAccess = true {
         didSet { dropFocusOffTheBar() }
