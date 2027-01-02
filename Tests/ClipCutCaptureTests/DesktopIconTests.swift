@@ -52,17 +52,20 @@ struct DesktopIconWatchTests {
         #expect(updates.looks == [1, 3, 7, 15, 23, 31, 33, 35])
     }
 
-    @Test func theLooksStopAtTheEnd() async throws {
+    @Test(.timeLimit(.minutes(1))) func theLooksStopAtTheEnd() async throws {
         let looks = Mutex(0)
+        let (looked, look) = AsyncStream.makeStream(of: Void.self)
         let watch = DesktopIconWatch()
         watch.start(leftOut: []) {
             looks.withLock { $0 += 1 }
+            look.yield()
             return []
         } update: { _, leftOut in
             leftOut
         }
-        let limit = ContinuousClock.now + .seconds(20)
-        while looks.withLock({ $0 }) == 0, ContinuousClock.now < limit { try await Task.sleep(for: .milliseconds(10)) }
+        // On a busy Mac nothing runs for half a minute at times, so the first look has no limit
+        // of its own.
+        for await _ in looked { break }
         watch.end()
         // One can be under way.
         try await Task.sleep(for: .milliseconds(100))
