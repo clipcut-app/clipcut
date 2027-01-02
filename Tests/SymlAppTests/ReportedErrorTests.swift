@@ -241,7 +241,9 @@ import Testing
         let offered = Self.statuses.map(\.0).filter(\.offersReport)
         #expect(offered == [.encoderFailed, .recordingUnreadable, .stalled])
         #expect(offered.allSatisfy { !$0.showsInFinder })
-        #expect(Self.messages.map(\.0).filter { $0.buttonTitle == "Report…" } == [.startFailed])
+        for (message, _) in Self.messages {
+            #expect((message.buttonTitle == "Report…") == (message == .startFailed), "\(message)")
+        }
     }
 
     /// Each fits on one line with its button. Keeps pictures where CI keeps the frames that

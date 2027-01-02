@@ -47,7 +47,8 @@ import Testing
     }
 
     static func items(of link: URL?) throws -> [String: String] {
-        let parts = try #require(URLComponents(url: try #require(link), resolvingAgainstBaseURL: false))
+        let link = try #require(link)
+        let parts = try #require(URLComponents(url: link, resolvingAgainstBaseURL: false))
         let items = try #require(parts.queryItems).map { ($0.name, $0.value ?? "") }
         return try #require(Set(items.map(\.0)).count == items.count ? Dictionary(uniqueKeysWithValues: items) : nil)
     }
