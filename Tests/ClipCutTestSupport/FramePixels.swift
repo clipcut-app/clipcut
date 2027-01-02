@@ -29,6 +29,12 @@ public struct FramePixels: Sendable {
         (self.width, self.height) = (width, height)
     }
 
+    /// A picture in memory, `width` times `height` pixels of four bytes.
+    public init(width: Int, height: Int, bytes: [UInt8]) {
+        precondition(bytes.count == width * height * 4)
+        (self.width, self.height, self.bytes) = (width, height, bytes)
+    }
+
     /// The most that any byte differs from the one in the same place of a frame of the same size.
     public func largestDifference(from other: FramePixels) -> Int {
         precondition(width == other.width && height == other.height)
@@ -37,8 +43,27 @@ public struct FramePixels: Sendable {
 
     /// How many pixels have their blue, green and red all in these ranges.
     public func count(blue: ClosedRange<Int>, green: ClosedRange<Int>, red: ClosedRange<Int>) -> Int {
+        count(blue, green, red)
+    }
+
+    /// How many pixels have their first three bytes in these ranges, in some of the columns.
+    public func count(
+        _ first: ClosedRange<Int>, _ second: ClosedRange<Int>, _ third: ClosedRange<Int>,
+        in columns: Range<Int> = 0..<Int.max
+    ) -> Int {
+        let wanted = columns.clamped(to: 0..<width)
+        guard wanted.count == width else {
+            guard !wanted.isEmpty else { return 0 }
+            var part: [UInt8] = []
+            part.reserveCapacity(wanted.count * height * 4)
+            for row in 0..<height {
+                let start = row * width
+                part.append(contentsOf: bytes[(start + wanted.lowerBound) * 4..<(start + wanted.upperBound) * 4])
+            }
+            return FramePixels(width: wanted.count, height: height, bytes: part).count(first, second, third)
+        }
         // How far outside its range a colour is. Zero or less is inside.
-        let outside = [blue, green, red].enumerated().map { channel, range in
+        let outside = [first, second, third].enumerated().map { channel, range in
             let middle = Float(range.lowerBound + range.upperBound) / 2
             let fromTheMiddle = vDSP.absolute(vDSP.add(-middle, values(from: channel, by: 4)))
             return vDSP.add(-Float(range.upperBound - range.lowerBound) / 2, fromTheMiddle)

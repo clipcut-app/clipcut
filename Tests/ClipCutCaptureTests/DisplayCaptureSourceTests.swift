@@ -672,9 +672,12 @@ struct RealDisplayCaptureTests {
             try await Task.sleep(for: .milliseconds(20))
         }
         let firstFrame = clock.now
+        // Frames are timed by a clock that stands still while the machine sleeps.
+        let firstFrameAwake = SuspendingClock.now
         #expect(FileManager.default.fileExists(atPath: movie.path), "no frame was written in a minute")
         try await Task.sleep(for: .seconds(seconds))
         let stopAsked = clock.now
+        let askedAwake = SuspendingClock.now - firstFrameAwake
         await source.stop()
         let outcome = try await recording.value
         let saved = clock.now
@@ -692,7 +695,14 @@ struct RealDisplayCaptureTests {
         // The recording runs from its first frame to the stop, however still the screen was.
         let length = outcome.project.timeline.sourceDuration.seconds
         let asked = (stopAsked - firstFrame) / .seconds(1)
-        #expect(length > asked - 0.5)
+        // One that is shorter says whether its samples ended before the stop, or its frames came late.
+        #expect(
+            length > asked - 0.5,
+            """
+            \(askedAwake) without sleep, samples ended \(noting.ended.withLock { $0 }.map { "\($0 - stopAsked)" } ?? "never") \
+            after the stop was asked for, given to the recorder at \
+            \(noting.frameTimes.withLock { $0 }.map { Double($0.nanoseconds / 1000) / 1e6 }), \(outcome.writtenFrames) written
+            """)
         #expect(length < (stopAsked - begun) / .seconds(1) + 0.5)
         let size = (try FileManager.default.attributesOfItem(atPath: movie.path)[.size] as? Int) ?? 0
         return Take(
@@ -849,6 +859,8 @@ final class NotingSource<Base: CaptureSource>: CaptureSource {
     let base: Base
     let frameTimes = Mutex<[MediaTime]>([])
     let events = Mutex<[InputEvent]>([])
+    /// When the samples ended without an error.
+    let ended = Mutex<ContinuousClock.Instant?>(nil)
 
     init(_ base: Base) {
         self.base = base
@@ -885,7 +897,7 @@ final class NotingSource<Base: CaptureSource>: CaptureSource {
                 switch sample {
                 case .frame(let frame): source.frameTimes.withLock { $0.append(frame.time) }
                 case .input(let event): source.events.withLock { $0.append(event) }
-                case nil: break
+                case nil: source.ended.withLock { $0 = $0 ?? .now }
                 }
                 return sample
             }
