@@ -346,6 +346,32 @@ final class ImpatientOnce: Sendable {
         #expect(output.channel.framesLeftOut == 0)
     }
 
+    /// On a busy Mac a picture comes a while after it was asked for. A sheet can have closed since,
+    /// and the part that is filmed is then the wrong one.
+    @Test(arguments: [true, false])
+    func aPictureOfAWindowCountsOnlyIfItsSheetIsStillThere(_ isStillThere: Bool) async throws {
+        let taken = CaptureFrame(time: .zero, pixelBuffer: try await picture())
+        let window = CGRect(x: 250, y: 278, width: 300, height: 240)
+        let sheet = WindowCut.Other(id: 2, bounds: CGRect(x: 0, y: 310, width: 800, height: 300))
+        let isOpen = Atomic(true)
+        let cut = WindowCut()
+        cut.start {
+            WindowCut.Seen(window: window, others: isOpen.load(ordering: .relaxed) ? [sheet] : [])
+        } change: { _ in
+        }
+        let now = DisplayCaptureSource.StreamOutput.now()
+        #expect(!cut.takes(CGSize(width: 800, height: 332), at: now - 400_000_000))
+        #expect(cut.answered(at: now - 350_000_000, refused: false) != nil)
+        #expect(cut.takes(window.size, at: now - 250_000_000))
+        cut.idled(at: now - 20_000_000)
+        isOpen.store(isStillThere, ordering: .relaxed)
+        let output = DisplayCaptureSource.StreamOutput(channel: SampleChannel {}, cut: cut)
+        output.receive(.idle, at: now - 20_000_000, picture: nil)
+        output.receiveFirst(taken.pixelBuffer, askedAt: now - 30_000_000) { true }
+        output.queue.sync {}
+        #expect(output.channel.hasPicture == isStillThere)
+    }
+
     /// A slow stream sends its first sample only after pictures were asked for. The recording
     /// starts with the first of them that is still wanted.
     @Test(arguments: [SCFrameStatus.idle, .complete])
