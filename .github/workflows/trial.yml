@@ -8,9 +8,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        run: [1]
+        run: [load, suite]
     runs-on: macos-26-intel
-    timeout-minutes: 30
+    timeout-minutes: 40
     permissions:
       contents: read
     env:
@@ -22,11 +22,19 @@ jobs:
         with:
           persist-credentials: false
       - run: swift build --build-tests 2>&1 | grep -E "error|Build" | tail -60; exit ${PIPESTATUS[0]}
-      - run: swift test --skip-build --filter ClipCutCaptureTests
-      - if: ${{ !cancelled() }}
-        run: for i in 1 2 3 4 5; do swift test --skip-build --filter whatReachesOutOfAWindowIsCutOff || exit 1; done
-      - name: The new tests without the fix
-        if: ${{ !cancelled() }}
+      - name: The sheet test on a busy Mac
+        if: matrix.run == 'load'
         run: |
-          sed -i '' 's/isAfresh: true/isAfresh: false/' Sources/ClipCutCapture/WindowCut.swift
-          ! swift test --filter 'aPictureOfAWindowCountsOnlyIfItsSheetIsStillThere|aPictureIsNotTakenOnTheWordOfTheLastLook'
+          sysctl -n hw.ncpu
+          TRACE_ALL=1 swift test --skip-build --filter whatReachesOutOfAWindowIsCutOff || true
+          for load in 4 8 16 32; do
+            for n in $(seq $load); do yes > /dev/null & done
+            for i in 1 2 3 4 5 6 7 8 9 10; do
+              echo "load $load run $i"
+              swift test --skip-build --filter whatReachesOutOfAWindowIsCutOff || true
+            done
+            kill $(jobs -p) || true
+          done
+      - name: All tests, three times
+        if: matrix.run == 'suite'
+        run: for i in 1 2 3; do swift test --skip-build || true; done

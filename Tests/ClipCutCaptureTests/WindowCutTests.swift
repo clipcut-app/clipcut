@@ -189,6 +189,18 @@ import Testing
         #expect(screen.asks == [Self.sheetPart, nil])
     }
 
+    /// It can have been asked for during the change. The next one is taken once that has settled.
+    @Test func aPictureIsNotTakenRightAfterTheStreamHasAnswered() {
+        let screen = Screen([Self.sheet])
+        #expect(!screen.takes(Self.withSheet, at: 0))
+        screen.answers(at: 30)
+        screen.others = []
+        #expect(!screen.takesPicture(at: 40))
+        #expect(screen.asks == [Self.sheetPart])
+        screen.others = [Self.sheet]
+        #expect(screen.takesPicture(at: 290))
+    }
+
     @Test func aWindowWithNothingAttachedIsNotLookedAtWhileItIsStill() {
         let screen = Screen([Self.second])
         #expect(screen.takes(Self.window.size, at: 0))
