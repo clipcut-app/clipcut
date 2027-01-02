@@ -55,6 +55,12 @@ class CheckAppConfigTests(unittest.TestCase):
     def test_matching_files_pass(self):
         self.assertEqual(self.run_check(), [])
 
+    def test_recordings_from_before_the_new_name_still_open(self):
+        info = plistlib.loads((SCRIPT.parent.parent / "App" / "Info.plist").read_bytes())
+        tags = info["UTExportedTypeDeclarations"][0]["UTTypeTagSpecification"]
+        # The first is the one new recordings get.
+        self.assertEqual(tags["public.filename-extension"], ["syml", "clipcut"])
+
     def test_entitlement_missing_from_security_fails(self):
         extra = dict(ENTITLEMENTS, **{"com.apple.security.device.audio-input": True})
         self.assertTrue(any("audio-input" in p for p in self.run_check(entitlements=extra)))

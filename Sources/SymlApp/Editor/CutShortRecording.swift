@@ -36,7 +36,7 @@ enum CutShortRecording {
         let package = url.resolvingSymlinksInPath()
         let movie = package.appendingPathComponent(Recorder.videoPath)
         let media = movie.deletingLastPathComponent()
-        guard package.pathExtension == ProjectFile.packageExtension, hasNoProject(package),
+        guard ProjectFile.readableExtensions.contains(package.pathExtension), hasNoProject(package),
             info(of: media).kind == S_IFDIR
         else { return nil }
         if RecordingRecovery.isBeingWritten(package) { return .beingWritten }

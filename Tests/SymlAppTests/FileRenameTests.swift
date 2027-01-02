@@ -42,6 +42,18 @@ import Testing
         #expect(!opened.isMediaMissing)
     }
 
+    /// One from before the app was called Syml ends like a new one once it is renamed.
+    @Test func anOlderRecordingGetsTheNewExtension() throws {
+        let (url, project) = try packages.makePackage(named: "before")
+        let old = folder.appendingPathComponent("before.clipcut")
+        try FileManager.default.moveItem(at: url, to: old)
+        let package = try EditorPackage.open(old).package
+        #expect(package.name == "before")
+        #expect(try package.rename(to: "Signup bug") == "Signup bug")
+        #expect(try names() == ["Signup bug.syml"])
+        #expect(try EditorPackage.open(folder.appendingPathComponent("Signup bug.syml")).project == project)
+    }
+
     @Test(arguments: [true, false]) func aTakenNameGetsANumber(exclusive: Bool) throws {
         _ = try open("Signup bug")
         try Data("mine".utf8).write(to: folder.appendingPathComponent("Signup bug 2.syml"))

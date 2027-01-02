@@ -101,6 +101,14 @@ import Testing
         #expect(events[1].kind == .press(.left, x: 100.5, y: 200))
     }
 
+    @Test func recordingsFromBeforeTheNewNameAreRead() throws {
+        let events = try decode([#"{"format":"clipcut-events","version":1}"#, #"{"t":0,"type":"move","x":1,"y":2}"#])
+        #expect(events.map(\.kind) == [.move(x: 1, y: 2)])
+        #expect(String(decoding: try InputEventLog.encode(events), as: UTF8.self).hasPrefix(header))
+        #expect(ProjectFile.readableExtensions == ["syml", "clipcut"])
+        #expect(ProjectFile.packageExtension == "syml")
+    }
+
     @Test func headerIsRequired() {
         #expect(throws: InputEventLogError.missingHeader) { try decode([#"{"t":0,"type":"move","x":1,"y":2}"#]) }
         #expect(throws: InputEventLogError.unsupportedVersion(7)) {

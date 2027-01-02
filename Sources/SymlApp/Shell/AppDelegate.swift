@@ -160,7 +160,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// A `.syml` package opened from Finder opens in an editor window.
     func application(_ application: NSApplication, open urls: [URL]) {
-        for url in urls where url.isFileURL && url.pathExtension.lowercased() == ProjectFile.packageExtension {
+        let extensions = ProjectFile.readableExtensions
+        for url in urls where url.isFileURL && extensions.contains(url.pathExtension.lowercased()) {
             if otherCopy != nil {
                 recordingsWaiting.append(url)
             } else {

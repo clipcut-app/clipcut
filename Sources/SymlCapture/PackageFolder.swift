@@ -87,7 +87,7 @@ final class PackageFolder: Sendable {
     init?(opening package: URL) {
         let url = package.resolvingSymlinksInPath()
         // In capitals as well, as macOS opens it.
-        guard url.isFileURL, url.pathExtension.lowercased() == ProjectFile.packageExtension,
+        guard url.isFileURL, ProjectFile.readableExtensions.contains(url.pathExtension.lowercased()),
             let root = Self.openFolder(in: AT_FDCWD, url.path)
         else { return nil }
         guard let identity = Identity(of: root), let media = Self.openFolder(in: root, Self.mediaName) else {

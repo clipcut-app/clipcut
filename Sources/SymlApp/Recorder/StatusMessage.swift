@@ -59,7 +59,8 @@ enum StatusMessage: Equatable, Sendable {
 
     /// The folder a recording is in. What is left of one that was moved is its folder.
     private static func folder(of left: URL) -> SaveFolderName {
-        SaveFolderName(left.pathExtension == ProjectFile.packageExtension ? left.deletingLastPathComponent() : left)
+        let isPackage = ProjectFile.readableExtensions.contains(left.pathExtension)
+        return SaveFolderName(isPackage ? left.deletingLastPathComponent() : left)
     }
 
     var buttonTitle: String? {

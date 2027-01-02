@@ -36,6 +36,7 @@
 				<key>public.filename-extension</key>
 				<array>
 					<string>syml</string>
+					<string>clipcut</string>
 				</array>
 			</dict>
 		</dict>

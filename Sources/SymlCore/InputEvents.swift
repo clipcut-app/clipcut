@@ -111,6 +111,8 @@ public enum InputEventLogError: Error, Equatable, CustomStringConvertible {
 /// (for example browser automation that never moves the real pointer).
 public enum InputEventLog {
     public static let formatName = "syml-events"
+    /// The name in recordings made while the app was called ClipCut. Read, never written.
+    static let formerFormatName = "clipcut-events"
     public static let currentVersion = 1
     /// About two million events: several hours of pointer data at 120 Hz.
     public static let maxSize = 64 * 1024 * 1024
@@ -158,7 +160,8 @@ public enum InputEventLog {
         var lines = LineIterator(data: data)
 
         guard let first = lines.next(), first.count <= limits.lineLength,
-            let header = try? decoder.decode(Header.self, from: first), header.format == formatName
+            let header = try? decoder.decode(Header.self, from: first),
+            [formatName, formerFormatName].contains(header.format)
         else { throw .missingHeader }
         guard header.version == currentVersion else { throw .unsupportedVersion(header.version) }
 

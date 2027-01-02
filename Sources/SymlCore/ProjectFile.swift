@@ -36,6 +36,9 @@ public enum ProjectFileError: Error, Equatable, CustomStringConvertible {
 public enum ProjectFile {
     public static let fileName = "project.json"
     public static let packageExtension = "syml"
+    /// Recordings made while the app was called ClipCut end in the second one. They are
+    /// opened like any other, and no new ones are made.
+    public static let readableExtensions = [packageExtension, "clipcut"]
     public static let maxSize = 4 * 1024 * 1024
 
     public static func decode(_ data: Data) throws(ProjectFileError) -> Project {

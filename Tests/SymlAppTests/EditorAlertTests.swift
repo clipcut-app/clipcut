@@ -114,6 +114,7 @@ import Testing
         let names = [
             "/Users/a/Movies/Syml/Syml 2026-12-24 at 11.20.03.syml": "Syml 2026-12-24 at 11.20.03",
             "/a/Demo v1.2.SYML": "Demo v1.2",
+            "/a/Old demo.clipcut": "Old demo",
             "/a/Notes.txt": "Notes.txt",
             "/a/One\nTwo\r\u{2028}Three\u{202e}.syml": "One Two  Three ",
             "/a/" + String(repeating: "x", count: 60) + ".syml": String(repeating: "x", count: 60),

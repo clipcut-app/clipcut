@@ -33,7 +33,7 @@ struct EditorAlert: Equatable, Sendable {
     /// title has it, on one line and at most 60 characters long.
     static func name(ofPackageAt path: String) -> String {
         var url = URL(filePath: path)
-        if url.pathExtension.lowercased() == ProjectFile.packageExtension { url.deletePathExtension() }
+        if ProjectFile.readableExtensions.contains(url.pathExtension.lowercased()) { url.deletePathExtension() }
         let name = String(
             String.UnicodeScalarView(
                 url.lastPathComponent.unicodeScalars.map { scalar in

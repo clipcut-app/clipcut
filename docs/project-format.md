@@ -7,7 +7,8 @@ Syml projects, including other tools and scripts. The Swift types in
 ## Package layout
 
 A project is a folder whose name ends in `.syml`. macOS shows it as a single
-document.
+document. Syml was called ClipCut before its first release: folders that end in
+`.clipcut`, and events files whose header says `clipcut-events`, are still read.
 
 | Path | Required | Contents |
 | --- | --- | --- |

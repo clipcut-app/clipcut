@@ -55,6 +55,16 @@ import Testing
         #expect(await CutShortRecording.state(of: package) == nil)
     }
 
+    @Test func aMovieFromBeforeTheNewNameIsOfferedToo() async throws {
+        let old = folder.appendingPathComponent("Old.clipcut")
+        try FileManager.default.moveItem(at: package, to: old)
+        guard case .recoverable(let length) = await CutShortRecording.state(of: old) else {
+            Issue.record("not recoverable")
+            return
+        }
+        #expect(try await RecordingRecovery.recover(old).timeline.sourceDuration == length)
+    }
+
     /// Records into `live` and copies it as it is on disk once `isReady`: what a killed app
     /// would leave.
     func copyWhileRecording(

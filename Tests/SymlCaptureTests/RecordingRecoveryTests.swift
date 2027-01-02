@@ -309,7 +309,7 @@ import Testing
     }
 
     /// macOS opens a package whatever the capitals in its name.
-    @Test(arguments: ["Loud.SYML", "Mixed.Syml"])
+    @Test(arguments: ["Loud.SYML", "Mixed.Syml", "Old.CLIPCUT"])
     func capitalsInTheExtensionDoNotMatter(name: String) async throws {
         try await withFolder { folder in
             let recorded = folder.appendingPathComponent("recorded.syml")

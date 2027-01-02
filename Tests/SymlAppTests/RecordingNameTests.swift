@@ -39,6 +39,7 @@ import Testing
         #expect(RecordingName.finished(".\u{301}x") == "\u{301}x")
         #expect(RecordingName.finished("Signup bug.mp4") == "Signup bug")
         #expect(RecordingName.finished("Signup bug.MP4 .syml") == "Signup bug")
+        #expect(RecordingName.finished("Signup bug.clipcut") == "Signup bug")
         #expect(RecordingName.finished("Signup bug.mov") == "Signup bug.mov")
     }
 
@@ -66,6 +67,7 @@ import Testing
     @Test func aNameThatIsOnlyADateIsKnown() {
         #expect(RecordingName.isDated(RecordingName.dated(Date())))
         #expect(RecordingName.isDated(RecordingName.dated(Date()) + " 2"))
+        #expect(RecordingName.isDated("ClipCut 2026-12-19 at 14.12.00"))
         for name in ["Signup bug", "Signup bug 2026-12-19 at 14.12.00", "2026-12-19", ""] {
             #expect(!RecordingName.isDated(name), "\(name)")
         }

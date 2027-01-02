@@ -78,7 +78,7 @@ enum RecordingName {
     private static func trimmed(_ name: String) -> String {
         let space: Unicode.Scalar = " "
         var scalars = Array(name.unicodeScalars.split(separator: space).joined(separator: [space]))
-        for typed in [".mp4", "." + ProjectFile.packageExtension]
+        for typed in [".mp4"] + ProjectFile.readableExtensions.map({ "." + $0 })
         where String(String.UnicodeScalarView(scalars.suffix(typed.utf8.count))).lowercased() == typed {
             scalars.removeLast(typed.utf8.count)
         }
