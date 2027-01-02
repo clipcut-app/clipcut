@@ -291,6 +291,7 @@ private struct ValueField: View {
 
     var body: some View {
         TextField("Value", text: $inspector.typed)
+            .textContentType(.syml)
             .textFieldStyle(.plain)
             .labelsHidden()
             .textStyle(RulerSlider.valueStyle)

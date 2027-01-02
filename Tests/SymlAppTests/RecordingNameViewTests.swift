@@ -50,6 +50,8 @@ import Testing
         let field = try open()
         #expect(field.string == "Recording 2026-12-19 14.12")
         #expect(field.selectedRange().length == field.string.utf16.count)
+        // Without a type macOS 26 would offer a code from a message here.
+        #expect((field.delegate as? NSTextField)?.contentType == .syml)
         // C and I would cut and mark on the timeline.
         try press(8, "C")
         try press(34, "i")

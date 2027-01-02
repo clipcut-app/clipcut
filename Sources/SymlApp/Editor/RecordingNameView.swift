@@ -178,6 +178,13 @@ private struct NameField: NSViewRepresentable {
     }
 }
 
+extension NSTextContentType {
+    /// What every text field of Syml holds. macOS 26 offers codes from messages in a field that
+    /// doesn't say what it holds, and ended a test run as its window for that came after the field's
+    /// window had gone. The app's Info.plist turns that off too, but tests run without one.
+    static let syml = NSTextContentType(rawValue: "io.github.syml-app.text")
+}
+
 /// The field a name is typed in. What a name can't have is changed or left out on its way in,
 /// so that the field's own undo knows only what is in it.
 final class NameFieldView: NSTextField, NSTextFieldDelegate {
@@ -201,6 +208,7 @@ final class NameFieldView: NSTextField, NSTextFieldDelegate {
         usesSingleLineMode = true
         cell?.isScrollable = true
         cell?.wraps = false
+        contentType = .syml
         setAccessibilityLabel("Recording name")
         delegate = self
     }
